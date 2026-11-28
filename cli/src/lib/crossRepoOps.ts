@@ -33,8 +33,8 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean }
   const { client } = repoClient(ctx);
   const prs = await storyPrs(client, o.story);
   if (!prs.length) throw new AihubError(`story ${o.story} has no linked pull requests`);
-  // two pull requests at a time, each with its branch stats and its builds side by side: at most four requests in flight
-  return pool(prs, ADO_PARALLEL / 2, async (p): Promise<RepoStatus> => {
+  // two pull requests at a time, each with its branch stats and its builds side by side: at most ADO_PARALLEL requests in flight
+  return pool(prs, Math.max(1, Math.floor(ADO_PARALLEL / 2)), async (p): Promise<RepoStatus> => {
     const repo = p.repository?.name ?? client.remote.repo;
     const c = clientForRepo(ctx, client.remote, repo);
     const branch = shortBranch(p.sourceRefName);

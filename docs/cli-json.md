@@ -5,6 +5,10 @@ For the VS Code extension and other scripts. Every command prints one JSON docum
 Votes everywhere: `vote` is the Azure DevOps number (`10` approved, `5` approved with suggestions, `0` no vote, `-5` waiting for the author, `-10` rejected),
 `voteName` its text, `required` whether the reviewer is required.
 
+Reads that do not depend on each other (status, standup, handoff, pr watch, pipelines, since-green, fabric failures, wiki update, ask) run
+side by side, at most 15 at a time (`AIHUB_PARALLEL`, 1 to 50); the output keeps its order. A throttled Azure DevOps request (429, or 503
+on a read) waits as `Retry-After` says and is tried again, three times.
+
 ## `aihub pr list [--mine|--reviewer] [--branch <b>] [--status active|completed|abandoned|all] [--repo <r>] [--json]`
 
 Pull requests of the repositories in `team.yaml` (all repositories of the project when none are listed, or only `--repo`); newest first, at most 100.

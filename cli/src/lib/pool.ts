@@ -13,8 +13,16 @@ export async function pool<T, R>(items: T[], n: number, fn: (x: T, i: number) =>
   return out;
 }
 
-/** Azure DevOps reads at the same time: enough to hide the latency, few enough not to be throttled. */
-export const ADO_PARALLEL = 4;
+/**
+ * Azure DevOps and Fabric reads at the same time (default 15, AIHUB_PARALLEL sets it, 1 to 50): enough to hide the latency;
+ * a throttled request waits and is tried again (Retry-After), so a burst never fails on its own.
+ */
+export const ADO_PARALLEL = parallelOf(process.env.AIHUB_PARALLEL);
+
+export function parallelOf(v: string | undefined): number {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n >= 1 ? Math.min(50, n) : 15;
+}
 
 export type Limiter = <T>(fn: () => Promise<T>) => Promise<T>;
 

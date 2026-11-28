@@ -280,11 +280,11 @@ export async function askState(b: Browse, id: string) {
     report = null;
   }
   const keys = new Set([...(report?.repos ?? []).map((r) => keyOf(r.project, r.repo)), ...Object.keys(meta.bases).filter((k) => existsSync(propDir(dir, ...(k.split("/") as [string, string]))))]);
-  // two repositories at a time with two files each: at most four reads in flight; the repositories stay sorted
-  const repos = await pool([...keys].sort((x, y) => x.localeCompare(y)), ADO_PARALLEL / 2, async (k) => {
+  // sqrt(ADO_PARALLEL) repositories at a time with as many files each: at most ADO_PARALLEL reads in flight; the repositories stay sorted
+  const repos = await pool([...keys].sort((x, y) => x.localeCompare(y)), Math.max(1, Math.floor(Math.sqrt(ADO_PARALLEL))), async (k) => {
     const [project, repo] = k.split("/");
     const r = report?.repos.find((x) => keyOf(x.project, x.repo) === k);
-    return { project, repo, base: meta.bases[k] ?? null, finding: r?.finding ?? null, refs: r?.refs ?? [], proposals: (await proposalsOf(b, dir, meta, project, repo, ADO_PARALLEL / 2)).list, change: meta.applied[k] ?? null };
+    return { project, repo, base: meta.bases[k] ?? null, finding: r?.finding ?? null, refs: r?.refs ?? [], proposals: (await proposalsOf(b, dir, meta, project, repo, Math.max(1, Math.floor(Math.sqrt(ADO_PARALLEL))))).list, change: meta.applied[k] ?? null };
   });
   return { id, prompt: meta.prompt, scope: meta.scope, status: report ? "answered" : "open", reads: { count: meta.reads.length, limit: meta.limit }, needsApproval: meta.reads.length >= meta.limit, summary: report?.summary ?? null, branch: meta.branch ?? null, repos };
 }

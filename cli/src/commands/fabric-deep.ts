@@ -13,7 +13,7 @@ import { isDroppedConnection, powershellSqlQuery } from "../lib/fabric-sql-fallb
 import { readKeyVaultSecret } from "../lib/fabric-auth.js";
 import { dryRun, emit, itemArg, makeClient, need, target, where, type Setup, type Target } from "./fabric.js";
 import { slim } from "./fabric-api.js";
-import { pool } from "../lib/pool.js";
+import { ADO_PARALLEL, pool } from "../lib/pool.js";
 
 const SEG: Record<string, string> = { Notebook: "notebooks", SparkJobDefinition: "sparkJobDefinitions", Lakehouse: "lakehouses" };
 const segOf = (item: FabricItem) => {
@@ -420,8 +420,8 @@ export async function failuresCmd(s: Setup): Promise<void> {
   const rows: { item: FabricItem; job: JobInstance }[] = [];
   // every run per item, kept for --since-green (the last green run comes from the same list)
   const all = new Map<string, JobInstance[]>();
-  // the runs of the items four at a time (Fabric backs off on 429 itself); the rows keep the order of the items
-  const perItem = await pool(items, 4, async (it) => {
+  // the runs of the items ADO_PARALLEL at a time (Fabric backs off on 429 itself); the rows keep the order of the items
+  const perItem = await pool(items, ADO_PARALLEL, async (it) => {
     try {
       return await client.jobs(t.id, it.id);
     } catch (e) {

@@ -60,3 +60,10 @@ describe("Azure DevOps reads side by side", () => {
     expect(order).toEqual([1, 2, 3]);
   });
 });
+
+describe("the ceiling of reads side by side", () => {
+  it("is 15 by default; AIHUB_PARALLEL sets it from 1 to 50", async () => {
+    const { parallelOf } = await import("../src/lib/pool.js");
+    expect([parallelOf(undefined), parallelOf("8"), parallelOf("0"), parallelOf("x"), parallelOf("99")]).toEqual([15, 8, 15, 15, 50]);
+  });
+});
