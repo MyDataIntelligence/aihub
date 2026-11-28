@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.10.2
+
+- Stop Run from a window without the opencode tab gives a plain note ("The agent runs in the set's window; it stops after its current step.") instead of "Could not start opencode"; the run state passes `stopped: true`.
+
 ## 3.10.1
 
 - Ask, Change, Wiki and the opencode terminal start with opencode 2.0 preview (no `--agent`).

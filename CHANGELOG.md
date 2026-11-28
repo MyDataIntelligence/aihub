@@ -2,8 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
-## Unreleased
+## 1.13.0
 
+- Faster on many repositories and reads: `--all-repos`, sets, worktree create and story start/finish work on up to 15 repositories at the same time (setting 1 to 50), never two git processes in one repository; status, standup, handoff, cross-repo status, pr watch, pipeline status/logs, wiki update and ask read side by side (`AIHUB_PARALLEL`, default 15); throttled Azure DevOps requests (429, 503 on reads) are retried.
+- Stop Run from another window gives a plain note, not the install hint for opencode; the run state says `stopped`.
 - After a completed Copy job or pipeline with a Copy activity, `aihub fabric run` refreshes the SQL endpoint of every lakehouse it copied into (REST, no Spark; `fabric.refreshSqlEndpointAfterCopy`, default true); `fabric sql` through the endpoint refreshes first when a Copy job wrote there since; `aihub fabric sql-endpoint refresh --workspace W --lakehouse L`; Copy jobs run with `fabric run`. No refresh notebook needed.
 - `aihub fabric run --item A --item B ... --wait` (or `--items A,B`): several items in one call, waited for together, one line per item (status, duration, job, short cause), exit code the worst. Pipelines start at once; notebooks at most `fabric.maxParallelSpark` (team.yaml, default 6) at a time, and a start the capacity refuses (430) waits in the queue with a back-off instead of failing. Skills test-run and fabric and the story-test-fabric prompt start independent tests in one call; `aihub fabric plan` prints the one call for the independent items. `aihub pr data-diff` measures all tables in both workspaces at once (`dataChecks.maxParallelQueries`, default 15; throttling retried).
 - `fabric.sqlRoute: auto | livy | endpoint` (team.yaml; one PC: `AIHUB_FABRIC_SQL_ROUTE`): `aihub fabric sql` and the PR data diff read lakehouse data through Livy where the SQL endpoint (port 1433) cannot be reached; `auto` falls back to Livy and remembers it 12 hours on that PC, `livy` never tries the endpoint. A warehouse gets one clear message; an ACC/PRD lakehouse through Livy shows the facts and runs after the user's yes (`--yes`); `aihub doctor` shows the route. Livy asks a full trial capacity again (430).
