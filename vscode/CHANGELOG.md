@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.10.0
+
+- aihub.bar.changeVerify: Run Checks for Change with Agent; Create Pull Request from a change asks first when criteria are not proven.
+- aihub.bar.searchAll / searchAllStop (Search Everywhere over Azure DevOps, the Logs tab); aihub.bar.wikiUpdate* and wikiDelete.
+- No Fabric workspace or pull request of the old branch after a checkout (reads .git/HEAD, no process).
+- The run state passes when the agent waits; the buttons need aihub 1.12.0.
+
 ## 3.9.0
 
 - aihub.bar.team* commands for the Team Settings pages (one process per call, only when a page asks).
