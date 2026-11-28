@@ -49,6 +49,7 @@ const ITEMS = [
   { id: "sm-1", displayName: "sm_sales", type: "SemanticModel" },
   { id: "sj-1", displayName: "sjd_clean", type: "SparkJobDefinition" },
   { id: "env-1", displayName: "env_main", type: "Environment" },
+  { id: "vl-1", displayName: "vl_settings", type: "VariableLibrary" },
 ];
 const itemsRoute = get(new RegExp(`/workspaces/${WS}/items$`), { value: ITEMS });
 
@@ -289,6 +290,21 @@ describe("write commands", () => {
     expect(b.calls.some((c) => c.method === "DELETE")).toBe(false);
     const c = await go([itemsRoute, { method: "DELETE", match: /\/items\/nb-1$/, respond: () => ({ body: {} }) }], ["item", "delete", "--workspace", "DEV-test-project", "--item", "nb_load", "--yes"]);
     expect(c.out).toContain("deleted Notebook nb_load");
+  });
+
+  it("a variable library is never deleted: item delete and api delete_item refuse it, also with --yes or --dry-run", async () => {
+    const del = { method: "DELETE", match: /\/items\/vl-1$/, respond: () => ({ body: {} }) };
+    const text = "Refused: deleting variable libraries is not allowed in aihub; do it in Azure DevOps/Fabric yourself if you really need to.";
+    for (const extra of [["--yes"], ["--dry-run"], []]) {
+      const a = await go([itemsRoute, del], ["item", "delete", "--workspace", "DEV-test-project", "--item", "vl_settings", ...extra]);
+      expect(a.code).toBe(1);
+      expect(a.errs.join("\n")).toContain(text);
+      expect(a.calls.some((c) => c.method === "DELETE")).toBe(false);
+    }
+    const b = await go([itemsRoute, del], ["api", "delete_item", "--workspace", "DEV-test-project", "--item", "vl_settings", "--yes"]);
+    expect(b.code).toBe(1);
+    expect(b.errs.join("\n")).toContain(text);
+    expect(b.calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
   it("job cancel and run --cancel; run --dry-run starts nothing", async () => {

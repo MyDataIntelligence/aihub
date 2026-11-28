@@ -1,3 +1,4 @@
+import { isVariableLibrary, refuseDelete } from "../lib/refusedDeletes.js";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { changedFiles } from "../lib/changes.js";
@@ -923,6 +924,7 @@ async function itemDelete(s: Setup): Promise<void> {
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, true);
   const it = await itemArg(s, client, t.id);
+  if (isVariableLibrary(it.type)) refuseDelete("variable libraries");
   if (s.v["dry-run"]) {
     dryRun(s, [`delete ${it.type} '${it.displayName}' (id ${it.id}) from ${where(t)}`]);
     return;
