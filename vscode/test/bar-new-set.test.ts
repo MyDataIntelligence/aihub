@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { notOnThisPc, openReposArgOf, preTicked } from "../src/bar/newSet";
+import { newBranchRow, notOnThisPc, openReposArgOf, preTicked } from "../src/bar/newSet";
+import { validBranchName } from "../src/bar/singleToSet";
 import { parseOpenRepos } from "../src/bar/openReposAsSet";
 import { BAR_COMMANDS } from "../src/bar/types";
 
@@ -20,6 +21,21 @@ describe("New Set… / Open as Set…: the questions; the work is aihub.bar.open
     const arg = openReposArgOf([local, toClone], { branches: { "repo-a": "staging", "repo-z": "main" } });
     expect(arg).toEqual({ repos: [{ name: "repo-a", branch: "staging" }, { name: "repo-z", project: "Orders", remoteUrl: "https://dev.azure.com/o/Orders/_git/repo-z", branch: "main" }], window: "new" });
     expect("problem" in parseOpenRepos(arg)).toBe(false);
+  });
+
+  it("a branch per repository can be a NEW one typed in the picker: newBranch from its target, never the default instead", () => {
+    // the bug: a new name typed for a repository whose target is staging must not open staging
+    const arg = openReposArgOf([local, toClone], { branches: { "repo-a": { newBranch: "feature/bench-1a2b3c-new", from: "staging" }, "repo-z": "main" } });
+    expect(arg).toEqual({ repos: [{ name: "repo-a", newBranch: "feature/bench-1a2b3c-new", from: "staging" }, { name: "repo-z", project: "Orders", remoteUrl: "https://dev.azure.com/o/Orders/_git/repo-z", branch: "main" }], window: "new" });
+    expect("problem" in parseOpenRepos(arg)).toBe(false);
+  });
+
+  it("the picker's New Branch row: only for a valid name that does not exist yet (any case)", () => {
+    const known = ["staging", "main", "feature/old"];
+    expect(newBranchRow("feature/bench-1a2b3c-new", known, "staging", validBranchName)).toEqual({ label: "$(add) New Branch feature/bench-1a2b3c-new", description: "from staging", newBranch: "feature/bench-1a2b3c-new" });
+    for (const v of ["Feature/Old", "staging", "feature/", "a..b", " "]) expect(newBranchRow(v, known, "staging", validBranchName)).toBeUndefined();
+    const ui = readFileSync(join(__dirname, "../src/bar/storyUi.ts"), "utf8");
+    expect(ui).toContain("b = await pickBranchOrNew(names, current, known.local, await defaultTarget(c.repo.path), c.repo.name);");
   });
 
   it("Clone from Azure DevOps… offers only the repositories that are not on this PC", () => {
