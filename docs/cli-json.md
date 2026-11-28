@@ -269,7 +269,7 @@ and nothing is pushed; `--rebase` re-applies changes that do not overlap on the 
 `{"status":"pushed",branch,commit:{id,short,webUrl},startedFrom,rebased,files,pr|null,prError,webUrl}`; the change is then `pushed`.
 
 `change verify --id ID [--tests | --tests-only] [--progress]` (Run Checks, temporary copy): a shallow, blob-less copy of the base commit in the temp folder (outside every repository; for lint only the folders of the changed files, sparse; for tests the whole tree), the change applied, `aihub guidelines check` (the team's linters, changed lines only) and with `--tests` the tests of the changed files (`aihub test changed --run`). The copy is always removed, also on a failure; nothing is pushed; git signs in as usual. `--progress` writes one line per step on stderr: `{"progress":{"id","step":"clone"|"checkout"|"apply"|"lint"|"test"|"cleanup","n","total","message"}}`. Answer (also kept as `verify` in `change diff`):
-`{"id","ok":false,"base":{"branch","commit"},"files":["/src/a.py"],"checks":[{"name":"ruff","kind":"lint","status":"passed"|"failed"|"skipped","errors":[{"path","line"?,"message"}],"tookMs","command"?,"reason"?}],"tookMs","copyRemoved":true,"at","notes":[]}` (at most 20 errors per check; `skipped` with a `reason`: not installed, no tests for these files).
+`{"id","ok":false,"base":{"branch","commit"},"files":["/src/a.py"],"checks":[{"name":"ruff","kind":"lint","status":"passed"|"failed"|"skipped"|"couldNotRun","errors":[{"path","line"?,"message"}],"tookMs","command"?,"reason"?,"missing"?:["module"]}],"tookMs","copyRemoved":true,"at","notes":[]}` (at most 20 errors per check; `skipped` with a `reason`: not installed, no tests for these files; `couldNotRun` with a `reason` when the tests could not even start in the copy: an import that fails while collecting (pytest exit 4 or 5, `No module named X`, a Robot library that cannot be imported) or a missing test tool, with `missing` naming the modules. `couldNotRun` is not a failure: `ok` stays true, and the pull request's Tests section says "not run" with the reason). Before the tests the copy gets `PYTHONPATH` = its root (and `src/`), and `tests.setup` of team.yaml runs once in the copy (a failing setup is a note).
 
 `change apply --id ID --dir D` (Open as Working Copy): the changed files written into a working copy; a file with its own change there is
 skipped: `{id,target,branch,applied:[paths],skipped:[{path,why}]}`. `change discard --id ID` removes the workspace; `change list` lists them.
@@ -322,6 +322,20 @@ remembered 5 minutes, nothing polls. Commands: `aihub.bar.browsePipelines` and t
   changes). The runs go first with their own retention lease (a run another lease keeps stays: `runsKept`), then the pipeline; its branch goes when its name holds `draft-` and it is not protected or the default branch
   (else, or with `--keep-branch`, `branchKept` says why). `{deleted{pipeline{id,name},runs,branch,repo},runsKept,branchKept}`.
 
+## Search Everywhere: `aihub search all <text> [--kinds ...] [--top 5] [--project P] [--stream] --json`
+
+One text over everything the user can open in the organisation, every kind at the same time: `repos` (projects and repositories by name),
+`files` (file names: Code Search, else the trees of recently opened repositories), `text` (Code Search, else ripgrep in the clones on this
+PC), `branches` (refs that contain the text, in the cloned, recently opened and name-matching repositories, at most 12), `workitems` (`#n`
+exact first, else WIQL `Title CONTAINS`; open before Done/Closed (`closed: true`), then the best title match, then the most recently changed), `prs` (`!n`/`#n` exact, else title or source branch; active before completed/abandoned (`closed: true`), then the best title match, then the newest; at most 25
+projects), `wiki` (Wiki Search, else page titles) and `pipelines` (name or folder). A kind that fails or takes longer than 30 s is a part with
+`status:"failed"` and `error:{kind,message}` (`kind` `timeout`, `searchUnavailable`, `signedOut`, ...); the others still come. Reads go through
+the browse cache (lists 4 hours, searches 2 minutes).
+
+`{org, text, kinds:[{kind, status:"ok"|"failed", route, count, more, results:[{kind,title,detail,project?,repo?,path?,branch?,id?,type?,state?,wiki?,line?,url?,closed?,localPath?}], note?, error?, tookMs}]}`
+in the asked order. `logs` (only with `--kinds logs`, never in the default kinds): the step logs of finished runs of the last `--since 30d` in the projects you can read, failed and partially succeeded runs first (`--failed`: only those), `--pipeline ID|name`, `--branch B`, at most `--max-logs 200` logs; a hit is a matching line with `run`, `stepId`, `pipelineId`, `line` and `ranges`, the part has `older` (a wider period in days). A log of a finished run is kept compressed in `<config>/aihub/cache/logs/`, at most 200 MB (`AIHUB_LOG_CACHE_MB`), the least recently used go first; downloads run 4 at a time, a log search gets 120 s. `--stream`: each part as soon as it is ready as one line `{"part":{...}}` on stderr (stdout keeps the one answer).
+Without `--json` it prints one group per kind for a chat. The extension's `aihub.bar.searchAll` runs it.
+
 ## Wiki browser: `aihub wiki browse ...`
 
 Every project wiki and code wiki of the organisation, read and edited without a clone. Same rules as the repository browser: always JSON,
@@ -348,6 +362,7 @@ good, attachments 4 hours (files in `cache/wiki-attachments/`). Every write move
 | `search --text T [--project P] [--wiki W] [--top 50] [--skip 0]` | `{text,count,results:[{project,wiki:{id,name,kind},path,title,hits:[{line:null,text,highlights:[{start,length}]}]}],facets:{projects,wikis},tookMs}`; no search: `searchUnavailable` |
 | `attachment --ref /.attachments/x.png [--page /P]` | `{name,mime,bytes,file,cached}` (a relative ref is read next to the page) |
 | `upload --file F [--name N]` | project wiki: `{name,ref,markdown,bytes}`; a code wiki is `badInput` (add the file in the repository) |
+| `delete --path /P [--comment-file C]` | project wiki: `{status:"deleted",path,subpages}` (the subpages go with it); asks nothing, the caller confirms first; a code wiki is `badInput` |
 
 The extension's `aihub.bar.wiki*` commands (`vscode/src/bar/types.ts`) run one of these each; `aihub.bar.wikiAskAgent` and
 `aihub.bar.wikiUpdateFromBranch` only put a prompt in the chat (drafts go to `.aihub/wiki-drafts/<wiki>/<page>.md`; nothing is published).
@@ -392,7 +407,7 @@ Text for the agent by default; `--json` for the bar (a failure then is `{"error"
 - `criteria status --id N --json` -> `{ id, total, proven, criteria:[{n,text,how,proof,result:pass|fail|notrun,evidence?,reason?,at?}], stateFile }`; `criteria record --id N --criterion K --result pass|fail|notrun [--evidence link] [--reason text]` (pass needs evidence, fail a reason). The status belongs to the criterion's text and is kept in the story's set folder (`.aihub-criteria-<id>.json`), else the repository's `.git/aihub/`.
 - Bugs have no acceptance criteria: `criteria` refuses a Bug, its PR gets no criteria section; Bugs use bug-reproduce, Create fix branch (`stories fix-branch`) and bug-run.
 - The options of Run End to End (`planFirst`, `fabric`, `setActive`) and the choice of Create Pull Request (`draft`, `anyway`) are kept in the run state (`story progress --action A --options planFirst=true,fabric=false`) and fill the prompt's `{{#if name}}...{{/if}}` blocks (also `noFabric`, `askChoice`); `prompt render --option draft=true` overrides one. `render --json` also answers `workspace` and `options`. `stories activate --id N`: Active when still new, assigned to me.
-- `story progress --id N [--step k --total n --label t] [--steps a|b|c] [--done] [--stop] --json` -> `{ id, running, step, total, label, steps, stepsView:[{label,state:done|running|queued}], updatedAt, stateFile }`
+- `story progress --id N [--step k --total n --label t] [--steps a|b|c] [--done] [--stop] [--waiting plan|input|approval [--plan-file f]] [--resume] --json` -> `{ id, running, step, total, label, steps, stepsView:[{label,state:done|running|queued}], updatedAt, stateFile }`. `waiting` (true only when the agent said so), `waitingFor` (`plan` at a plan stop, `input` before a question, `approval` before an action it needs approved) and `planFile` (the plan, from `story plan-file --id N`, a folder opencode may write to); any next progress call (a step, done, stop, `--resume`, a new action) clears the three
 - `story yolo --on|--off [--folder <set>]`: `opencode.json` in the set folder allows edits and commands except the limits (push or merge to main/staging, force push, completing a PR, ACC/PRD and deployments).
 - `pr create`: with a story that has criteria, the section Acceptatiecriteria (criterion, how tested, outcome, link or "Nog niet uitgevoerd") and "N/M bewezen" on top; not all proven: exit 5, nothing written, unless `--draft` or `--anyway`.
 
@@ -437,3 +452,24 @@ One object; exit code 1 when a step failed or was blocked, or apply was held bac
 - `afterFailure`: ran after an earlier step failed. `uncertain`: comes after an unknown step.
 - A failed step also has `excerpt` (the lines of its output that say why, at most 10, secrets masked) and `log` (the file with all of its output).
 - `preflight steps --json`: `{ source, job, steps:[{ index, name, kind, level, script, condition, runnable, note }], drift, notes }`.
+
+## Wiki update: `aihub wiki update ...` (Update Wiki with Context from…)
+
+An agent updates chosen wiki pages (or a whole project wiki) from chosen source files; nothing reaches the wiki until `apply`. Always
+JSON, failures as the wiki browser. The workspace is `<config>/aihub/wiki-updates/<id>/`: `pages/` (one markdown file per page:
+`pages/Runbooks/Order export.md` is `/Runbooks/Order export`), `.base/` (the text each page was read at), `update.json` (pages with their
+ETag, sources, language) and `TASK.md` for the agent. The team language (`language`) and the template of a new page (`wiki.pageTemplate`)
+come from team.yaml. `aihub wiki update --page P --body-file F` (one page, no agent) is unchanged.
+
+| Sub | Answer |
+|---|---|
+| `start --project P --wiki W [--path /Page]... [--sources-file F] [--prompt-file F]` | `{id,dir,pagesDir,project,wiki,chosen,allowNew,pages:[{path,file,exists}],sources,language,template,taskFile,agentPrompt}`; sources file `[{project,repo,path?,ref?,local?}]`; no `--path`: the whole wiki, new pages allowed; a code wiki is `badInput` (use Change with Agent) |
+| `read --id ID --path /Page` | fetch another page into `pages/` (`{id,path,file,content}`) |
+| `write --id ID --path /Page --content-file F` | set a proposal without file tools (`{id,path,file,pages,problems}`) |
+| `diff --id ID` | `{id,status,project,wiki,chosen,allowNew,dir,pagesDir,pages:[{path,status:"modified"\|"added",additions,deletions,hunks,applied}],totals,problems:[{path,kind:"notChosen"\|"newNotAllowed"\|"secret"\|"empty",message}],applied}` |
+| `apply --id ID [--path /Page]... [--comment-file C]` | `{id,results:[{path,status:"published"\|"created"\|"conflict"\|"refused"\|"failed",message?,etag?,webUrl?,current?}],left}`; If-Match on the ETag each page was read at: a page changed meanwhile is a `conflict` and is never overwritten; a page with a problem is `refused` |
+| `discard --id ID [--path /Page]` | one page back to what was read (a new page goes), or the whole update |
+| `list` | `{updates:[{id,project,wiki,chosen,status,createdAt,dir,updatedAt}]}` |
+
+Extension: `aihub.bar.wikiUpdateStart|State|Apply|Discard` (`vscode/src/bar/types.ts`); the agent window is chosen like Change with Agent
+(`where`: panel = This window, newWindow, terminal = Terminal only) and stopped with `aihub.bar.changeStop {id}`.

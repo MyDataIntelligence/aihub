@@ -4,7 +4,17 @@ import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { findStoryTemplate, storyCreate, storyRefine, storyShow } from "../lib/story.js";
 import { clientForDir } from "../lib/repos.js";
-import { loadTeam } from "../lib/team.js";
+import { loadTeam, readUtf8 } from "../lib/team.js";
+
+/** A clone of an Azure DevOps repository here (one git call); otherwise the commands work without one. */
+function hasRepo(ctx: Ctx): boolean {
+  try {
+    clientForDir(ctx, repoRoot(ctx.cwd));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Accepts `--id 123` and the positional form `story show 123` used by the skills. */
 function idOf(v: { id?: string }, pos: string[]): number {
@@ -17,11 +27,23 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const p = parse(
     rest,
-    { id: { type: "string" }, title: { type: "string" }, "body-file": { type: "string" }, parent: { type: "string" }, type: { type: "string" }, json: { type: "boolean" }, "refresh-template": { type: "boolean" } },
+    { id: { type: "string" }, title: { type: "string" }, "body-file": { type: "string" }, parent: { type: "string" }, type: { type: "string" }, json: { type: "boolean" }, "refresh-template": { type: "boolean" }, org: { type: "string" }, project: { type: "string" } },
     true,
   );
   const v = p.values;
+  const where = { org: v.org, project: v.project };
+  // only Azure DevOps is needed: outside a clone (or with --project) the work item's own project answers, no git
+  const noRepo = await import("../lib/storyNoRepo.js");
+  const inRepo = !v.project && hasRepo(ctx);
   // the team story template as written in the repo: the headings (and hints) a story body must use
+  if (sub === "template" && !inRepo) return void ctx.out(await noRepo.storyTemplateNoRepo(ctx, { ...where, json: v.json }));
+  if (sub === "show" && !inRepo) return void ctx.out(await noRepo.storyShowNoRepo(ctx, { ...where, id: idOf(v, p.positionals), json: v.json }));
+  if (sub === "refine" && !inRepo) return void ctx.out(await noRepo.storyRefineNoRepo(ctx, { ...where, id: idOf(v, p.positionals), body: v["body-file"] ? readUtf8(v["body-file"]) : undefined, json: v.json }));
+  if (sub === "create" && !inRepo) {
+    if (!v.title) throw new AihubError("aihub story create needs --title");
+    if (!v["body-file"]) throw new AihubError("aihub story create needs --body-file <file.md>");
+    return void ctx.out(await noRepo.storyCreateNoRepo(ctx, { ...where, title: v.title, body: readUtf8(v["body-file"]), parent: num(v.parent, "--parent"), type: v.type, json: v.json }));
+  }
   if (sub === "template") {
     const root = repoRoot(ctx.cwd);
     let client;

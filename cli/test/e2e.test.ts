@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { htmlToMd, mdToHtml } from "../src/lib/story.js";
 import { criterionKey, howKind, parseCriteria, renderCriteria, vagueness } from "../src/lib/e2e/criteria.js";
-import { ACTIONS, checkAction, conditionals, fill, findPrompt, listPrompts, renderPrompt, resetPrompt, runOptions, savePrompt, TEAM_PROMPT_DIR } from "../src/lib/e2e/prompts.js";
+import { ACTIONS, checkAction, conditionals, limitsText, fill, findPrompt, listPrompts, renderPrompt, resetPrompt, runOptions, savePrompt, TEAM_PROMPT_DIR } from "../src/lib/e2e/prompts.js";
 import { storyActivate } from "../src/lib/stories/write.js";
-import { criteriaTable, notProvenError, provenLine, withCriteria } from "../src/lib/e2e/prSection.js";
+import { criteriaTable, notProvenError, prCriteria, provenLine, withCriteria } from "../src/lib/e2e/prSection.js";
 import { LIMIT_DENY, progress, stepsView, yolo } from "../src/lib/e2e/run.js";
 import { setFolderOf, stateFile } from "../src/lib/e2e/state.js";
 import { criteriaApply, criteriaProposal, criteriaRecord, criteriaStatus, proposalFileFor, readCriteria, statusOf } from "../src/lib/e2e/workitem.js";
@@ -70,6 +70,28 @@ describe("acceptance criteria text", () => {
 });
 
 describe("criteria on the work item and their test status", () => {
+  it("a type whose field list lacks the criteria field (as live in test-project) still reads criteria the item has there: the same list as the pull request check", async () => {
+    const t = world();
+    t.routes.unshift({ match: /\/_apis\/wit\/workitemtypes\/[^/]+\/fields/, respond: () => ({ body: { value: [{ referenceName: "System.Title" }, { referenceName: "System.Description" }] } }) });
+    const s = t.s();
+    const c = await readCriteria(s, 101);
+    expect(c.criteria.length).toBe(3);
+    expect(c.field).toBe("Microsoft.VSTS.Common.AcceptanceCriteria");
+    const st = await criteriaStatus(t.ctx, s, 101);
+    expect([st.proven, st.total]).toEqual([0, 3]);
+  });
+
+  it("criteria only in the description's criteria section: status shows them with text, the same list the pull request check counts", async () => {
+    const t = world();
+    t.items[101].fields["Microsoft.VSTS.Common.AcceptanceCriteria"] = "";
+    t.items[101].fields["System.Description"] = mdToHtml(`## Doel\n\nDe export.\n\n## Acceptatiecriteria\n\n${CRIT}`);
+    const s = t.s();
+    const st = await criteriaStatus(t.ctx, s, 101);
+    expect(st.criteria.map((c) => c.text)).toEqual(parseCriteria(CRIT).map((c) => c.text));
+    const gate = await prCriteria(t.ctx, s.c, 101, "nl");
+    expect(gate?.status.total).toBe(st.total);
+  });
+
   it("reads the criteria field; records per criterion in the set folder; a pass needs evidence", async () => {
     const t = world();
     const s = t.s();
@@ -171,7 +193,7 @@ describe("team prompts", () => {
     mkdirSync(join(repo, TEAM_PROMPT_DIR), { recursive: true });
     writeFileSync(join(repo, TEAM_PROMPT_DIR, "story-test-fabric.md"), "---\ntitle: Test op Fabric (team)\n---\nTest #{{story.id}} in {{workspace}}.\n");
     expect(findPrompt(s, "story-test-fabric", { set: t.set }).source).toBe("team");
-    expect((await renderPrompt(t.ctx, s, "story-test-fabric", 101)).text).toBe("Test #101 in (geen Fabric-workspace in team.yaml).\n");
+    expect((await renderPrompt(t.ctx, s, "story-test-fabric", 101)).text).toBe("Test #101 in de workspace van de featurebranch (team.yaml noemt er geen).\n");
     savePrompt(s, 101, "story-test-fabric", "Eigen prompt voor #101.");
     const own = await renderPrompt(t.ctx, s, "story-test-fabric", 101);
     expect([own.source, own.text, own.title]).toEqual(["story", "Eigen prompt voor #101.\n", "Test op Fabric (team)"]);
@@ -321,3 +343,80 @@ describe("the options of Run End to End and bugs", () => {
     expect(again).toMatchObject({ status: "saved", state: "Active", changed: [] });
   });
 });
+
+describe("a colleague without the extension", () => {
+  it("story-criteria carries the story and says how to save without the story browser", async () => {
+    const t = world();
+    const s = t.s();
+    s.teamCfg = { language: "nl" } as never;
+    const r = await renderPrompt(t.ctx, s, "story-criteria", 101);
+    expect(r.text).toContain("Beschrijving: Description: As a planner, I want an export");
+    expect(r.text).toContain("lees de story niet opnieuw");
+    expect(r.text).toContain("aihub criteria apply --id 101 --rev 4 --take <nummers>");
+    expect(r.unknown).toEqual([]);
+  });
+
+  it("refine-ask answers the current sections and the rev, so the agent reads the story once", async () => {
+    const t = world();
+    const { refineAsk } = await import("../src/lib/stories/refine.js");
+    const a = await refineAsk(t.s(), 101);
+    expect(a.rev).toBe(4);
+    expect(a.sections.map((x) => x.heading)).toContain("Technical notes");
+    expect(a.prompt).not.toContain("aihub story show");
+    expect(a.prompt).toContain("aihub stories refine-apply --id 101 --rev 4");
+  });
+});
+
+describe("no leftovers in a filled prompt", () => {
+  it("no prompt or limits text has a placeholder or a note in double brackets, with and without a workspace", async () => {
+    for (const teamCfg of [{ language: "nl" }, { language: "en" }, { language: "nl", fabric: { workspaces: [{ name: "ws-feature-101", environment: "feature", branches: ["feature/101-*"] }] } }]) {
+      const t = world();
+      const s = t.s();
+      s.teamCfg = teamCfg as never;
+      for (const a of ACTIONS) {
+        const id = a.startsWith("bug-") ? 301 : 101;
+        const r = await renderPrompt(t.ctx, s, a, id);
+        for (const text of [r.text, r.summary.limits, r.summary.goal]) {
+          expect(text, `${a} ${JSON.stringify(teamCfg)}`).not.toMatch(/\{\{|\}\}|\(\(|\)\)/);
+        }
+      }
+    }
+  });
+
+  it("the limits name the workspace only when team.yaml knows it", () => {
+    expect(limitsText("en")).toBe("Never push to or merge into main or staging. Never ACC or PRD. Only the Fabric workspace of the feature branch. Never merge or complete a pull request.");
+    expect(limitsText("nl", "ws-feature-101")).toContain("Alleen de Fabric-workspace van de featurebranch (ws-feature-101).");
+  });
+});
+
+describe("the agent waits for the user", () => {
+  it("a plan stop and a question are written explicitly; the next step clears them", () => {
+    const t = world();
+    progress(t.ctx, { id: 101, action: "story-run", steps: ["Plan", "Bouwen"], step: 1, label: "Plan" });
+    const plan = progress(t.ctx, { id: 101, waiting: "plan", planFile: "C:/x/plan.md" });
+    expect([plan.waiting, plan.waitingFor, plan.planFile, plan.running]).toEqual([true, "plan", "C:/x/plan.md", true]);
+    const go = progress(t.ctx, { id: 101, step: 2, label: "Bouwen" });
+    expect([go.waiting, go.waitingFor, go.planFile]).toEqual([undefined, undefined, undefined]);
+    const ask = progress(t.ctx, { id: 101, waiting: "input" });
+    expect([ask.waiting, ask.waitingFor, ask.step]).toEqual([true, "input", 2]);
+    expect(progress(t.ctx, { id: 101, resume: true }).waiting).toBeUndefined();
+    expect(() => progress(t.ctx, { id: 101, waiting: "coffee" })).toThrow(/--waiting is plan, input, approval/);
+    expect(() => progress(t.ctx, { id: 101, waiting: "plan" })).toThrow(/needs --plan-file/);
+    progress(t.ctx, { id: 101, waiting: "approval" });
+    expect(progress(t.ctx, { id: 101, stop: true }).waiting).toBeUndefined();
+  });
+
+  it("the story-run prompt tells the agent to write the plan file and the waiting state", async () => {
+    const t = world();
+    const s = t.s();
+    s.teamCfg = { language: "nl" } as never;
+    const r = await renderPrompt(t.ctx, s, "story-run", 101);
+    expect(r.text).toContain("aihub story plan-file --id 101");
+    expect(r.text).toContain("aihub story progress --id 101 --waiting plan --plan-file");
+    expect(r.text).toContain("--waiting input");
+    t.lines.length = 0;
+    expect(await main(["story", "plan-file", "--id", "101", "--json"], t.ctx)).toBe(0);
+    expect(JSON.parse(t.lines[0]).planFile).toMatch(/101-plan\.md$/);
+  });
+});
+
