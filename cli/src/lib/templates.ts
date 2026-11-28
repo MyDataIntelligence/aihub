@@ -236,8 +236,10 @@ export function compose(input: ComposeInput): Composed {
   const take = (heading: string): string | undefined => {
     const exact = pool.find((p) => !p.used && normHeading(p.heading) === normHeading(heading));
     // "Functionele tests" written by the agent fills the team's "Testen" (the same kind of section), instead of being left out
-    const kind = resultKindOf(heading);
-    const hit = exact ?? pool.find((p) => !p.used && headingsMatch(p.heading, heading)) ?? (kind ? pool.find((p) => !p.used && resultKindOf(p.heading) === kind) : undefined);
+    // only a section that would be left out otherwise (no template heading of its own, not kept by --as-is)
+    const kind = input.dropExtra ? resultKindOf(heading) : undefined;
+    const orphan = (h: string) => !tpl.some((t) => normHeading(t.heading) === normHeading(h) || headingsMatch(t.heading, h));
+    const hit = exact ?? pool.find((p) => !p.used && headingsMatch(p.heading, heading)) ?? (kind ? pool.find((p) => !p.used && orphan(p.heading) && resultKindOf(p.heading) === kind) : undefined);
     if (!hit) return undefined;
     hit.used = true;
     const t = stripComments(hit.body);

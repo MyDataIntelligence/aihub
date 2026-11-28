@@ -23,7 +23,7 @@ import {
   git,
 } from "./git.js";
 import { resolvePrTemplate } from "./prTemplate.js";
-import { compose, DEFAULT_EMPTY, emptyFor, checkDescriptionLength, editSection, keepMarkedLast, markLast, headingsMatch, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
+import { compose, DEFAULT_EMPTY, emptyFor, checkDescriptionLength, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes } from "./notes.js";
 import { loadTeam, readUtf8 } from "./team.js";
 import { prTitle } from "./prTitle.js";
@@ -253,10 +253,16 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     let patch = bodyText;
     const parsed = parseSections(bodyText);
     if (!o.asIs && parsed.sections.length) {
-      const left = parsed.sections.filter((s) => !known(s.heading));
-      leftOut = left.length;
-      for (const s of left) ctx.err(`warning: section "${s.heading}" is not in the team template; left out`);
-      patch = renderSections(parsed.sections.filter((s) => known(s.heading)).map((s) => ({ ...s, heading: teamHeading(s.heading) ?? s.heading })));
+      // a same-kind section ("Functionele tests") takes the team heading only when the body has no section of that heading itself
+      const own = new Set(parsed.sections.filter((s) => knownHeadings.some((k) => headingsMatch(k, s.heading))).map((s) => normHeading(knownHeadings.find((k) => headingsMatch(k, s.heading))!)));
+      const kept = parsed.sections.filter((s) => {
+        if (knownHeadings.some((k) => headingsMatch(k, s.heading))) return true;
+        const t = teamHeading(s.heading);
+        return !!t && !own.has(normHeading(t));
+      });
+      for (const s of parsed.sections.filter((x) => !kept.includes(x))) ctx.err(`warning: section "${s.heading}" is not in the team template; left out`);
+      leftOut = parsed.sections.length - kept.length;
+      patch = renderSections(kept.map((s) => ({ ...s, heading: teamHeading(s.heading) ?? s.heading })));
     }
     if (patch.trim()) {
       description = mergeSections(description, patch);
