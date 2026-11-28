@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addPending, externalTerminal, opencodeLine, parseChangeStart, PENDING_TTL_MS, progressLines, startArgs, takePending, verifyArgs, workingCopyTask } from "../src/bar/change";
+import { addPending, agentConfigText, externalTerminal, helpTakesAgentFlag, opencodeLine, parseChangeStart, PENDING_TTL_MS, progressLines, startArgs, takePending, verifyArgs, workingCopyTask } from "../src/bar/change";
 import { BAR_COMMANDS } from "../src/bar/types";
 import { vscodeRipgrep } from "../src/bar/browse";
 
@@ -41,6 +41,18 @@ describe("change with agent in the bar: the argument and the calls", () => {
     expect(externalTerminal("C:/w", "go", { hasWt: true, platform: "win32" })).toEqual({ command: "wt.exe", args: ["-d", "C:/w", "cmd", "/k", 'opencode --prompt "go"'] });
     expect(externalTerminal("C:/w", "go", { hasWt: false, platform: "win32" })).toEqual({ command: "cmd.exe", args: ["/c", "start", "opencode", "/D", "C:/w", "cmd", "/k", 'opencode --prompt "go"'] });
     expect(externalTerminal("/w", "go", { hasWt: false, platform: "linux" })).toBeUndefined();
+  });
+
+  it("an opencode whose chat has no --agent (2.0 preview) starts without the flag; its folder's opencode.json picks the agent", () => {
+    const help = (name: string) => readFileSync(join(__dirname, "fixtures", name), "utf8");
+    expect(helpTakesAgentFlag(help("opencode-help-1.19.6.txt"))).toBe(true);
+    expect(helpTakesAgentFlag(help("opencode-help-2.0-preview.txt"))).toBe(false);
+    const ask = "Read TASK.md and answer the question. Read only: do not change, commit or push anything.";
+    expect(opencodeLine(ask, "aihub", true)).toBe(`opencode --agent aihub --prompt "${ask}"`);
+    expect(opencodeLine(ask, "aihub", false)).toBe(`opencode --prompt "${ask}"`);
+    expect(externalTerminal("C:/Users/test-user/.aihub/asks/a1", "go", { hasWt: true, platform: "win32", agent: "aihub", agentFlag: false })?.args.at(-1)).toBe('opencode --prompt "go"');
+    expect(externalTerminal("C:/Users/test-user/.aihub/asks/a1", "go", { hasWt: true, platform: "win32", agent: "aihub" })?.args.at(-1)).toBe('opencode --agent aihub --prompt "go"');
+    expect(JSON.parse(agentConfigText("aihub"))).toMatchObject({ default_agent: "aihub" });
   });
 
   it("a new window takes its own start once; an old one is dropped", () => {
