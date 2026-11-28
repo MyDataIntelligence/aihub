@@ -85,7 +85,7 @@ const OPTIONS = {
   "stage-attempt": { type: "string" },
   "sql-id": { type: "string" },
   container: { type: "string" },
-  code: { type: "string" },
+  code: { type: "string", multiple: true },
   "code-file": { type: "string" },
   kind: { type: "string" },
   timeout: { type: "string" },
@@ -122,7 +122,8 @@ const OPTIONS = {
   clear: { type: "boolean" },
   arg: { type: "string", multiple: true },
   "body-file": { type: "string" },
-  query: { type: "string" },
+  query: { type: "string", multiple: true },
+  "keep-ms": { type: "string" },
   "query-file": { type: "string" },
   variables: { type: "string" },
   to: { type: "string" },
@@ -196,6 +197,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (Array.isArray(v.item)) {
       v.itemList = v.item;
       v.item = v.item[0];
+    }
+    // --query and --code may come more than once too (several statements in one call, one Livy session): the list, and the first
+    for (const k of ["query", "code"]) {
+      if (Array.isArray(v[k])) {
+        v[`${k}List`] = v[k] as string[];
+        v[k] = (v[k] as string[])[0];
+      }
     }
     pos = p.positionals;
   } catch (e) {

@@ -74,6 +74,7 @@ fabric:                            # Fabric workspaces for `aihub fabric` (optio
       branches: []                 # branch patterns tested in this workspace, e.g. ["feature/*"]; several matches run in each (optional)
       servicePrincipal: <name>     # name of a service principal registered on this PC; the secret is never here (optional)
   branchWorkspacePrefixes: []      # prefixes of per-branch workspaces "<prefix> <branch label>" for aihub fabric failures (optional)
+  livyKeepWarmSeconds: 120         # a Livy session stays open this long after a statement for the next aihub call on that lakehouse, then it is closed; 0: close at once (optional)
   maxParallelSpark: 6              # Spark items (notebooks) aihub fabric run starts at the same time; pipelines always all at once (optional)
   refreshSqlEndpointAfterCopy: true  # after a Copy job or a pipeline with a Copy activity, aihub refreshes the SQL endpoint of the lakehouses it wrote to (optional)
   sqlRoute: auto                   # how aihub fabric sql reads lakehouse data: auto (SQL endpoint, Livy when unreachable), livy (never the endpoint), endpoint (optional)
