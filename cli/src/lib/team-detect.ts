@@ -146,9 +146,25 @@ export async function detectWorkItems(ctx: Ctx, root: string, storyType?: string
     ["workItems.states.finished", "Completed"],
   ] as const) {
     const names = list.filter((x) => x.category === cat).map((x) => x.name);
-    if (names.length) out.push({ key, value: names[0], confidence: names.length === 1 ? "sure" : "guess", source: `states of ${type}`, choices: names });
+    if (!names.length) continue;
+    const pick = pickState(key, names);
+    out.push({ key, value: pick ?? names[0], confidence: names.length === 1 || pick ? "sure" : "guess", source: names.length === 1 ? `the only ${cat} state of ${type}` : pick ? `the ${cat} state of ${type} named like one (others: ${names.filter((n) => n !== pick).join(", ")})` : `states of ${type}`, choices: names });
   }
   return out;
+}
+
+/**
+ * Several states in one category (an Agile User Story lists Active and Resolved as InProgress): the one whose name says
+ * what the key means wins when exactly one does; otherwise it stays a question for the user.
+ */
+const STATE_NAMES = {
+  "workItems.states.active": /^(active|in progress|doing|committed|started|in development)$/i,
+  "workItems.states.finished": /^(closed|done|completed|finished)$/i,
+} as const;
+
+export function pickState(key: keyof typeof STATE_NAMES, names: string[]): string | undefined {
+  const hits = names.filter((n) => STATE_NAMES[key].test(n.trim()));
+  return hits.length === 1 ? hits[0] : undefined;
 }
 
 interface PolicyConfig {
@@ -217,7 +233,7 @@ export async function detectFabric(ctx: Ctx, repo: string): Promise<Detection[]>
 
 /** What earlier calls detected for this repository, from the cache only: no git, no network (aihub doctor). */
 export function cachedDetections(env: NodeJS.ProcessEnv, remote: AdoRemote, now = Date.now()): Detection[] {
-  const prefix = `${remote.org}/${remote.project}/${remote.repo}#`;
+  const prefix = `v2|${remote.org}/${remote.project}/${remote.repo}#`; // the same key version as detectGroup
   return Object.entries(readCache(env))
     .filter(([id, e]) => id.startsWith(prefix) && now - e.at < TTL_MS)
     .flatMap(([, e]) => e.found);
@@ -233,7 +249,8 @@ export async function detectGroup(ctx: Ctx, root: string, group: Group, opts: { 
   }
   const now = (ctx.now ?? Date.now)();
   if (group === "fabric" && !fabricTokenAtHand(ctx.env, now, ctx.tokenCache && `${ctx.tokenCache}.fabric`)) return []; // not cached: a later sign-in counts at once
-  const base = `${remote.org}/${remote.project}/${remote.repo}#${group}`;
+  // v2: the states of a category are picked by name (an Agile Active/Resolved is no question); older cached guesses are read again
+  const base = `v2|${remote.org}/${remote.project}/${remote.repo}#${group}`;
   const storyType = group === "workItems" ? opts.storyType : undefined;
   const id = `${base}${storyType ? `:${storyType}` : ""}`;
   const cache = readCache(ctx.env);

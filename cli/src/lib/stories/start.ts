@@ -49,6 +49,8 @@ export interface StartOpts {
   /** reuse (default): the story's set on this PC, made when it is not there yet (a story has one set); none: only branches */
   set?: "reuse" | "none";
   assignToMe?: boolean;
+  /** the state for Active when the process has several (the user's pick after a needsSetting answer) */
+  activeState?: string;
   /** where the set opens: new window (default), this window, or not at all */
   open?: "new" | "this" | "none";
 }
@@ -56,7 +58,7 @@ export interface StartOpts {
 export async function storyStart(s: Stories, o: StartOpts): Promise<Record<string, unknown>> {
   sameProject(s);
   const ctx = s.b.ctx;
-  const started = JSON.parse(await startStory(ctx, { id: o.id, repos: o.repos, base: o.base, noCheckout: true, json: true })) as Record<string, unknown>;
+  const started = JSON.parse(await startStory(ctx, { id: o.id, repos: o.repos, base: o.base, noCheckout: true, json: true, activeState: o.activeState })) as Record<string, unknown>;
   const assignedTo = o.assignToMe === false ? undefined : await assignToMe(s, o.id);
   let set: Record<string, unknown> | undefined;
   if ((o.set ?? "reuse") !== "none") {

@@ -64,8 +64,9 @@ export const e2eArgs = {
     return scope(a, ["criteria", "apply", "--id", String(idOf(a)), "--rev", String(rev), "--take", take.join(","), "--json"]);
   },
   open: (a: { id?: unknown }) => ["story", "open", "--id", String(idOf(a)), "--window", "none", "--existing", "reuse", "--json"],
-  start: (a: { id?: unknown; repos?: unknown; org?: string; project?: string }) => {
+  start: (a: { id?: unknown; repos?: unknown; activeState?: unknown; org?: string; project?: string }) => {
     const out = scope(a, ["stories", "start", "--id", String(idOf(a)), "--open", "none"]);
+    if (typeof a?.activeState === "string" && a.activeState.trim()) out.push("--active-state", a.activeState.trim());
     if (Array.isArray(a?.repos) && a!.repos.length) out.push("--repos", a!.repos.map(String).join(","));
     return out;
   },

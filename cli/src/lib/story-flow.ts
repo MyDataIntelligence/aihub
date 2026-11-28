@@ -78,6 +78,15 @@ async function alreadyIn(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem,
   return names.some((n) => stateIs(wi.state, n));
 }
 
+/** A state the user chose for this start: the name as the process writes it, or a clear error with the states there are. */
+async function checkedState(client: AdoClient, wi: WorkItem, state: string): Promise<string> {
+  const list = wi.type ? await workItemTypeStates(client, wi.type) : undefined;
+  if (!list) return state;
+  const hit = list.find((x) => stateIs(x.name, state));
+  if (!hit) throw new AihubError(`state '${state}' does not exist for ${wi.type} (this project uses: ${list.map((x) => x.name).join(", ")}); nothing was created`);
+  return hit.name;
+}
+
 export interface StartOpts {
   id: number;
   repos?: string[];
@@ -86,6 +95,8 @@ export interface StartOpts {
   checkout?: boolean;
   noCheckout?: boolean;
   json?: boolean;
+  /** the state the user picked for this start (the choice list after a needsSetting answer); must exist for the type */
+  activeState?: string;
 }
 
 export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
@@ -95,7 +106,7 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   if (!wi.title) throw new AihubError(`work item ${o.id} not found or has no title`);
   // the state first: a wrong or unclear state must stop before a branch is created, pushed or linked
   const needsState = !(await alreadyIn(ctx, root, team, wi, "active")) && !(await alreadyIn(ctx, root, team, wi, "finished"));
-  const active = needsState ? await resolveStoryState(ctx, root, mainClient, team, wi, "active") : undefined;
+  const active = needsState ? (o.activeState ? await checkedState(mainClient, wi, o.activeState) : await resolveStoryState(ctx, root, mainClient, team, wi, "active")) : undefined;
   const single = !o.repos?.length;
   const lines: string[] = [];
   const results: Record<string, unknown>[] = [];
@@ -126,6 +137,8 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   if (active && !stateIs(wi.state, active)) {
     await setWorkItemState(mainClient, o.id, active);
     stateText = `state ${wi.state} -> ${active}`;
+    // not named in team.yaml: say where it came from and how to choose another
+    if (!o.activeState && !(team.workItems as { states?: { active?: string } } | undefined)?.states?.active) stateText += ` (the active state of the process; to choose another: aihub team set workItems.states.active "<state>")`;
   }
   lines.push(`story ${o.id} '${wi.title}': ${stateText}`);
   // "start" is only the start: implementing is a separate request of the user

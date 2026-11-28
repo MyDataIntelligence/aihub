@@ -125,8 +125,10 @@ export interface Rendered {
   filled: { name: string; value: string }[];
   /** placeholders that had no value (left as they were) */
   unknown: string[];
-  /** the Fabric workspace of the feature branch (for "Test on Fabric in the feature workspace · <ws>") */
+  /** the Fabric workspace of the feature branch as a phrase for text (for "Test on Fabric in the feature workspace · <ws>") */
   workspace: string;
+  /** the Fabric workspace name from team.yaml, or null when team.yaml names none (no text to match) */
+  fabricWorkspace: string | null;
   /** the options of the run (dialog of Run End to End, choice in Create Pull Request) the prompt was filled with */
   options: RunOptions;
   text: string;
@@ -220,6 +222,7 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
     language: lang === "nl" ? "Nederlands" : "English",
     limits: limitsText(lang, ws?.name),
     "workspace.known": ws ? "true" : "",
+    "workspace.name": ws?.name ?? "",
   };
 }
 
@@ -246,6 +249,7 @@ export async function renderPrompt(ctx: Ctx, s: Stories, action: Action, id: num
     filled: f.filled,
     unknown: f.unknown,
     workspace: values.workspace,
+    fabricWorkspace: values["workspace.name"] || null,
     options,
     text: f.text.replace(/\n{3,}/g, "\n\n").trim() + "\n",
   };

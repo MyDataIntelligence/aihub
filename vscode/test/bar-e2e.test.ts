@@ -15,6 +15,7 @@ describe("Run End to End in the bar: arguments", () => {
     expect(e2eArgs.criteriaApply({ id: 4711, rev: 9, take: [1, "3"] })).toEqual(["criteria", "apply", "--id", "4711", "--rev", "9", "--take", "1,3", "--json"]);
     expect(e2eArgs.open({ id: 4711 })).toEqual(["story", "open", "--id", "4711", "--window", "none", "--existing", "reuse", "--json"]);
     expect(e2eArgs.start({ id: 4711, repos: ["repo-a", "repo-b"] })).toEqual(["stories", "start", "--id", "4711", "--open", "none", "--repos", "repo-a,repo-b"]);
+    expect(e2eArgs.start({ id: 4711, activeState: "Active" })).toEqual(["stories", "start", "--id", "4711", "--open", "none", "--active-state", "Active"]);
     expect(e2eArgs.yolo("C:/sets/4711", true)).toEqual(["story", "yolo", "--on", "--folder", "C:/sets/4711", "--json"]);
     expect(slashCommand("bug-run", 12)).toBe("/bug-run 12");
     expect(e2eArgs.options(4711, "story-run", { planFirst: true, yolo: true, fabric: false, setActive: true } as never)).toEqual(["story", "progress", "--id", "4711", "--action", "story-run", "--options", "planFirst=true,fabric=false,setActive=true", "--json"]);
