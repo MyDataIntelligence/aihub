@@ -30,7 +30,9 @@ export const newParent = (): string => tmp("aihub-parity-");
 export interface WorkItemState {
   title?: string;
   state?: string;
-  relations?: { rel: string; url: string }[];
+  relations?: { rel: string; url: string   /** the work item's own project when it differs from the repository's */
+  project?: string;
+}[];
 }
 
 /** Routes for one work item plus repository info; records the JSON patches. */
@@ -41,7 +43,7 @@ export function storyRoutes(id: number, wi: WorkItemState, patches: { ops: any[]
       respond: () => ({
         body: {
           id,
-          fields: { "System.Title": wi.title ?? "Zoekfunctie bouwen", "System.State": wi.state ?? "New", "System.WorkItemType": "User Story" },
+          fields: { "System.Title": wi.title ?? "Zoekfunctie bouwen", "System.State": wi.state ?? "New", "System.WorkItemType": "User Story", ...(wi.project ? { "System.TeamProject": wi.project } : {}) },
           relations: wi.relations ?? [],
         },
       }),

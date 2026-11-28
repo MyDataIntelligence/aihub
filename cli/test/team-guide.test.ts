@@ -95,10 +95,10 @@ describe("aihub team setup", () => {
   it("asks which state when the process has several, and never touches an existing team.yaml", async () => {
     const { dir } = repo();
     write(dir, TEAM, "version: 1\nlanguage: en\n");
-    const { ctx, lines } = cx(dir, fakeFetch(basic([{ name: "Doing", category: "InProgress" }, { name: "Review", category: "InProgress" }, { name: "Done", category: "Completed" }])).fn);
+    const { ctx, lines } = cx(dir, fakeFetch(basic([{ name: "Doing", category: "InProgress" }, { name: "In Progress", category: "InProgress" }, { name: "Done", category: "Completed" }])).fn);
     await main(["team", "setup"], ctx);
     expect(readFileSync(join(dir, TEAM), "utf8")).toBe("version: 1\nlanguage: en\n");
-    expect(lines.join("\n")).toContain("State of a story you start? Doing | Review -> aihub team set workItems.states.active Doing");
+    expect(lines.join("\n")).toContain("State of a story you start? Doing | In Progress -> aihub team set workItems.states.active Doing");
   });
 });
 
@@ -140,7 +140,7 @@ describe("aihub team set / show", () => {
     const all = cx(dir, fakeFetch(basic()).fn);
     await main(["team", "show"], all.ctx);
     expect(all.lines).toContain("azureDevOps.organization = ferron-org  (detected, sure: git remote)");
-    expect(all.lines).toContain("workItems.states.active = Doing  (detected, sure: states of Issue)");
+    expect(all.lines).toContain("workItems.states.active = Doing  (detected, sure: the only InProgress state of Issue)");
   });
 });
 
@@ -150,8 +150,8 @@ describe("teamSetting: the shared helper for commands", () => {
     const one = cx(dir, fakeFetch(basic()).fn);
     expect(await teamSetting(one.ctx, dir, "workItems.states.active")).toBe("Doing");
     expect(await teamSetting(one.ctx, dir, "workItems.states.active", { workItems: { states: { active: "Started" } } } as never)).toBe("Started");
-    const two = cx(dir, fakeFetch(basic([{ name: "Doing", category: "InProgress" }, { name: "Review", category: "InProgress" }])).fn);
-    await expect(teamSetting(two.ctx, dir, "workItems.states.active")).rejects.toThrow('missing team setting workItems.states.active (found: Doing, Review): ask the user, then run: aihub team set workItems.states.active "<value>"');
+    const two = cx(dir, fakeFetch(basic([{ name: "Doing", category: "InProgress" }, { name: "In Progress", category: "InProgress" }])).fn);
+    await expect(teamSetting(two.ctx, dir, "workItems.states.active")).rejects.toThrow('missing team setting workItems.states.active (found: Doing, In Progress): ask the user, then run: aihub team set workItems.states.active "<value>"');
     const offline = cx(dir, fakeFetch([]).fn);
     expect(await teamSetting(offline.ctx, dir, "workItems.states.active")).toBe("Active"); // nothing detectable: the documented default
   });
@@ -189,7 +189,7 @@ describe("aihub doctor: team keys and Fabric", () => {
   it("reports a guessed key in the team set form and whether a Fabric token is at hand, without network", async () => {
     const { dir } = repo();
     write(dir, TEAM, "version: 1\nlanguage: en\n");
-    const f = fakeFetch(basic([{ name: "Doing", category: "InProgress" }, { name: "Review", category: "InProgress" }, { name: "Done", category: "Completed" }]));
+    const f = fakeFetch(basic([{ name: "Doing", category: "InProgress" }, { name: "In Progress", category: "InProgress" }, { name: "Done", category: "Completed" }]));
     const { ctx } = cx(dir, f.fn);
     await main(["team", "setup"], ctx); // fills the detection cache
     const d = cx(dir, f.fn);

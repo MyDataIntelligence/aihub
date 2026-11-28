@@ -34,12 +34,24 @@ export function isPrimaryDescription(heading: string) {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** A line with its markdown links ([text](https://...)) as real links, everything else escaped. Only http(s) addresses. */
+function inline(line: string): string {
+  let out = "";
+  let at = 0;
+  for (const m of line.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)) {
+    const i = m.index ?? 0;
+    out += esc(line.slice(at, i)) + `<a href="${esc(m[2]).replace(/"/g, "%22")}">${esc(m[1])}</a>`;
+    at = i + m[0].length;
+  }
+  return out + esc(line.slice(at));
+}
+
 export function mdToHtml(md: string): string {
   const out: string[] = [];
   let list = false;
   let para: string[] = [];
   const flush = () => {
-    if (para.length) out.push(`<p>${para.map(esc).join("<br>")}</p>`);
+    if (para.length) out.push(`<p>${para.map(inline).join("<br>")}</p>`);
     para = [];
   };
   const closeList = () => {
@@ -57,7 +69,7 @@ export function mdToHtml(md: string): string {
       flush();
       if (!list) out.push("<ul>");
       list = true;
-      out.push(`<li>${esc(m[1])}</li>`);
+      out.push(`<li>${inline(m[1])}</li>`);
     } else if (line.trim() === "") {
       flush();
       closeList();
@@ -75,6 +87,8 @@ export function htmlToMd(html: string): string {
   return html
     .replace(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, "\n\n## $1\n\n")
     .replace(/<li[^>]*>/gi, "\n- ")
+    // a link back to markdown (the entities of its address are undone below, with the rest)
+    .replace(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, text: string) => `[${text.replace(/<[^>]+>/g, "")}](${href})`)
     .replace(/<\/(p|div|ul|ol)>|<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, "")
     .replace(/&nbsp;/g, " ")

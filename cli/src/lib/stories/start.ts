@@ -22,14 +22,20 @@ import { templateOf } from "./template.js";
  * on this PC (the bar runs the CLI in the window's first folder).
  */
 
-function sameProject(s: Stories): void {
+/**
+ * Work items and repositories often live in different projects of one organisation (a story in project A, its code,
+ * pull requests and pipelines in project B): that is fine, the story is read and changed in its own project and the
+ * branches go to the repository's. Only another organisation cannot work: an Azure DevOps link does not cross it.
+ */
+function sameOrganisation(s: Stories): void {
   let here: string;
   try {
-    here = repoClient(s.b.ctx).client.remote.project;
+    here = repoClient(s.b.ctx).client.remote.org;
   } catch {
-    throw new BrowseError("badInput", `Start Work needs a clone of a repository of ${s.project}: open one in this window`);
+    throw new BrowseError("badInput", `Start Work needs a clone of a repository in this window (any project of the organisation ${s.b.org})`);
   }
-  if (here.toLowerCase() !== s.project.toLowerCase()) throw new BrowseError("badInput", `this window is a clone of project ${here}, the story is in ${s.project}: open a clone of ${s.project}`);
+  if (here.toLowerCase() !== s.b.org.toLowerCase())
+    throw new BrowseError("badInput", `this window is a clone from the organisation ${here}, the story is in ${s.b.org}: a branch cannot be linked across organisations; open a clone of a repository of ${s.b.org}`);
 }
 
 async function assignToMe(s: Stories, id: number): Promise<string | undefined> {
@@ -49,14 +55,16 @@ export interface StartOpts {
   /** reuse (default): the story's set on this PC, made when it is not there yet (a story has one set); none: only branches */
   set?: "reuse" | "none";
   assignToMe?: boolean;
+  /** the state for Active when the process has several (the user's pick after a needsSetting answer) */
+  activeState?: string;
   /** where the set opens: new window (default), this window, or not at all */
   open?: "new" | "this" | "none";
 }
 
 export async function storyStart(s: Stories, o: StartOpts): Promise<Record<string, unknown>> {
-  sameProject(s);
+  sameOrganisation(s);
   const ctx = s.b.ctx;
-  const started = JSON.parse(await startStory(ctx, { id: o.id, repos: o.repos, base: o.base, noCheckout: true, json: true })) as Record<string, unknown>;
+  const started = JSON.parse(await startStory(ctx, { id: o.id, repos: o.repos, base: o.base, noCheckout: true, json: true, activeState: o.activeState })) as Record<string, unknown>;
   const assignedTo = o.assignToMe === false ? undefined : await assignToMe(s, o.id);
   let set: Record<string, unknown> | undefined;
   if ((o.set ?? "reuse") !== "none") {
@@ -76,7 +84,7 @@ export function fixBranchName(s: Stories, id: number, title: string): string {
 }
 
 export async function storyFixBranch(s: Stories, o: { id: number; repo?: string; base?: string }): Promise<Record<string, unknown>> {
-  sameProject(s);
+  sameOrganisation(s);
   const ctx = s.b.ctx;
   const { root, client: main } = repoClient(ctx);
   const wi = await getWorkItem(main, o.id);
@@ -97,21 +105,38 @@ export async function storyFixBranch(s: Stories, o: { id: number; repo?: string;
 
 // ---- Link to Story ---------------------------------------------------------------------------------------------------
 
+function repoClientFor(s: Stories, p: { repo: string; dir?: string }) {
+  if (p.dir) {
+    try {
+      return clientForDir(s.b.ctx, p.dir);
+    } catch {
+      /* the folder is gone: by name */
+    }
+  }
+  try {
+    return repoClient(s.b.ctx).client.forRepo(p.repo);
+  } catch {
+    return s.c.forRepo(p.repo);
+  }
+}
+
 export async function storyLink(s: Stories, o: { id: number; set?: string; repo?: string; branch?: string }): Promise<{ id: number; linked: { repo: string; branch: string; added: boolean }[]; prs: { repo: string; id: number; added: boolean }[] }> {
-  const pairs: { repo: string; branch: string }[] = [];
+  const pairs: { repo: string; branch: string; dir?: string }[] = [];
   if (o.set) {
     const f = readSetFile(o.set);
     if (!f) throw new BrowseError("notFound", `${o.set} is not a worktree set (no set file)`);
-    for (const r of f.top.repos) pairs.push({ repo: r.name, branch: repoBranch(f.top, r) });
+    for (const r of f.top.repos) pairs.push({ repo: r.name, branch: repoBranch(f.top, r), dir: r.path });
   } else if (o.repo && o.branch) pairs.push({ repo: o.repo, branch: o.branch });
   else throw new BrowseError("badInput", "pass --set <folder>, or --repo R --branch B");
   const wi = await getWorkItem(s.c, o.id);
   const linked: { repo: string; branch: string; added: boolean }[] = [];
   const prs: { repo: string; id: number; added: boolean }[] = [];
   for (const p of pairs) {
-    const rc = s.c.forRepo(p.repo);
+    // the repository may live in another project of the organisation than the story: its own clone (or this window's
+    // project) tells which; the story's project is the last guess
+    const rc = repoClientFor(s, p);
     const info = await repoInfo(rc);
-    linked.push({ ...p, added: await addArtifactLink(s.c, wi, branchArtifact(info, p.branch), "Branch") });
+    linked.push({ repo: p.repo, branch: p.branch, added: await addArtifactLink(s.c, wi, branchArtifact(info, p.branch), "Branch") });
     const pr = await findActivePr(rc, p.branch).catch(() => undefined);
     if (pr) prs.push({ repo: p.repo, id: pr.pullRequestId, added: await addArtifactLink(s.c, wi, prArtifact(info, pr.pullRequestId), "Pull Request") });
   }

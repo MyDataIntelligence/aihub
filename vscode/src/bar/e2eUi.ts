@@ -114,7 +114,7 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
         set = setOf(await json(e2eArgs.open({ id })));
       } catch (e) {
         if (!needsStart(String((e as Error).message))) throw e;
-        set = setOf(await json(e2eArgs.start({ id, repos: a?.repos, org: a?.org, project: a?.project })));
+        set = setOf(await json(e2eArgs.start({ id, repos: a?.repos, activeState: (a as { activeState?: unknown })?.activeState, org: a?.org, project: a?.project })));
       }
       if (!set) return { error: { kind: "failed", message: `no set was made for ${id}` } };
       if (a?.yolo !== undefined) await json(e2eArgs.yolo(set.folder, a.yolo === true));

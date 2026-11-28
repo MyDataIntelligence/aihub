@@ -7,7 +7,7 @@ import { currentBranch, repoRoot } from "./git.js";
 import { listWorktrees, refSha, samePath, tryGit, isDirty } from "./gitx.js";
 import { launchCode, openSet, storyPatternOf, worktreeRootOf, defaultSetsRootFor, type OpenMode, type OpenSetResult, type OpenWindow } from "./repoSet.js";
 import { scanThisPc } from "./machineFolders.js";
-import { isWorkFolder, setOfStory, type ScanSet } from "./machineScan.js";
+import { forgetScan, isWorkFolder, setOfStory, type ScanSet } from "./machineScan.js";
 import { rememberUse } from "./recentUse.js";
 import { rememberStories } from "./storyCache.js";
 import { clientForDir, resolveRepoDirs, type RepoDir } from "./repos.js";
@@ -350,7 +350,10 @@ export async function openStory(ctx: Ctx, o: { id: number; mode?: OpenMode; wind
     if (better) pick.set(b.repo, b);
   }
   const chosen = [...pick.values()];
-  return openSet(ctx, { repos: chosen.map((b) => b.repo), branch: chosen[0].branch, branches: Object.fromEntries(chosen.map((b) => [b.repo, b.branch])), storyId: o.id, mode: o.mode ?? "worktree", window: o.window ?? "new", root: o.root, existing: o.existing, discardLocalWork: o.discardLocalWork, again: o.again });
+  const made = openSet(ctx, { repos: chosen.map((b) => b.repo), branch: chosen[0].branch, branches: Object.fromEntries(chosen.map((b) => [b.repo, b.branch])), storyId: o.id, mode: o.mode ?? "worktree", window: o.window ?? "new", root: o.root, existing: o.existing, discardLocalWork: o.discardLocalWork, again: o.again });
+  // the new set must be found right away (the run state of the story lives in it)
+  forgetScan(ctx.env);
+  return made;
 }
 
 /** The set of a story that is on this PC and still has a folder (the folders to look in, a cached scan). */

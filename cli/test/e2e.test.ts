@@ -293,6 +293,7 @@ describe("the options of Run End to End and bugs", () => {
     s.teamCfg = { language: "nl", fabric: { workspaces: [{ name: "ws-feature-101", environment: "feature", branches: ["feature/101-*"] }] } } as never;
     const all = await renderPrompt(t.ctx, s, "story-run", 101);
     expect(all.workspace).toBe("ws-feature-101");
+    expect(all.fabricWorkspace).toBe("ws-feature-101");
     expect(all.options).toEqual({ planFirst: true, fabric: true, setActive: false, draft: false, anyway: false });
     expect(all.text).toContain("## Plan first");
     expect(all.text).toContain("een Fabric-run in ws-feature-101");
@@ -420,3 +421,30 @@ describe("the agent waits for the user", () => {
   });
 });
 
+describe("the Fabric workspace as a field", () => {
+  it("fabricWorkspace is null without a workspace in team.yaml (no text to match)", async () => {
+    const t = world();
+    const s = t.s();
+    s.teamCfg = { language: "en" } as never;
+    const r = await renderPrompt(t.ctx, s, "story-test-fabric", 101);
+    expect(r.fabricWorkspace).toBeNull();
+    expect(r.workspace).toBe("the workspace of the feature branch (team.yaml names none)");
+  });
+});
+
+
+describe("the run state of a set that was made a moment ago", () => {
+  it("is found right away from another folder, also when the scan of this PC was cached before the set existed", () => {
+    const t = setup(); // the window's folder is outside the set; the scan looks in t.empty
+    const before = stateFile(t.ctx, 777, "run"); // caches a scan without the set
+    expect(before).not.toContain("777-new-set");
+    const set = join(t.empty, "777-new-set");
+    mkdirSync(join(set, "repo-a", ".git"), { recursive: true });
+    writeFileSync(join(set, ".aihub-set.json"), JSON.stringify({ story: 777, branch: "feature/777-x", repos: [{ name: "repo-a", source: "x", path: join(set, "repo-a") }] }));
+    expect(stateFile(t.ctx, 777, "run")).toBe(join(set, ".aihub-run-777.json"));
+    // what the agent writes in the set, the bar reads from the other folder
+    progress({ ...t.ctx, cwd: join(set, "repo-a") }, { id: 777, step: 1, total: 3, label: "Plan", action: "story-run" });
+    const seen = progress(t.ctx, { id: 777 });
+    expect([seen.running, seen.step, seen.stateFile]).toEqual([true, 1, join(set, ".aihub-run-777.json")]);
+  });
+});

@@ -13,7 +13,7 @@ export const STORIES_USAGE = `usage: aihub stories <sub> [--org O] [--project P]
   move --id N (--to <state> | --column C [--board B]) --rev R          edit --id N --rev R [--title t] [--state s] [--assign me|<email>|none] [--priority n] [--severity s] [--points n] [--tags a;b] [--iteration p] [--area p] [--sections-file f] [--system-info-file f]
   task --id <task> --done|--undone [--rev R]   add-task --parent N --title t   comment --id N --text-file f
   refine-ask --id N | refine --id N | refine-apply --id N --rev R --parts description,criteria,tasks
-  start --id N [--repos a,b] [--base B] [--set reuse|none] [--no-assign] [--open new|this|none]
+  start --id N [--repos a,b] [--base B] [--set reuse|none] [--no-assign] [--open new|this|none] [--active-state S]
   form --type T | new --type T --title t [--sections-file f] [--system-info-file f] [--severity s] [--priority n] [--parent N] [--iteration current|path] [--area p] [--assign me]
   draft-ask --type T --title t [--notes-file f] | draft --draft-file f
   link --id N (--set <folder> | --repo R --branch B)   fix-branch --id N [--repo R] [--base B]
@@ -87,6 +87,7 @@ function parseFlags(rest: string[]): V {
     base: { type: "string" },
     set: { type: "string" },
     "no-assign": { type: "boolean" },
+    "active-state": { type: "string" },
     open: { type: "string" },
     type: { type: "string" },
     "notes-file": { type: "string" },
@@ -209,7 +210,7 @@ async function answer(sub: string, v: V, ctx: Ctx): Promise<unknown> {
       if (!["reuse", "none"].includes(set)) throw new BrowseError("badInput", "--set is reuse or none");
       const open = str(v, "open") ?? "none";
       if (!["new", "this", "none"].includes(open)) throw new BrowseError("badInput", "--open is new, this or none");
-      return st.storyStart(s, { id: id(v), repos: list(str(v, "repos")), base: str(v, "base"), set: set as never, assignToMe: !v["no-assign"], open: open as never });
+      return st.storyStart(s, { id: id(v), repos: list(str(v, "repos")), base: str(v, "base"), set: set as never, assignToMe: !v["no-assign"], open: open as never, activeState: str(v, "active-state") });
     }
     case "draft-ask":
       return st.storyDraftAsk(s, { type: await core.resolveTypeName(s, need(v, "type")), title: need(v, "title"), notes: text(v, "notes-file") });

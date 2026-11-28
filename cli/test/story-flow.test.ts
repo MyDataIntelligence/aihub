@@ -68,14 +68,63 @@ describe("aihub story start", () => {
     const patches: { ops: any[]; contentType: string }[] = [];
     const states: Route = {
       match: /wit\/workitemtypes\/User%20Story\/states/,
-      respond: () => ({ body: { value: [{ name: "New", category: "Proposed" }, { name: "Doing", category: "InProgress" }, { name: "Review", category: "InProgress" }, { name: "Done", category: "Completed" }] } }),
+      respond: () => ({ body: { value: [{ name: "New", category: "Proposed" }, { name: "Doing", category: "InProgress" }, { name: "In Progress", category: "InProgress" }, { name: "Done", category: "Completed" }] } }),
     };
     const r = await run(dir, [states, ...storyRoutes(43, { title: "Twee states" }, patches)], ["story", "start", "--id", "43"]);
     expect(r.code).toBe(3);
-    expect(r.errs.join("\n")).toContain("missing team setting workItems.states.active (found: Doing, Review)");
+    expect(r.errs.join("\n")).toContain("missing team setting workItems.states.active (found: Doing, In Progress)");
     expect(r.errs.join("\n")).toContain('aihub team set workItems.states.active "<value>"');
     expect(patches).toEqual([]);
     expect(sh(bare, ["branch", "--list"])).not.toContain("feature/43");
+  });
+
+  it("an Agile process lists Active and Resolved as in progress: Active is taken and said, no question", async () => {
+    const parent = newParent();
+    const { dir } = makeNamedRepo(parent, "test-repo");
+    const patches: { ops: any[]; contentType: string }[] = [];
+    const states: Route = {
+      match: /wit\/workitemtypes\/User%20Story\/states/,
+      respond: () => ({ body: { value: [{ name: "New", category: "Proposed" }, { name: "Active", category: "InProgress" }, { name: "Resolved", category: "InProgress" }, { name: "Closed", category: "Completed" }] } }),
+    };
+    const r = await run(dir, [states, ...storyRoutes(44, { title: "Agile", state: "New" }, patches)], ["story", "start", "--id", "44", "--no-checkout"]);
+    expect(r.errs).toEqual([]);
+    expect(patches.flatMap((p) => p.ops).find((o) => o.path === "/fields/System.State").value).toBe("Active");
+    expect(r.lines.join("\n")).toContain('state New -> Active (the active state of the process; to choose another: aihub team set workItems.states.active "<state>")');
+  });
+
+  it("--active-state is the user's pick from the choice list; an unknown one stops before anything is made", async () => {
+    const parent = newParent();
+    const { dir, bare } = makeNamedRepo(parent, "test-repo");
+    const states: Route = {
+      match: /wit\/workitemtypes\/User%20Story\/states/,
+      respond: () => ({ body: { value: [{ name: "New", category: "Proposed" }, { name: "Doing", category: "InProgress" }, { name: "In Progress", category: "InProgress" }, { name: "Done", category: "Completed" }] } }),
+    };
+    const picked: { ops: any[]; contentType: string }[] = [];
+    const ok = await run(dir, [states, ...storyRoutes(45, { title: "Gekozen", state: "New" }, picked)], ["story", "start", "--id", "45", "--no-checkout", "--active-state", "in progress"]);
+    expect(ok.errs).toEqual([]);
+    expect(picked.flatMap((p) => p.ops).find((o) => o.path === "/fields/System.State").value).toBe("In Progress");
+    const none: { ops: any[]; contentType: string }[] = [];
+    const bad = await run(dir, [states, ...storyRoutes(46, { title: "Fout", state: "New" }, none)], ["story", "start", "--id", "46", "--active-state", "Bezig"]);
+    expect(bad.code).not.toBe(0);
+    expect(bad.errs.join("\n")).toContain("state 'Bezig' does not exist for User Story (this project uses: New, Doing, In Progress, Done); nothing was created");
+    expect(none).toEqual([]);
+    expect(sh(bare, ["branch", "--list"])).not.toContain("feature/46");
+  });
+
+  it("a story in another project of the organisation: started, with the states of its own project", async () => {
+    const parent = newParent();
+    const { dir } = makeNamedRepo(parent, "test-repo"); // the repository's project: test-project
+    const patches: { ops: any[]; contentType: string }[] = [];
+    // the repository's project has a Basic-like process, the story's project an Agile one
+    const repoStates: Route = { match: /\/test-project\/_apis\/wit\/workitemtypes\/User%20Story\/states/, respond: () => ({ body: { value: [{ name: "To Do", category: "Proposed" }, { name: "Doing", category: "InProgress" }, { name: "Done", category: "Completed" }] } }) };
+    const itemStates: Route = {
+      match: /\/story-project\/_apis\/wit\/workitemtypes\/User%20Story\/states/,
+      respond: () => ({ body: { value: [{ name: "New", category: "Proposed" }, { name: "Active", category: "InProgress" }, { name: "Resolved", category: "InProgress" }, { name: "Closed", category: "Completed" }] } }),
+    };
+    const r = await run(dir, [itemStates, repoStates, ...storyRoutes(47, { title: "Ander project", state: "New", project: "story-project" }, patches)], ["story", "start", "--id", "47", "--no-checkout"]);
+    expect(r.errs).toEqual([]);
+    expect(patches.flatMap((p) => p.ops).find((o) => o.path === "/fields/System.State").value).toBe("Active");
+    expect(r.lines.join("\n")).toContain("linked to the story");
   });
 
   it("fails on an unknown team.yaml state before a branch is created, pushed or linked", async () => {

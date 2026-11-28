@@ -2,6 +2,15 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 1.12.1
+
+- Run End to End no longer stops on "missing team setting workItems.states.active": an unambiguous active/finished state is taken from the process (Agile: Active/Resolved) and said; `stories start --active-state <state>` picks one, and a real doubt returns `key` and `choices`.
+- The run state of a story is the set's file right after the set is made (the scan of this PC is refreshed), so "Agent waits for you" and Stop Run see the agent.
+- Markdown links in work item text become real links (a story or bug made from a file links to it).
+- `storyPrompt` carries `fabricWorkspace`.
+- The agent launch works with opencode 2.0 preview, which has no `--agent`: `--prompt` alone and `default_agent` in the task folder's opencode.json (also "Fix" from a toast).
+- A story and the repository in different projects of one organisation are normal: only another organisation is an error; the story keeps its own project and process states, branch and PR go to the repository's project.
+
 ## 1.12.0
 
 - `aihub search all <text>`: Search Everywhere over Azure DevOps (work items, pull requests, repositories, files, code, wiki, pipelines, builds), ranked like PyCharm; `--kinds logs` finds an earlier error in pipeline logs (with a disk cache).
