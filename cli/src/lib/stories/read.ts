@@ -422,11 +422,15 @@ export interface Item extends ItemRow {
 const idOfUrl = (u: string) => Number(/(\d+)$/.exec(u)?.[1] ?? 0);
 
 /** id -> name of the repositories of the project (kept 4 hours). */
-export async function repoNames(s: Stories): Promise<Record<string, string>> {
+/**
+ * id -> name and project of every repository of the organisation (kept 4 hours): a story's branches and PRs often live
+ * in repositories of another project of the organisation than the story itself.
+ */
+export async function repoNames(s: Stories): Promise<Record<string, { name: string; project: string }>> {
   return (
-    await readStable(s, "repos", STORY_TTL.settings, async () => {
-      const list = await s.c.list<{ id: string; name: string }>("git/repositories");
-      return Object.fromEntries(list.map((r) => [r.id.toLowerCase(), r.name]));
+    await cached(s.b, `stories|${s.b.org}|org-repos`, STORY_TTL.settings, async () => {
+      const list = (await s.b.client.request<{ value?: { id: string; name: string; project?: { name?: string } }[] }>("GET", "git/repositories", { orgLevel: true })).data.value ?? [];
+      return Object.fromEntries(list.map((r) => [r.id.toLowerCase(), { name: r.name, project: r.project?.name ?? s.project }]));
     })
   ).data;
 }
@@ -507,9 +511,10 @@ const personOrNullOf = (v: unknown, m: MeInfo): Person | null => (v ? personOf(t
 
 async function developmentOf(s: Stories, rels: Relation[]): Promise<Item["development"]> {
   const links = artifactLinks(rels);
-  const names = links.branches.length || links.prs.length ? await repoNames(s).catch(() => ({}) as Record<string, string>) : {};
-  const repo = (rid: string) => names[rid] ?? rid;
-  const web = (rid: string) => `${s.c.remote.orgUrl}/${encodeURIComponent(s.project)}/_git/${encodeURIComponent(repo(rid))}`;
+  const names = links.branches.length || links.prs.length ? await repoNames(s).catch(() => ({}) as Record<string, { name: string; project: string }>) : {};
+  const repo = (rid: string) => names[rid]?.name ?? rid;
+  // the repository's own project, which may differ from the story's
+  const web = (rid: string) => `${s.c.remote.orgUrl}/${encodeURIComponent(names[rid]?.project ?? s.project)}/_git/${encodeURIComponent(repo(rid))}`;
   const branches = links.branches.map((b) => ({ repo: repo(b.repoId), branch: b.branch, url: `${web(b.repoId)}?version=GB${encodeURIComponent(b.branch)}` }));
   const prs = (
     await pool(links.prs, 4, async (p) => {
