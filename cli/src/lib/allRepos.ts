@@ -7,6 +7,7 @@ import { ARTIFACT_EXCLUDES, mustGit, tryGit } from "./gitx.js";
 import { linkPrs } from "./crossRepoOps.js";
 import { resolveRepoDirs } from "./repos.js";
 import { appendJournal } from "./journal.js";
+import { parallelRepos, perRepository } from "./parallel.js";
 import { findSet, reposWithBranch, type SetInfo } from "./setInfo.js";
 import { getStatus, type Status } from "./status.js";
 import { defaultTargetFor, loadTeam } from "./team.js";
@@ -90,8 +91,8 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   const { dirs, set, story } = repoDirsFor(ctx);
   const rest = args.filter((a) => a !== "--all-repos");
   const sub = name === "pr" || name === "pipeline" ? rest.find((x) => !x.startsWith("--")) : undefined;
-  const rows: Row[] = [];
-  for (const d of dirs) {
+  // the repositories at the same time (at most parallelRepos; worktrees of one clone one after the other); the table keeps their order
+  const rows: Row[] = await perRepository(dirs, (d) => d.dir, parallelRepos(ctx.env), async (d) => {
     const lines: string[] = [];
     const child: Ctx = { ...ctx, cwd: d.dir, out: (l) => lines.push(l), err: (l) => lines.push(l) };
     let result = "";
@@ -118,10 +119,10 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       /* the table still shows what git knows */
     }
     const row = rowOf(d.name, d.dir, status, name === "status" ? (status?.next ?? "") : result.slice(0, 110), failed);
-    rows.push(row);
     // every repository keeps its own journal line (the router does not journal --all-repos itself)
     if (name !== "status") appendJournal(d.dir, name, rest, !failed, [row.result || (status?.next ?? "")], failed ? result : "", (ctx.now ?? Date.now)());
-  }
+    return row;
+  });
   const short = (x: string) => (/^skipped|^failed/.test(x) ? x : x.replace(/ on \S+ and pushed/, " and pushed").split(": ")[0]).slice(0, 60);
   ctx.out(`${name}${sub ? ` ${sub}` : ""} --all-repos${set ? ` (set story-${set.story})` : ""}: ${rows.map((r) => `${r.repo} ${short(r.result) || "done"}`).join("; ")}`);
   for (const l of table(rows, name === "status")) ctx.out(l);

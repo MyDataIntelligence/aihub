@@ -5,6 +5,7 @@ import { parseUtc } from "./fabric-ops.js";
 import { buildTestPlan, itemFolder } from "./fabric-testplan.js";
 import { environmentsOf, prsOf, storiesOf } from "./releaseEnv.js";
 import type { TeamConfig } from "./team.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 /**
  * "Which commit runs in this workspace?" and "what changed since the last green run?". A test, acceptance or production
@@ -143,17 +144,22 @@ export async function searchDeployments(c: AdoClient, env: DeployEnv, o: { stop?
   const found: Deployment[] = [];
   let timelines = 0;
   let reached = false;
-  for (const b of builds) {
-    if (o.skipQueuedAfter !== undefined && parseUtc(b.queueTime ?? b.startTime) > o.skipQueuedAfter) continue;
-    if (!b.sourceVersion) continue;
-    timelines++;
-    const rec = await deployStage(c, b.id, env.stage!).catch(() => undefined);
-    if (!rec) continue;
-    const d: Deployment = { run: b.id, number: b.buildNumber, finished: rec.finishTime!, commit: b.sourceVersion, reason: b.reason, requestedFor: b.requestedFor?.displayName, repositoryId: b.repository?.type === "TfsGit" ? b.repository.id : undefined, triggerMessage: b.triggerInfo?.["ci.message"] };
-    found.push(d);
-    if (!o.stop || o.stop(d)) {
-      reached = true;
-      break;
+  const candidates = builds.filter((b) => !(o.skipQueuedAfter !== undefined && parseUtc(b.queueTime ?? b.startTime) > o.skipQueuedAfter) && b.sourceVersion);
+  // the timelines in windows of ADO_PARALLEL, newest first: the stop still ends the search at the first match of a window
+  for (let at = 0; at < candidates.length && !reached; at += ADO_PARALLEL) {
+    const window = candidates.slice(at, at + ADO_PARALLEL);
+    timelines += window.length;
+    const recs = await Promise.all(window.map((b) => deployStage(c, b.id, env.stage!).catch(() => undefined)));
+    for (let i = 0; i < window.length; i++) {
+      const b = window[i];
+      const rec = recs[i];
+      if (!rec) continue;
+      const d: Deployment = { run: b.id, number: b.buildNumber, finished: rec.finishTime!, commit: b.sourceVersion!, reason: b.reason, requestedFor: b.requestedFor?.displayName, repositoryId: b.repository?.type === "TfsGit" ? b.repository.id : undefined, triggerMessage: b.triggerInfo?.["ci.message"] };
+      found.push(d);
+      if (!o.stop || o.stop(d)) {
+        reached = true;
+        break;
+      }
     }
   }
   found.sort((a, b) => parseUtc(b.finished) - parseUtc(a.finished));
@@ -224,8 +230,8 @@ export async function commitsBetween(c: AdoClient, before: string, after: string
   }
   const list = rows.filter((x) => x.commitId !== before);
   const capped = list.length > MAX_COMMITS;
-  const commits: CommitInfo[] = [];
-  for (const x of list.slice(0, MAX_COMMITS)) {
+  // the file lists of the commits ADO_PARALLEL at a time, in the order of the range
+  const commits: CommitInfo[] = await pool(list.slice(0, MAX_COMMITS), ADO_PARALLEL, async (x) => {
     let paths: string[] = [];
     try {
       const ch = await rc.get<{ changes?: { item?: { path?: string; isFolder?: boolean } }[] }>(`${rc.repoPath()}/commits/${x.commitId}/changes`, { $top: 500 });
@@ -233,8 +239,8 @@ export async function commitsBetween(c: AdoClient, before: string, after: string
     } catch {
       /* a commit without its file list is still listed */
     }
-    commits.push({ commit: x.commitId, title: (x.comment ?? "").split(/\r?\n/)[0], paths });
-  }
+    return { commit: x.commitId, title: (x.comment ?? "").split(/\r?\n/)[0], paths };
+  });
   return { commits, capped, confirmed };
 }
 
@@ -248,19 +254,18 @@ export interface PrInfo {
 export async function pullRequestsOf(c: AdoClient, commits: { commit: string; title: string }[], repositoryId?: string): Promise<{ byCommit: Map<string, number[]>; prs: Map<number, PrInfo> }> {
   const rc = repoClientFor(c, repositoryId);
   const byCommit = await prsOf(rc, commits.map((x) => ({ sha: x.commit, subject: x.title, files: [] })));
-  const prs = new Map<number, PrInfo>();
-  for (const ids of byCommit.values()) {
-    for (const id of ids) {
-      if (prs.has(id)) continue;
-      try {
-        const pr = (await getPr(rc, id)) as PullRequest & { workItemRefs?: { id: string }[] };
-        const ids2 = await storiesOf(rc, id, pr.workItemRefs);
-        prs.set(id, { pr: id, title: pr.title, stories: await Promise.all(ids2.map(async (s) => ({ id: s, title: await getWorkItemTitle(rc, s) }))) });
-      } catch {
-        prs.set(id, { pr: id, title: `PR ${id}`, stories: [] });
-      }
+  // every pull request once, ADO_PARALLEL at a time; the map keeps the order in which the commits name them
+  const ids = [...new Set([...byCommit.values()].flat())];
+  const infos = await pool(ids, ADO_PARALLEL, async (id): Promise<PrInfo> => {
+    try {
+      const pr = (await getPr(rc, id)) as PullRequest & { workItemRefs?: { id: string }[] };
+      const ids2 = await storiesOf(rc, id, pr.workItemRefs);
+      return { pr: id, title: pr.title, stories: await Promise.all(ids2.map(async (s) => ({ id: s, title: await getWorkItemTitle(rc, s) }))) };
+    } catch {
+      return { pr: id, title: `PR ${id}`, stories: [] };
     }
-  }
+  });
+  const prs = new Map<number, PrInfo>(infos.map((x) => [x.pr, x]));
   return { byCommit, prs };
 }
 

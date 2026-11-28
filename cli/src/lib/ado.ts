@@ -1,5 +1,6 @@
 import { AihubError } from "./errors.js";
 import { isRestWrite, summarizeBody, trace } from "./trace.js";
+import { ADO_PARALLEL, limiter, type Limiter } from "./pool.js";
 
 export type FetchFn = typeof fetch;
 
@@ -42,7 +43,13 @@ export type AuthProvider = () => Promise<string>;
 export type DevOpsService = "almsearch" | "feeds" | "vssps" | "vsrm" | "vsaex";
 type Query = Record<string, string | number | boolean | undefined>;
 
+/** Times a throttled request is tried again. */
+const RETRIES = 3;
+
 export class AdoClient {
+  /** The wait between throttled attempts (replaced in tests). */
+  static sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
   constructor(
     readonly remote: AdoRemote,
     private readonly auth: AuthProvider,
@@ -51,26 +58,33 @@ export class AdoClient {
     private readonly service?: DevOpsService,
     /** A team of the project (work/ APIs live under <project>/<team>/_apis). */
     private readonly team?: string,
+    /** Shared by the clients made from a limited one: at most that many requests at the same time. */
+    private readonly gate?: Limiter,
   ) {}
+
+  /** The same client, with at most `n` requests at the same time (shared by every client made from it): reads that run side by side stay polite. */
+  limited(n = ADO_PARALLEL): AdoClient {
+    return new AdoClient(this.remote, this.auth, this.fetchFn, this.service, this.team, limiter(n));
+  }
 
   /** The same client in the context of a team (iterations, capacity, boards, backlogs). */
   forTeam(team: string): AdoClient {
-    return new AdoClient(this.remote, this.auth, this.fetchFn, this.service, team);
+    return new AdoClient(this.remote, this.auth, this.fetchFn, this.service, team, this.gate);
   }
 
   /** The same client against another Azure DevOps host (almsearch, feeds, vssps, ...). */
   forService(service: DevOpsService): AdoClient {
-    return new AdoClient(this.remote, this.auth, this.fetchFn, service, this.team);
+    return new AdoClient(this.remote, this.auth, this.fetchFn, service, this.team, this.gate);
   }
 
   /** The same client for another repository of the project (--repo). */
   forRepo(repo: string): AdoClient {
-    return new AdoClient({ ...this.remote, repo }, this.auth, this.fetchFn, this.service, this.team);
+    return new AdoClient({ ...this.remote, repo }, this.auth, this.fetchFn, this.service, this.team, this.gate);
   }
 
   /** The same client for another project of the organisation (--project). */
   forProject(project: string): AdoClient {
-    return new AdoClient({ ...this.remote, project }, this.auth, this.fetchFn, this.service, this.team);
+    return new AdoClient({ ...this.remote, project }, this.auth, this.fetchFn, this.service, this.team, this.gate);
   }
 
   /** Resolves when a credential is available (PAT, az or git credential); throws the sign-in message otherwise. Makes no request. */
@@ -107,10 +121,11 @@ export class AdoClient {
       return { data: {} as T, headers: new Headers() };
     }
     if (trace.verbose) trace.log(`+ ${method} ${fullUrl}${bodyText ? `   body ${bodyText}` : ""}`);
-    const res = await this.fetchFn(fullUrl, {
+    const auth = await this.auth();
+    const send = () => this.fetchFn(fullUrl, {
       method,
       headers: {
-        Authorization: await this.auth(),
+        Authorization: auth,
         Accept: opts.raw ? "text/plain" : "application/json",
         ...(opts.body !== undefined || opts.rawBody !== undefined
           ? { "Content-Type": opts.contentType ?? "application/json; charset=utf-8" }
@@ -119,6 +134,15 @@ export class AdoClient {
       },
       body: opts.rawBody !== undefined ? (opts.rawBody as unknown as BodyInit) : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
+    // throttled (429, or 503 on a read): wait as Retry-After says (else 1, 2, 4 s; at most 30 s) and try again, three times
+    const go = this.gate ?? ((fn: () => Promise<Response>) => fn());
+    let res = await go(send);
+    for (let attempt = 0; attempt < RETRIES && (res.status === 429 || (res.status === 503 && method === "GET")); attempt++) {
+      const after = Number(res.headers.get("retry-after"));
+      await AdoClient.sleep(Math.min(30_000, Number.isFinite(after) && after > 0 ? after * 1000 : 1000 * 2 ** attempt));
+      if (trace.verbose) trace.log(`  -> ${res.status}, again`);
+      res = await go(send);
+    }
     const text = await res.text();
     if (trace.verbose) trace.log(`  -> ${res.status}`);
     const ctype = res.headers.get("content-type") ?? "";

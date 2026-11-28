@@ -1,3 +1,4 @@
+import { pushIfNeededAsync } from "./parallel.js";
 import {
   type AdoClient,
   branchRef,
@@ -16,7 +17,6 @@ import {
   diffSummary,
   currentBranch,
   mergeBase,
-  pushIfNeeded,
   listRefFiles,
   showFile,
   workItemFromBranch,
@@ -155,7 +155,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", summary }, `PR !${existing.pullRequestId} updated`, client, summary);
   }
 
-  pushIfNeeded(root, branch);
+  await pushIfNeededAsync(root, branch);
   const created = await client.post<PullRequest>(`${client.repoPath()}/pullrequests`, {
     sourceRefName: branchRef(branch),
     targetRefName: branchRef(target),
