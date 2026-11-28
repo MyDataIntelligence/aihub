@@ -25,6 +25,7 @@ import { registerWorktreeCommands } from "./worktreeUi";
 import { clearTrackedTimeout, count, trackedTimeout, trackedWatcher } from "./perf/probe";
 import { startPerf, stopPerf } from "./perfUi";
 import { registerBar } from "./bar/register";
+import { opencodeTakesAgentFlag } from "./bar/changeUi";
 import { runPending } from "./bar/e2eUi";
 import { infoText, openFacts } from "./bar/engine";
 import { TEAM_YAML } from "./bar/repoStatus";
@@ -445,7 +446,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
     const name = String(cfg().get("chatAgentName", "aihub"));
     const t = vscode.window.createTerminal({ name: "opencode", cwd: opencodeFolder(this.cwd) });
     t.show(false);
-    t.sendText(`opencode --agent ${name}`, true);
+    t.sendText(name && (await opencodeTakesAgentFlag()) ? `opencode --agent ${name}` : "opencode", true);
     // give the TUI time to start before the text goes to its prompt
     await new Promise((r) => setTimeout(r, 12000));
     return t;

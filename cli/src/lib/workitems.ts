@@ -6,6 +6,8 @@ import type { TeamConfig } from "./team.js";
 export interface WorkItem {
   id: number;
   type: string;
+  /** the work item's own project: it may differ from the repository's project in the same organisation */
+  project?: string;
   title: string;
   state: string;
   relations: { rel: string; url: string; attributes?: Record<string, unknown> }[];
@@ -18,6 +20,7 @@ export async function getWorkItem(c: AdoClient, id: number): Promise<WorkItem> {
   return {
     id: r.id ?? id,
     type: r.fields?.["System.WorkItemType"] ?? "",
+    ...(r.fields?.["System.TeamProject"] ? { project: r.fields["System.TeamProject"] } : {}),
     title: r.fields?.["System.Title"] ?? "",
     state: r.fields?.["System.State"] ?? "",
     relations: r.relations ?? [],

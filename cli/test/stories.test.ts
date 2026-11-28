@@ -393,3 +393,19 @@ describe("the form of a type", () => {
     expect((await storyForm(basic.s(), { type: "Bug" })).typeExists).toBe(false);
   });
 });
+
+describe("Start Work across projects of one organisation", () => {
+  it("a story from another project is no reason to refuse; another organisation is, with the reason", async () => {
+    const { storyStart } = await import("../src/lib/stories/start.js");
+    const { storiesOf } = await import("../src/lib/stories/core.js");
+    const { makeRepo, ctxFor, fakeFetch } = await import("./helpers.js");
+    const { dir } = makeRepo(); // a clone of ferron-org/test-project
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    // the story lives in another project of the same organisation: the check passes (the start fails later on the empty fake, not on the project)
+    const same = storiesOf(ctx, { org: "ferron-org", project: "story-project" });
+    await expect(storyStart(same, { id: 1 })).rejects.not.toThrow(/clone of project|the story is in|organisation/);
+    const other = storiesOf(ctx, { org: "other-org", project: "story-project" });
+    await expect(storyStart(other, { id: 1 })).rejects.toThrow(/from the organisation ferron-org, the story is in other-org: a branch cannot be linked across organisations/);
+  });
+});
+
