@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkStoryAction, e2eArgs, needsStart, PENDING_FILE, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STORY_ACTIONS, takePending, writePending } from "../src/bar/e2e";
+import { STOP_ELSEWHERE, checkStoryAction, e2eArgs, needsStart, PENDING_FILE, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STORY_ACTIONS, takePending, writePending } from "../src/bar/e2e";
 import { BAR_COMMANDS } from "../src/bar/types";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { contributes: { commands: { command: string }[] } };
@@ -24,6 +24,11 @@ describe("Run End to End in the bar: arguments", () => {
     expect(e2eArgs.activate(4711, { project: "test-project" })).toEqual(["stories", "activate", "--id", "4711", "--project", "test-project"]);
     expect(e2eArgs.stop(4711)).toEqual(["story", "progress", "--id", "4711", "--stop", "--json"]);
     expect(STORY_ACTIONS).toEqual(expect.arrayContaining(["story-pr-review", "bug-run"]));
+  });
+
+  it("Stop from a window without the run's opencode tab has a plain note, no install hint", () => {
+    expect(STOP_ELSEWHERE).toBe("The agent runs in the set's window; it stops after its current step.");
+    expect(STOP_ELSEWHERE).not.toMatch(/install|could not start/i);
   });
 
   it("refuses an unknown action, a missing id or an empty apply", () => {

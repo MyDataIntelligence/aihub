@@ -91,6 +91,9 @@ export interface RunChoices {
 
 export const STOP_ACTION = "story-stop";
 
+/** Stop from a window without the opencode tab of the run (it runs in the set's window): what the bar may show. */
+export const STOP_ELSEWHERE = "The agent runs in the set's window; it stops after its current step.";
+
 /** Edit Prompt: the text goes to the CLI in a private file, removed right after. */
 export function promptSaveCall(a: { id?: unknown; action?: unknown; text?: unknown; org?: string; project?: string }): { args: string[]; dir: string } {
   const action = checkStoryAction(a?.action);
