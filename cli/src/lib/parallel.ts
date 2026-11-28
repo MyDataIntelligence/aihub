@@ -13,13 +13,13 @@ import { pool } from "./pool.js";
  * run in the same repository (worktrees of one clone share it): work for one repository waits for the one before.
  */
 
-export const DEFAULT_PARALLEL_REPOS = 4;
-const MAX_PARALLEL_REPOS = 16;
+export const DEFAULT_PARALLEL_REPOS = 15;
+const MAX_PARALLEL_REPOS = 50;
 
 /**
  * How many repositories aihub works on at the same time (commit, pr create/update, pipeline follow and status with
  * --all-repos; the fetches before a set or story). AIHUB_PARALLEL_REPOS, else `parallelRepos` in <config home>/settings.json,
- * else 4. 1 is one after the other. A ceiling, because the hooks of a commit may run a test suite per repository.
+ * else 15. 1 is one after the other, at most 50. A ceiling, because the hooks of a commit may run a test suite per repository.
  */
 export function parallelRepos(env: NodeJS.ProcessEnv): number {
   const of = (v: unknown): number | undefined => {

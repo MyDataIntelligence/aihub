@@ -10,13 +10,13 @@ import { makeNamedRepo, newParent } from "./parity-helpers.js";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("parallel: the setting", () => {
-  it("AIHUB_PARALLEL_REPOS, else parallelRepos in settings.json, else 4; 1 is one after the other, at most 16", () => {
+  it("AIHUB_PARALLEL_REPOS, else parallelRepos in settings.json, else 15; 1 is one after the other, at most 50", () => {
     const home = mkdtempSync(join(tmpdir(), "aihub-par-"));
-    expect(parallelRepos({ AIHUB_CONFIG_HOME: home })).toBe(4);
+    expect(parallelRepos({ AIHUB_CONFIG_HOME: home })).toBe(15);
     writeFileSync(join(home, "settings.json"), JSON.stringify({ parallelRepos: 2 }));
     expect(parallelRepos({ AIHUB_CONFIG_HOME: home })).toBe(2);
     expect(parallelRepos({ AIHUB_CONFIG_HOME: home, AIHUB_PARALLEL_REPOS: "1" })).toBe(1);
-    expect(parallelRepos({ AIHUB_CONFIG_HOME: home, AIHUB_PARALLEL_REPOS: "99" })).toBe(16);
+    expect(parallelRepos({ AIHUB_CONFIG_HOME: home, AIHUB_PARALLEL_REPOS: "99" })).toBe(50);
     expect(parallelRepos({ AIHUB_CONFIG_HOME: home, AIHUB_PARALLEL_REPOS: "zero" })).toBe(2);
   });
 });
