@@ -40,7 +40,7 @@ const COMMANDS: [string, string, string][] = [
   ["git", "deployment", "deployment list|stages|deploy --pipeline P [--from-stage S --to-stage T]"],
   ["data", "lakehouse", "lakehouse tables|files|load|maintenance --workspace W --lakehouse L [--path P] [--table T]"],
   ["data", "shortcuts", "shortcuts --workspace W --lakehouse L"],
-  ["data", "sql", 'sql --workspace W --item WH --query "select ..." [--query "..." ...]   (several queries: one call; through Livy one session)'],
+  ["data", "sql", 'sql --workspace W --item X --query "select|create|insert|update|merge ..." [--query "..." ...]   (no deletes; several: one call, through Livy one session)'],
   ["data", "onelake", "onelake list|read|write|mkdir|delete|move --workspace W --lakehouse L --path P"],
   ["data", "dax", 'dax|kql|graphql --workspace W --item I --query "..."'],
   ["data", "livy", "livy run --workspace W --lakehouse L --code text [--code text ...] [--kind sql|pyspark]   (several statements: one session)"],

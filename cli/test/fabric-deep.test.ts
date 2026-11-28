@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { branchLabel, branchWorkspace, branchWorkspaceNames, isFeatureBranch, classifyError, codeRefusals, errorsOnly, failedCell, normalizedName, parseSqlHost, searchLines, sparkStage, sqlGuard, stagesSummary, tailLines } from "../src/lib/fabric-diag.js";
+import { branchLabel, branchWorkspace, branchWorkspaceNames, isFeatureBranch, pysparkDeleteRefusals, sqlNoDeleteGuard, classifyError, codeRefusals, errorsOnly, failedCell, normalizedName, parseSqlHost, searchLines, sparkStage, sqlGuard, stagesSummary, tailLines } from "../src/lib/fabric-diag.js";
 import { isDroppedConnection, parseSqlJson } from "../src/lib/fabric-sql-fallback.js";
 import { endpointUnreachableUntil, isEndpointUnreachable, rememberEndpointUnreachable, routeLine, splitStatements, sqlRouteSetting, toSparkSql } from "../src/lib/fabric-sql-route.js";
 import { keepWarmMs, reaperStep, reusable } from "../src/lib/fabric-livy-warm.js";
@@ -559,6 +559,129 @@ describe("several queries in one call, one Livy session, warm sessions", () => {
     expect(keepWarmMs({}, {})).toBe(120_000);
     expect(keepWarmMs({ fabric: { livyKeepWarmSeconds: 30 } }, { AIHUB_LIVY_KEEP_WARM_SECONDS: "0" })).toBe(0);
     expect(splitStatements("select 1;\n-- c; not a split\nselect ';' as x;\n\nselect [a;b] from t;")).toEqual(["select 1", "-- c; not a split\nselect ';' as x", "select [a;b] from t"]);
+  });
+});
+
+describe("no-delete guard: add and change, never remove", () => {
+  it("allows reads, CREATE, INSERT, UPDATE, MERGE and ALTER ... ADD, in T-SQL and Spark SQL, any case, and says which ones write", () => {
+    const ok: [string, boolean][] = [
+      ["select * from t", false],
+      ["WITH x AS (select 1 n) select n from x", false],
+      ["show tables", false],
+      ["describe t", false],
+      ["create table t2 (id int)", true],
+      ["CREATE TABLE t3 AS SELECT * FROM t", true],
+      ["insert into t values (1)", true],
+      ["InSeRt InTo t SELECT * FROM s", true],
+      ["update t set a = 1 where id = 2", true],
+      ["MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT *", true],
+      ["alter table t add columns (c string)", true],
+      ["ALTER TABLE t ADD c INT", true],
+      ["select replace(name, 'a', 'b') from t", false],
+      ["select * from t where note = 'please DROP this' -- DELETE later", false],
+      ["select [delete] from t", false],
+      ["select `drop` from t", false],
+      ["select * from t;", false],
+    ];
+    for (const [q, w] of ok) expect(sqlNoDeleteGuard(q), q).toMatchObject({ writes: w });
+  });
+  it("refuses everything that removes data or tables, also hidden behind case, comments and line breaks", () => {
+    const bad = [
+      "delete from t",
+      "DELETE FROM t WHERE 1=1",
+      "drop table t",
+      "Drop Table If Exists t",
+      "truncate table t",
+      "insert overwrite table t select * from s",
+      "INSERT OVERWRITE t SELECT 1",
+      "create or replace table t as select 1",
+      "CREATE OR REPLACE VIEW v AS SELECT 1",
+      "replace table t as select 1",
+      "alter table t drop column c",
+      "ALTER TABLE t REPLACE COLUMNS (a int)",
+      "insert into t replace where id = 1 select * from s",
+      "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE",
+      "vacuum t",
+      "restore table t to version as of 1",
+      "update t set a = 1; drop table t",
+      "select 1 /* hide */ ; delete from t",
+      "exec sp_who",
+      "grant select on t to x",
+      "-- just a comment\nDELETE\nFROM t",
+      "/* c */ dRoP tAbLe t",
+    ];
+    for (const q of bad) expect(() => sqlNoDeleteGuard(q), q).toThrow(/Refused|one statement/);
+  });
+  it("PySpark: no delete, drop, overwrite or file removal", () => {
+    expect(pysparkDeleteRefusals('spark.read.table("t").show()')).toEqual([]);
+    expect(pysparkDeleteRefusals('df.write.mode("append").saveAsTable("t")')).toEqual([]);
+    for (const c of ['spark.sql("DROP TABLE t")', 'df.write.mode("overwrite").saveAsTable("t")', 'DeltaTable.forName(spark, "t").delete("id = 1")', 'mssparkutils.fs.rm("Files/x", True)', "import shutil; shutil.rmtree('/tmp/x')"]) expect(pysparkDeleteRefusals(c).length, c).toBeGreaterThan(0);
+  });
+});
+
+describe("fabric sql that changes data", () => {
+  const base = new RegExp(`/workspaces/${WS}/lakehouses/lh-1/livyapi/versions/2023-12-01/sessions`);
+  function world() {
+    const st = { statements: [] as string[] };
+    const routes: Route[] = [
+      items,
+      itemsOfType("Lakehouse"),
+      itemsOfType("Warehouse"),
+      { method: "POST", match: new RegExp(base.source + "$"), respond: () => ({ body: { id: "S1" } }) } as any,
+      get(new RegExp(base.source + "/S1$"), { state: "idle" }),
+      { method: "POST", match: new RegExp(base.source + "/S1/statements$"), respond: (c: any) => (st.statements.push(c.body.code), { body: { id: st.statements.length - 1 } }) } as any,
+      {
+        match: new RegExp(base.source + "/S1/statements/(\\d+)$"),
+        respond: (c: any) => {
+          const code = st.statements[Number(/statements\/(\d+)$/.exec(c.url)![1])];
+          const data = /^insert|^update/i.test(code) ? { schema: { fields: [{ name: "num_affected_rows", type: "long" }, { name: "num_inserted_rows", type: "long" }] }, data: [[3, 3]] } : { schema: { fields: [{ name: "n", type: "long" }] }, data: [[1]] };
+          return { body: { state: "available", output: { status: "ok", data: { "application/json": data } } } };
+        },
+      } as any,
+      send("DELETE", new RegExp(base.source + "/S1$")),
+      get(new RegExp(`/workspaces/${WS}/warehouses/wh-1$`), { properties: { connectionString: "abc.datawarehouse.fabric.microsoft.com" } }),
+    ];
+    return { st, routes };
+  }
+  it("a lakehouse is changed through Livy (its SQL endpoint is read-only), with the rows affected per statement", async () => {
+    const w = world();
+    const r = await go(w.routes, ["sql", "--workspace", "DEV-test-project", "--item", "lh_test", "--query", "create table t2 (id int)", "--query", "insert into t2 values (1),(2),(3)", "--query", "update t2 set id = id + 1", "--json"], { env: { AIHUB_FABRIC_SQL_ROUTE: "auto", AIHUB_CONFIG_HOME: tmp() }, setup: (c) => (c.sql = async () => { throw new Error("the SQL endpoint must not be used for a lakehouse write"); }) });
+    expect(r.code).toBe(0);
+    const j = JSON.parse(r.out).result;
+    expect(j).toMatchObject({ route: "livy", readOnly: false });
+    expect(j.results.map((x: any) => x.rowsAffected)).toEqual([null, 3, 3]);
+    expect(w.st.statements).toEqual(["create table t2 (id int)", "insert into t2 values (1),(2),(3)", "update t2 set id = id + 1"]);
+  });
+  it("a refused statement among several: nothing runs at all", async () => {
+    const w = world();
+    const r = await go(w.routes, ["sql", "--workspace", "DEV-test-project", "--item", "lh_test", "--query", "insert into t values (1)", "--query", "delete from t"], { env: { AIHUB_CONFIG_HOME: tmp() } });
+    expect(r.errs.join(" ")).toContain("Refused: fabric sql never removes data or tables; it contains DELETE");
+    expect(w.st.statements).toEqual([]);
+    expect(r.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+  });
+  it("a warehouse is changed through its SQL endpoint, not read-only, with the rows affected", async () => {
+    const seen: any[] = [];
+    const sql = async (_ep: any, q: string, _m: number, _t: number, _tok: string, readOnly?: boolean) => (seen.push({ q, readOnly }), { columns: [], rows: [], rowsAffected: 4 });
+    const r = await go(world().routes, ["sql", "--workspace", "DEV-test-project", "--item", "wh_test", "--type", "Warehouse", "--query", "update t set a = 1"], { env: { AIHUB_FABRIC_SQL_ROUTE: "endpoint", AIHUB_CONFIG_HOME: tmp() }, setup: (c) => (c.sql = sql) });
+    expect(r.code).toBe(0);
+    expect(seen).toEqual([{ q: "update t set a = 1", readOnly: false }]);
+    expect(r.out).toContain("4 row(s) affected in wh_test [changed]");
+  });
+  it("changing data in ACC or PRD: the facts and a question first (exit 3), also through the endpoint; with --yes it runs", async () => {
+    const accWh = get(new RegExp(`/workspaces/${ACC}/items(\\?type=Warehouse)?$`), { value: [{ id: "wh-9", displayName: "wh_acc", type: "Warehouse" }] });
+    const accProps = get(new RegExp(`/workspaces/${ACC}/warehouses/wh-9$`), { properties: { connectionString: "abc.datawarehouse.fabric.microsoft.com" } });
+    let ran = 0;
+    const sql = async () => (ran++, { columns: [], rows: [], rowsAffected: 1 });
+    const args = ["sql", "--workspace", "ACC-test-project", "--item", "wh_acc", "--type", "Warehouse", "--query", "insert into t values (1)"];
+    const ask = await go([accWh, accProps], args, { env: { AIHUB_FABRIC_SQL_ROUTE: "endpoint", AIHUB_CONFIG_HOME: tmp() }, setup: (c) => (c.sql = sql) });
+    expect(ask.code).toBe(3);
+    expect(ask.errs.join(" ")).toContain("statement(s) change data in 'ACC-test-project' (ACC)");
+    expect(ran).toBe(0);
+    const yes = await go([accWh, accProps], [...args, "--yes"], { env: { AIHUB_FABRIC_SQL_ROUTE: "endpoint", AIHUB_CONFIG_HOME: tmp() }, setup: (c) => (c.sql = sql) });
+    expect(yes.code).toBe(0);
+    expect(ran).toBe(1);
+    const read = await go([accWh, accProps], ["sql", "--workspace", "ACC-test-project", "--item", "wh_acc", "--type", "Warehouse", "--query", "select 1 as n"], { env: { AIHUB_FABRIC_SQL_ROUTE: "endpoint", AIHUB_CONFIG_HOME: tmp() }, setup: (c) => (c.sql = async () => ({ columns: ["n"], rows: [[1]] })) });
+    expect(read.code).toBe(0);
   });
 });
 

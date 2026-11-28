@@ -31,4 +31,4 @@ Ids, the token, waiting, the root cause, a commit message.
 ## If it fails
 The error gives the one usage line or a "did you mean". ACC/PRD writes are refused. 403: no access. Not signed in: `az login`. No port 1433: `sql` uses Livy. Else: `aihub fabric help`, [reference](references/fabric-commands.md).
 
-Rules: 0 questions, never ACC or PRD.
+Rules: 0 questions, no ACC/PRD, no deletes.

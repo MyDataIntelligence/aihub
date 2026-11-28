@@ -9,7 +9,7 @@ import { MISSING_SETTING_EXIT } from "../lib/team-guide.js";
 import { refreshAfterCopy, refreshIfCopiedSince } from "../lib/fabric-sql-refresh.js";
 import { DEFAULT_MAX_PARALLEL_QUERIES, inParallel } from "../lib/dataDiff.js";
 import { isEndpointUnreachable, plannedRoute, rememberEndpointUnreachable, splitStatements, sqlRouteSetting, toSparkSql } from "../lib/fabric-sql-route.js";
-import { causeOfChain, classifyError, codeRefusals, errorsOnly, failedCell, MAX_TAIL_LINES, parseSqlHost, rememberRun, searchLines, SPARK_VIEWS, sparkExecutor, sparkJob, sparkSql, sparkStage, sparkTask, sqlGuard, stagesSummary, tailLines, branchWorkspace, branchWorkspaceNames, isFeatureBranch, type SparkView } from "../lib/fabric-diag.js";
+import { causeOfChain, classifyError, codeRefusals, errorsOnly, failedCell, MAX_TAIL_LINES, parseSqlHost, rememberRun, searchLines, SPARK_VIEWS, sparkExecutor, sparkJob, sparkSql, sparkStage, sparkTask, sqlGuard, stagesSummary, tailLines, branchWorkspace, sqlNoDeleteGuard, pysparkDeleteRefusals, branchWorkspaceNames, isFeatureBranch, type SparkView } from "../lib/fabric-diag.js";
 import { COMMANDS, findProfiles, findProjects, jobDefinition, projectFiles, readRunResults, logTail, safeProjectDir, scaffoldFiles, setHash, writeScaffold, routeOf, MAX_FILES } from "../lib/fabric-dbt.js";
 import { durationText, extractStack, oneLine, parseUtc, toTable } from "../lib/fabric-ops.js";
 import { redact } from "../lib/fabric-redact.js";
@@ -232,9 +232,15 @@ export async function livyCmd(s: Setup, sub: string | undefined): Promise<void> 
   const lh = await client.resolveItem(t.id, need(s.v, "lakehouse", "name|id"), "Lakehouse");
   const refusals = codeRefusals(codes.join("\n"), { id: t.id, name: t.ws.name }, await client.workspaces());
   if (refusals.length) throw new AihubError(`Blocked before the run: ${refusals.join(" ")} Nothing was run.`);
+  // never removes data or tables: SQL through the no-delete guard, PySpark through the same rule as far as code can be read
+  if (kind === "sql") codes.forEach((c, i) => (codes[i] = sqlNoDeleteGuard(c).sql));
+  else {
+    const del = codes.flatMap(pysparkDeleteRefusals);
+    if (del.length) throw new AihubError(`Refused: ${del[0]}. Nothing was run.`);
+  }
   if (s.v["dry-run"]) return dryRun(s, codes.map((c) => `run a ${kind} statement in ${lh.displayName} (${where(t)}): ${oneLine(c, 80)}`));
   const max = num(s, "top", 100);
-  const session = await openLivySession(s, client, t.id, lh.id);
+  const session = await openLivySession(s, client, t.id, lh.id, t.ws.name);
   const results: LivyResult[] = [];
   let threw = false;
   try {
@@ -285,12 +291,13 @@ export interface LivySession {
  * A Livy session of a lakehouse for one or more statements: a warm one of an earlier call when it is idle and young enough, else a new
  * one (asked again when a trial capacity is still full: 430 right after the last session).
  */
-export async function openLivySession(s: Setup, client: FabricClient, workspaceId: string, lakehouseId: string): Promise<LivySession> {
+export async function openLivySession(s: Setup, client: FabricClient, workspaceId: string, lakehouseId: string, workspaceName?: string): Promise<LivySession> {
   const base = `/workspaces/${workspaceId}/lakehouses/${lakehouseId}/livyapi/versions/2023-12-01/sessions`;
   const timeoutMs = num(s, "timeout", 300) * 1000;
   const poll = Number(s.ctx.env.AIHUB_POLL_MS ?? 3000);
   const env = s.ctx.env;
-  const keepMs = keepWarmMs(s.team, env);
+  // warm only in DEV and feature workspaces: in ACC and PRD a session is closed right after its statements
+  const keepMs = workspaceName && inferEnv(workspaceName) !== "dev" ? 0 : keepWarmMs(s.team, env);
   const key = warmKey(workspaceId, lakehouseId);
   const progress: string[] = [];
   const now = () => (s.ctx.now ?? Date.now)();
@@ -634,13 +641,13 @@ export async function failuresCmd(s: Setup): Promise<void> {
 
 // ---- SQL (read-only) ----------------------------------------------------------------------------------------------------------
 
-async function tediousQuery(ep: { host: string; port: number; database: string }, query: string, maxRows: number, timeoutSeconds: number, token: string) {
+async function tediousQuery(ep: { host: string; port: number; database: string }, query: string, maxRows: number, timeoutSeconds: number, token: string, readOnly = true) {
   const { Connection, Request } = await import("tedious");
-  return new Promise<{ columns: string[]; rows: unknown[][] }>((resolve, reject) => {
+  return new Promise<{ columns: string[]; rows: unknown[][]; rowsAffected?: number }>((resolve, reject) => {
     const conn = new Connection({
       server: ep.host,
       authentication: { type: "azure-active-directory-access-token", options: { token } },
-      options: { port: ep.port, database: ep.database, encrypt: true, trustServerCertificate: false, readOnlyIntent: true, requestTimeout: timeoutSeconds * 1000, connectTimeout: 30_000, rowCollectionOnRequestCompletion: false },
+      options: { port: ep.port, database: ep.database, encrypt: true, trustServerCertificate: false, readOnlyIntent: readOnly, requestTimeout: timeoutSeconds * 1000, connectTimeout: 30_000, rowCollectionOnRequestCompletion: false },
     });
     const rows: unknown[][] = [];
     let columns: string[] = [];
@@ -648,10 +655,10 @@ async function tediousQuery(ep: { host: string; port: number; database: string }
     conn.on("error", (err) => reject(new AihubError(`the SQL connection failed: ${redact(err.message)} (host ${ep.host}:${ep.port}; a firewall, VPN or private link can block port ${ep.port})`)));
     conn.on("connect", (err) => {
       if (err) return reject(new AihubError(`could not connect to the SQL endpoint: ${redact(err.message)}`));
-      const req = new Request(query, (e) => {
+      const req = new Request(query, (e, rowCount) => {
         conn.close();
         if (e) reject(new AihubError(`the query failed: ${redact(e.message).slice(0, 400)}`));
-        else resolve({ columns, rows });
+        else resolve({ columns, rows, ...(readOnly ? {} : { rowsAffected: rowCount }) });
       });
       req.on("columnMetadata", (cols) => {
         columns = (Array.isArray(cols) ? cols : Object.values(cols)).map((c: any) => c.colName);
@@ -673,10 +680,19 @@ async function tediousQuery(ep: { host: string; port: number; database: string }
  * from this PC (remembered 12 hours).
  */
 export async function sqlCmd(s: Setup): Promise<void> {
+  // statements may read, add and change data, never remove it (lib/fabric-diag.ts sqlNoDeleteGuard)
   const raw = s.v.queryList ? (s.v.queryList as string[]) : s.v.query ? [s.v.query as string] : s.v["query-file"] ? splitStatements(readFileSync(s.v["query-file"] as string, "utf8")) : [];
-  const queries = (raw.length ? raw : [""]).map((q) => sqlGuard(q));
+  const guarded = (raw.length ? raw : [""]).map((q) => sqlNoDeleteGuard(q));
+  const queries = guarded.map((g) => g.sql);
+  const writes = guarded.some((g) => g.writes);
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, false);
+  // a statement that changes data in ACC or PRD: the facts first, then the user's yes (also when reading there was confirmed before)
+  const stage = inferEnv(t.ws.name);
+  if (writes && stage !== "dev" && !s.v.yes)
+    throw new ConfirmNeeded(
+      `Confirm first: ${guarded.filter((g) => g.writes).length} statement(s) change data in '${t.ws.name}' (${stage.toUpperCase()}): ${guarded.filter((g) => g.writes).map((g) => oneLine(g.sql, 80)).join(" | ")}. Nothing removes data (that is refused anyway). Ask the user; after a yes run the same command with --yes. Nothing was run.`,
+    );
   // a Lakehouse always has a SQLEndpoint item with the same name: without --type look for the Lakehouse, then the Warehouse
   const it = s.v.type ? await itemArg(s, client, t.id) : await client.resolveItem(t.id, need(s.v, "item", "name|id"), "Lakehouse").catch(() => client.resolveItem(t.id, need(s.v, "item", "name|id"), "Warehouse")).catch(() => itemArg(s, client, t.id));
   const route = it.type === "Warehouse" ? "warehouses" : it.type === "Lakehouse" ? "lakehouses" : undefined;
@@ -684,13 +700,14 @@ export async function sqlCmd(s: Setup): Promise<void> {
   const max = Math.min(num(s, "top", 100), 5000);
   const setting = sqlRouteSetting(s.team, s.ctx.env);
   const now = (s.ctx.now ?? Date.now)();
-  const planned = plannedRoute(setting, s.ctx.env, now);
   const lakehouse = it.type === "Lakehouse";
-  const why = setting.route === "livy" ? `fabric.sqlRoute is livy (${setting.source})` : "the SQL endpoint was unreachable from this PC earlier (remembered 12 hours)";
+  // the SQL endpoint of a lakehouse is read-only: a lakehouse is changed through Livy (Spark SQL)
+  const planned = writes && lakehouse ? "livy" : plannedRoute(setting, s.ctx.env, now);
+  const why = writes && lakehouse ? "a lakehouse is changed through Spark (its SQL endpoint is read-only)" : setting.route === "livy" ? `fabric.sqlRoute is livy (${setting.source})` : "the SQL endpoint was unreachable from this PC earlier (remembered 12 hours)";
   if (planned === "livy" && !lakehouse) throw warehouseNeedsEndpoint(it.displayName, why);
   if (planned === "livy") {
     if (s.v["dry-run"]) return dryRun(s, queries.map((q) => `read-only query on ${it.displayName} through Livy (${why}): ${oneLine(q, 100)}`));
-    return sqlThroughLivy(s, client, t, it, queries, max, `used Livy: ${why}`);
+    return sqlThroughLivy(s, client, t, it, queries, max, `used Livy: ${why}`, guarded.map((g) => g.writes));
   }
   // a Copy job wrote into this lakehouse after the last refresh of its SQL endpoint: refresh first, or the query misses the new rows
   const refreshedFirst = lakehouse && refreshAfterCopy(s.team) && !s.v["dry-run"] ? await refreshIfCopiedSince(client, t.id, t.ws.name, it, s.ctx.env).catch((e) => `SQL endpoint not refreshed: ${(e as Error).message.split(String.fromCharCode(10))[0].slice(0, 120)}`) : undefined;
@@ -704,18 +721,18 @@ export async function sqlCmd(s: Setup): Promise<void> {
   // tedious first; when the endpoint drops its connection (seen on a lakehouse SQL endpoint) Windows retries the same read-only query through .NET SqlClient.
   const run =
     s.ctx.sql ??
-    (async (...a: Parameters<typeof tediousQuery>) => {
+    (async (...a: Parameters<typeof tediousQuery>): Promise<{ columns: string[]; rows: unknown[][]; rowsAffected?: number }> => {
       try {
         return await tediousQuery(...a);
       } catch (e) {
         if (process.platform !== "win32" || !isDroppedConnection((e as Error).message)) throw e;
-        return await powershellSqlQuery(...a).catch((e2) => {
+        return await powershellSqlQuery(a[0], a[1], a[2], a[3], a[4]).catch((e2) => {
           throw new AihubError(`${(e as Error).message}; the .NET SqlClient fallback failed too: ${(e2 as Error).message}`);
         });
       }
     });
   // the first query alone: when the endpoint cannot be reached from this PC, all of them go through Livy
-  const firstTry = await run(ep, queries[0], max, num(s, "timeout", 60), token).then(
+  const firstTry = await run(ep, queries[0], max, num(s, "timeout", 60), token, !guarded[0].writes).then(
     (r) => ({ r }),
     (e: Error) => ({ e }),
   );
@@ -724,27 +741,44 @@ export async function sqlCmd(s: Setup): Promise<void> {
     if (planned === "endpoint-then-livy" && isEndpointUnreachable(msg)) {
       if (!lakehouse) throw warehouseNeedsEndpoint(it.displayName, `the SQL endpoint ${host} is unreachable from this PC (${oneLine(redact(msg), 120)})`);
       rememberEndpointUnreachable(s.ctx.env, now, msg);
-      return sqlThroughLivy(s, client, t, it, queries, max, "SQL endpoint unreachable from this PC, used Livy (remembered 12 hours; fabric.sqlRoute: livy in team.yaml or AIHUB_FABRIC_SQL_ROUTE=livy makes it permanent)");
+      return sqlThroughLivy(s, client, t, it, queries, max, "SQL endpoint unreachable from this PC, used Livy (remembered 12 hours; fabric.sqlRoute: livy in team.yaml or AIHUB_FABRIC_SQL_ROUTE=livy makes it permanent)", guarded.map((g) => g.writes));
     }
     if (queries.length === 1) throw firstTry.e;
   }
-  const rest = await inParallel(queries.slice(1).map((q) => () => run(ep, q, max, num(s, "timeout", 60), token)), DEFAULT_MAX_PARALLEL_QUERIES, async () => undefined);
+  // statements that change data one after the other (their order matters); reads at most 15 at a time
+  const rest = writes
+    ? await inParallel(queries.slice(1).map((q, i) => () => run(ep, q, max, num(s, "timeout", 60), token, !guarded[i + 1].writes)), 1, async () => undefined)
+    : await inParallel(queries.slice(1).map((q) => () => run(ep, q, max, num(s, "timeout", 60), token)), DEFAULT_MAX_PARALLEL_QUERIES, async () => undefined);
   const results: SqlOutcome[] = [
-    "r" in firstTry ? { columns: firstTry.r.columns, rows: firstTry.r.rows } : { error: firstTry.e.message },
-    ...rest.map((x) => (x.status === "fulfilled" ? { columns: x.value.columns, rows: x.value.rows } : { error: (x.reason as Error).message })),
+    "r" in firstTry ? { columns: firstTry.r.columns, rows: firstTry.r.rows, rowsAffected: firstTry.r.rowsAffected } : { error: firstTry.e.message },
+    ...rest.map((x) => (x.status === "fulfilled" ? { columns: x.value.columns, rows: x.value.rows, rowsAffected: x.value.rowsAffected } : { error: (x.reason as Error).message })),
   ];
-  emitSql(s, it, "endpoint", undefined, refreshedFirst, queries, results, max);
+  emitSql(s, it, "endpoint", undefined, refreshedFirst, queries, results, max, guarded.map((g) => g.writes));
 }
 
-type SqlOutcome = { columns: string[]; rows: unknown[][] } | { error: string };
+type SqlOutcome = { columns: string[]; rows: unknown[][]; rowsAffected?: number } | { error: string };
+
+/** Rows a Spark SQL statement changed: Delta answers with num_affected_rows (or num_inserted_rows) in its one result row. */
+function sparkRowsAffected(columns: string[], rows: unknown[][]): number | undefined {
+  for (const name of ["num_affected_rows", "num_inserted_rows"]) {
+    const i = columns.indexOf(name);
+    if (i >= 0 && rows[0] && Number.isFinite(Number(rows[0][i]))) return Number(rows[0][i]);
+  }
+  return undefined;
+}
 
 /** The rows of one or more queries; one query prints exactly as before, several print one block each. Exit 1 when any failed. */
-function emitSql(s: Setup, it: FabricItem, route: "endpoint" | "livy", note: string | undefined, refreshed: string | undefined, queries: string[], results: SqlOutcome[], max: number): void {
+function emitSql(s: Setup, it: FabricItem, route: "endpoint" | "livy", note: string | undefined, refreshed: string | undefined, queries: string[], results: SqlOutcome[], max: number, writes: boolean[] = []): void {
   const nl = String.fromCharCode(10);
   const clean = (o: SqlOutcome) => ("error" in o ? o : { ...o, rows: o.rows.slice(0, max).map((row) => (Array.isArray(row) ? row : [row]).map((v) => (typeof v === "string" ? redact(v) : v))) });
-  const tag = route === "livy" ? "[read-only, Spark SQL]" : "[read-only]";
-  const block = (o: SqlOutcome) => {
+  const tagFor = (i: number) => (writes[i] ? (route === "livy" ? "[changed, Spark SQL]" : "[changed]") : route === "livy" ? "[read-only, Spark SQL]" : "[read-only]");
+  const block = (o: SqlOutcome, i = 0) => {
     if ("error" in o) return `failed: ${oneLine(redact(o.error), 300)}`;
+    const tag = tagFor(i);
+    if (writes[i]) {
+      const n = o.rowsAffected;
+      return `${n === undefined ? "done" : `${n} row(s) affected`} in ${it.displayName} ${tag}${o.columns.length && o.rows.length ? `${nl}${o.columns.join(" | ")}${nl}${(clean(o) as { rows: unknown[][] }).rows.map((x) => x.join(" | ")).join(nl)}` : ""}`;
+    }
     const c = clean(o) as { columns: string[]; rows: unknown[][] };
     return `${c.rows.length} row(s)${o.rows.length > max ? ` (first ${max})` : ""} from ${it.displayName} ${tag}${nl}${o.columns.join(" | ")}${nl}${c.rows.map((x) => x.join(" | ")).join(nl)}`;
   };
@@ -753,11 +787,11 @@ function emitSql(s: Setup, it: FabricItem, route: "endpoint" | "livy", note: str
   if (results.length === 1 && !("error" in results[0])) {
     const o = results[0];
     const c = clean(o) as { columns: string[]; rows: unknown[][] };
-    emit(s, { readOnly: true, route, ...extra, columns: o.columns, rowCount: c.rows.length, truncated: o.rows.length > max, rows: c.rows }, `${head ? `${head}${nl}` : ""}${block(o)}`);
+    emit(s, { readOnly: !writes[0], route, ...extra, columns: o.columns, rowCount: c.rows.length, truncated: o.rows.length > max, rows: c.rows, ...(writes[0] ? { rowsAffected: o.rowsAffected ?? null } : {}) }, `${head ? `${head}${nl}` : ""}${block(o, 0)}`);
     return;
   }
-  const json = results.map((o, i) => ("error" in o ? { query: queries[i], error: redact(o.error) } : { query: queries[i], columns: o.columns, rowCount: Math.min(o.rows.length, max), truncated: o.rows.length > max, rows: (clean(o) as { rows: unknown[][] }).rows }));
-  emit(s, { readOnly: true, route, ...extra, results: json }, `${head ? `${head}${nl}` : ""}${results.map((o, i) => `-- query ${i + 1}: ${oneLine(queries[i], 100)}${nl}${block(o)}`).join(nl)}`);
+  const json = results.map((o, i) => ("error" in o ? { query: queries[i], error: redact(o.error) } : { query: queries[i], columns: o.columns, rowCount: Math.min(o.rows.length, max), truncated: o.rows.length > max, rows: (clean(o) as { rows: unknown[][] }).rows, ...(writes[i] ? { rowsAffected: o.rowsAffected ?? null } : {}) }));
+  emit(s, { readOnly: !writes.some(Boolean), route, ...extra, results: json }, `${head ? `${head}${nl}` : ""}${results.map((o, i) => `-- query ${i + 1}: ${oneLine(queries[i], 100)}${nl}${block(o, i)}`).join(nl)}`);
   const bad = results.filter((o) => "error" in o).length;
   if (bad) throw new AihubError(`${bad} of ${results.length} queries failed (see above)`);
 }
@@ -779,20 +813,21 @@ export class ConfirmNeeded extends AihubError {
  * that workspace's capacity: the facts are shown and the query runs only after the user's yes (--yes). On a PC where Livy is the only
  * route this is how ACC and PRD lakehouses are read; the read-only guard (one SELECT/WITH) stays hard.
  */
-async function sqlThroughLivy(s: Setup, client: FabricClient, t: Target, it: FabricItem, queries: string[], max: number, note: string): Promise<void> {
+async function sqlThroughLivy(s: Setup, client: FabricClient, t: Target, it: FabricItem, queries: string[], max: number, note: string, writes: boolean[] = []): Promise<void> {
   const env = inferEnv(t.ws.name);
   if (env !== "dev" && !s.v.yes)
     throw new ConfirmNeeded(
-      `Confirm first: this starts a Spark session in '${t.ws.name}' (${env.toUpperCase()}) on its capacity to run ${queries.length === 1 ? "one read-only query" : `${queries.length} read-only queries`} (SELECT/WITH, checked) on ${it.displayName}; the session is closed right after. ${note.replace(/^used Livy: /, "Livy because ")}. Ask the user; after a yes run the same command with --yes. Nothing was run.`,
+      `Confirm first: this starts a Spark session in '${t.ws.name}' (${env.toUpperCase()}) on its capacity to run ${queries.length === 1 ? "one statement" : `${queries.length} statements`} (checked: nothing removes data) on ${it.displayName}; the session is closed right after. ${note.replace(/^used Livy: /, "Livy because ")}. Ask the user; after a yes run the same command with --yes. Nothing was run.`,
     );
   // one session for all of them: one session start, the statements one after the other
-  const session = await openLivySession(s, client, t.id, it.id);
+  const session = await openLivySession(s, client, t.id, it.id, t.ws.name);
   const results: SqlOutcome[] = [];
   let threw = false;
   try {
     for (const q of queries) {
       const r = await session.run(toSparkSql(q), "sql", max);
-      results.push(r.ok ? { columns: (r.columns ?? []).map((c) => c.name), rows: r.rows as unknown[][] } : { error: r.error ?? "Spark reported no details." });
+      const columns = (r.columns ?? []).map((c) => c.name);
+      results.push(r.ok ? { columns, rows: r.rows as unknown[][], rowsAffected: sparkRowsAffected(columns, r.rows as unknown[][]) } : { error: r.error ?? "Spark reported no details." });
     }
   } catch (e) {
     threw = true;
@@ -803,7 +838,7 @@ async function sqlThroughLivy(s: Setup, client: FabricClient, t: Target, it: Fab
   const fullNote = session.reused ? `${note} (warm session)` : note;
   if (results.length === 1 && "error" in results[0])
     throw new AihubError(`the query failed in Spark SQL (through Livy; ${note}): ${oneLine(results[0].error, 300)}. Spark SQL differs from T-SQL in places (LIMIT instead of TOP, backticks instead of [brackets]).`);
-  emitSql(s, it, "livy", fullNote, undefined, queries, results, max);
+  emitSql(s, it, "livy", fullNote, undefined, queries, results, max, writes);
 }
 
 // ---- connections: create, update, delete ---------------------------------------------------------------------------------------
