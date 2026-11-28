@@ -163,11 +163,13 @@ export function takePending(folder: string | undefined, now: number): PendingAct
 }
 
 /** The run state for the badge: the CLI's answer with its steps view under `steps`. */
-export function runStateOf(answer: unknown): { id: number; running: boolean; step: number; total: number; label: string; steps: { label: string; state: string }[]; updatedAt: string; stateFile?: string; waiting: boolean; waitingFor?: string; planFile?: string } {
-  const j = answer as { id: number; running?: boolean; step?: number; total?: number; label?: string; stepsView?: { label: string; state: string }[]; updatedAt?: string; stateFile?: string; waiting?: boolean; waitingFor?: string; planFile?: string };
+export function runStateOf(answer: unknown): { id: number; running: boolean; stopped: boolean; step: number; total: number; label: string; steps: { label: string; state: string }[]; updatedAt: string; stateFile?: string; waiting: boolean; waitingFor?: string; planFile?: string } {
+  const j = answer as { id: number; running?: boolean; stopped?: boolean; step?: number; total?: number; label?: string; stepsView?: { label: string; state: string }[]; updatedAt?: string; stateFile?: string; waiting?: boolean; waitingFor?: string; planFile?: string };
   return {
     id: j.id,
     running: !!j.running,
+    // the user pressed Stop: an ended run, not an unfinished one (no "not finished" notice)
+    stopped: !!j.stopped,
     step: j.step ?? 0,
     total: j.total ?? 0,
     label: j.label ?? "",
