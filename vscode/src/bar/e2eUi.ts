@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import { cli, jsonOf } from "./runner";
 import { BrowseMemo, type BrowseError } from "./browse";
 import { storyErrorOf } from "./storiesUi";
+import { STOP_ELSEWHERE } from "./e2e";
 import { checkStoryAction, e2eArgs, idOf, needsStart, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STOP_ACTION, takePending, writePending, type RunChoices } from "./e2e";
 import { BAR_COMMANDS } from "./types";
 
@@ -95,7 +96,8 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
         id = idOf(a);
         const state = runStateOf(await json(e2eArgs.stop(id)));
         const interrupted = await toOpencode("\u001b", false);
-        return { id, action: STOP_ACTION, stopped: true, interrupted, state };
+        // no opencode tab here: the run was started in the set's own window; it is marked stopped and ends after its step
+        return { id, action: STOP_ACTION, stopped: true, interrupted, state, ...(interrupted ? {} : { note: STOP_ELSEWHERE }) };
       } catch (e) {
         return e instanceof Error && /id is needed/.test(e.message) ? bad(e) : storyErrorOf(e);
       }
