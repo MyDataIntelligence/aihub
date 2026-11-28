@@ -25,6 +25,8 @@ permission:
     "rm -rf /*": deny
     "rm -rf ~*": deny
     "az * delete*": deny
+    "az boards work-item delete*": deny
+    "az pipelines variable-group delete*": deny
     "az repos pr update*": allow
     "curl *| sh*": deny
     "curl *|sh*": deny
