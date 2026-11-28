@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { fetchOriginsSync } from "./parallel.js";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawn } from "./proc.js";
 import { ensureBranch } from "./branches.js";
@@ -103,11 +104,13 @@ export function openRepo(
     again?: string;
     /** `git worktree list` of r.dir, when the caller read it already (checkExisting) */
     worktrees?: Worktree[];
+    /** origin was fetched already (fetchOriginsSync for all repositories of the set at once) */
+    fetched?: boolean;
   },
 ): RepoResult {
   const out = (state: RepoState, ok: boolean, note: string, extra: Partial<RepoResult> = {}): RepoResult => ({ repo: r.name, ok, state, branch: o.branch, note, ...extra });
   try {
-    fetchOrigin(r.dir);
+    if (!o.fetched) fetchOrigin(r.dir);
     let created = false;
     let from = "";
     if (!hasBranch(r.dir, o.branch)) {
@@ -270,7 +273,8 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
   const policy = o.existing ?? readWhenExists(setCtx.env);
   const lists = mode === "worktree" ? checkExisting(dirs.map((d) => ({ repo: d.name, source: d.dir, branch: branchOf(d.name), target: pathFor ? pathFor(d) : join(folder, d.name) })), { folder, policy, again }) : new Map<string, Worktree[]>();
   const how = policy === "ask" ? undefined : policy;
-  const repos = dirs.map((d) => openRepo(d, { branch: branchOf(d.name), from: o.froms?.[d.name] ?? o.from, mode, folder, team, path: pathFor, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(d.dir) }));
+  fetchOriginsSync(dirs.map((d) => d.dir), setCtx.env);
+  const repos = dirs.map((d) => openRepo(d, { branch: branchOf(d.name), from: o.froms?.[d.name] ?? o.from, mode, folder, team, path: pathFor, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(d.dir), fetched: true }));
   for (const m of missing) repos.push({ repo: m, ok: false, state: "failed", branch, note: "folder not found on this PC" });
   let workspace: string | undefined;
   const okRepos = repos.filter((r) => r.ok && r.path);
@@ -414,6 +418,7 @@ export function switchInSet(
   // the set keeps exactly one entry per repository. (--mode worktree still adds a second worktree of the repository.)
   const replace = !o.mode && !!o.existing;
   const replaced = new Map<string, string>();
+  fetchOriginsSync(entries.map((e) => e.source), o.env ?? process.env);
   const repos = entries.map((e): RepoResult => {
     if (replace && how && elsewhere(e) && hasWorktree(e.path)) {
       const oldBranch = repoBranch(meta, e);
@@ -425,7 +430,7 @@ export function switchInSet(
         const m = tryGit(e.source, ["worktree", "move", oldPath, aside]);
         if (!m.ok) return { repo: e.name, ok: false, state: "failed", branch, note: `the folder of ${oldBranch} could not step aside (${m.err.split(String.fromCharCode(10))[0]}); nothing was changed` };
       }
-      const r = openRepo({ name: e.name, dir: e.source }, { branch, from: o.from, mode: "worktree", folder, team, path: () => oldPath, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(e.source) });
+      const r = openRepo({ name: e.name, dir: e.source }, { branch, from: o.from, mode: "worktree", folder, team, path: () => oldPath, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(e.source), fetched: true });
       if (!r.ok || !r.path) {
         if (aside) tryGit(e.source, ["worktree", "move", aside, oldPath]);
         return r;
@@ -447,7 +452,7 @@ export function switchInSet(
     }
     if (mode === "switch" && !(how && elsewhere(e))) {
       if (!hasWorktree(e.path)) return { repo: e.name, ok: false, state: "failed", branch, note: `in the set file without a worktree; make it first: aihub worktree repair` };
-      const r = openRepo({ name: e.name, dir: e.path }, { branch, from: o.from, mode: "switch", folder, team, worktrees: lists.get(e.source) });
+      const r = openRepo({ name: e.name, dir: e.path }, { branch, from: o.from, mode: "switch", folder, team, worktrees: lists.get(e.source), fetched: true });
       if (r.state === "skipped") return { ...r, note: dirtyNote(e) };
       if (r.checkedOutIn) return { ...r, note: `${branch} is already checked out in ${r.checkedOutIn}; nothing was changed. Switch that checkout to another branch first, or put it in this set: ${again} --existing reuse` };
       if (r.ok) {
@@ -457,7 +462,7 @@ export function switchInSet(
       return r;
     }
     const target = targets.get(e.name)!;
-    const r = openRepo({ name: e.name, dir: e.source }, { branch, from: o.from, mode: "worktree", folder, team, path: () => target, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(e.source) });
+    const r = openRepo({ name: e.name, dir: e.source }, { branch, from: o.from, mode: "worktree", folder, team, path: () => target, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(e.source), fetched: true });
     if (!r.ok || !r.path) return r;
     const inSet = meta.repos.find((x) => samePath(x.path, r.path!));
     if (inSet) return { ...r, repo: inSet.name, state: "already-on", note: `already in this set as ${inSet.name}` };
@@ -499,7 +504,8 @@ export function branchSwitch(ctx: Ctx, o: { repos: string[]; branch: string; fro
     dirs = [{ name: basename(root), dir: root }];
   }
   const team = loadTeam(dirs[0].dir);
-  const repos = dirs.map((d) => openRepo(d, { branch, from: o.from, mode: "switch", folder: d.dir, team }));
+  fetchOriginsSync(dirs.map((d) => d.dir), ctx.env);
+  const repos = dirs.map((d) => openRepo(d, { branch, from: o.from, mode: "switch", folder: d.dir, team, fetched: true }));
   const done = repos.filter((r) => r.ok).map((r) => `${r.repo} ${r.state === "already-on" ? "already" : "now"} on ${branch}`);
   return { branch, mode: "switch", folder: dirname(dirs[0].dir), repos, opened: false, stays: done.length ? `no window opened: ${done.join(", ")}` : "nothing was changed" };
 }
