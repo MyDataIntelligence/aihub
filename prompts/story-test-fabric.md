@@ -15,7 +15,7 @@ Test story #{{story.id}} per criterium in de workspace van de featurebranch.
 
 ## Doe
 1. Zoek de workspace {{workspace}}. Bestaat die niet: stop en meld het.
-2. Synchroniseer de branch {{branch}} en draai wat "Hoe getest" noemt (`aihub fabric run`, `aihub fabric sql`).
+2. Synchroniseer de branch {{branch}} en draai wat "Hoe getest" noemt (`aihub fabric run`, `aihub fabric sql`): onafhankelijke items in één `aihub fabric run --item A --item B --wait`, alleen een stap die het resultaat van een andere nodig heeft daarna. Na een copy ververst aihub de SQL-endpoint zelf: geen refresh-notebook.
 3. Voer per criterium de check uit: query met verwachte uitkomst, of de run.
 4. Leg per criterium vast: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<uitkomst>"`.
 

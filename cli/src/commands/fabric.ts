@@ -30,6 +30,7 @@ import { classifyError } from "../lib/fabric-diag.js";
 import { clampLines, digestJob, formatDigest, WINDOW_BYTES, writeFullLog } from "../lib/fabric-digest.js";
 import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, failuresCmd, formatChain, resolveBranchWorkspace, livyCmd, notebookTestCmd, rootCause, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
 import { apiCmd, onelakeCmd, queryCmd } from "./fabric-api.js";
+import { itemNames, runItems } from "./fabric-run-many.js";
 import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, workspaceCmd } from "./fabric-extra.js";
 import { fabricHelp, unknownCommand, usageOf } from "./fabric-help.js";
 import { durationText, filterLines, formatSections, oneLine, parseSince, parseUtc, readDefinitionDir, toTable, writeDefinitionParts } from "../lib/fabric-ops.js";
@@ -38,6 +39,7 @@ import { FabricIdentity, identityJson } from "../lib/fabric-auth.js";
 import { redact } from "../lib/fabric-redact.js";
 import { buildTestPlan, testStrategy } from "../lib/fabric-testplan.js";
 import { loadTeam } from "../lib/team.js";
+import { lastRefresh, refreshAfterCopyRun, refreshSqlEndpoint } from "../lib/fabric-sql-refresh.js";
 import { missingSetting } from "../lib/team-guide.js";
 
 const OPTIONS = {
@@ -45,7 +47,8 @@ const OPTIONS = {
   target: { type: "string" },
   workspace: { type: "string", multiple: true },
   workspaces: { type: "string" },
-  item: { type: "string" },
+  item: { type: "string", multiple: true },
+  items: { type: "string" },
   job: { type: "string" },
   type: { type: "string" },
   name: { type: "string" },
@@ -156,6 +159,8 @@ export interface Setup {
   prefixes?: string[];
   /** Service principal per group name (lowercase), from team.yaml. */
   groupSp?: Record<string, string>;
+  /** The team file as read (fabric.sqlRoute and other optional keys); undefined outside a repository. */
+  team?: unknown;
   ctx: Ctx;
   v: V;
   root?: string;
@@ -187,6 +192,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   try {
     const p = parseArgs({ args: rest, options: OPTIONS, allowPositionals: true });
     v = p.values as V;
+    // --item may come more than once (fabric run --item A --item B): the list is kept for run, every other command sees the first
+    if (Array.isArray(v.item)) {
+      v.itemList = v.item;
+      v.item = v.item[0];
+    }
     pos = p.positionals;
   } catch (e) {
     // the first sentence of the parser's message and the usage line of this one command, not the whole manual
@@ -200,19 +210,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   let groups: Record<string, string[]> = {};
   let prefixes: string[] = [];
   let groupSp: Record<string, string> = {};
+  let team: unknown;
   try {
     root = repoRoot(ctx.cwd);
-    const team = loadTeam(root);
-    list = fabricWorkspaces(team);
-    groups = workspaceGroups(team);
-    groupSp = groupServicePrincipals(team);
-    prefixes = [...(((team as { fabric?: { branchWorkspacePrefixes?: string[] } }).fabric?.branchWorkspacePrefixes) ?? []), ...(((team as { repositories?: { name?: string }[] }).repositories ?? []).map((x) => x.name ?? "").filter(Boolean))];
+    const tf = loadTeam(root);
+    team = tf;
+    list = fabricWorkspaces(tf);
+    groups = workspaceGroups(tf);
+    groupSp = groupServicePrincipals(tf);
+    prefixes = [...(((tf as { fabric?: { branchWorkspacePrefixes?: string[] } }).fabric?.branchWorkspacePrefixes) ?? []), ...(((tf as { repositories?: { name?: string }[] }).repositories ?? []).map((x) => x.name ?? "").filter(Boolean))];
   } catch (e) {
     // plan and run need the team file; the other commands work with an explicit --workspace name or id
     if (sub === "plan") throw e;
   }
   const branch = given ?? (root ? git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).trim() : undefined);
-  const s: Setup = { ctx, v, root, list, groups, branch, prefixes, groupSp };
+  const s: Setup = { ctx, v, root, list, groups, branch, prefixes, groupSp, team };
 
   switch (sub) {
     case "plan":
@@ -281,6 +293,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       return livyCmd(s, pos[0]);
     case "failures":
       return failuresCmd(s);
+    case "sql-endpoint":
+      if (pos[0] === "refresh") return sqlEndpointRefreshCmd(s);
+      throw new AihubError("usage: aihub fabric sql-endpoint refresh --workspace W --lakehouse L");
     case "branch-workspace":
       return branchWorkspaceCmd(s);
     case "deployed":
@@ -462,7 +477,7 @@ async function runStatus(s: Setup, sub: "run" | "status"): Promise<void> {
   // refuse before any Fabric call when one of them is not allowed
   if (sub === "run") for (const w of chosen) guardEnv(w, v["allow-env"] as string | undefined);
   const ws = chosen[0];
-  if (!v.item) throw new AihubError(`aihub fabric ${sub} needs --item <name|id>`);
+  if (!v.item && !v.items) throw new AihubError(`aihub fabric ${sub} needs --item <name|id>`);
   if (sub === "status" && !v.job) throw new AihubError("aihub fabric status needs --job <id> and --item <name|id>");
 
   const client = makeClient(ctx, v);
@@ -474,6 +489,9 @@ async function runStatus(s: Setup, sub: "run" | "status"): Promise<void> {
     return;
   }
   const wsId = await client.workspaceId(ws);
+  const names = itemNames(v);
+  if (sub === "run" && names.length > 1) return runItems(s, client, ws, wsId, names);
+  if (!v.item) v.item = names[0];
   const item = await itemArg(s, client, wsId);
 
   if (sub === "status") {
@@ -521,7 +539,10 @@ export async function finishJob(s: Setup, client: FabricClient, wsName: string, 
     if (chain.length > 1) lines.push("cause:", ...formatChain(chain, 1).map((l) => `  ${l}`));
     lines.push(`full log: aihub fabric logs --workspace ${wsName} --item ${item.displayName} --job ${jobId}`);
   }
-  emit(s, { job: j, ...(chain.length ? { chain } : {}) }, lines.join("\n"));
+  // after a copy the SQL endpoint of the lakehouses it wrote to, so a query sees the new tables and rows (fabric.refreshSqlEndpointAfterCopy)
+  const refreshed = j.status === "Completed" ? await refreshAfterCopyRun(client, wsId, wsName, item, s.team, s.ctx.env) : [];
+  lines.push(...refreshed);
+  emit(s, { job: j, ...(chain.length ? { chain } : {}), ...(refreshed.length ? { sqlEndpointRefresh: refreshed } : {}) }, lines.join("\n"));
   if (j.status !== "Completed") throw new AihubError(`${item.displayName} ended as ${j.status}`);
 }
 
@@ -578,6 +599,17 @@ async function runMany(s: Setup, client: FabricClient, chosen: FabricWorkspace[]
   ctx.out(lines.join(String.fromCharCode(10)));
   const bad = rows.filter((r) => r.error || (v.wait && r.result?.status !== "Completed"));
   if (bad.length) throw new AihubError(`${bad.length} of ${rows.length} workspaces did not complete: ${bad.map((r) => r.ws.name).join(", ")}`);
+}
+
+/** `aihub fabric sql-endpoint refresh --workspace W --lakehouse L`: the metadata sync of a lakehouse's SQL endpoint (REST, no Spark). */
+async function sqlEndpointRefreshCmd(s: Setup): Promise<void> {
+  const client = makeClient(s.ctx, s.v);
+  const t = await target(s, client, false);
+  const lh = await client.resolveItem(t.id, need(s.v, "lakehouse", "name|id"), "Lakehouse");
+  if (s.v["dry-run"]) return dryRun(s, [`refresh the SQL endpoint metadata of ${lh.displayName} in ${where(t)}`]);
+  const r = await refreshSqlEndpoint(client, { workspaceId: t.id, lakehouseId: lh.id }, s.ctx.env, (s.ctx.now ?? Date.now)(), { workspace: t.ws.name, lakehouse: lh.displayName });
+  emit(s, r, r.line);
+  if (r.failed.length) throw new AihubError(`${r.failed.length} table(s) failed to sync`);
 }
 
 // ---- read commands -----------------------------------------------------------------

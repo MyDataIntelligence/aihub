@@ -108,6 +108,8 @@ describe("aihub fabric plan", () => {
     expect(out[3]).toContain("deploy: aihub fabric item update --workspace FEAT-test-project --item nb_load_orders --type Notebook --definition-dir fabric/nb_load_orders.Notebook");
     expect(out[3]).toContain("item create --workspace FEAT-test-project --type Notebook --name nb_load_orders --definition-dir fabric/nb_load_orders.Notebook");
     expect(out[4]).toContain("2. DataPipeline pl_orders (1 file): run: aihub fabric run --item pl_orders --wait");
+    // two independent changed items: one call that runs them together
+    expect(out).toContain("run together (independent): aihub fabric run --item nb_load_orders --item pl_orders --wait");
   });
 
   it("uses the feature workspace for a feature branch given with --branch", async () => {
