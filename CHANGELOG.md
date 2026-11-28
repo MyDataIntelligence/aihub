@@ -2,8 +2,14 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
-## Unreleased
+## 1.12.0
 
+- `aihub search all <text>`: Search Everywhere over Azure DevOps (work items, pull requests, repositories, files, code, wiki, pipelines, builds), ranked like PyCharm; `--kinds logs` finds an earlier error in pipeline logs (with a disk cache).
+- `aihub wiki update start|read|write|diff|apply|discard|list`: update wiki pages with the context of a story, PR or file (publish per page with a conflict check); `aihub wiki browse delete` names the subpages it removes.
+- preflight: bash steps on Windows, no expanded secrets left in `_temp`, scripts in a private per-run folder outside the repository. since-green: branch commits belong to their PR, the environment workspace without `--workspace`, one commit query.
+- Stories and Run End to End: default prompts from the installed package (a clear error instead of an empty prompt, `text` in `prompt list --json`); story actions without the extension; an item's own project for everything about it; `waiting`/`waitingFor`/`planFile` in the run state; `typeExists` in `stories form`; Azure DevOps-only commands work outside a git repository.
+- Change with Agent: `couldNotRun` for tests that cannot start, `tests.setup` in the copy, one rule to read criteria, plain-text commit and PR titles, a better TASK.md.
+- A set or worktree only counts as a working folder; recent items in build/test worlds, temp or `.git` folders are skipped.
 - `aihub fabric branch-workspace [--branch B] [--names-only] [--json]`: the workspace of a feature branch by the team's exact names from team.yaml (`found`, `none`, `ambiguous`, `skip` for main and staging, `unconfigured`); `--names-only` makes no Fabric call. Fabric Workbench and PyCharm Git ask it, so "Open Fabric Workspace" follows team.yaml. A test pins the prefix pitfall: `feature/x-nows` never gets the workspace of `feature/x`.
 
 ## 1.11.0
