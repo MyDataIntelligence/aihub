@@ -21,7 +21,7 @@ import { nextStoryBranch, openStoryArgs, rowDescription, storyNumberOf, storyPic
 import { windowChoice, openPath } from "./window";
 import { withUndo } from "./undoUi";
 import { addable, branchChoices, singleToSetArgs, validBranchName, type RepoPick } from "./singleToSet";
-import { notOnThisPc, openReposArgOf, preTicked, type NewSetRepo } from "./newSet";
+import { newBranchRow, notOnThisPc, openReposArgOf, preTicked, type NewSetRepo, type PerRepoBranch } from "./newSet";
 import { BAR_COMMANDS } from "./types";
 import { targetInfo } from "./repoStatus";
 import { branchesOf, copyName, gitRun, openOwn, ownWindowItems, worktreesOf } from "./ownWindow";
@@ -663,20 +663,20 @@ async function newSet(h: StoryHooks, arg: unknown): Promise<void> {
     { title: "Branch of the set", placeHolder: `${chosen.length} ${chosen.length === 1 ? "repository" : "repositories"}` },
   );
   if (!how) return;
-  let choice: { all: string } | { branches: Record<string, string> };
+  let choice: { all: string } | { branches: Record<string, PerRepoBranch> };
   if (how.all) {
     const name = (await vscode.window.showInputBox({ title: "New feature branch for all repositories", value: "feature/", valueSelection: [8, 8], validateInput: (v) => (validBranchName(v) && v.trim() !== "feature/" ? undefined : "Not a valid branch name") }))?.trim();
     if (!name) return;
     choice = { all: name };
   } else {
-    const branches: Record<string, string> = {};
+    const branches: Record<string, PerRepoBranch> = {};
     for (const c of chosen) {
-      let b: string | undefined;
+      let b: PerRepoBranch | undefined;
       if (c.repo.path) {
         const known = await branchesOf(gitRun, c.repo.path).catch(() => ({ all: [] as string[], local: new Set<string>(), remote: new Set<string>() }));
         const current = c.repo.branch ?? "";
         const names = [current, ...known.all.filter((x) => x !== current)].filter(Boolean);
-        b = (await vscode.window.showQuickPick(names.map((n) => ({ label: n, description: n === current ? "where its clone is now (used as it is)" : known.local.has(n) ? "local" : "on the remote" })), { title: `Branch for ${c.repo.name}`, placeHolder: "An existing branch" }))?.label;
+        b = await pickBranchOrNew(names, current, known.local, await defaultTarget(c.repo.path), c.repo.name);
       } else {
         // not on this PC yet: the branch is typed (it is checked out after the clone)
         b = (await vscode.window.showInputBox({ title: `Branch for ${c.repo.name}`, prompt: "An existing branch on Azure DevOps", value: "main", validateInput: (v) => (validBranchName(v) ? undefined : "Not a valid branch name") }))?.trim();
@@ -699,6 +699,36 @@ async function newSet(h: StoryHooks, arg: unknown): Promise<void> {
   // one engine for every "repositories as a set": clone, one story one set, the set in a new window, Undo
   const res = (await vscode.commands.executeCommand(BAR_COMMANDS.openReposAsSet, arg2)) as { error?: { kind: string; message: string } } | undefined;
   if (res?.error && res.error.kind !== "cancelled") void vscode.window.showWarningMessage(`AI Context Hub: no set was made: ${res.error.message}`);
+}
+
+/**
+ * The branch of one repository of New Set…: an existing branch, or a name typed that does not exist yet ("New Branch <name>, from
+ * <target>" on top, active, so Enter makes that branch from the target). Undefined when closed.
+ */
+async function pickBranchOrNew(names: string[], current: string, local: Set<string>, target: string, repo: string): Promise<PerRepoBranch | undefined> {
+  type Item = vscode.QuickPickItem & { name: string; isNew?: boolean };
+  const qp = vscode.window.createQuickPick<Item>();
+  qp.title = `Branch for ${repo}`;
+  qp.placeholder = "An existing branch, or type a new branch name";
+  const listed: Item[] = names.map((n) => ({ label: n, name: n, description: n === current ? "where its clone is now (used as it is)" : local.has(n) ? "local" : "on the remote" }));
+  qp.items = listed;
+  qp.onDidChangeValue((v) => {
+    const row = newBranchRow(v, names, target, validBranchName);
+    qp.items = row ? [{ label: row.label, description: row.description, name: row.newBranch, isNew: true, alwaysShow: true }, ...listed] : listed;
+    if (row) qp.activeItems = [qp.items[0]];
+  });
+  return new Promise((resolve) => {
+    qp.onDidAccept(() => {
+      const s = qp.selectedItems[0] ?? qp.activeItems[0];
+      resolve(s ? (s.isNew ? { newBranch: s.name, from: target } : s.name) : undefined);
+      qp.hide();
+    });
+    qp.onDidHide(() => {
+      resolve(undefined);
+      qp.dispose();
+    });
+    qp.show();
+  });
 }
 
 async function defaultTarget(dir: string): Promise<string> {
