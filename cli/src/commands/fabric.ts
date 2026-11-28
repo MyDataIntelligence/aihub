@@ -28,7 +28,7 @@ import {
 import { collectJobLogs, collectRefreshLogs, workspaceRuns } from "../lib/fabric-logs.js";
 import { classifyError } from "../lib/fabric-diag.js";
 import { clampLines, digestJob, formatDigest, WINDOW_BYTES, writeFullLog } from "../lib/fabric-digest.js";
-import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, failuresCmd, formatChain, resolveBranchWorkspace, livyCmd, notebookTestCmd, rootCause, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
+import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, factsLine, failuresCmd, formatChain, runFacts, resolveBranchWorkspace, livyCmd, notebookTestCmd, rootCause, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
 import { apiCmd, onelakeCmd, queryCmd } from "./fabric-api.js";
 import { itemNames, runItems } from "./fabric-run-many.js";
 import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, workspaceCmd } from "./fabric-extra.js";
@@ -542,7 +542,10 @@ export async function finishJob(s: Setup, client: FabricClient, wsName: string, 
   // after a copy the SQL endpoint of the lakehouses it wrote to, so a query sees the new tables and rows (fabric.refreshSqlEndpointAfterCopy)
   const refreshed = j.status === "Completed" ? await refreshAfterCopyRun(client, wsId, wsName, item, s.team, s.ctx.env) : [];
   lines.push(...refreshed);
-  emit(s, { job: j, ...(chain.length ? { chain } : {}), ...(refreshed.length ? { sqlEndpointRefresh: refreshed } : {}) }, lines.join("\n"));
+  // the facts a test result can quote (aihub pr tests add --actual): duration, rows read and copied per Copy activity
+  const facts = await runFacts(client, wsId, item, j).catch(() => undefined);
+  if (facts && factsLine(facts)) lines.push(`facts: ${factsLine(facts)}`);
+  emit(s, { job: j, ...(facts ? { facts } : {}), ...(chain.length ? { chain } : {}), ...(refreshed.length ? { sqlEndpointRefresh: refreshed } : {}) }, lines.join("\n"));
   if (j.status !== "Completed") throw new AihubError(`${item.displayName} ended as ${j.status}`);
 }
 

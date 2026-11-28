@@ -12,9 +12,9 @@ export const PR_LIST_USAGE =
   "aihub pr list [--mine|--reviewer] [--branch <b>] [--status active|completed|abandoned|all] [--repo <r>] [--builds] [--json]\n" +
   "aihub pr show --pr <n|url> [--json]\n" +
   "aihub pr comment [--pr <n|url>] --title \"<what>\" (--text <markdown>|--body-file f) [--closed] [--link-section <section>] [--json]\n" +
-  "aihub pr tests add [--pr <n|url>] --from-run <build> | --from-robot <build> | --from-fabric-job <ws>/<item>/<job> [--name <n>] [--json]\n" +
+  "aihub pr tests add [--pr <n|url>] (--from-run <build> | --from-robot <build> | --from-fabric-job <ws>/<item>/<job> | --link <url> --name <test> [--result pass|fail|partial]) --checked \"<what>\" --actual \"<real outcome>\" [--expected \"<what should>\"] [--criterion <n>] [--details-file q.md] [--name <n>] [--as-is] [--json]\n" +
   "aihub pr data-diff [--pr <n|url>] [--write] [--baseline <workspace>] [--feature <workspace>] [--json]\n" +
-  "    list: pull requests of the team.yaml repositories (or --repo); show: title, description head, branches, reviewers with votes, policies, threads; comment: a detail comment (closed thread) linked from a section; tests add: an honest row from a real run in the test table.";
+  "    list: pull requests of the team.yaml repositories (or --repo); show: title, description head, branches, reviewers with votes, policies, threads; comment: a detail comment (closed thread) linked from a section; tests add: a row in the test table with what was checked, expected, the real outcome and the evidence (details as a closed comment).";
 
 /** aihub pr list | pr show */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -39,6 +39,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     "from-robot": { type: "string" },
     "from-fabric-job": { type: "string" },
     name: { type: "string" },
+    link: { type: "string" },
+    result: { type: "string" },
+    checked: { type: "string" },
+    expected: { type: "string" },
+    actual: { type: "string" },
+    criterion: { type: "string" },
+    "details-file": { type: "string" },
+    "as-is": { type: "boolean" },
     json: { type: "boolean" },
   }, true).values;
   if (sub === "list") return void ctx.out(await prList(ctx, { mine: v.mine, reviewer: v.reviewer, branch: v.branch, status: v.status, repo: v.repo, json: v.json, builds: v.builds }));
@@ -48,8 +56,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (sub === "comment") return void ctx.out(await prComment(ctx, { pr: v.pr, title: v.title, text: v.text, bodyFile: v["body-file"], closed: v.closed, linkSection: v["link-section"], json: v.json }));
   if (sub === "tests") {
-    if (rest[0] !== "add") throw new AihubError("usage: aihub pr tests add [--pr N] --from-run <build> | --from-robot <build> | --from-fabric-job <workspace>/<item>/<job> [--name <name>]");
-    return void ctx.out(await prTestsAdd(ctx, { pr: v.pr, fromRun: v["from-run"], fromRobot: v["from-robot"], fromFabricJob: v["from-fabric-job"], name: v.name, json: v.json }));
+    if (rest[0] !== "add") throw new AihubError(`usage: ${PR_LIST_USAGE.split("\n").find((l) => l.startsWith("aihub pr tests add"))}`);
+    return void ctx.out(
+      await prTestsAdd(ctx, { pr: v.pr, fromRun: v["from-run"], fromRobot: v["from-robot"], fromFabricJob: v["from-fabric-job"], link: v.link, result: v.result, name: v.name, checked: v.checked, expected: v.expected, actual: v.actual, criterion: v.criterion, detailsFile: v["details-file"], asIs: v["as-is"], json: v.json }),
+    );
   }
   if (sub === "data-diff") return void ctx.out(await prDataDiff(ctx, { pr: v.pr, write: v.write, baseline: v.baseline, feature: v.feature, json: v.json }, fabricRunner(ctx, fabricRun)));
   throw new AihubError(`usage: ${PR_LIST_USAGE}`);

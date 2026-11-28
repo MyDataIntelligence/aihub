@@ -323,7 +323,7 @@ export interface Link {
   detail?: string;
 }
 
-async function activityRuns(client: FabricClient, wsId: string, runId: string, job?: { start?: string; end?: string }): Promise<any[]> {
+export async function activityRuns(client: FabricClient, wsId: string, runId: string, job?: { start?: string; end?: string }): Promise<any[]> {
   const day = 86_400_000;
   const after = new Date((parseUtc(job?.start) || Date.now()) - day).toISOString();
   const before = new Date((parseUtc(job?.end) || Date.now()) + day).toISOString();
@@ -897,3 +897,29 @@ function defaultSpawn(cmd: string, args: string[], cwd: string, timeoutMs: numbe
 
 void routeOf;
 void MAX_FILES;
+
+/** The facts of a finished run that a test result can quote: its duration and, per Copy activity, the rows read and copied. */
+export interface RunFacts {
+  durationMs?: number;
+  copies: { activity: string; rowsRead?: number; rowsCopied?: number; status?: string }[];
+}
+
+export async function runFacts(client: FabricClient, wsId: string, item: FabricItem, job: JobInstance): Promise<RunFacts> {
+  const ms = job.startTimeUtc && job.endTimeUtc ? parseUtc(job.endTimeUtc) - parseUtc(job.startTimeUtc) : undefined;
+  const facts: RunFacts = { ...(ms && ms > 0 ? { durationMs: ms } : {}), copies: [] };
+  if (item.type !== "DataPipeline") return facts;
+  const runs = await activityRuns(client, wsId, job.id, { start: job.startTimeUtc, end: job.endTimeUtc }).catch(() => []);
+  for (const a of runs.filter((x: any) => /copy/i.test(String(x.activityType)))) {
+    const out = a.output ?? {};
+    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    facts.copies.push({ activity: String(a.activityName ?? "Copy"), rowsRead: n(out.rowsRead), rowsCopied: n(out.rowsCopied), status: a.status });
+  }
+  return facts;
+}
+
+/** "duration 43s; Copy orders: 12,345 rows read, 12,345 copied" */
+export function factsLine(f: RunFacts): string {
+  const parts = [f.durationMs !== undefined ? `duration ${Math.round(f.durationMs / 1000)}s` : ""];
+  for (const c of f.copies) parts.push(`${c.activity}: ${c.rowsRead ?? "?"} rows read, ${c.rowsCopied ?? "?"} copied${c.status && !/succeed/i.test(c.status) ? ` (${c.status})` : ""}`);
+  return parts.filter(Boolean).join("; ");
+}

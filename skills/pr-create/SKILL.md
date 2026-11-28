@@ -21,17 +21,16 @@ The CLI adds the story's criteria table. Not all proven: exit 5, nothing written
 Write short, for the reviewer, only under the team template's headings: what changes, why, what users must do. Tests: functional tests really done with result, else "Not run yet." No unit-test counts, environment problems or coordination (refused).
 
 ## Results go into the PR, not only into the chat
-- A run: `aihub pr tests add --from-run <id>` (or `--from-robot`, `--from-fabric-job ws/item/job`): a row in the test table.
-- A detail (log excerpt, query result): `aihub pr comment --title "<what>" --body-file d.md --closed --link-section "<test heading>"`.
+- Per test what was checked and the REAL outcome (rows before/after, values, deviations), never only "passed + link":
+  `aihub pr tests add --from-fabric-job ws/item/job --checked "<what>" --expected "<should>" --actual "<real>" --details-file q.md` (or `--from-run <id>`, `--link <url> --name <test>`). `fabric run --wait` prints the facts (rows, duration); `q.md` holds the query and its outcome: a closed comment linked from the row.
 - Data before/after: `aihub pr data-diff --write`; dbt: `aihub dbt impact --write`.
 A branch template's block ("Release metadata") stays last; the CLI keeps it there.
 
 ## Actions for the platform's users
-From `aihub pr impact`: per action their files, the field old -> new (or the new required field with an example) and how to check.
-Good: "- jobs/orders_ingest.yaml: rename target_table -> destination.table; check: make validate-jobs"
+From `aihub pr impact`: per action their files, field old -> new and how to check, e.g. "- jobs/x.yaml: rename target_table -> destination.table; check: make validate-jobs".
 
 ## What the CLI fills
 Pushes the branch; target, title, story link, commits, empty sections and template come from the repo and `team.yaml`.
 
 ## If it fails
-Read the error. Login or team file problem: `aihub doctor`. Never invent links or ids.
+Login or team file problem: `aihub doctor`. Never invent links or ids.

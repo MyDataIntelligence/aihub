@@ -58,6 +58,16 @@ export interface Evidence {
   durationMs?: number;
   /** short extra, e.g. "12/12 tests" */
   detail?: string;
+  /** what the test checked, e.g. "rows of gold.orders for 2026-11-27, column customer_id not empty" */
+  checked?: string;
+  /** what should come out */
+  expected?: string;
+  /** what really came out: numbers, values, deviations */
+  actual?: string;
+  /** the acceptance criterion this proves (number or short text) */
+  criterion?: string;
+  /** link to the closed detail comment (query and outcome) */
+  details?: string;
 }
 
 const WORDS: Record<string, Record<Outcome, string>> = {
@@ -78,9 +88,14 @@ const rowCells = (line: string): string[] => line.trim().replace(/^\|/, "").repl
 const isSeparator = (line: string): boolean => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line.trim());
 const isPlaceholderRow = (cells: string[]): boolean => cells.every((c) => c === "" || /^-+$/.test(c) || /^<[^>]*>$/.test(c));
 
+type Role = "name" | "result" | "link" | "duration" | "checked" | "expected" | "actual" | "other";
+
 /** Which column of a header holds what; unknown headers are filled with "-". */
-function columnRole(h: string): "name" | "result" | "link" | "duration" | "other" {
+function columnRole(h: string): Role {
   const t = h.toLowerCase();
+  if (/gecontroleerd|checked|controle/.test(t)) return "checked";
+  if (/verwacht|expected/.test(t)) return "expected";
+  if (/werkelijk|actual/.test(t)) return "actual";
   if (/duur|duration|tijd|time/.test(t)) return "duration";
   if (/link|bewijs|evidence|url|run/.test(t)) return "link";
   if (/result|resultaat|status|uitkomst|outcome/.test(t)) return "result";
@@ -90,8 +105,63 @@ function columnRole(h: string): "name" | "result" | "link" | "duration" | "other
 
 const NOT_RUN = /^(not run( yet)?|nog niet uitgevoerd)\.?$/i;
 
+/** The columns of the "Functionele tests" table of the PR gold standard. */
+export const GOLD_HEADER: Record<"nl" | "en", string[]> = {
+  nl: ["Test", "Wat gecontroleerd", "Verwacht", "Werkelijk", "Bewijs"],
+  en: ["Test", "What was checked", "Expected", "Actual", "Evidence"],
+};
+
+/**
+ * Adds (or refreshes, matched by link) one row with what was checked and the real outcome to the test table: the gold-standard
+ * columns (test · what was checked · expected · actual · evidence). An older table of the PR gets the missing columns ("-" in its
+ * rows); a template placeholder row goes. The table lives in the team's test section, else a new "Tests" section.
+ */
+export function addResultRow(description: string, ev: Evidence, lang: string | undefined): { description: string; heading: string; replaced: boolean } {
+  const L = lang === "nl" ? "nl" : "en";
+  const w = WORDS[L];
+  const parsed = parseSections(description);
+  const sec = parsed.sections.find((s) => fallbackKindOf(s.heading) === "tests") ?? parsed.sections.find((s) => /test|validatie|verification|verificatie/i.test(s.heading));
+  const heading = sec?.heading ?? "Tests";
+  const lines = (sec?.body ?? "").split("\n");
+  const first = lines.findIndex((line, index) => line.trim().startsWith("|") && isSeparator(lines[index + 1] ?? ""));
+  let last = first;
+  if (first >= 0) while (last + 1 < lines.length && lines[last + 1].trim().startsWith("|")) last++;
+  const oldHeader = first >= 0 ? rowCells(lines[first]) : [];
+  const oldRoles = oldHeader.map(columnRole);
+  // the gold columns, keeping the names the PR already uses for the roles it has
+  const want: Role[] = ["name", "checked", "expected", "actual", "link"];
+  const header = want.map((r, i) => (oldRoles.includes(r) ? oldHeader[oldRoles.indexOf(r)] : GOLD_HEADER[L][i]));
+  const outcome = ev.result === "pass" ? "" : ` (${w[ev.result]})`;
+  const evidence = [`[${L === "nl" ? "run" : "run"}](${ev.link})`, ev.details ? `[details](${ev.details})` : "", ev.durationMs !== undefined ? duration(ev.durationMs) : ""].filter(Boolean).join(" · ");
+  const checked = `${ev.checked ?? "-"}${ev.criterion ? ` (${L === "nl" ? "criterium" : "criterion"} ${ev.criterion})` : ""}`;
+  const row = `| ${[cell(ev.name), cell(checked), cell(ev.expected ?? "-"), cell(`${ev.actual ?? (ev.detail ?? w[ev.result])}${ev.actual ? outcome : ""}`), evidence].join(" | ")} |`;
+  // the rows of an older table, moved into the gold columns
+  const old = first >= 0 ? lines.slice(first + 2, last + 1) : [];
+  let replaced = false;
+  const rows: string[] = [];
+  for (const l of old) {
+    const cells = rowCells(l);
+    if (isPlaceholderRow(cells)) continue;
+    if (l.includes(`](${ev.link})`)) {
+      rows.push(row);
+      replaced = true;
+      continue;
+    }
+    const by = (r: Role) => (oldRoles.includes(r) ? cells[oldRoles.indexOf(r)] ?? "-" : "-");
+    const actual = by("actual") !== "-" ? by("actual") : by("result");
+    rows.push(`| ${[by("name"), by("checked"), by("expected"), actual, by("link")].join(" | ")} |`);
+  }
+  if (!replaced) rows.push(row);
+  const table = [`| ${header.join(" | ")} |`, `|${header.map(() => "---").join("|")}|`, ...rows];
+  const before = (first >= 0 ? lines.slice(0, first) : lines).filter((l) => !NOT_RUN.test(l.trim()));
+  const after = first >= 0 ? lines.slice(last + 1) : [];
+  const body = [...before, ...(before.some((l) => l.trim()) ? [""] : []), ...table, ...after].join("\n").trim();
+  return { description: editSection(description, heading, { replace: body }), heading, replaced };
+}
+
 /** Adds (or refreshes, matched by link) one evidence row in the test table of the description; creates the table when there is none. */
 export function addTestRow(description: string, ev: Evidence, lang: string | undefined): { description: string; heading: string; replaced: boolean } {
+  if (ev.checked || ev.actual) return addResultRow(description, ev, lang);
   const w = WORDS[lang === "nl" ? "nl" : "en"];
   const nl = lang === "nl";
   const parsed = parseSections(description);
@@ -187,29 +257,68 @@ export interface TestsAddOpts {
   fromRun?: string;
   fromRobot?: string;
   fromFabricJob?: string;
+  /** a test without a run in Azure DevOps or Fabric: its evidence link (a query result, a screenshot, a report) */
+  link?: string;
+  /** with --link: pass | fail | partial (default pass) */
+  result?: string;
   name?: string;
+  /** what the test checked */
+  checked?: string;
+  expected?: string;
+  /** the real outcome: numbers, values, deviations */
+  actual?: string;
+  criterion?: string;
+  /** the query and its outcome: posted as a closed comment, linked from the row */
+  detailsFile?: string;
+  /** a status and a link without what was checked and what came out (only when the user wants it) */
+  asIs?: boolean;
   json?: boolean;
 }
 
+/** A test result needs what was checked and what really came out; a status and a link alone are not enough (PR gold standard). */
+export const NEEDS_FACTS =
+  'a test result says what was checked and what really came out: add --checked "<what>" --actual "<real numbers or values>" (and --expected "<what should>"; --details-file q.md for the query and its outcome). A status and a link alone are not a test result; --as-is only when the user wants that.';
+
 export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
-  const given = [o.fromRun, o.fromRobot, o.fromFabricJob].filter(Boolean);
-  if (given.length !== 1) throw new AihubError("pass exactly one of --from-run <build id>, --from-robot <build id> or --from-fabric-job <workspace>/<item>/<job>");
+  const given = [o.fromRun, o.fromRobot, o.fromFabricJob, o.link].filter(Boolean);
+  if (given.length !== 1) throw new AihubError("pass exactly one of --from-run <build id>, --from-robot <build id>, --from-fabric-job <workspace>/<item>/<job> or --link <url> --name <test>");
+  if (o.link && !o.name?.trim()) throw new AihubError("--link needs --name \"<test>\"");
+  if (!o.asIs && !(o.checked?.trim() && o.actual?.trim())) throw new AihubError(NEEDS_FACTS);
   const { root, client } = repoClient(ctx);
   const team = loadTeam(root);
   const pr = await resolvePr(ctx, client, root, o.pr);
   let ev: Evidence;
-  if (o.fromFabricJob) ev = await evidenceFromFabricJob(ctx, o.fromFabricJob);
+  if (o.link) {
+    const r = (o.result ?? "pass").toLowerCase();
+    if (!["pass", "fail", "partial"].includes(r)) throw new AihubError("--result must be pass, fail or partial");
+    ev = { name: o.name!.trim(), result: r as Outcome, link: o.link.trim() };
+  } else if (o.fromFabricJob) ev = await evidenceFromFabricJob(ctx, o.fromFabricJob);
   else {
     const id = Number(o.fromRun ?? o.fromRobot);
     if (!Number.isInteger(id) || id <= 0) throw new AihubError("the run id must be a number (see aihub pipeline runs)");
     ev = await evidenceFromBuild(client, id, o.fromRobot ? "Robot" : "");
   }
   if (o.name) ev.name = o.name;
+  if (o.checked?.trim()) ev.checked = o.checked.trim();
+  if (o.expected?.trim()) ev.expected = o.expected.trim();
+  if (o.actual?.trim()) ev.actual = o.actual.trim();
+  if (o.criterion?.trim()) ev.criterion = o.criterion.trim();
+  // the detail (query and outcome) as a closed thread; the row links to it
+  if (o.detailsFile) {
+    const text = readUtf8(o.detailsFile).trim();
+    if (text) {
+      const thread = await client.post<{ id: number }>(`${client.repoPath()}/pullrequests/${pr.pullRequestId}/threads`, {
+        comments: [{ parentCommentId: 0, content: `**Test: ${ev.name}**\n\n${text}`, commentType: 1 }],
+        status: "closed",
+      });
+      ev.details = threadUrl(client.prUrl(pr.pullRequestId), thread.id);
+    }
+  }
   const full = await getPr(client, pr.pullRequestId);
   const out = addTestRow(full.description ?? "", ev, (team as { language?: string }).language);
   checkDescriptionLength(out.description);
   await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { description: out.description });
   return o.json
     ? JSON.stringify({ pr: pr.pullRequestId, section: out.heading, replaced: out.replaced, evidence: ev })
-    : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}`;
+    : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.actual ? `${ev.checked} -> ${ev.actual}` : ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}${ev.details ? `; details: ${ev.details}` : ""}`;
 }
