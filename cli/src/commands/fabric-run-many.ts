@@ -3,6 +3,7 @@ import { AihubError } from "../lib/errors.js";
 import { classifyError } from "../lib/fabric-diag.js";
 import { executionDataFromParams, isDone, type FabricClient, type FabricItem, type FabricWorkspace, type JobInstance } from "../lib/fabric.js";
 import { durationText, oneLine, toTable } from "../lib/fabric-ops.js";
+import { refreshAfterCopyRun } from "../lib/fabric-sql-refresh.js";
 import { CAPACITY_HINT, formatChain, rootCause, type Link } from "./fabric-deep.js";
 import { dryRun, emit, type Setup } from "./fabric.js";
 
@@ -71,8 +72,8 @@ export async function runItems(s: Setup, client: FabricClient, ws: FabricWorkspa
   const type = v.type as string | undefined;
   const items: FabricItem[] = [];
   for (const n of names) items.push(await client.resolveItem(wsId, n, type));
-  const notRunnable = items.filter((i) => !["Notebook", "DataPipeline"].includes(i.type));
-  if (notRunnable.length) throw new AihubError(`only notebooks and pipelines run on demand: ${notRunnable.map((i) => `${i.displayName} (${i.type})`).join(", ")}. Nothing was started.`);
+  const notRunnable = items.filter((i) => !["Notebook", "DataPipeline", "CopyJob"].includes(i.type));
+  if (notRunnable.length) throw new AihubError(`only notebooks, pipelines and Copy jobs run on demand: ${notRunnable.map((i) => `${i.displayName} (${i.type})`).join(", ")}. Nothing was started.`);
   const max = maxParallelSpark(s.team);
   const exec = (item: FabricItem) => (v["params-file"] ? executionDataFromParams(readFileSync(v["params-file"] as string, "utf8"), item) : undefined);
   if (v["dry-run"]) {
@@ -87,6 +88,7 @@ export async function runItems(s: Setup, client: FabricClient, ws: FabricWorkspa
   const pollMs = Number(ctx.env.AIHUB_POLL_MS ?? 5000);
   const started = Date.now();
   const timeoutMs = 6 * 3600_000;
+  const refreshed: string[] = [];
 
   const startNow = async () => {
     for (const r of startable(rows, max)) {
@@ -144,8 +146,11 @@ export async function runItems(s: Setup, client: FabricClient, ws: FabricWorkspa
     for (const r of rows.filter((x) => x.job?.status === "Failed")) {
       r.chain = await rootCause(client, wsId, r.item, r.job!).catch(() => []);
     }
+    // after a copy the SQL endpoint of the lakehouses it wrote to (each once), so a query sees the new tables and rows
+    const done = new Set<string>();
+    for (const r of rows.filter((x) => x.job?.status === "Completed")) refreshed.push(...(await refreshAfterCopyRun(client, wsId, ws.name, r.item, s.team, ctx.env, done)));
   }
-  report(s, ws, rows, Date.now() - started);
+  report(s, ws, rows, Date.now() - started, refreshed);
 }
 
 const cause = (r: RunRow): string => {
@@ -158,12 +163,13 @@ const cause = (r: RunRow): string => {
 const duration = (j?: JobInstance) => (j?.startTimeUtc ? durationText(j.startTimeUtc, j.endTimeUtc) : "-");
 const seconds = (ms: number) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s` : `${Math.round(ms / 1000)}s`);
 
-function report(s: Setup, ws: FabricWorkspace, rows: RunRow[], wallMs: number): void {
+function report(s: Setup, ws: FabricWorkspace, rows: RunRow[], wallMs: number, refreshed: string[] = []): void {
   const status = (r: RunRow) => (r.state === "error" ? "Error" : r.job?.status ?? (r.state === "queued" ? "Waiting for a Spark slot" : "Started"));
   const lines = [
     `${rows.length} item(s) in ${ws.name} (${ws.environment})${s.v.wait ? `, ${seconds(wallMs)} for all together` : ""}`,
     toTable([["item", "type", "status", "duration", "job", "cause"], ...rows.map((r) => [r.item.displayName, r.item.type, status(r), duration(r.job), r.jobId ?? "-", cause(r) || "-"])]),
   ];
+  lines.push(...refreshed);
   const queued = rows.filter((r) => r.state === "queued");
   if (!s.v.wait && queued.length) lines.push(`${queued.length} Spark item(s) wait for a free slot (fabric.maxParallelSpark): run the same call with --wait to start them as slots free`);
   for (const r of rows.filter((x) => x.job?.status === "Failed")) {
@@ -172,7 +178,7 @@ function report(s: Setup, ws: FabricWorkspace, rows: RunRow[], wallMs: number): 
   }
   emit(
     s,
-    { workspace: ws.name, wallMs: s.v.wait ? wallMs : undefined, items: rows.map((r) => ({ item: r.item.displayName, type: r.item.type, status: status(r), job: r.jobId ?? null, duration: duration(r.job), cause: cause(r) || null })) },
+    { workspace: ws.name, wallMs: s.v.wait ? wallMs : undefined, ...(refreshed.length ? { sqlEndpointRefresh: refreshed } : {}), items: rows.map((r) => ({ item: r.item.displayName, type: r.item.type, status: status(r), job: r.jobId ?? null, duration: duration(r.job), cause: cause(r) || null })) },
     lines.join("\n"),
   );
   const bad = rows.filter((r) => r.state === "error" || (s.v.wait && r.job?.status !== "Completed"));

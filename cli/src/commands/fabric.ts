@@ -39,6 +39,7 @@ import { FabricIdentity, identityJson } from "../lib/fabric-auth.js";
 import { redact } from "../lib/fabric-redact.js";
 import { buildTestPlan, testStrategy } from "../lib/fabric-testplan.js";
 import { loadTeam } from "../lib/team.js";
+import { lastRefresh, refreshAfterCopyRun, refreshSqlEndpoint } from "../lib/fabric-sql-refresh.js";
 import { missingSetting } from "../lib/team-guide.js";
 
 const OPTIONS = {
@@ -292,6 +293,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       return livyCmd(s, pos[0]);
     case "failures":
       return failuresCmd(s);
+    case "sql-endpoint":
+      if (pos[0] === "refresh") return sqlEndpointRefreshCmd(s);
+      throw new AihubError("usage: aihub fabric sql-endpoint refresh --workspace W --lakehouse L");
     case "branch-workspace":
       return branchWorkspaceCmd(s);
     case "deployed":
@@ -535,7 +539,10 @@ export async function finishJob(s: Setup, client: FabricClient, wsName: string, 
     if (chain.length > 1) lines.push("cause:", ...formatChain(chain, 1).map((l) => `  ${l}`));
     lines.push(`full log: aihub fabric logs --workspace ${wsName} --item ${item.displayName} --job ${jobId}`);
   }
-  emit(s, { job: j, ...(chain.length ? { chain } : {}) }, lines.join("\n"));
+  // after a copy the SQL endpoint of the lakehouses it wrote to, so a query sees the new tables and rows (fabric.refreshSqlEndpointAfterCopy)
+  const refreshed = j.status === "Completed" ? await refreshAfterCopyRun(client, wsId, wsName, item, s.team, s.ctx.env) : [];
+  lines.push(...refreshed);
+  emit(s, { job: j, ...(chain.length ? { chain } : {}), ...(refreshed.length ? { sqlEndpointRefresh: refreshed } : {}) }, lines.join("\n"));
   if (j.status !== "Completed") throw new AihubError(`${item.displayName} ended as ${j.status}`);
 }
 
@@ -592,6 +599,17 @@ async function runMany(s: Setup, client: FabricClient, chosen: FabricWorkspace[]
   ctx.out(lines.join(String.fromCharCode(10)));
   const bad = rows.filter((r) => r.error || (v.wait && r.result?.status !== "Completed"));
   if (bad.length) throw new AihubError(`${bad.length} of ${rows.length} workspaces did not complete: ${bad.map((r) => r.ws.name).join(", ")}`);
+}
+
+/** `aihub fabric sql-endpoint refresh --workspace W --lakehouse L`: the metadata sync of a lakehouse's SQL endpoint (REST, no Spark). */
+async function sqlEndpointRefreshCmd(s: Setup): Promise<void> {
+  const client = makeClient(s.ctx, s.v);
+  const t = await target(s, client, false);
+  const lh = await client.resolveItem(t.id, need(s.v, "lakehouse", "name|id"), "Lakehouse");
+  if (s.v["dry-run"]) return dryRun(s, [`refresh the SQL endpoint metadata of ${lh.displayName} in ${where(t)}`]);
+  const r = await refreshSqlEndpoint(client, { workspaceId: t.id, lakehouseId: lh.id }, s.ctx.env, (s.ctx.now ?? Date.now)(), { workspace: t.ws.name, lakehouse: lh.displayName });
+  emit(s, r, r.line);
+  if (r.failed.length) throw new AihubError(`${r.failed.length} table(s) failed to sync`);
 }
 
 // ---- read commands -----------------------------------------------------------------

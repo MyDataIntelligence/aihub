@@ -114,7 +114,7 @@ describe("aihub fabric run with several items", () => {
 
   it("refuses items that cannot run, and a dry-run starts nothing", async () => {
     const bad = await run(team(), ["--item", "nb_a", "--item", "lh_core", "--wait"], fabric());
-    expect(bad.errs.join(" ")).toContain("only notebooks and pipelines run on demand: lh_core (Lakehouse)");
+    expect(bad.errs.join(" ")).toContain("only notebooks, pipelines and Copy jobs run on demand: lh_core (Lakehouse)");
     const dry = await run(team(), ["--item", "nb_a", "--item", "pl_x", "--dry-run"], fabric());
     expect(dry.out).toContain("at most 6 at a time");
     expect(dry.calls.some((c) => c.method === "POST")).toBe(false);
