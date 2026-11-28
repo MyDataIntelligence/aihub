@@ -32,8 +32,11 @@ export type StateKind = "criteria" | "run";
 export function storySetFolder(ctx: Ctx, id: number): string | undefined {
   const here = setFolderOf(ctx.cwd);
   if (here && readSetFile(here)?.top.story === id) return here;
+  const now = (ctx.now ?? Date.now)();
+  const find = (refresh: boolean) => scanThisPc(ctx.env, ctx.cwd, { now, refresh }).sets.find((x) => x.story === id && x.repos.some((r) => r.exists))?.folder;
   try {
-    return scanThisPc(ctx.env, ctx.cwd, { now: (ctx.now ?? Date.now)() }).sets.find((x) => x.story === id && x.repos.some((r) => r.exists))?.folder;
+    // the cached scan first; a set made a moment ago (Run End to End just opened it) is not in it yet: look once more
+    return find(false) ?? find(true);
   } catch {
     return undefined;
   }
