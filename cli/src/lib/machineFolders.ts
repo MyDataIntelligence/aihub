@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { configHome } from "./configHome.js";
-import { lookInFolders, MAX_DEPTH, readLookIn, scanMachine, type Scan } from "./machineScan.js";
+import { insideGitDir, lookInFolders, MAX_DEPTH, readLookIn, scanMachine, type Scan } from "./machineScan.js";
 import { pathKey, readRecentUse } from "./recentUse.js";
 import { readSetFile } from "./setFile.js";
 import { findSet } from "./setInfo.js";
@@ -70,6 +70,22 @@ export function configuredClones(env: NodeJS.ProcessEnv): string[] {
   return out;
 }
 
+/**
+ * Places that are never "repositories on this PC" by themselves: build and test worlds (`%LOCALAPPDATA%\AIContextHub\build`),
+ * the temp folder, and anything inside a `.git` folder. A recent item, a configured clone or a set that points there is
+ * skipped as a recent item; the folder in use, configured clones, an explicit `lookin.json` or AIHUB_COMMON_ROOTS still count.
+ */
+export function scratchRoots(env: NodeJS.ProcessEnv = process.env): string[] {
+  const local = env.LOCALAPPDATA || (process.platform === "win32" ? join(homedir(), "AppData", "Local") : "");
+  return [...(local ? [join(local, "AIContextHub", "build")] : []), tmpdir()].map((p) => pathKey(p));
+}
+
+export function isScratchPlace(p: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (insideGitDir(p)) return true;
+  const k = pathKey(p);
+  return scratchRoots(env).some((r) => k === r || k.startsWith(r + "/"));
+}
+
 /** Paths this PC is known to use: the folder in use (a set or a repository), the recent items, the configured clones, `extra`. */
 export function knownPlaces(env: NodeJS.ProcessEnv, inUse?: string, extra: string[] = []): string[] {
   // a workspace file stands for the set folder it is in (and the clones that set came from)
@@ -80,8 +96,10 @@ export function knownPlaces(env: NodeJS.ProcessEnv, inUse?: string, extra: strin
     const root = repoRootOf(inUse);
     if (root) k.push(root);
   }
-  for (const r of readRecentUse(env)) k.push(...(r.kind === "set" ? setPlaces(dirname(r.id)) : [r.id]));
-  return k;
+  // a recent item in a build or test world, the temp folder or a .git folder is no repository of this PC (it was opened once
+  // by a test or an agent); the folder in use, the configured clones and what the caller passes stay as they are
+  for (const r of readRecentUse(env)) k.push(...(r.kind === "set" ? setPlaces(dirname(r.id)) : [r.id]).filter((p) => !isScratchPlace(p, env)));
+  return k.filter((p) => !insideGitDir(p));
 }
 
 /** The personal list, else the parents of everything known plus the usual folders that exist; nested ones are covered by their parent. */
