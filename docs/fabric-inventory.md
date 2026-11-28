@@ -59,7 +59,7 @@ Source: the legacy Hub (`MyDataIntelligence/extensions`, tag `legacy/hub-surface
 | resolve_item | read | custom handler | `aihub fabric item show (name or id, did-you-mean)` | ported |
 | create_item | write | POST workspaces/{ws}/items | `aihub fabric item create` (also `api create_item`) | ported, live |
 | update_item | write | PATCH workspaces/{ws}/items/{item} | `aihub fabric item rename` (also `api update_item`) | ported, live |
-| delete_item | write | DELETE workspaces/{ws}/items/{item} | `aihub fabric item delete --yes` (also `api delete_item`) | ported, live |
+| delete_item | write | DELETE workspaces/{ws}/items/{item} | `aihub fabric item delete --yes` (also `api delete_item`; a VariableLibrary is refused) | ported, live |
 | move_item | write | POST workspaces/{ws}/items/{item}/move | `aihub fabric api move_item` | ported (generic) |
 | get_definition | read | POST workspaces/{ws}/items/{item}/getDefinition | `aihub fabric item definition [--out]` (also `api get_definition`) | ported, live |
 | update_item_definition | write | POST workspaces/{ws}/items/{item}/updateDefinition | `aihub fabric item update` (also `api update_item_definition`); `aihub fabric item edit --set name=value \| --replace old --with new [--run --wait]` reads, changes and writes the definition in one call | ported, live (`item edit` unit-tested, not yet live) |

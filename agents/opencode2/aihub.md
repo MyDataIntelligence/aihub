@@ -60,6 +60,12 @@ permissions:
     resource: "az * delete*"
     effect: deny
   - action: shell
+    resource: "az boards work-item delete*"
+    effect: deny
+  - action: shell
+    resource: "az pipelines variable-group delete*"
+    effect: deny
+  - action: shell
     resource: "az repos pr update*"
     effect: allow
   - action: shell

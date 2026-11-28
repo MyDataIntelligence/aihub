@@ -1,10 +1,11 @@
+import { refuseDelete } from "./refusedDeletes.js";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { trace } from "./trace.js";
 import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { confirmDelete, cut, day, emit, encode, table, top, type Flags } from "./devops.js";
+import { cut, day, emit, encode, table, top, type Flags } from "./devops.js";
 
 /** Short field names accepted by `workitem update --field name=value`. */
 export const FIELD_ALIASES: Record<string, string> = {
@@ -127,10 +128,9 @@ export async function itemUpdate(c: AdoClient, ctx: Ctx, v: Flags, id: number, f
   emit(ctx, v, { id, changed: ops.map((o) => o.path.replace("/fields/", "")) }, `${trace.dryRun ? "dry-run: would update" : "updated"} AB#${id}: ${ops.map((o) => o.path.replace("/fields/", "")).join(", ")}`);
 }
 
-export async function itemDelete(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
-  confirmDelete(v, `work item ${id} (it goes to the recycle bin)`);
-  await c.del(`wit/workitems/${id}`);
-  emit(ctx, v, { id, deleted: !trace.dryRun }, `${trace.dryRun ? "dry-run: would move" : "moved"} AB#${id} to the recycle bin (restore: aihub workitem restore --id ${id})`);
+/** Never: deleting a work item is refused, also with --yes (refusedDeletes.ts). */
+export async function itemDelete(_c: AdoClient, _ctx: Ctx, _v: Flags, _id: number): Promise<void> {
+  refuseDelete("work items");
 }
 
 export async function itemRestore(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {

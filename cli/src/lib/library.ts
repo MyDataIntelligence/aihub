@@ -1,3 +1,4 @@
+import { refuseDelete } from "./refusedDeletes.js";
 import { trace } from "./trace.js";
 import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
@@ -146,12 +147,9 @@ export async function libraryUnset(c: AdoClient, ctx: Ctx, v: Flags, ref: string
   emit(ctx, v, { group: g.name, removed: name }, trace.dryRun ? `dry-run: would remove ${name} from '${g.name}'` : `removed ${name} from '${g.name}'`);
 }
 
-export async function libraryDelete(c: AdoClient, ctx: Ctx, v: Flags, ref: string): Promise<void> {
-  const g = await findGroup(c, ref);
-  guardStage(g.name, v, "variable group");
-  const p = await projectRef(c);
-  await c.del(`${VG}/${g.id}`, { ...PREVIEW, projectIds: p.id });
-  emit(ctx, v, { id: g.id, name: g.name, deleted: !trace.dryRun }, trace.dryRun ? `dry-run: would delete variable group '${g.name}'` : `deleted variable group '${g.name}'`);
+/** Never: deleting a variable group (a variable library) is refused, also with --yes (refusedDeletes.ts). */
+export async function libraryDelete(_c: AdoClient, _ctx: Ctx, _v: Flags, _ref: string): Promise<void> {
+  refuseDelete("variable libraries");
 }
 
 /** Authorize a pipeline to use a group (the portal's "Pipeline permissions"). */

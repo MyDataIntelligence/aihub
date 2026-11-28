@@ -1,3 +1,4 @@
+import { isVariableLibrary, refuseDelete } from "../lib/refusedDeletes.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { AihubError } from "../lib/errors.js";
 import { didYouMean, FabricHttpError, type FabricClient } from "../lib/fabric.js";
@@ -58,7 +59,9 @@ export async function apiCmd(s: Setup, pos: string[]): Promise<void> {
   let url = row.url;
   if (url.includes("{item}")) {
     if (!t) throw new AihubError(`${row.name} needs a workspace`);
-    url = url.replace("{item}", (await itemArg(s, client, t.id)).id);
+    const it = await itemArg(s, client, t.id);
+    if (row.method === "DELETE" && /\/items\/\{item\}$/.test(row.url) && isVariableLibrary(it.type)) refuseDelete("variable libraries");
+    url = url.replace("{item}", it.id);
   }
   if (t) url = url.replace("{ws}", t.id);
   url = url.replace(/\{(\w+)\}/g, (_m, k: string) => {

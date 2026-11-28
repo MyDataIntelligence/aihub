@@ -8,7 +8,7 @@ import { attach, attachments, commentAdd, commentsList, history, itemDelete, ite
 export const WORKITEM_ADMIN_SUBS = ["get", "update", "comment", "comments", "history", "link", "unlink", "tag", "untag", "attach", "attachments", "types", "delete", "restore"];
 
 export const USAGE =
-  "aihub workitem get --id N [--full] | update --id N --field name=value [--field ...] | comment --id N --text t|--text-file f | comments --id N | history --id N | link|unlink --id N --type parent|child|related|predecessor|successor|duplicate|tests|tested-by --to M | tag|untag --id N --tags a,b | attach --id N --file f | attachments --id N [--download name --out dir] | types | delete --id N --yes | restore --id N   (plus state and create)";
+  "aihub workitem get --id N [--full] | update --id N --field name=value [--field ...] | comment --id N --text t|--text-file f | comments --id N | history --id N | link|unlink --id N --type parent|child|related|predecessor|successor|duplicate|tests|tested-by --to M | tag|untag --id N --tags a,b | attach --id N --file f | attachments --id N [--download name --out dir] | types | delete (refused: aihub never deletes a work item) | restore --id N   (plus state and create)";
 
 /** Work item administration beyond state and create. */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
