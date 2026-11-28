@@ -114,6 +114,7 @@ export async function storiesForItem(ctx: Ctx, s: Stories, id: number): Promise<
       return String(r.data.fields?.[F.project] ?? "");
     })
   ).data;
+  if (!project && !s.project) throw new BrowseError("needsSetting", `work item ${id} has no project that can be read; pass --project <project>`);
   if (!project || project.toLowerCase() === s.project.toLowerCase()) return s;
   return storiesOf(ctx, { org: s.b.org, project, refresh: s.b.refresh });
 }
