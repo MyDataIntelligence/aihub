@@ -49,8 +49,7 @@ describe("story commands without a git repository", () => {
     saveSettings(t.ctx.env, "ferron-test", {}); // nothing chosen in the story browser
     t.lines.length = 0;
     expect(await main(["prompt", "render", "story-explain", "--id", "401"], t.ctx)).toBe(0);
-    expect(t.lines.join("
-")).toContain("#401");
+    expect(t.lines.join("\n")).toContain("#401");
     t.lines.length = 0;
     expect(await main(["stories", "show", "--id", "401"], t.ctx)).toBe(0);
     expect(JSON.parse(t.lines[0]).url).toContain("/test-project-agile/");
