@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AihubError } from "../lib/errors.js";
 import { FabricHttpError, guardEnv, inferEnv, type FabricClient, type FabricItem, type JobInstance } from "../lib/fabric.js";
+import { MISSING_SETTING_EXIT } from "../lib/team-guide.js";
 import { isEndpointUnreachable, plannedRoute, rememberEndpointUnreachable, sqlRouteSetting, toSparkSql } from "../lib/fabric-sql-route.js";
 import { causeOfChain, classifyError, codeRefusals, errorsOnly, failedCell, MAX_TAIL_LINES, parseSqlHost, rememberRun, searchLines, SPARK_VIEWS, sparkExecutor, sparkJob, sparkSql, sparkStage, sparkTask, sqlGuard, stagesSummary, tailLines, branchWorkspace, branchWorkspaceNames, isFeatureBranch, type SparkView } from "../lib/fabric-diag.js";
 import { COMMANDS, findProfiles, findProjects, jobDefinition, projectFiles, readRunResults, logTail, safeProjectDir, scaffoldFiles, setHash, writeScaffold, routeOf, MAX_FILES } from "../lib/fabric-dbt.js";
@@ -594,10 +595,22 @@ function warehouseNeedsEndpoint(name: string, why: string): AihubError {
   );
 }
 
-/** The same read-only query as Spark SQL in a Livy session of the lakehouse. Never in an ACC or PRD workspace: a Spark session there is not a plain read. */
+/** A question for the user before anything runs (exit 3, like a missing setting): the facts, and how to go on after a yes. */
+export class ConfirmNeeded extends AihubError {
+  readonly exitCode = MISSING_SETTING_EXIT;
+}
+
+/**
+ * The same read-only query as Spark SQL in a Livy session of the lakehouse. In an ACC or PRD workspace this starts a Spark session on
+ * that workspace's capacity: the facts are shown and the query runs only after the user's yes (--yes). On a PC where Livy is the only
+ * route this is how ACC and PRD lakehouses are read; the read-only guard (one SELECT/WITH) stays hard.
+ */
 async function sqlThroughLivy(s: Setup, client: FabricClient, t: Target, it: FabricItem, query: string, max: number, note: string): Promise<void> {
   const env = inferEnv(t.ws.name);
-  if (env !== "dev") throw new AihubError(`'${t.ws.name}' is ${env.toUpperCase()}: aihub does not start a Spark session there to read data, and ${note.replace(/^used Livy: /, "")}. Choices: run the query where the SQL endpoint is reachable, or read the same table in a DEV or feature workspace. Nothing was run.`);
+  if (env !== "dev" && !s.v.yes)
+    throw new ConfirmNeeded(
+      `Confirm first: this starts a Spark session in '${t.ws.name}' (${env.toUpperCase()}) on its capacity to run one read-only query (SELECT/WITH, checked) on ${it.displayName}; the session is closed right after. ${note.replace(/^used Livy: /, "Livy because ")}. Ask the user; after a yes run the same command with --yes. Nothing was run.`,
+    );
   const code = toSparkSql(query);
   const r = await runLivyStatement(s, client, t.id, it.id, code, "sql", max);
   if (!r.ok) throw new AihubError(`the query failed in Spark SQL (through Livy; ${note}): ${oneLine(r.error ?? "", 300)}. Spark SQL differs from T-SQL in places (LIMIT instead of TOP, backticks instead of [brackets]).`);

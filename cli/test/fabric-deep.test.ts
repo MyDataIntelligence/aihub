@@ -445,11 +445,29 @@ describe("sql route: the SQL endpoint, or Livy where the endpoint cannot be reac
     expect(r.calls.filter((c) => c.method === "POST").length).toBe(3);
   });
 
-  it("Livy never in an ACC or PRD workspace: a Spark session there is not a plain read", async () => {
-    const accItems = get(new RegExp(`/workspaces/${ACC}/items(\\?type=Lakehouse)?$`), { value: [{ id: "lh-9", displayName: "lh_acc", type: "Lakehouse" }] });
-    const r = await go([accItems], ["sql", "--workspace", "ACC-test-project", "--item", "lh_acc", "--type", "Lakehouse", "--query", "select 1"], { env: { ...home(), AIHUB_FABRIC_SQL_ROUTE: "livy" } });
-    expect(r.errs.join(" ")).toContain("is ACC");
-    expect(r.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+  it("an ACC or PRD lakehouse through Livy: the facts and a question first (exit 3, nothing runs); after the user's yes (--yes) it runs", async () => {
+    const accItems = get(new RegExp(`/workspaces/${ACC}/items(\\?type=Lakehouse)?$`), { value: [{ id: "lh-1", displayName: "lh_acc", type: "Lakehouse" }] });
+    const accBase = new RegExp(`/workspaces/${ACC}/lakehouses/lh-1/livyapi/versions/2023-12-01/sessions`);
+    const accLivy: Route[] = [
+      send("POST", new RegExp(accBase.source + "$"), { id: "S1" }),
+      get(new RegExp(accBase.source + "/S1$"), { state: "idle" }),
+      send("POST", new RegExp(accBase.source + "/S1/statements$"), { id: 0 }),
+      get(new RegExp(accBase.source + "/S1/statements/0$"), { state: "available", output: { status: "ok", data: { "application/json": { schema: { fields: [{ name: "n", type: "long" }] }, data: [[1]] } } } }),
+      send("DELETE", new RegExp(accBase.source + "/S1$")),
+    ];
+    const args = ["sql", "--workspace", "ACC-test-project", "--item", "lh_acc", "--type", "Lakehouse", "--query", "select 1 as n"];
+    const env = { ...home(), AIHUB_FABRIC_SQL_ROUTE: "livy" };
+    const ask = await go([accItems, ...accLivy], args, { env });
+    expect(ask.code).toBe(3);
+    expect(ask.errs.join(" ")).toContain("starts a Spark session in 'ACC-test-project' (ACC)");
+    expect(ask.errs.join(" ")).toContain("--yes");
+    expect(ask.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+    const yes = await go([accItems, ...accLivy], [...args, "--yes", "--json"], { env });
+    expect(JSON.parse(yes.out).result).toMatchObject({ route: "livy", rows: [[1]] });
+    expect(yes.calls.at(-1)!.method).toBe("DELETE");
+    const write = await go([accItems, ...accLivy], ["sql", "--workspace", "ACC-test-project", "--item", "lh_acc", "--type", "Lakehouse", "--query", "drop table t", "--yes"], { env });
+    expect(write.errs.join(" ")).toContain("Refused");
+    expect(write.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
   });
 });
 

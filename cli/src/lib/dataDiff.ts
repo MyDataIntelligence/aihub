@@ -232,7 +232,7 @@ export function fabricRunner(ctx: Ctx, fabricRun: (argv: string[], ctx: Ctx) => 
       const r = (await call(["sql", "--workspace", workspace, "--item", item, "--type", itemType, "--query", sql])).result as { columns: string[]; rows: unknown[][]; route?: string; note?: string };
       return { columns: r.columns, rows: r.rows, how: r.route === "livy" ? `Livy (Spark SQL; ${r.note ?? "fabric.sqlRoute"})` : "the SQL endpoint" };
     } catch (sqlError) {
-      if (itemType !== "Lakehouse" || /through Livy|used Livy|can only be read through its SQL endpoint/i.test((sqlError as Error).message)) throw sqlError;
+      if (itemType !== "Lakehouse" || /through Livy|used Livy|can only be read through its SQL endpoint|Confirm first/i.test((sqlError as Error).message)) throw sqlError;
       try {
         const r = (await call(["livy", "run", "--workspace", workspace, "--lakehouse", item, "--code", sql, "--kind", "sql"])).result as { columns?: { name: string }[]; rows?: unknown[][] };
         if (!r.columns) throw new AihubError("Livy returned no table");

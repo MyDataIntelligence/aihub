@@ -4,7 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
-- `fabric.sqlRoute: auto | livy | endpoint` (team.yaml; one PC: `AIHUB_FABRIC_SQL_ROUTE`): `aihub fabric sql` and the PR data diff read lakehouse data through Livy where the SQL endpoint (port 1433) cannot be reached; `auto` falls back to Livy and remembers it 12 hours on that PC, `livy` never tries the endpoint. A warehouse gets one clear message; `aihub doctor` shows the route. Livy asks a full trial capacity again (430).
+- `fabric.sqlRoute: auto | livy | endpoint` (team.yaml; one PC: `AIHUB_FABRIC_SQL_ROUTE`): `aihub fabric sql` and the PR data diff read lakehouse data through Livy where the SQL endpoint (port 1433) cannot be reached; `auto` falls back to Livy and remembers it 12 hours on that PC, `livy` never tries the endpoint. A warehouse gets one clear message; an ACC/PRD lakehouse through Livy shows the facts and runs after the user's yes (`--yes`); `aihub doctor` shows the route. Livy asks a full trial capacity again (430).
 
 ## 1.12.0
 
