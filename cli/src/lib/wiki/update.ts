@@ -11,6 +11,7 @@ import { TEAM_FILE, type TeamConfig } from "../team.js";
 import { nameOf, pagePath, parentOf, wikiOf } from "./core.js";
 import { wikiPage } from "./read.js";
 import { wikiCreate, wikiPublish } from "./write.js";
+import { ADO_PARALLEL, pool } from "../pool.js";
 
 /**
  * Update Wiki with Context from…: a workspace per update in the user's config folder (never in a repository). `pages/` holds
@@ -270,7 +271,9 @@ export async function updateStart(b: Browse, o: { project: string; wiki: string;
   mkdirSync(baseDir(dir), { recursive: true });
   const language = typeof team.language === "string" && team.language.trim() ? team.language.trim() : undefined;
   const meta: UpdateMeta = { id, org: b.org, project: w.project, wiki: w.name, wikiId: w.id, chosen, allowNew: chosen.length === 0, pages: [], sources, ...(o.prompt ? { prompt: o.prompt } : {}), ...(language ? { language } : {}), createdAt: new Date(b.now()).toISOString(), status: "open", applied: [] };
-  for (const p of chosen) await fetchPage(b, dir, meta, p);
+  // the chosen pages ADO_PARALLEL at a time (each once, whatever its case); meta.pages keeps the order they were chosen in
+  const once = chosen.filter((p, i, a) => a.findIndex((x) => x.toLowerCase() === p.toLowerCase()) === i);
+  meta.pages = await pool(once, ADO_PARALLEL, (p) => fetchPage(b, dir, meta, p));
   writeMeta(dir, meta);
   const taskFile = join(dir, "TASK.md");
   writeFileSync(taskFile, updateTaskText(meta, { template }), "utf8");

@@ -123,29 +123,30 @@ export async function getStatus(ctx: Ctx): Promise<Status> {
   const remote = async <T>(what: string, fn: () => Promise<T>): Promise<T | undefined> => {
     if (!signedIn) return undefined;
     const r = await guard(what, fn);
-    if (r === undefined && warnings[warnings.length - 1]?.includes(NOT_SIGNED_IN)) signedIn = false;
+    if (r === undefined && warnings[warnings.length - 1]?.includes(NOT_SIGNED_IN)) {
+      // reads that ran side by side and were refused the same way: one warning is enough
+      if (!signedIn || warnings.slice(0, -1).some((w) => w.includes(NOT_SIGNED_IN))) warnings.pop();
+      signedIn = false;
+    }
     return r;
   };
 
   const storyId = workItemFromBranch(branch);
-  const wi = storyId ? await remote("story", () => getWorkItem(client, storyId)) : undefined;
+  // the work item and the active pull request side by side; then the builds and the threads side by side
+  const [wi, active] = await Promise.all([storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined, remote("pull request", () => findActivePr(client, branch))]);
   // the work item could not be read (not signed in, no access): the title the set file keeps, else "(unknown)"
   const setTitle = storyId && !wi?.title ? findSet(ctx.cwd)?.storyTitle : undefined;
   const story = storyId ? { id: storyId, title: wi?.title ?? (setTitle || "(unknown)"), state: wi?.state ?? "?" } : null;
 
-  const active = await remote("pull request", () => findActivePr(client, branch));
-  const done = !active ? await remote("pull request", () => completedPr(client, branch)) : undefined;
+  const [done, sel, threads] = await Promise.all([
+    !active ? remote("pull request", () => completedPr(client, branch)) : undefined,
+    active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) })) : story ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
+    active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, false)) : undefined,
+  ]);
   const pr = active ?? done;
-
-  const sel = active
-    ? await remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }))
-    : story
-      ? await remote("pipeline", () => selectBuilds(client, root, { branch }))
-      : undefined;
   const latest = latestPerDefinition(sel?.builds ?? []);
   const checks = checksOf(latest);
 
-  const threads = active ? await remote("threads", () => getThreads(client, active.pullRequestId, undefined, false)) : undefined;
   const openThreads = threads?.length ?? 0;
   const { dirty, unpushed } = git;
   const branchNotes = readNotes(root, branch);
