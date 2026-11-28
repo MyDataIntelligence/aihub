@@ -13,7 +13,7 @@ Run the ONE command for the task (plain text: no `--json`, `--help` or reference
 | Task | Command |
 |---|---|
 | What is in a workspace | `aihub fabric items --workspace W` |
-| Run and wait, "is hij gelukt?" | `aihub fabric run --workspace W --item I --wait` |
+| Run and wait, "is hij gelukt?" (several: one call) | `aihub fabric run --workspace W --item A --item B --wait` |
 | Why did it fail, "is rood" | `aihub fabric failures --workspace W --item I` |
 | Why now, "wat is er veranderd sinds de laatste groene run" | `aihub fabric failures --item I --since-green` (finds the test workspace) |
 | Which commit runs in this workspace | `aihub fabric deployed --workspace W` |
@@ -29,6 +29,6 @@ Example: "Zet in notebook nb_orders de regio op noord en draai hem opnieuw" -> `
 Ids, the token, waiting, the root cause, a commit message.
 
 ## If it fails
-The error gives the one usage line or a "did you mean". ACC/PRD writes are refused. 403: no access. Not signed in: `az login`. Anything else (logs, lakehouse, sql, spark, deploy): `aihub fabric help`, or the [reference](references/fabric-commands.md).
+The error gives the one usage line or a "did you mean". ACC/PRD writes are refused. 403: no access. Not signed in: `az login`. No port 1433: `sql` uses Livy. Else: `aihub fabric help`, [reference](references/fabric-commands.md).
 
 Rules: 0 questions, never ACC or PRD.

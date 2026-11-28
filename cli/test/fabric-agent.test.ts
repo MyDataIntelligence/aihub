@@ -360,7 +360,7 @@ describe("F01 and the noise", () => {
     const g = await go([], ["help", "why"]);
     expect(g.out).toContain("aihub fabric logs --workspace W --item I --job J");
     const sub = await go([], ["run", "--help"]);
-    expect(sub.out).toBe("usage: aihub fabric run --workspace W --item I --wait [--params-file F]   (start, wait, end result; on failure the cause)");
+    expect(sub.out).toBe("usage: aihub fabric run --workspace W --item I [--item J ...] --wait [--params-file F]   (start, wait, end result; on failure the cause; several items: all together, Spark items fabric.maxParallelSpark at a time)");
   });
 
   it("a wrong command gets the one usage line it meant, not the whole manual", async () => {

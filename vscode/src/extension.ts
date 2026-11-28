@@ -411,9 +411,10 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
     // a key without Enter (Stop sends Escape) never starts opencode
     const open = vscode.window.terminals.find((t) => isOpencodeTerminalName(t.name));
     const term = open ?? (submit ? await this.openOpencodeTerminal() : undefined);
-    this.log.appendLine(`${new Date().toISOString()} opencode: ${text}`);
+    this.log.appendLine(`${new Date().toISOString()} opencode: ${submit ? text : "(key)"}`);
     if (!term) {
-      void vscode.window.showInformationMessage("Could not start opencode. Install it to run agent actions on a story.");
+      // a key (Stop) when this window has no opencode tab: the agent runs elsewhere (the set's window); the caller says so
+      if (submit) void vscode.window.showInformationMessage("Could not start opencode. Install it to run agent actions on a story.");
       return false;
     }
     term.show(false);

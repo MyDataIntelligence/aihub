@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AihubError } from "../lib/errors.js";
 import { FabricHttpError, guardEnv, inferEnv, type FabricClient, type FabricItem, type JobInstance } from "../lib/fabric.js";
+import { MISSING_SETTING_EXIT } from "../lib/team-guide.js";
+import { refreshAfterCopy, refreshIfCopiedSince } from "../lib/fabric-sql-refresh.js";
+import { isEndpointUnreachable, plannedRoute, rememberEndpointUnreachable, sqlRouteSetting, toSparkSql } from "../lib/fabric-sql-route.js";
 import { causeOfChain, classifyError, codeRefusals, errorsOnly, failedCell, MAX_TAIL_LINES, parseSqlHost, rememberRun, searchLines, SPARK_VIEWS, sparkExecutor, sparkJob, sparkSql, sparkStage, sparkTask, sqlGuard, stagesSummary, tailLines, branchWorkspace, branchWorkspaceNames, isFeatureBranch, type SparkView } from "../lib/fabric-diag.js";
 import { COMMANDS, findProfiles, findProjects, jobDefinition, projectFiles, readRunResults, logTail, safeProjectDir, scaffoldFiles, setHash, writeScaffold, routeOf, MAX_FILES } from "../lib/fabric-dbt.js";
 import { durationText, extractStack, oneLine, parseUtc, toTable } from "../lib/fabric-ops.js";
@@ -13,6 +16,7 @@ import { isDroppedConnection, powershellSqlQuery } from "../lib/fabric-sql-fallb
 import { readKeyVaultSecret } from "../lib/fabric-auth.js";
 import { dryRun, emit, itemArg, makeClient, need, target, where, type Setup, type Target } from "./fabric.js";
 import { slim } from "./fabric-api.js";
+import { ADO_PARALLEL, pool } from "../lib/pool.js";
 
 const SEG: Record<string, string> = { Notebook: "notebooks", SparkJobDefinition: "sparkJobDefinitions", Lakehouse: "lakehouses" };
 const segOf = (item: FabricItem) => {
@@ -214,14 +218,57 @@ export async function livyCmd(s: Setup, sub: string | undefined): Promise<void> 
   const refusals = codeRefusals(code, { id: t.id, name: t.ws.name }, await client.workspaces());
   if (refusals.length) throw new AihubError(`Blocked before the run: ${refusals.join(" ")} Nothing was run.`);
   if (s.v["dry-run"]) return dryRun(s, [`run a ${kind} statement in ${lh.displayName} (${where(t)}): ${oneLine(code, 80)}`]);
-  const base = `/workspaces/${t.id}/lakehouses/${lh.id}/livyapi/versions/2023-12-01/sessions`;
+  const max = num(s, "top", 100);
+  const r = await runLivyStatement(s, client, t.id, lh.id, code, kind, max);
+  const { ok, rows, ...rest } = r;
+  const result: Record<string, unknown> = { ...rest, ...(r.columns ? { rows: rows.slice(0, max) } : {}) };
+  emit(s, result, `${ok ? "statement ok" : "statement failed"} (${kind}, session ${r.livyId})\n${ok ? (r.text ?? JSON.stringify(rows.slice(0, max))) : r.error}`);
+  if (!ok) throw new AihubError("the Spark statement failed (see above)");
+}
+
+export interface LivyResult {
+  ok: boolean;
+  status: "ok" | "error";
+  livyId: string;
+  statementId: unknown;
+  kind: string;
+  progress: string[];
+  columns?: { name: string; type: string }[];
+  rows: unknown[];
+  rowCount?: number;
+  truncated?: boolean;
+  text?: string;
+  error?: string;
+  sessionClosed: true;
+}
+
+/** One statement in a new Livy session of a lakehouse, then the session is closed (also on failure). Shared by `livy run` and `sql`. */
+export async function runLivyStatement(s: Setup, client: FabricClient, workspaceId: string, lakehouseId: string, code: string, kind: "sql" | "pyspark", max: number): Promise<LivyResult> {
+  const base = `/workspaces/${workspaceId}/lakehouses/${lakehouseId}/livyapi/versions/2023-12-01/sessions`;
   const timeoutMs = num(s, "timeout", 300) * 1000;
   const deadline = Date.now() + timeoutMs;
   const poll = Number(s.ctx.env.AIHUB_POLL_MS ?? 3000);
-  const created = await client.request("POST", base, { name: `aihub-${Date.now()}`, conf: {} });
-  const sid = created.data?.id as string | undefined;
-  if (!sid) throw new AihubError("Fabric started no Livy session (no id)");
   const progress: string[] = [];
+  // a trial capacity runs one Spark session at a time and frees it some seconds after the last one closed (live: 430
+  // TooManyRequestsForCapacity right after a finished query): the session is asked again twice, 15 and 30 seconds later
+  let sid = "";
+  for (let attempt = 0; ; attempt++) {
+    const created = await client.request("POST", base, { name: `aihub-${Date.now()}`, conf: {} });
+    sid = (created.data?.id as string | undefined) ?? "";
+    if (!sid) throw new AihubError("Fabric started no Livy session (no id)");
+    const first = (await client.request("GET", `${base}/${sid}`)).data as any;
+    const why = String(first?.fabricSessionStateInfo?.errorMessage ?? "");
+    const full = /TooManyRequestsForCapacity|\b430\b/.test(why) && ["dead", "error", "killed"].includes(String(first?.state ?? "").toLowerCase());
+    if (!full) break;
+    try {
+      await client.request("DELETE", `${base}/${sid}`);
+    } catch {
+      /* a dead session needs no closing */
+    }
+    if (attempt >= 2) throw new AihubError(`the Spark session could not start: ${CAPACITY_HINT(s.v.workspace ? String((s.v.workspace as string[])[0]) : "<workspace>")}. Nothing was run.`);
+    progress.push("capacity full, asked again");
+    if (poll > 0) await new Promise((r) => setTimeout(r, 15_000 * (attempt + 1)));
+  }
   const wait = async (read: () => Promise<string>, final: string[]) => {
     let st = await read();
     while (!final.includes(st) && Date.now() < deadline) {
@@ -234,7 +281,10 @@ export async function livyCmd(s: Setup, sub: string | undefined): Promise<void> 
   };
   try {
     const st = await wait(async () => String(((await client.request("GET", `${base}/${sid}`)).data as any).state ?? "unknown").toLowerCase(), ["idle", "busy", "error", "dead", "killed"]);
-    if (!["idle", "busy"].includes(st)) throw new AihubError(`the Spark session ended as '${st}' before the statement could run; the session was closed`);
+    if (!["idle", "busy"].includes(st)) {
+      const info = String(((await client.request("GET", `${base}/${sid}`).catch(() => ({ data: {} }))).data as any)?.fabricSessionStateInfo?.errorMessage ?? "");
+      throw new AihubError(`the Spark session ended as '${st}' before the statement could run${info ? ` (${oneLine(redact(info), 200)})` : ""}; the session was closed`);
+    }
     const sub2 = await client.request("POST", `${base}/${sid}/statements`, { code, kind });
     const stmt = sub2.data?.id;
     if (stmt === undefined) throw new AihubError("Fabric accepted no Livy statement (no id)");
@@ -246,16 +296,13 @@ export async function livyCmd(s: Setup, sub: string | undefined): Promise<void> 
     if (!["available", "error", "cancelled"].includes(sst)) throw new AihubError(`the statement did not finish in ${num(s, "timeout", 300)}s (state ${sst}); the session was closed`);
     const out = last.output ?? {};
     const ok = sst === "available" && String(out.status ?? "ok").toLowerCase() === "ok";
-    const max = num(s, "top", 100);
     const table = out.data?.["application/json"];
     const rows: unknown[] = table?.data ?? [];
-    const result: Record<string, unknown> = { status: ok ? "ok" : "error", livyId: sid, statementId: stmt, kind, progress };
+    const result: LivyResult = { ok, status: ok ? "ok" : "error", livyId: sid, statementId: stmt, kind, progress, rows, sessionClosed: true };
     if (!ok) result.error = redact([out.ename, out.evalue, (out.traceback ?? []).join("")].filter(Boolean).join("\n") || "Spark reported no details.").slice(0, 8000);
-    if (table?.schema?.fields) Object.assign(result, { columns: table.schema.fields.map((f: any) => ({ name: f.name, type: typeof f.type === "string" ? f.type : JSON.stringify(f.type) })), rows: rows.slice(0, max), rowCount: Math.min(rows.length, max), truncated: rows.length > max });
+    if (table?.schema?.fields) Object.assign(result, { columns: table.schema.fields.map((f: any) => ({ name: f.name, type: typeof f.type === "string" ? f.type : JSON.stringify(f.type) })), rowCount: Math.min(rows.length, max), truncated: rows.length > max });
     if (out.data?.["text/plain"]) result.text = redact(String(out.data["text/plain"])).slice(0, 8000);
-    result.sessionClosed = true;
-    emit(s, result, `${ok ? "statement ok" : "statement failed"} (${kind}, session ${sid})\n${ok ? (result.text ?? JSON.stringify(rows.slice(0, max))) : result.error}`);
-    if (!ok) throw new AihubError("the Spark statement failed (see above)");
+    return result;
   } finally {
     try {
       await client.request("DELETE", `${base}/${sid}`);
@@ -419,15 +466,21 @@ export async function failuresCmd(s: Setup): Promise<void> {
   const rows: { item: FabricItem; job: JobInstance }[] = [];
   // every run per item, kept for --since-green (the last green run comes from the same list)
   const all = new Map<string, JobInstance[]>();
-  for (const it of items) {
+  // the runs of the items ADO_PARALLEL at a time (Fabric backs off on 429 itself); the rows keep the order of the items
+  const perItem = await pool(items, ADO_PARALLEL, async (it) => {
     try {
-      const jobs = await client.jobs(t.id, it.id);
-      all.set(it.id, jobs);
-      for (const j of jobs) if (["Failed", "InProgress", "NotStarted"].includes(j.status)) rows.push({ item: it, job: j });
+      return await client.jobs(t.id, it.id);
     } catch (e) {
       if (e instanceof FabricHttpError && e.status === 401) throw e;
+      return undefined;
     }
-  }
+  });
+  items.forEach((it, i) => {
+    const jobs = perItem[i];
+    if (!jobs) return;
+    all.set(it.id, jobs);
+    for (const j of jobs) if (["Failed", "InProgress", "NotStarted"].includes(j.status)) rows.push({ item: it, job: j });
+  });
   rows.sort((a, b) => String(b.job.startTimeUtc).localeCompare(String(a.job.startTimeUtc)));
   for (const r of rows) rememberRun(s.ctx.env, r.job.id, { workspaceId: t.id, workspaceName: t.ws.name, itemId: r.item.id, itemName: r.item.displayName, itemType: r.item.type });
   const failed = rows.filter((r) => r.job.status === "Failed");
@@ -484,7 +537,11 @@ async function tediousQuery(ep: { host: string; port: number; database: string }
   });
 }
 
-/** `aihub fabric sql`: one read-only SELECT/WITH query against a Warehouse or Lakehouse SQL endpoint (legacy FabricSqlClient). */
+/**
+ * `aihub fabric sql`: one read-only SELECT/WITH query against a Warehouse or Lakehouse (legacy FabricSqlClient). The route is
+ * `fabric.sqlRoute` (team.yaml) or AIHUB_FABRIC_SQL_ROUTE (lib/fabric-sql-route.ts): the SQL endpoint, Livy (Spark SQL in the
+ * lakehouse, over HTTPS) or auto: the endpoint first and Livy when the endpoint cannot be reached from this PC (remembered 12 hours).
+ */
 export async function sqlCmd(s: Setup): Promise<void> {
   const q = s.v.query ? (s.v.query as string) : s.v["query-file"] ? readFileSync(s.v["query-file"] as string, "utf8") : "";
   const query = sqlGuard(q);
@@ -494,11 +551,23 @@ export async function sqlCmd(s: Setup): Promise<void> {
   const it = s.v.type ? await itemArg(s, client, t.id) : await client.resolveItem(t.id, need(s.v, "item", "name|id"), "Lakehouse").catch(() => client.resolveItem(t.id, need(s.v, "item", "name|id"), "Warehouse")).catch(() => itemArg(s, client, t.id));
   const route = it.type === "Warehouse" ? "warehouses" : it.type === "Lakehouse" ? "lakehouses" : undefined;
   if (!route) throw new AihubError(`${it.type} '${it.displayName}' has no SQL endpoint (Warehouse or Lakehouse)`);
+  const max = Math.min(num(s, "top", 100), 5000);
+  const setting = sqlRouteSetting(s.team, s.ctx.env);
+  const now = (s.ctx.now ?? Date.now)();
+  const planned = plannedRoute(setting, s.ctx.env, now);
+  const lakehouse = it.type === "Lakehouse";
+  const why = setting.route === "livy" ? `fabric.sqlRoute is livy (${setting.source})` : "the SQL endpoint was unreachable from this PC earlier (remembered 12 hours)";
+  if (planned === "livy" && !lakehouse) throw warehouseNeedsEndpoint(it.displayName, why);
+  if (planned === "livy") {
+    if (s.v["dry-run"]) return dryRun(s, [`read-only query on ${it.displayName} through Livy (${why}): ${oneLine(query, 100)}`]);
+    return sqlThroughLivy(s, client, t, it, query, max, `used Livy: ${why}`);
+  }
+  // a Copy job wrote into this lakehouse after the last refresh of its SQL endpoint: refresh first, or the query misses the new rows
+  const refreshedFirst = lakehouse && refreshAfterCopy(s.team) && !s.v["dry-run"] ? await refreshIfCopiedSince(client, t.id, t.ws.name, it, s.ctx.env).catch((e) => `SQL endpoint not refreshed: ${(e as Error).message.split(String.fromCharCode(10))[0].slice(0, 120)}`) : undefined;
   const props = ((await client.request("GET", `/workspaces/${t.id}/${route}/${it.id}`)).data as any).properties ?? {};
   const conn: string | undefined = it.type === "Warehouse" ? props.connectionString : props.sqlEndpointProperties?.connectionString;
   if (!conn) throw new AihubError(`${it.displayName} has no SQL connection string yet (the SQL endpoint may still be provisioning)`);
   const { host, port } = parseSqlHost(conn);
-  const max = Math.min(num(s, "top", 100), 5000);
   const ep = { host, port, database: it.displayName };
   if (s.v["dry-run"]) return dryRun(s, [`read-only query on ${it.displayName} (${host}): ${oneLine(query, 100)}`]);
   const token = (await client.identity!.token("sql")).replace(/^Bearer /, "");
@@ -515,9 +584,49 @@ export async function sqlCmd(s: Setup): Promise<void> {
         });
       }
     });
-  const r = await run(ep, query, max, num(s, "timeout", 60), token);
+  let r: { columns: string[]; rows: unknown[][] };
+  try {
+    r = await run(ep, query, max, num(s, "timeout", 60), token);
+  } catch (e) {
+    const msg = (e as Error).message;
+    if (planned !== "endpoint-then-livy" || !isEndpointUnreachable(msg)) throw e;
+    if (!lakehouse) throw warehouseNeedsEndpoint(it.displayName, `the SQL endpoint ${host} is unreachable from this PC (${oneLine(redact(msg), 120)})`);
+    rememberEndpointUnreachable(s.ctx.env, now, msg);
+    return sqlThroughLivy(s, client, t, it, query, max, "SQL endpoint unreachable from this PC, used Livy (remembered 12 hours; fabric.sqlRoute: livy in team.yaml or AIHUB_FABRIC_SQL_ROUTE=livy makes it permanent)");
+  }
   const rows = r.rows.slice(0, max).map((row) => row.map((v) => (typeof v === "string" ? redact(v) : v)));
-  emit(s, { readOnly: true, columns: r.columns, rowCount: rows.length, truncated: r.rows.length > max, rows }, `${rows.length} row(s)${r.rows.length > max ? ` (first ${max})` : ""} from ${it.displayName} [read-only]\n${r.columns.join(" | ")}\n${rows.map((x) => x.join(" | ")).join("\n")}`);
+  emit(s, { readOnly: true, route: "endpoint", ...(refreshedFirst ? { sqlEndpointRefresh: refreshedFirst } : {}), columns: r.columns, rowCount: rows.length, truncated: r.rows.length > max, rows }, `${refreshedFirst ? `${refreshedFirst}${String.fromCharCode(10)}` : ""}${rows.length} row(s)${r.rows.length > max ? ` (first ${max})` : ""} from ${it.displayName} [read-only]\n${r.columns.join(" | ")}\n${rows.map((x) => x.join(" | ")).join("\n")}`);
+}
+
+/** A warehouse has no Spark: without its SQL endpoint it cannot be read. One clear message with the choices, no stack trace. */
+function warehouseNeedsEndpoint(name: string, why: string): AihubError {
+  return new AihubError(
+    `Warehouse '${name}' can only be read through its SQL endpoint, and ${why}. Choices: run the query on a PC or network where the SQL endpoint (TCP 1433) is open; query a lakehouse instead (Livy works there); or set fabric.sqlRoute: endpoint (or AIHUB_FABRIC_SQL_ROUTE=endpoint) if the endpoint is reachable after all. Nothing was run.`,
+  );
+}
+
+/** A question for the user before anything runs (exit 3, like a missing setting): the facts, and how to go on after a yes. */
+export class ConfirmNeeded extends AihubError {
+  readonly exitCode = MISSING_SETTING_EXIT;
+}
+
+/**
+ * The same read-only query as Spark SQL in a Livy session of the lakehouse. In an ACC or PRD workspace this starts a Spark session on
+ * that workspace's capacity: the facts are shown and the query runs only after the user's yes (--yes). On a PC where Livy is the only
+ * route this is how ACC and PRD lakehouses are read; the read-only guard (one SELECT/WITH) stays hard.
+ */
+async function sqlThroughLivy(s: Setup, client: FabricClient, t: Target, it: FabricItem, query: string, max: number, note: string): Promise<void> {
+  const env = inferEnv(t.ws.name);
+  if (env !== "dev" && !s.v.yes)
+    throw new ConfirmNeeded(
+      `Confirm first: this starts a Spark session in '${t.ws.name}' (${env.toUpperCase()}) on its capacity to run one read-only query (SELECT/WITH, checked) on ${it.displayName}; the session is closed right after. ${note.replace(/^used Livy: /, "Livy because ")}. Ask the user; after a yes run the same command with --yes. Nothing was run.`,
+    );
+  const code = toSparkSql(query);
+  const r = await runLivyStatement(s, client, t.id, it.id, code, "sql", max);
+  if (!r.ok) throw new AihubError(`the query failed in Spark SQL (through Livy; ${note}): ${oneLine(r.error ?? "", 300)}. Spark SQL differs from T-SQL in places (LIMIT instead of TOP, backticks instead of [brackets]).`);
+  const columns = (r.columns ?? []).map((c) => c.name);
+  const rows = (r.rows as unknown[][]).slice(0, max).map((row) => (Array.isArray(row) ? row : [row]).map((v) => (typeof v === "string" ? redact(v) : v)));
+  emit(s, { readOnly: true, route: "livy", note, columns, rowCount: rows.length, truncated: r.rows.length > max, rows }, `${note}\n${rows.length} row(s)${r.rows.length > max ? ` (first ${max})` : ""} from ${it.displayName} [read-only, Spark SQL]\n${columns.join(" | ")}\n${rows.map((x) => x.join(" | ")).join("\n")}`);
 }
 
 // ---- connections: create, update, delete ---------------------------------------------------------------------------------------

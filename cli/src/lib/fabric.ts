@@ -44,7 +44,7 @@ export interface PlanItem {
   name: string;
   type: ItemType;
   /** Fabric job type when the item can run on demand. */
-  jobType?: "RunNotebook" | "Pipeline";
+  jobType?: "RunNotebook" | "Pipeline" | "CopyJob";
   files: number;
   /** Repository folder of the item (`fabric/nb.Notebook`), the source for create/update. */
   dir: string;
@@ -59,7 +59,7 @@ export interface PlanItem {
   note?: string;
 }
 
-export const jobTypeFor = (t: string): PlanItem["jobType"] => (t === "Notebook" ? "RunNotebook" : t === "DataPipeline" ? "Pipeline" : undefined);
+export const jobTypeFor = (t: string): PlanItem["jobType"] => (t === "Notebook" ? "RunNotebook" : t === "DataPipeline" ? "Pipeline" : t === "CopyJob" ? "CopyJob" : undefined);
 
 /** Map changed paths to Fabric items using the git-integration folder convention `<name>.<Type>/`. */
 export function mapItems(files: string[]): PlanItem[] {
@@ -180,6 +180,16 @@ export function formatPlan(p: Plan, branch: string, target: string): string {
     if (it.inWorkspace === true) lines.push(`   in workspace: yes; update first: ${update}`);
     else if (it.inWorkspace === false) lines.push(`   in workspace: no; create first: ${create}`);
     else lines.push(`   deploy: ${update} (new item: ${create}; add --check-workspace to know which)`);
+  }
+  // in one call what does not depend on another changed item; a caller of a changed item after it (it runs that item again)
+  const runnable = p.items.filter((i) => i.jobType);
+  if (runnable.length > 1) {
+    const all = p.workspaces.length > 1 ? p.workspaces.map((w) => ` --workspace ${w.name}`).join("") : "";
+    const call = (xs: PlanItem[]) => `aihub fabric run${xs.map((i) => ` --item ${i.name}`).join("")}${all} --wait`;
+    const first = runnable.filter((i) => !i.via);
+    const after = runnable.filter((i) => i.via);
+    if (first.length) lines.push(`run together (independent): ${call(first)}`);
+    if (after.length) lines.push(`then (calls a changed item): ${call(after)}`);
   }
   return lines.join("\n");
 }

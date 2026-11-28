@@ -6,6 +6,7 @@ import { AihubError } from "./errors.js";
 import { currentBranch, git } from "./git.js";
 import { parsePrRef } from "./pr.js";
 import { readUtf8 } from "./team.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 export interface Build {
   id: number;
@@ -170,10 +171,12 @@ export async function pipelineStatus(ctx: Ctx, o: SelectOpts & { json?: boolean 
   if (!latest.length) return `${label}: no pipeline runs found`;
   if (o.json) return JSON.stringify(latest.map((b) => ({ id: b.id, name: defName(b), number: b.buildNumber, state: stateOf(b) })));
   const out = [label];
-  for (const b of latest) {
+  // the failed steps of the failing runs ADO_PARALLEL at a time; the lines keep the order of the runs
+  const steps = await pool(latest, ADO_PARALLEL, async (b) => (isBad(b) ? (await failedSteps(client, b.id)).slice(0, 3) : []));
+  latest.forEach((b, i) => {
     out.push(`  ${line(b)}`);
-    if (isBad(b)) for (const l of (await failedSteps(client, b.id)).slice(0, 3)) out.push(`    failed: ${l.stage ? `${l.stage} / ` : ""}${l.step}`);
-  }
+    for (const l of steps[i]) out.push(`    failed: ${l.stage ? `${l.stage} / ` : ""}${l.step}`);
+  });
   return out.join("\n");
 }
 
@@ -238,8 +241,10 @@ export async function pipelineLogs(ctx: Ctx, o: { run: number; step?: string; se
   if (!sel.length) return o.step ? `run ${o.run}: no step matches '${o.step}'` : `run ${o.run}: no failed steps (use --step or --search)`;
   const out: string[] = [];
   const tail = o.tail ?? 40;
-  for (const r of sel) {
-    const lines = await stepLog(client, o.run, r.log!.id);
+  // the logs of the steps ADO_PARALLEL at a time; the output keeps the order of the steps
+  const logs = await pool(sel, ADO_PARALLEL, (r) => stepLog(client, o.run, r.log!.id));
+  for (const [i, r] of sel.entries()) {
+    const lines = logs[i];
     if (o.search) {
       const needle = o.search.toLowerCase();
       const hits = lines.map((l, i) => ({ l, i })).filter((x) => x.l.toLowerCase().includes(needle));

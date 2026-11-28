@@ -17,6 +17,7 @@ export const UNTILS: Until[] = ["done", "comment", "vote"];
 
 import { parseFabricJob, sameTarget, targetLabel, type RunTarget } from "./watchRun.js";
 import { parseRunRef } from "./pipeline.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 export interface WatchSpec {
   /** `watch --run|--robot|--fabric-job`: one long run to follow, not a PR or branch. */
@@ -150,18 +151,17 @@ const stateOf = (b: Build) => (b.status === "completed" ? (b.result ?? "complete
 export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<WatchSpec, "pr" | "branch">): Promise<Snapshot> {
   let prId = spec.pr;
   const branch = spec.branch ?? (prId ? undefined : currentBranch(root));
-  let pr: (PullRequest & { reviewers?: { displayName?: string; vote?: number }[] }) | undefined;
-  if (prId) pr = await getPr(client, prId);
-  else if (branch) {
-    const a = await findActivePr(client, branch);
-    if (a) {
-      prId = a.pullRequestId;
-      pr = await getPr(client, prId);
-    }
-  }
-  const sel = await selectBuilds(client, root, prId ? { pr: String(prId) } : { branch });
-  const builds = [];
-  for (const b of latestPerDefinition(sel.builds)) {
+  type Pr = PullRequest & { reviewers?: { displayName?: string; vote?: number }[] };
+  if (!prId && branch) prId = (await findActivePr(client, branch))?.pullRequestId;
+  // with the pull request known: the pull request, its builds and its threads side by side
+  const id = prId;
+  const [pr, sel, threads] = await Promise.all([
+    id ? (getPr(client, id) as Promise<Pr>) : Promise.resolve(undefined),
+    selectBuilds(client, root, id ? { pr: String(id) } : { branch }),
+    id ? getThreads(client, id, undefined, true) : Promise.resolve([]),
+  ]);
+  // the failed step of every failing build, ADO_PARALLEL at a time; the builds keep their order
+  const builds = await pool(latestPerDefinition(sel.builds), ADO_PARALLEL, async (b) => {
     const bad = b.status === "completed" && b.result !== "succeeded" && b.result !== "partiallySucceeded";
     let failed: string | undefined;
     if (bad) {
@@ -172,7 +172,7 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
         /* the message just has no stage */
       }
     }
-    builds.push({
+    return {
       id: b.id,
       name: b.definition?.name ?? "pipeline",
       number: b.buildNumber ?? String(b.id),
@@ -180,10 +180,10 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
       done: b.status === "completed",
       bad,
       failed,
-    });
-  }
+    };
+  });
   let comments = 0;
-  if (prId) for (const t of await getThreads(client, prId, undefined, true)) comments += t.comments.length;
+  for (const t of threads) comments += t.comments.length;
   const votes: Record<string, number> = {};
   for (const r of pr?.reviewers ?? []) votes[r.displayName ?? "?"] = r.vote ?? 0;
   return { prId, prStatus: pr?.status, builds, comments, votes };

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { currentBranch, git, gitRaw, repoRoot, workItemFromBranch } from "./git.js";
+import { currentBranch, git, repoRoot, workItemFromBranch } from "./git.js";
+import { gitAsync, gitRawAsync } from "./parallel.js";
 import { digestHookOutput, formatHookFailure } from "./hookDigest.js";
 import { ARTIFACT_EXCLUDES } from "./gitx.js";
 import { isProtected, loadTeam } from "./team.js";
@@ -114,12 +115,12 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   const pushHooks = o.push && !o.noVerify ? activeHooks(root, PUSH_HOOKS) : [];
 
   /** Push when the remote branch is not at HEAD yet; a hook that stops it is reported with the choices. */
-  const push = (lead: string): { pushed: boolean; ms: number } => {
-    const remoteSha = git(root, ["ls-remote", "--heads", "origin", branch], { allowFail: true }).split(/\s+/)[0];
+  const push = async (lead: string): Promise<{ pushed: boolean; ms: number }> => {
+    const remoteSha = (await gitAsync(root, ["ls-remote", "--heads", "origin", branch], { allowFail: true })).split(/\s+/)[0];
     if (remoteSha === git(root, ["rev-parse", "HEAD"]).trim()) return { pushed: false, ms: 0 };
     if (pushHooks.length && !o.json) ctx.out(`git hooks running on push: ${pushHooks.join(", ")}`);
     const t1 = Date.now();
-    const r = gitRaw(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], env);
+    const r = await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], env);
     const ms = Date.now() - t1;
     if (r.status === 0) return { pushed: true, ms };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
@@ -133,7 +134,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     // the commit is already there and only the push is left (a pre-push hook stopped it last time)
     if (o.push) {
       const sha = git(root, ["rev-parse", "--short", "HEAD"]);
-      const p = push(`nothing new to commit, ${sha} on ${branch}`);
+      const p = await push(`nothing new to commit, ${sha} on ${branch}`);
       if (p.pushed) {
         return o.json
           ? JSON.stringify({ sha, branch, pushed: true, files: 0, pushHooks, pushMs: p.ms, noVerify: !!o.noVerify })
@@ -151,7 +152,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   if (hooks.length && !o.json) ctx.out(`git hooks running: ${hooks.join(", ")} (this repository's own hooks; if they run the full test suite it can take minutes)`);
   const commitArgs = ["commit", "-q", ...(o.noVerify ? ["--no-verify"] : []), "-m", message];
   const t0 = Date.now();
-  let r = gitRaw(root, commitArgs, env);
+  let r = await gitRawAsync(root, commitArgs, env);
   let secondTry = 0;
   if (r.status !== 0) {
     let output = [r.stdout, r.stderr].filter(Boolean).join("\n");
@@ -167,7 +168,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
       // the hooks only reformatted: take their version and try once more
       git(root, ["add", "--", ...changed]);
       secondTry = changed.length;
-      r = gitRaw(root, commitArgs, env);
+      r = await gitRawAsync(root, commitArgs, env);
       if (r.status !== 0) {
         output = [r.stdout, r.stderr].filter(Boolean).join("\n");
         digest = digestHookOutput(output);
@@ -185,7 +186,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   let pushed = false;
   let pushMs = 0;
   if (o.push) {
-    const p = push(`committed ${sha} on ${branch}`);
+    const p = await push(`committed ${sha} on ${branch}`);
     pushed = p.pushed;
     pushMs = p.ms;
   }

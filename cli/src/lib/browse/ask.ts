@@ -7,6 +7,7 @@ import { changeStart, changeWrite, forbiddenFile, secretIn, type StartResult } f
 import { hunks, type Hunk } from "./lineDiff.js";
 import { headOf } from "./push.js";
 import { readFileAt, repoRowOf } from "./read.js";
+import { ADO_PARALLEL, pool } from "../pool.js";
 
 /**
  * Ask Agent about Selected: a read-only question over several repositories and projects. The agent searches (Code Search),
@@ -248,14 +249,15 @@ export interface Proposal {
 }
 
 /** The proposals of one repository as diffs against its base. */
-async function proposalsOf(b: Browse, dir: string, meta: AskMeta, project: string, repo: string): Promise<{ list: Proposal[]; contents: Map<string, string> }> {
+async function proposalsOf(b: Browse, dir: string, meta: AskMeta, project: string, repo: string, parallel = ADO_PARALLEL): Promise<{ list: Proposal[]; contents: Map<string, string> }> {
   const root = propDir(dir, project, repo);
-  const list: Proposal[] = [];
   const contents = new Map<string, string>();
   const base = meta.bases[keyOf(project, repo)];
-  for (const p of walk(root)) {
-    const mine = readFileSync(join(root, p.slice(1)), "utf8");
-    contents.set(p, mine);
+  const files = walk(root);
+  for (const p of files) contents.set(p, readFileSync(join(root, p.slice(1)), "utf8"));
+  // the base versions `parallel` at a time; the list keeps the order of the files
+  const list = await pool(files, parallel, async (p): Promise<Proposal> => {
+    const mine = contents.get(p)!;
     let before: string | null = null;
     try {
       before = base ? (await readFileAt(b, project, repo, p, { name: base.commit, kind: "commit" })).content : null;
@@ -264,8 +266,8 @@ async function proposalsOf(b: Browse, dir: string, meta: AskMeta, project: strin
     }
     const h = hunks(before ?? "", mine);
     const count = (k: "add" | "del") => h.reduce((n, x) => n + x.lines.filter((l) => l.kind === k).length, 0);
-    list.push({ path: p, status: before === null ? "added" : "modified", additions: count("add"), deletions: count("del"), hunks: h });
-  }
+    return { path: p, status: before === null ? "added" : "modified", additions: count("add"), deletions: count("del"), hunks: h };
+  });
   return { list, contents };
 }
 
@@ -278,12 +280,12 @@ export async function askState(b: Browse, id: string) {
     report = null;
   }
   const keys = new Set([...(report?.repos ?? []).map((r) => keyOf(r.project, r.repo)), ...Object.keys(meta.bases).filter((k) => existsSync(propDir(dir, ...(k.split("/") as [string, string]))))]);
-  const repos = [];
-  for (const k of [...keys].sort((x, y) => x.localeCompare(y))) {
+  // sqrt(ADO_PARALLEL) repositories at a time with as many files each: at most ADO_PARALLEL reads in flight; the repositories stay sorted
+  const repos = await pool([...keys].sort((x, y) => x.localeCompare(y)), Math.max(1, Math.floor(Math.sqrt(ADO_PARALLEL))), async (k) => {
     const [project, repo] = k.split("/");
     const r = report?.repos.find((x) => keyOf(x.project, x.repo) === k);
-    repos.push({ project, repo, base: meta.bases[k] ?? null, finding: r?.finding ?? null, refs: r?.refs ?? [], proposals: (await proposalsOf(b, dir, meta, project, repo)).list, change: meta.applied[k] ?? null });
-  }
+    return { project, repo, base: meta.bases[k] ?? null, finding: r?.finding ?? null, refs: r?.refs ?? [], proposals: (await proposalsOf(b, dir, meta, project, repo, Math.max(1, Math.floor(Math.sqrt(ADO_PARALLEL))))).list, change: meta.applied[k] ?? null };
+  });
   return { id, prompt: meta.prompt, scope: meta.scope, status: report ? "answered" : "open", reads: { count: meta.reads.length, limit: meta.limit }, needsApproval: meta.reads.length >= meta.limit, summary: report?.summary ?? null, branch: meta.branch ?? null, repos };
 }
 
