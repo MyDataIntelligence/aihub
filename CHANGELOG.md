@@ -5,6 +5,14 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 ## Unreleased
 
 - PR templates: a branch template (`pull_request_template/branches/<target>.md`) that only adds a block (none of the default sections) is put after the default template instead of replacing it; one with its own sections still wins, as in Azure DevOps. team.yaml `pullRequest.template` counts as the default in pr create, pr update and a PR without a clone. Without a team and without a template aihub uses its own default; `pr create`, the preview and Team settings name the source ("branches/staging.md + pull_request_template.md", "aihub default").
+## 1.12.1
+
+- Run End to End no longer stops on "missing team setting workItems.states.active": an unambiguous active/finished state is taken from the process (Agile: Active/Resolved) and said; `stories start --active-state <state>` picks one, and a real doubt returns `key` and `choices`.
+- The run state of a story is the set's file right after the set is made (the scan of this PC is refreshed), so "Agent waits for you" and Stop Run see the agent.
+- Markdown links in work item text become real links (a story or bug made from a file links to it).
+- `storyPrompt` carries `fabricWorkspace`.
+- The agent launch works with opencode 2.0 preview, which has no `--agent`: `--prompt` alone and `default_agent` in the task folder's opencode.json (also "Fix" from a toast).
+- A story and the repository in different projects of one organisation are normal: only another organisation is an error; the story keeps its own project and process states, branch and PR go to the repository's project.
 
 ## 1.12.0
 
