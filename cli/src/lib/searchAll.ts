@@ -10,7 +10,9 @@ import { browseFind, browseSearch, nameScore, recentRepos } from "./browse/searc
  */
 
 export const SEARCH_KINDS = ["repos", "files", "text", "branches", "workitems", "prs", "wiki", "pipelines"] as const;
-export type SearchKind = (typeof SEARCH_KINDS)[number];
+/** Searched only when asked (`--kinds logs`): pipeline logs cost downloads. */
+export const EXTRA_KINDS = ["logs"] as const;
+export type SearchKind = (typeof SEARCH_KINDS)[number] | (typeof EXTRA_KINDS)[number];
 
 export interface SearchHit {
   kind: SearchKind;
@@ -29,6 +31,15 @@ export interface SearchHit {
   state?: string;
   wiki?: string;
   line?: number;
+  /** a pipeline log: the run, its step (timeline record id), the pipeline and the marked ranges of the line */
+  run?: number;
+  stepId?: string;
+  pipelineId?: number;
+  ranges?: [number, number][];
+  /** a closed work item (Done, Closed, Removed) or a completed / abandoned pull request: shown last and greyed */
+  closed?: boolean;
+  /** a repository cloned on this PC: where (the UI shows "cloned" and the path as its tooltip) */
+  localPath?: string;
   url?: string;
 }
 
@@ -44,6 +55,8 @@ export interface SearchPart {
   /** what was not searched (repositories not cloned, projects over the limit) */
   note?: string;
   error?: { kind: BrowseErrorKind | "timeout"; message: string };
+  /** logs: a wider period to search next, in days ("search older…") */
+  older?: number;
   tookMs: number;
 }
 
@@ -63,6 +76,8 @@ export interface SearchAllOptions {
   onPart?: (p: SearchPart) => void;
   /** a kind that takes longer than this fails with `timeout`, the others still come */
   timeoutMs?: number;
+  /** logs only: days back (30), only failed runs, a pipeline (id or part of its name), a branch, step logs per search (200) */
+  logs?: { sinceDays?: number; failedOnly?: boolean; pipeline?: string; branch?: string; maxLogs?: number };
 }
 
 /** At most this many projects are read for the per-project kinds (pull requests, pipelines). */
@@ -72,11 +87,11 @@ export const MAX_BRANCH_REPOS = 12;
 
 export function parseKinds(s: string | undefined): SearchKind[] {
   if (!s) return [...SEARCH_KINDS];
-  const alias: Record<string, SearchKind> = { repositories: "repos", repo: "repos", file: "files", code: "text", branch: "branches", items: "workitems", stories: "workitems", "work-items": "workitems", pr: "prs", "pull-requests": "prs", pullrequests: "prs", wikis: "wiki", pipeline: "pipelines" };
+  const alias: Record<string, SearchKind> = { log: "logs", "pipeline-logs": "logs", repositories: "repos", repo: "repos", file: "files", code: "text", branch: "branches", items: "workitems", stories: "workitems", "work-items": "workitems", pr: "prs", "pull-requests": "prs", pullrequests: "prs", wikis: "wiki", pipeline: "pipelines" };
   const out: SearchKind[] = [];
   for (const raw of s.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
-    const k = (SEARCH_KINDS as readonly string[]).includes(raw) ? (raw as SearchKind) : alias[raw];
-    if (!k) throw new BrowseError("badInput", `unknown kind '${raw}'; kinds: ${SEARCH_KINDS.join(", ")}`);
+    const k = ([...SEARCH_KINDS, ...EXTRA_KINDS] as readonly string[]).includes(raw) ? (raw as SearchKind) : alias[raw];
+    if (!k) throw new BrowseError("badInput", `unknown kind '${raw}'; kinds: ${[...SEARCH_KINDS, ...EXTRA_KINDS].join(", ")}`);
     if (!out.includes(k)) out.push(k);
   }
   return out;
@@ -120,7 +135,8 @@ async function repos(b: Browse, q: string, top: number, project?: string): Promi
   const repoHits = rank(inScope.flatMap((p) => p.repos).filter((r) => r.canOpen), (r) => r.repo, q).map<SearchHit>((r) => ({
     kind: "repos",
     title: r.repo,
-    detail: `${r.project}${r.clone ? " · cloned on this PC" : ""}`,
+    detail: r.project,
+    ...(r.clone ? { localPath: r.clone.path } : {}),
     project: r.project,
     repo: r.repo,
     branch: r.defaultBranch || undefined,
@@ -195,7 +211,37 @@ interface RawItem {
   fields?: Record<string, unknown>;
 }
 
-const ITEM_FIELDS = ["System.Id", "System.Title", "System.WorkItemType", "System.State", "System.TeamProject"];
+const ITEM_FIELDS = ["System.Id", "System.Title", "System.WorkItemType", "System.State", "System.TeamProject", "System.ChangedDate"];
+
+/** States that mean the work is over, in the processes of Azure DevOps (Agile, Scrum, CMMI, Basic). */
+export const CLOSED_STATES = ["done", "closed", "removed", "completed", "cut", "inactive"];
+
+/**
+ * How well a title matches the text: the whole title, its start, a word start, anywhere, every word somewhere; 0 = not at all.
+ * Ranks work items and pull requests within open and closed.
+ */
+export function titleScore(title: string, q: string): number {
+  const t = title.toLowerCase().trim();
+  const s = q.toLowerCase().replace(/^[#!]/, "").trim();
+  if (!s) return 0;
+  if (t === s) return 100;
+  if (t.startsWith(s)) return 80;
+  if (new RegExp(`(^|[^a-z0-9])${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(t)) return 60;
+  if (t.includes(s)) return 40;
+  const words = s.split(/\s+/).filter(Boolean);
+  return words.length > 1 && words.every((w) => t.includes(w)) ? 20 : 0;
+}
+
+/** Open before closed; within each the best title match, then the most recently changed. */
+export function rankItems<T>(rows: T[], o: { title: (x: T) => string; closed: (x: T) => boolean; changed: (x: T) => number }, q: string): T[] {
+  return rows
+    .map((x) => ({ x, c: o.closed(x) ? 1 : 0, s: titleScore(o.title(x), q), t: o.changed(x) }))
+    .sort((a, b) => a.c - b.c || b.s - a.s || b.t - a.t)
+    .map((r) => r.x);
+}
+
+const itemClosed = (x: RawItem) => CLOSED_STATES.includes(String(x.fields?.["System.State"] ?? "").toLowerCase());
+const itemChanged = (x: RawItem) => Date.parse(String(x.fields?.["System.ChangedDate"] ?? "")) || 0;
 
 function itemHit(b: Browse, x: RawItem): SearchHit {
   const f = x.fields ?? {};
@@ -208,6 +254,7 @@ function itemHit(b: Browse, x: RawItem): SearchHit {
     type: String(f["System.WorkItemType"] ?? "") || undefined,
     state: String(f["System.State"] ?? "") || undefined,
     project: project || undefined,
+    ...(itemClosed(x) ? { closed: true } : {}),
     url: `${b.client.remote.orgUrl}/${encodeURIComponent(project)}/_workitems/edit/${x.id}`,
   };
 }
@@ -235,11 +282,9 @@ async function workitems(b: Browse, q: string, top: number, project?: string): P
     const items = await b.client.request<{ value?: RawItem[] }>("POST", "wit/workitemsbatch", { orgLevel: true, body: { ids: ids.slice(0, 50), fields: ITEM_FIELDS } }).then((r) => r.data.value ?? []);
     return { ids, items };
   });
-  const byId = new Map(found.data.items.map((x) => [x.id, x]));
-  for (const id of found.data.ids) {
-    const x = byId.get(id);
-    if (x && id !== n) out.push(itemHit(b, x));
-  }
+  // the exact #number first (above), then open before Done/Closed, the best title match, the most recently changed
+  const rows = found.data.items.filter((x) => x.id !== n);
+  for (const x of rankItems(rows, { title: (r) => String(r.fields?.["System.Title"] ?? ""), closed: itemClosed, changed: itemChanged }, q)) out.push(itemHit(b, x));
   return { route: n ? "id+wiql" : "wiql", count: out.length, results: out.slice(0, top) };
 }
 
@@ -267,6 +312,7 @@ function prHit(b: Browse, x: RawPr, projectName?: string): SearchHit {
     repo,
     branch: src || undefined,
     state: x.isDraft && x.status === "active" ? "draft" : x.status,
+    ...(x.status && x.status !== "active" ? { closed: true } : {}),
     url: `${b.client.remote.orgUrl}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}/pullrequest/${x.pullRequestId}`,
   };
 }
@@ -299,12 +345,12 @@ async function prs(b: Browse, q: string, top: number, project?: string): Promise
   });
   const q2 = q.replace(/^[!#]/, "");
   const match = (x: RawPr) => contains(x.title, q2) || contains(x.sourceRefName?.replace(/^refs\/heads\//, ""), q2) || (n !== undefined && x.pullRequestId === n);
-  // active first, then the newest number
-  const order = (s?: string) => (s === "active" ? 0 : s === "completed" ? 1 : 2);
-  const hits = rows
-    .filter((r) => match(r.pr) && r.pr.pullRequestId !== n)
-    .sort((a, c) => order(a.pr.status) - order(c.pr.status) || c.pr.pullRequestId - a.pr.pullRequestId)
-    .map((r) => prHit(b, r.pr, r.project));
+  // active before completed and abandoned; within each the best title match, then the newest
+  const hits = rankItems(
+    rows.filter((r) => match(r.pr) && r.pr.pullRequestId !== n),
+    { title: (r) => r.pr.title ?? "", closed: (r) => r.pr.status !== "active", changed: (r) => r.pr.pullRequestId },
+    q2,
+  ).map((r) => prHit(b, r.pr, r.project));
   out.push(...hits);
   const notes = [skipped ? `${skipped} projects not searched (at most ${MAX_PROJECTS})` : "", failed ? `${failed} project${failed === 1 ? "" : "s"} could not be read` : ""].filter(Boolean);
   if (failed && failed === names.length && !out.length) throw new BrowseError("failed", "no project's pull requests could be read");
@@ -377,7 +423,32 @@ async function pipelines(b: Browse, q: string, top: number, project?: string): P
   return { route: "lists", count: out.length, results: out.slice(0, top), ...(notes.length ? { note: notes.join("; ") } : {}) };
 }
 
-const RUN: Record<SearchKind, (b: Browse, q: string, top: number, project?: string) => Promise<Found>> = {
+const LOG_STATE: Record<string, string> = { failed: "failed", partiallySucceeded: "partially succeeded", succeeded: "succeeded", canceled: "canceled" };
+
+async function logs(b: Browse, q: string, top: number, project: string | undefined, o: SearchAllOptions["logs"] = {}): Promise<Found & { older?: number }> {
+  const { searchLogs } = await import("./logSearch.js");
+  const r = await searchLogs(b, { text: q, top, project, ...o });
+  const hits = r.hits.map<SearchHit>((h) => ({
+    kind: "logs",
+    title: h.text,
+    detail: [h.pipeline.name, `run ${h.runNumber}`, [h.stage, h.job, h.step].filter(Boolean).join(" / "), h.finishedAt ? h.finishedAt.slice(0, 10) : "", LOG_STATE[h.result] ?? h.result].filter(Boolean).join(" · "),
+    project: h.project,
+    branch: h.branch || undefined,
+    id: h.run,
+    run: h.run,
+    stepId: h.stepId,
+    pipelineId: h.pipeline.id,
+    type: h.pipeline.name,
+    state: h.result,
+    line: h.line,
+    ranges: h.ranges,
+    url: `${b.client.remote.orgUrl}/${encodeURIComponent(h.project)}/_build/results?buildId=${h.run}&view=logs`,
+  }));
+  const note = `searched ${r.logs} log${r.logs === 1 ? "" : "s"} of ${r.runsSearched} of ${r.runs} run${r.runs === 1 ? "" : "s"} in the last ${r.sinceDays} days${o.failedOnly ? " (failed only)" : ", failed first"}${r.fromCache ? ` · ${r.fromCache} from the cache` : ""}`;
+  return { route: "logs", count: r.count, results: hits, note, ...(r.older ? { older: r.older } : {}) };
+}
+
+const RUN: Record<SearchKind, (b: Browse, q: string, top: number, project?: string, o?: SearchAllOptions) => Promise<Found>> = {
   repos,
   files: (b, q, top) => files(b, q, top),
   text,
@@ -386,6 +457,7 @@ const RUN: Record<SearchKind, (b: Browse, q: string, top: number, project?: stri
   prs,
   wiki,
   pipelines,
+  logs: (b, q, top, project, o) => logs(b, q, top, project, o?.logs),
 };
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -405,9 +477,10 @@ export async function searchAll(b: Browse, o: SearchAllOptions): Promise<SearchA
       const t0 = Date.now();
       let part: SearchPart;
       try {
-        const f = await withTimeout(RUN[kind](b, q, top, o.project), timeoutMs);
+        // a log search downloads (4 at a time): it gets four times the time
+        const f = (await withTimeout(RUN[kind](b, q, top, o.project, o), kind === "logs" ? timeoutMs * 4 : timeoutMs)) as Found & { older?: number };
         const count = f.count ?? f.results.length;
-        part = { kind, status: "ok", route: f.route, count, more: count > f.results.length, results: f.results, ...(f.note ? { note: f.note } : {}), tookMs: Date.now() - t0 };
+        part = { kind, status: "ok", route: f.route, count, more: count > f.results.length, results: f.results, ...(f.note ? { note: f.note } : {}), ...(f.older ? { older: f.older } : {}), tookMs: Date.now() - t0 };
       } catch (e) {
         const timeout = !!(e as { timeout?: boolean }).timeout;
         part = { kind, status: "failed", count: 0, more: false, results: [], error: { kind: timeout ? "timeout" : kindOf(e), message: String((e as Error)?.message ?? e).replace(/^aihub:\s*/, "") }, tookMs: Date.now() - t0 };
@@ -419,7 +492,7 @@ export async function searchAll(b: Browse, o: SearchAllOptions): Promise<SearchA
   return { org: b.org, text: q, kinds: parts };
 }
 
-const LABEL: Record<SearchKind, string> = { repos: "Repositories", files: "Files", text: "Text", branches: "Branches", workitems: "Work Items", prs: "Pull Requests", wiki: "Wiki", pipelines: "Pipelines" };
+const LABEL: Record<SearchKind, string> = { repos: "Repositories", files: "Files", text: "Text", branches: "Branches", workitems: "Work Items", prs: "Pull Requests", wiki: "Wiki", pipelines: "Pipelines", logs: "Logs" };
 
 /** The answer as text for a chat (the agent reads it): one group per kind, a failed kind says why. */
 export function searchAllText(r: SearchAllResult): string {
