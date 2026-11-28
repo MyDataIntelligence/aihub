@@ -128,6 +128,16 @@ export function lookInFolders(env: NodeJS.ProcessEnv, known: string[]): string[]
   return unique(known.filter(Boolean).map((p) => dirname(resolve(p))).filter((p) => !isRoot(p) && pathKey(p) !== home));
 }
 
+/** A folder a command or an agent can work in: it exists, has a `.git` (folder or file), and is not inside a `.git` folder. */
+export function isWorkFolder(dir: string | undefined): boolean {
+  if (!dir) return false;
+  if (insideGitDir(dir)) return false;
+  return existsSync(join(dir, ".git"));
+}
+
+/** `.../.git/...`: the admin folder of a repository or of a linked worktree (`.git/worktrees/<name>`), never a place to work in. */
+export const insideGitDir = (dir: string): boolean => pathKey(dir).split("/").includes(".git");
+
 // ---- reading a clone without git ---------------------------------------------------------------------------
 
 /** The git dir of a clone (`.git` folder) or a linked worktree (`.git` file); undefined when it is neither. */
@@ -254,7 +264,8 @@ function setsOf(folder: string): ScanSet[] {
     story: m.story,
     ...(m.group ? { group: m.group } : {}),
     branch: m.branch,
-    repos: m.repos.map((r) => ({ name: r.name, path: r.path, branch: repoBranch(m, r), exists: existsSync(r.path) })),
+    // a repository of a set only counts when it is a working folder: it has a .git and is not inside a .git folder
+    repos: m.repos.map((r) => ({ name: r.name, path: r.path, branch: repoBranch(m, r), exists: isWorkFolder(r.path) })),
   }));
 }
 

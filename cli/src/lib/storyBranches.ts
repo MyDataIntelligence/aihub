@@ -7,7 +7,7 @@ import { currentBranch, repoRoot } from "./git.js";
 import { listWorktrees, refSha, samePath, tryGit, isDirty } from "./gitx.js";
 import { launchCode, openSet, storyPatternOf, worktreeRootOf, defaultSetsRootFor, type OpenMode, type OpenSetResult, type OpenWindow } from "./repoSet.js";
 import { scanThisPc } from "./machineFolders.js";
-import { setOfStory, type ScanSet } from "./machineScan.js";
+import { isWorkFolder, setOfStory, type ScanSet } from "./machineScan.js";
 import { rememberUse } from "./recentUse.js";
 import { rememberStories } from "./storyCache.js";
 import { clientForDir, resolveRepoDirs, type RepoDir } from "./repos.js";
@@ -118,7 +118,9 @@ async function myActiveStories(client: AdoClient, t: TeamConfig): Promise<number
 function localFacts(dir: string, branch: string, worktrees: { path: string; branch?: string }[]) {
   const local = !!refSha(dir, `refs/heads/${branch}`);
   const pushed = !!refSha(dir, `refs/remotes/origin/${branch}`);
-  const wt = worktrees.find((w) => w.branch === branch)?.path;
+  // a worktree whose folder is gone (git still lists it until it is pruned) is no place to work in
+  const found = worktrees.find((w) => w.branch === branch)?.path;
+  const wt = found && isWorkFolder(found) ? found : undefined;
   const ahead = local ? Number(tryGit(dir, ["rev-list", "--count", `refs/heads/${branch}`, "--not", "--remotes"]).out) || 0 : 0;
   return { local, pushed, ahead, worktree: wt, dirty: wt ? isDirty(wt) : false };
 }
