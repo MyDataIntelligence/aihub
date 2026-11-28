@@ -8,11 +8,11 @@ description: "Use when the change must be tested in Fabric or with Robot: 'test 
 The branch changes Fabric items (notebooks, pipelines) or a flow with Robot integration tests, and the PR tests section needs real results.
 
 ## Steps
-1. Fabric (other commands: skill `fabric`). Changed job or DDL YAML: first `aihub preflight --apply` (skill `preflight`), no CD wait. See what to run, then run each item in order; `--wait` prints the result and, on failure, the failed cell and cause:
+1. Fabric (other commands: skill `fabric`). Changed job or DDL YAML: first `aihub preflight --apply` (skill `preflight`), no CD wait. Independent items in ONE call, dependent steps after; `--wait` shows each result and cause:
 
 ```sh
 aihub fabric plan
-aihub fabric run --item nb_load_orders --wait
+aihub fabric run --item nb_load_orders --item pl_copy_orders --wait
 ```
 
 Several workspaces ("in beide DEV's"): repeat `--workspace` or use `--workspaces <group>`. No wait: drop `--wait`, follow the printed `aihub watch` line.
