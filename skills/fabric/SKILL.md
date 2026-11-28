@@ -13,7 +13,7 @@ Run the ONE command for the task (plain text: no `--json`, `--help` or reference
 | Task | Command |
 |---|---|
 | What is in a workspace | `aihub fabric items --workspace W` |
-| Run and wait, "is hij gelukt?" | `aihub fabric run --workspace W --item I --wait` |
+| Run and wait, "is hij gelukt?" (several: one call) | `aihub fabric run --workspace W --item A --item B --wait` |
 | Why did it fail, "is rood" | `aihub fabric failures --workspace W --item I` |
 | Why now, "wat is er veranderd sinds de laatste groene run" | `aihub fabric failures --item I --since-green` (finds the test workspace) |
 | Which commit runs in this workspace | `aihub fabric deployed --workspace W` |

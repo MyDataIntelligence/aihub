@@ -16,7 +16,7 @@ const COMMANDS: [string, string, string][] = [
   ["look", "schedules", "schedules --workspace W --item I"],
   ["look", "workspace", "workspace show|roles|create|assign-capacity|delete --workspace W"],
   ["look", "capacities", "capacities | connections | gateways"],
-  ["run", "run", "run --workspace W --item I --wait [--params-file F]   (start, wait, end result; on failure the cause)"],
+  ["run", "run", "run --workspace W --item I [--item J ...] --wait [--params-file F]   (start, wait, end result; on failure the cause; several items: all together, Spark items fabric.maxParallelSpark at a time)"],
   ["run", "status", "status --workspace W --item I --job J [--wait]"],
   ["run", "job cancel", "job cancel --workspace W --item I --job J   (or: run --cancel J --item I)"],
   ["run", "job show", "job show --workspace W --item I --job J"],

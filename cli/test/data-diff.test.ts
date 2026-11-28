@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
-import { computeDataDiff, dataChecksOf, fabricRunner, queryFor, renderMarkdown, renderText, verdictOf, type DataChecks, type DataRunner } from "../src/lib/dataDiff.js";
+import { computeDataDiff, dataChecksOf, DEFAULT_MAX_PARALLEL_QUERIES, fabricRunner, inParallel, queryFor, renderMarkdown, renderText, verdictOf, type DataChecks, type DataRunner } from "../src/lib/dataDiff.js";
 import { prDataDiff } from "../src/lib/dataDiff.js";
 import { ctxFor, fakeFetch, makeRepo, write, type Route } from "./helpers.js";
 
@@ -104,6 +104,52 @@ describe("dataChecksOf", () => {
   it("absent without tables; the item is required", () => {
     expect(dataChecksOf({})).toBeUndefined();
     expect(() => dataChecksOf({ dataChecks: { tables: [{ name: "t", count: true }] } } as never)).toThrow(/dataChecks\.item/);
+  });
+});
+
+describe("data diff in parallel", () => {
+  const checks = (n: number, extra: Record<string, unknown> = {}): DataChecks => ({ item: "lh", tables: Array.from({ length: n }, (_, i) => ({ name: `t${i}` })), ...extra }) as DataChecks;
+  it("measures every table in both workspaces at once, at most the ceiling together (default 15)", async () => {
+    let running = 0;
+    let peak = 0;
+    const calls: string[] = [];
+    const run: DataRunner = async (ws, _item, sql) => {
+      calls.push(`${ws}:${sql}`);
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise((r) => setTimeout(r, 5));
+      running--;
+      return { columns: ["count"], rows: [[ws === "DEV" ? 1 : 2]], how: "the SQL endpoint" };
+    };
+    const d = await computeDataDiff(run, checks(20), "DEV", "F");
+    expect(DEFAULT_MAX_PARALLEL_QUERIES).toBe(15);
+    expect(calls).toHaveLength(40);
+    expect(peak).toBe(15);
+    expect(d.metrics.filter((m) => m.changed)).toHaveLength(20);
+    running = peak = 0;
+    await computeDataDiff(run, checks(4, { maxParallelQueries: 3 }), "DEV", "F");
+    expect(peak).toBe(3);
+  });
+  it("a throttled query (429/430) is asked again; another error stays that table's error, the rest is measured", async () => {
+    const tries = new Map<string, number>();
+    const run: DataRunner = async (ws, _item, sql) => {
+      const k = `${ws}:${sql}`;
+      tries.set(k, (tries.get(k) ?? 0) + 1);
+      if (sql.includes("t0") && tries.get(k)! < 3) throw new Error("HTTP 430 TooManyRequestsForCapacity");
+      if (sql.includes("t1") && ws === "F") throw new Error("Invalid object name 't1'");
+      return { columns: ["count"], rows: [[5]], how: "the SQL endpoint" };
+    };
+    const waits: number[] = [];
+    const d = await computeDataDiff(run, checks(3), "DEV", "F", { wait: async (ms) => void waits.push(ms) });
+    expect(waits.sort((x, y) => x - y)).toEqual([10_000, 10_000, 20_000, 20_000]);
+    expect(d.metrics.find((m) => m.table === "t0")?.error).toBeUndefined();
+    expect(d.metrics.find((m) => m.table === "t1")?.error).toContain("Invalid object name");
+    expect(d.metrics.find((m) => m.table === "t2")?.changed).toBe(false);
+  });
+  it("inParallel keeps the order of the results and gives up on throttling after three retries", async () => {
+    const r = await inParallel([async () => 1, async () => Promise.reject(new Error("429 Too Many Requests")), async () => 3], 2, async () => undefined);
+    expect(r.map((x) => x.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
+    expect((r[0] as PromiseFulfilledResult<number>).value).toBe(1);
   });
 });
 

@@ -30,6 +30,7 @@ import { classifyError } from "../lib/fabric-diag.js";
 import { clampLines, digestJob, formatDigest, WINDOW_BYTES, writeFullLog } from "../lib/fabric-digest.js";
 import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, failuresCmd, formatChain, resolveBranchWorkspace, livyCmd, notebookTestCmd, rootCause, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
 import { apiCmd, onelakeCmd, queryCmd } from "./fabric-api.js";
+import { itemNames, runItems } from "./fabric-run-many.js";
 import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, workspaceCmd } from "./fabric-extra.js";
 import { fabricHelp, unknownCommand, usageOf } from "./fabric-help.js";
 import { durationText, filterLines, formatSections, oneLine, parseSince, parseUtc, readDefinitionDir, toTable, writeDefinitionParts } from "../lib/fabric-ops.js";
@@ -45,7 +46,8 @@ const OPTIONS = {
   target: { type: "string" },
   workspace: { type: "string", multiple: true },
   workspaces: { type: "string" },
-  item: { type: "string" },
+  item: { type: "string", multiple: true },
+  items: { type: "string" },
   job: { type: "string" },
   type: { type: "string" },
   name: { type: "string" },
@@ -189,6 +191,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   try {
     const p = parseArgs({ args: rest, options: OPTIONS, allowPositionals: true });
     v = p.values as V;
+    // --item may come more than once (fabric run --item A --item B): the list is kept for run, every other command sees the first
+    if (Array.isArray(v.item)) {
+      v.itemList = v.item;
+      v.item = v.item[0];
+    }
     pos = p.positionals;
   } catch (e) {
     // the first sentence of the parser's message and the usage line of this one command, not the whole manual
@@ -466,7 +473,7 @@ async function runStatus(s: Setup, sub: "run" | "status"): Promise<void> {
   // refuse before any Fabric call when one of them is not allowed
   if (sub === "run") for (const w of chosen) guardEnv(w, v["allow-env"] as string | undefined);
   const ws = chosen[0];
-  if (!v.item) throw new AihubError(`aihub fabric ${sub} needs --item <name|id>`);
+  if (!v.item && !v.items) throw new AihubError(`aihub fabric ${sub} needs --item <name|id>`);
   if (sub === "status" && !v.job) throw new AihubError("aihub fabric status needs --job <id> and --item <name|id>");
 
   const client = makeClient(ctx, v);
@@ -478,6 +485,9 @@ async function runStatus(s: Setup, sub: "run" | "status"): Promise<void> {
     return;
   }
   const wsId = await client.workspaceId(ws);
+  const names = itemNames(v);
+  if (sub === "run" && names.length > 1) return runItems(s, client, ws, wsId, names);
+  if (!v.item) v.item = names[0];
   const item = await itemArg(s, client, wsId);
 
   if (sub === "status") {
