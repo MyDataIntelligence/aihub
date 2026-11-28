@@ -222,20 +222,8 @@ export function personOf(p: { name?: string; email?: string; displayName?: strin
 
 // ---- small helpers ---------------------------------------------------------------------------------------------------
 
-/** Runs `fn` over `items` with at most `n` at the same time. */
-export async function pool<T, R>(items: T[], n: number, fn: (x: T, i: number) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, items.length) }, async () => {
-      while (next < items.length) {
-        const i = next++;
-        out[i] = await fn(items[i], i);
-      }
-    }),
-  );
-  return out;
-}
+/** Runs `fn` over `items` with at most `n` at the same time (lib/pool.ts, kept here for the browse code). */
+export { pool } from "../pool.js";
 
 /** A part of a page that fails on its own: the error goes in `errors`, the page still comes. */
 export async function part<T>(errors: { part: string; kind: BrowseErrorKind; message: string }[], name: string, fn: () => Promise<T>, fallback: T): Promise<T> {
