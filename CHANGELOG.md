@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- `fabric.sqlRoute: auto | livy | endpoint` (team.yaml; one PC: `AIHUB_FABRIC_SQL_ROUTE`): `aihub fabric sql` and the PR data diff read lakehouse data through Livy where the SQL endpoint (port 1433) cannot be reached; `auto` falls back to Livy and remembers it 12 hours on that PC, `livy` never tries the endpoint. A warehouse gets one clear message; an ACC/PRD lakehouse through Livy shows the facts and runs after the user's yes (`--yes`); `aihub doctor` shows the route. Livy asks a full trial capacity again (430).
+
 ## 1.12.1
 
 - Run End to End no longer stops on "missing team setting workItems.states.active": an unambiguous active/finished state is taken from the process (Agile: Active/Resolved) and said; `stories start --active-state <state>` picks one, and a real doubt returns `key` and `choices`.

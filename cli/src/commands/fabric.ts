@@ -156,6 +156,8 @@ export interface Setup {
   prefixes?: string[];
   /** Service principal per group name (lowercase), from team.yaml. */
   groupSp?: Record<string, string>;
+  /** The team file as read (fabric.sqlRoute and other optional keys); undefined outside a repository. */
+  team?: unknown;
   ctx: Ctx;
   v: V;
   root?: string;
@@ -200,19 +202,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   let groups: Record<string, string[]> = {};
   let prefixes: string[] = [];
   let groupSp: Record<string, string> = {};
+  let team: unknown;
   try {
     root = repoRoot(ctx.cwd);
-    const team = loadTeam(root);
-    list = fabricWorkspaces(team);
-    groups = workspaceGroups(team);
-    groupSp = groupServicePrincipals(team);
-    prefixes = [...(((team as { fabric?: { branchWorkspacePrefixes?: string[] } }).fabric?.branchWorkspacePrefixes) ?? []), ...(((team as { repositories?: { name?: string }[] }).repositories ?? []).map((x) => x.name ?? "").filter(Boolean))];
+    const tf = loadTeam(root);
+    team = tf;
+    list = fabricWorkspaces(tf);
+    groups = workspaceGroups(tf);
+    groupSp = groupServicePrincipals(tf);
+    prefixes = [...(((tf as { fabric?: { branchWorkspacePrefixes?: string[] } }).fabric?.branchWorkspacePrefixes) ?? []), ...(((tf as { repositories?: { name?: string }[] }).repositories ?? []).map((x) => x.name ?? "").filter(Boolean))];
   } catch (e) {
     // plan and run need the team file; the other commands work with an explicit --workspace name or id
     if (sub === "plan") throw e;
   }
   const branch = given ?? (root ? git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).trim() : undefined);
-  const s: Setup = { ctx, v, root, list, groups, branch, prefixes, groupSp };
+  const s: Setup = { ctx, v, root, list, groups, branch, prefixes, groupSp, team };
 
   switch (sub) {
     case "plan":
