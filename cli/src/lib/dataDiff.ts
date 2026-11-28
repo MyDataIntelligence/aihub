@@ -216,7 +216,11 @@ export interface DataDiffOpts {
   json?: boolean;
 }
 
-/** The default runner: `aihub fabric sql` (SQL endpoint), falling back to `aihub fabric livy run` (Spark SQL in the Lakehouse). */
+/**
+ * The default runner: `aihub fabric sql`, which follows fabric.sqlRoute itself (the SQL endpoint, or Livy when the endpoint cannot be
+ * reached from this PC or the team set livy). When the SQL endpoint answers with another error (still provisioning), a lakehouse is read
+ * through `aihub fabric livy run` (Spark SQL) once more; a query that already ran through Livy is never run twice.
+ */
 export function fabricRunner(ctx: Ctx, fabricRun: (argv: string[], ctx: Ctx) => Promise<void>): DataRunner {
   const call = async (argv: string[]): Promise<{ result: Record<string, unknown> }> => {
     const out: string[] = [];
@@ -225,9 +229,10 @@ export function fabricRunner(ctx: Ctx, fabricRun: (argv: string[], ctx: Ctx) => 
   };
   return async (workspace, item, sql, itemType = "Lakehouse") => {
     try {
-      const r = (await call(["sql", "--workspace", workspace, "--item", item, "--type", itemType, "--query", sql])).result as { columns: string[]; rows: unknown[][] };
-      return { columns: r.columns, rows: r.rows, how: "the SQL endpoint" };
+      const r = (await call(["sql", "--workspace", workspace, "--item", item, "--type", itemType, "--query", sql])).result as { columns: string[]; rows: unknown[][]; route?: string; note?: string };
+      return { columns: r.columns, rows: r.rows, how: r.route === "livy" ? `Livy (Spark SQL; ${r.note ?? "fabric.sqlRoute"})` : "the SQL endpoint" };
     } catch (sqlError) {
+      if (itemType !== "Lakehouse" || /through Livy|used Livy|can only be read through its SQL endpoint/i.test((sqlError as Error).message)) throw sqlError;
       try {
         const r = (await call(["livy", "run", "--workspace", workspace, "--lakehouse", item, "--code", sql, "--kind", "sql"])).result as { columns?: { name: string }[]; rows?: unknown[][] };
         if (!r.columns) throw new AihubError("Livy returned no table");

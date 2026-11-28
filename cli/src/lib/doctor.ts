@@ -15,6 +15,7 @@ import { cliVersion, packRoot } from "./pack.js";
 import { requiredPaths, validateTeam } from "./schema.js";
 import { defaultTargetFor, loadTeam, readUtf8, TEAM_FILE } from "./team.js";
 import { resolveTemplate } from "./templates.js";
+import { routeLine, sqlRouteSetting } from "./fabric-sql-route.js";
 import { legacyFootprint, LEGACY_FIX } from "./legacy.js";
 import { aihubDir } from "./aihubDir.js";
 
@@ -122,6 +123,8 @@ export function runChecks(ctx: Ctx): Check[] {
       if (lang !== "nl" && lang !== "en")
         checks.push(fix("team:language", "no language in team.yaml: English is used for stories, PR text, prompts and empty sections", "add language: nl for Dutch (or en): aihub team set language nl"));
     }
+    // which route `aihub fabric sql` takes on this PC (lakehouse data through the SQL endpoint or Livy): only for a team with Fabric
+    if ((team as { fabric?: unknown }).fabric || ctx.env.AIHUB_FABRIC_SQL_ROUTE) checks.push(ok("fabric-sql-route", routeLine(sqlRouteSetting(team, ctx.env), ctx.env, (ctx.now ?? Date.now)())));
     const guidelines = (Array.isArray(team.guidelines) ? (team.guidelines as unknown[]) : Array.isArray((team.guidelines as { files?: unknown[] } | undefined)?.files) ? (team.guidelines as { files: unknown[] }).files : []).map(String); // a list, or { files, linters }
     if (guidelines.length) {
       const missing = guidelines.filter((g) => !existsSync(join(root, g)));

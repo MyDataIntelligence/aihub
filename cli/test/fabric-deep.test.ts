@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { branchLabel, branchWorkspace, branchWorkspaceNames, isFeatureBranch, classifyError, codeRefusals, errorsOnly, failedCell, normalizedName, parseSqlHost, searchLines, sparkStage, sqlGuard, stagesSummary, tailLines } from "../src/lib/fabric-diag.js";
 import { isDroppedConnection, parseSqlJson } from "../src/lib/fabric-sql-fallback.js";
+import { endpointUnreachableUntil, isEndpointUnreachable, rememberEndpointUnreachable, routeLine, sqlRouteSetting, toSparkSql } from "../src/lib/fabric-sql-route.js";
 import { makeFabricAuth } from "../src/lib/fabric.js";
 import { buildTestPlan, testStrategy } from "../src/lib/fabric-testplan.js";
 import { main } from "../src/router.js";
@@ -350,6 +351,129 @@ describe("sql", () => {
     expect(h.errs[0]).toContain("only *.fabric");
     const nb = await go([items], ["sql", "--workspace", "DEV-test-project", "--item", "nb_load", "--query", "select 1"]);
     expect(nb.errs[0]).toContain("no SQL endpoint");
+  });
+});
+
+describe("sql route: the SQL endpoint, or Livy where the endpoint cannot be reached (fabric.sqlRoute)", () => {
+  const sessionBase = new RegExp(`/workspaces/${WS}/lakehouses/lh-1/livyapi/versions/2023-12-01/sessions`);
+  const livy: Route[] = [
+    send("POST", new RegExp(sessionBase.source + "$"), { id: "S1" }),
+    get(new RegExp(sessionBase.source + "/S1$"), { state: "idle" }),
+    send("POST", new RegExp(sessionBase.source + "/S1/statements$"), { id: 0 }),
+    get(new RegExp(sessionBase.source + "/S1/statements/0$"), { state: "available", output: { status: "ok", data: { "application/json": { schema: { fields: [{ name: "n", type: "long" }] }, data: [[7]] } } } }),
+    send("DELETE", new RegExp(sessionBase.source + "/S1$")),
+  ];
+  const lakehouse = get(new RegExp(`/workspaces/${WS}/lakehouses/lh-1$`), { properties: { sqlEndpointProperties: { connectionString: "abc.datawarehouse.fabric.microsoft.com" } } });
+  const warehouse = get(new RegExp(`/workspaces/${WS}/warehouses/wh-1$`), { properties: { connectionString: "abc.datawarehouse.fabric.microsoft.com" } });
+  const routes = [items, itemsOfType("Lakehouse"), itemsOfType("Warehouse"), lakehouse, warehouse, ...livy];
+  const home = () => ({ AIHUB_CONFIG_HOME: tmp() });
+  const unreachable = async () => {
+    throw new Error("Failed to connect to abc.datawarehouse.fabric.microsoft.com:1433 in 30000ms");
+  };
+  const lhQuery = ["sql", "--workspace", "DEV-test-project", "--item", "lh_test", "--query", "select top 5 n from [dbo].[t]", "--json"];
+
+  it("auto: the endpoint cannot be reached, the same query runs through Livy, says so, and the next query goes straight to Livy", async () => {
+    const env = home();
+    let tried = 0;
+    const first = await go(routes, lhQuery, { env, setup: (c) => (c.sql = async () => (tried++, unreachable())) });
+    const j = JSON.parse(first.out).result;
+    expect(j).toMatchObject({ readOnly: true, route: "livy", columns: ["n"], rows: [[7]] });
+    expect(j.note).toContain("SQL endpoint unreachable from this PC, used Livy");
+    expect(tried).toBe(1);
+    const stmt = first.calls.find((c) => c.method === "POST" && /statements$/.test(c.url))!;
+    expect(stmt.body).toEqual({ code: "select n from `dbo`.`t` LIMIT 5", kind: "sql" });
+    expect(first.calls.at(-1)!.method).toBe("DELETE");
+    const second = await go(routes, lhQuery, { env, setup: (c) => (c.sql = async () => (tried++, { columns: [], rows: [] })) });
+    expect(JSON.parse(second.out).result.route).toBe("livy");
+    expect(tried).toBe(1);
+    expect(second.calls.some((c) => /lakehouses\/lh-1$/.test(c.url))).toBe(false);
+  });
+
+  it("livy (team.yaml or AIHUB_FABRIC_SQL_ROUTE): the endpoint is never tried; a warehouse gets one clear message with the choices", async () => {
+    const env = { ...home(), AIHUB_FABRIC_SQL_ROUTE: "livy" };
+    let tried = 0;
+    const lh = await go(routes, lhQuery, { env, setup: (c) => (c.sql = async () => (tried++, { columns: [], rows: [] })) });
+    expect(JSON.parse(lh.out).result).toMatchObject({ route: "livy", rows: [[7]] });
+    expect(JSON.parse(lh.out).result.note).toContain("fabric.sqlRoute is livy");
+    expect(tried).toBe(0);
+    const wh = await go(routes, ["sql", "--workspace", "DEV-test-project", "--item", "wh_test", "--type", "Warehouse", "--query", "select 1"], { env, setup: (c) => (c.sql = async () => (tried++, { columns: [], rows: [] })) });
+    expect(wh.code).not.toBe(0);
+    expect(wh.errs.join(" ")).toContain("can only be read through its SQL endpoint");
+    expect(wh.errs.join(" ")).toContain("Nothing was run");
+    expect(wh.errs.join(" ")).not.toMatch(/\n\s+at /);
+    expect(tried).toBe(0);
+  });
+
+  it("auto: a warehouse whose endpoint cannot be reached says so with the choices, nothing is remembered as a Livy route for it", async () => {
+    const wh = await go(routes, ["sql", "--workspace", "DEV-test-project", "--item", "wh_test", "--type", "Warehouse", "--query", "select 1"], { env: home(), setup: (c) => (c.sql = unreachable) });
+    expect(wh.errs.join(" ")).toContain("unreachable from this PC");
+    expect(wh.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+  });
+
+  it("auto: a query error or a refused login is not a network problem: no Livy, the error as it is", async () => {
+    for (const m of ["Invalid object name 'dbo.nope'.", "Login failed for user '<token-identified principal>'."]) {
+      const r = await go(routes, lhQuery, { env: home(), setup: (c) => (c.sql = async () => Promise.reject(new Error(m))) });
+      expect(r.errs.join(" ")).toContain(m.slice(0, 12));
+      expect(r.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+    }
+  });
+
+  it("endpoint: never Livy, also when the endpoint cannot be reached", async () => {
+    const r = await go(routes, lhQuery, { env: { ...home(), AIHUB_FABRIC_SQL_ROUTE: "endpoint" }, setup: (c) => (c.sql = unreachable) });
+    expect(r.errs.join(" ")).toContain("Failed to connect");
+    expect(r.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+  });
+
+  it("a full capacity (430 right after the last session) is asked again; still full after three tries: one clear message", async () => {
+    let posts = 0;
+    const flaky: Route[] = [
+      { method: "POST", match: new RegExp(sessionBase.source + "$"), respond: () => ({ body: { id: posts++ === 0 ? "D1" : "S1" } }) } as any,
+      get(new RegExp(sessionBase.source + "/D1$"), { state: "dead", fabricSessionStateInfo: { state: "error", errorMessage: "430: [TooManyRequestsForCapacity] HTTP Response code 430" } }),
+      send("DELETE", new RegExp(sessionBase.source + "/D1$")),
+      ...livy,
+    ];
+    const ok = await go([items, itemsOfType("Lakehouse"), ...flaky], lhQuery, { env: { ...home(), AIHUB_FABRIC_SQL_ROUTE: "livy" } });
+    expect(JSON.parse(ok.out).result.rows).toEqual([[7]]);
+    expect(posts).toBe(2);
+    const full: Route[] = [
+      send("POST", new RegExp(sessionBase.source + "$"), { id: "D1" }),
+      get(new RegExp(sessionBase.source + "/D1$"), { state: "dead", fabricSessionStateInfo: { state: "error", errorMessage: "430: [TooManyRequestsForCapacity]" } }),
+      send("DELETE", new RegExp(sessionBase.source + "/D1$")),
+    ];
+    const r = await go([items, itemsOfType("Lakehouse"), ...full], lhQuery, { env: { ...home(), AIHUB_FABRIC_SQL_ROUTE: "livy" } });
+    expect(r.errs.join(" ")).toContain("the capacity is full");
+    expect(r.calls.filter((c) => c.method === "POST").length).toBe(3);
+  });
+
+  it("Livy never in an ACC or PRD workspace: a Spark session there is not a plain read", async () => {
+    const accItems = get(new RegExp(`/workspaces/${ACC}/items(\\?type=Lakehouse)?$`), { value: [{ id: "lh-9", displayName: "lh_acc", type: "Lakehouse" }] });
+    const r = await go([accItems], ["sql", "--workspace", "ACC-test-project", "--item", "lh_acc", "--type", "Lakehouse", "--query", "select 1"], { env: { ...home(), AIHUB_FABRIC_SQL_ROUTE: "livy" } });
+    expect(r.errs.join(" ")).toContain("is ACC");
+    expect(r.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+  });
+});
+
+describe("sql route helpers", () => {
+  it("tells a network failure from a query or login error", () => {
+    for (const m of ["connect ETIMEDOUT 1.2.3.4:1433", "connect ECONNREFUSED", "Failed to connect to x:1433 in 15000ms", "Connection lost - socket hang up", "getaddrinfo ENOTFOUND x"]) expect(isEndpointUnreachable(m), m).toBe(true);
+    for (const m of ["Login failed for user", "Invalid object name 't'", "Incorrect syntax near 'x'", "permission denied"]) expect(isEndpointUnreachable(m), m).toBe(false);
+  });
+  it("turns T-SQL TOP and [brackets] into Spark SQL", () => {
+    expect(toSparkSql("SELECT TOP 10 a FROM [dbo].[t];")).toBe("SELECT a FROM `dbo`.`t` LIMIT 10");
+    expect(toSparkSql("select distinct top (3) a from t")).toBe("select distinct a from t LIMIT 3");
+    expect(toSparkSql("select a from t limit 2")).toBe("select a from t limit 2");
+  });
+  it("reads the route from the environment, then team.yaml, else auto; the doctor line says which", () => {
+    expect(sqlRouteSetting({ fabric: { sqlRoute: "livy" } }, {})).toEqual({ route: "livy", source: "team.yaml" });
+    expect(sqlRouteSetting({ fabric: { sqlRoute: "livy" } }, { AIHUB_FABRIC_SQL_ROUTE: "endpoint" })).toEqual({ route: "endpoint", source: "AIHUB_FABRIC_SQL_ROUTE" });
+    expect(sqlRouteSetting({ fabric: { sqlRoute: "nonsense" } }, {})).toEqual({ route: "auto", source: "default" });
+    const env = { AIHUB_CONFIG_HOME: tmp() };
+    const now = Date.parse("2026-11-28T10:00:00Z");
+    expect(routeLine({ route: "auto", source: "default" }, env, now)).toContain("the SQL endpoint first, Livy when it cannot be reached");
+    rememberEndpointUnreachable(env, now, "ETIMEDOUT");
+    expect(routeLine({ route: "auto", source: "default" }, env, now + 60_000)).toContain("use Livy until 2026-11-28 22:00 UTC");
+    expect(endpointUnreachableUntil(env, now + 13 * 3600_000)).toBeUndefined();
+    expect(routeLine({ route: "livy", source: "team.yaml" }, env, now)).toContain("never tried");
   });
 });
 

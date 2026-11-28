@@ -133,6 +133,22 @@ describe("fabricRunner: SQL endpoint first, Livy as the fallback", () => {
     expect(seen[1]).toContain("--lakehouse");
   });
 
+  it("follows the route of fabric sql: a query it already ran through Livy says so and is never run twice", async () => {
+    const seen: string[][] = [];
+    const run = fabricRunner(ctx, async (argv, c) => {
+      seen.push(argv);
+      c.out(JSON.stringify({ result: { route: "livy", note: "SQL endpoint unreachable from this PC, used Livy", columns: ["count"], rows: [[3]] } }));
+    });
+    expect(await run("DEV", "lh", "SELECT 3")).toEqual({ columns: ["count"], rows: [[3]], how: "Livy (Spark SQL; SQL endpoint unreachable from this PC, used Livy)" });
+    const failing = fabricRunner(ctx, async (argv) => {
+      seen.push(argv);
+      throw new Error("the query failed in Spark SQL (through Livy; used Livy: fabric.sqlRoute is livy): AnalysisException");
+    });
+    seen.length = 0;
+    await expect(failing("DEV", "lh", "SELECT 3")).rejects.toThrow("through Livy");
+    expect(seen).toHaveLength(1);
+  });
+
   it("both failing reports the SQL endpoint error", async () => {
     const run = fabricRunner(ctx, async (argv) => {
       throw new Error(argv[0] === "sql" ? "sql down" : "livy down");

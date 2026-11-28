@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- `fabric.sqlRoute: auto | livy | endpoint` (team.yaml; one PC: `AIHUB_FABRIC_SQL_ROUTE`): `aihub fabric sql` and the PR data diff read lakehouse data through Livy where the SQL endpoint (port 1433) cannot be reached; `auto` falls back to Livy and remembers it 12 hours on that PC, `livy` never tries the endpoint. A warehouse gets one clear message; `aihub doctor` shows the route. Livy asks a full trial capacity again (430).
+
 ## 1.12.0
 
 - `aihub search all <text>`: Search Everywhere over Azure DevOps (work items, pull requests, repositories, files, code, wiki, pipelines, builds), ranked like PyCharm; `--kinds logs` finds an earlier error in pipeline logs (with a disk cache).
