@@ -10,6 +10,7 @@ import { latestPerDefinition, type Build } from "./pipeline.js";
 import { followBuild, queueRobot, robotDefinitionId, summarize } from "./robot.js";
 import { codeKindOf, editSection, parseSections } from "./templates.js";
 import { isProtected, loadTeam, readUtf8 } from "./team.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 // ---- status ------------------------------------------------------------------
 
@@ -32,24 +33,19 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean }
   const { client } = repoClient(ctx);
   const prs = await storyPrs(client, o.story);
   if (!prs.length) throw new AihubError(`story ${o.story} has no linked pull requests`);
-  const rows: RepoStatus[] = [];
-  for (const p of prs) {
+  // two pull requests at a time, each with its branch stats and its builds side by side: at most four requests in flight
+  return pool(prs, ADO_PARALLEL / 2, async (p): Promise<RepoStatus> => {
     const repo = p.repository?.name ?? client.remote.repo;
     const c = clientForRepo(ctx, client.remote, repo);
     const branch = shortBranch(p.sourceRefName);
-    let ahead: number | undefined;
-    let behind: number | undefined;
-    try {
-      const s = await c.get<{ aheadCount?: number; behindCount?: number }>(`${c.repoPath()}/stats/branches`, { name: branch });
-      ahead = s.aheadCount;
-      behind = s.behindCount;
-    } catch {
-      /* branch gone (merged and deleted) */
-    }
+    const statsP = c.get<{ aheadCount?: number; behindCount?: number }>(`${c.repoPath()}/stats/branches`, { name: branch }).catch(() => undefined); // branch gone (merged and deleted)
     const q = async (branchName: string) => (await c.get<{ value?: Build[] }>("build/builds", { branchName, queryOrder: "queueTimeDescending", $top: 10 })).value ?? [];
-    let builds = await q(`refs/pull/${p.pullRequestId}/merge`);
-    if (!builds.length) builds = await q(p.sourceRefName);
-    rows.push({
+    const buildsP = q(`refs/pull/${p.pullRequestId}/merge`).then(async (b) => (b.length ? b : q(p.sourceRefName)));
+    await Promise.allSettled([statsP, buildsP]);
+    const [s, builds] = await Promise.all([statsP, buildsP]);
+    const ahead = s?.aheadCount;
+    const behind = s?.behindCount;
+    return {
       repo,
       pr: p.pullRequestId,
       title: p.title,
@@ -60,9 +56,8 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean }
       behind,
       pipelines: latestPerDefinition(builds).map((b) => ({ name: b.definition?.name ?? "pipeline", state: b.status === "completed" ? (b.result ?? "completed") : (b.status ?? "unknown") })),
       url: c.prUrl(p.pullRequestId),
-    });
-  }
-  return rows;
+    };
+  });
 }
 
 export function formatStatus(story: number, rows: RepoStatus[]): string {
@@ -121,8 +116,8 @@ export async function linkPrs(ctx: Ctx, o: { story: number; extra?: string[] }):
   }
   if (prs.length < 2) throw new AihubError(`story ${o.story} has ${prs.length} pull request(s); nothing to cross-link`);
   const defaultHeading = team.language === "nl" ? "Gerelateerde PR's" : "Related PRs";
-  const results: LinkResult[] = [];
-  for (const p of prs) {
+  // the descriptions of the pull requests ADO_PARALLEL at a time; the results keep the order of the pull requests
+  const results: LinkResult[] = await pool(prs, ADO_PARALLEL, async (p): Promise<LinkResult> => {
     const repo = p.repository?.name ?? client.remote.repo;
     const c = clientForRepo(ctx, client.remote, repo);
     const others = prs.filter((x) => x !== p);
@@ -135,13 +130,10 @@ export async function linkPrs(ctx: Ctx, o: { story: number; extra?: string[] }):
     const desc = p.description ?? "";
     const heading = parseSections(desc).sections.find((s) => codeKindOf(s.heading) === "linked")?.heading ?? defaultHeading;
     const next = editSection(desc, heading, { replace: list });
-    if (next.trim() === desc.trim()) {
-      results.push({ repo, pr: p.pullRequestId, updated: false });
-      continue;
-    }
+    if (next.trim() === desc.trim()) return { repo, pr: p.pullRequestId, updated: false };
     await c.patch(`${c.repoPath()}/pullrequests/${p.pullRequestId}`, { description: next });
-    results.push({ repo, pr: p.pullRequestId, updated: true });
-  }
+    return { repo, pr: p.pullRequestId, updated: true };
+  });
   return { results, linkedToStory };
 }
 
