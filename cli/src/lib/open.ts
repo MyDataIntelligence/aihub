@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
+import { opencodeTakesAgentFlag } from "./clients.js";
 import { quietUntilOf, setQuiet } from "./notifyPolicy.js";
 
 export const CLIENTS = ["opencode", "codex", "claude", "copilot"] as const;
@@ -115,13 +116,16 @@ export function eventFromUrl(url: string): string {
 const posix = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const ps = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
-/** The client's own "continue this session" command with the first message. */
-export function resumeArgs(ev: OpenEvent): string[] | undefined {
+/**
+ * The client's own "continue this session" command with the first message. `agentFlag`: the opencode chat takes `--agent` (1.x); the
+ * 2.0 preview does not (it stops with "Unrecognized flag"), so there the session keeps its own agent and a new one gets the default.
+ */
+export function resumeArgs(ev: OpenEvent, agentFlag = true): string[] | undefined {
   switch (ev.client) {
     case "opencode":
       // Without a session id there is no way to know which session is ours: --continue picks the newest session of ANY project
       // (proven live: Fix opened another story's session), so a new session in the repository starts with the prompt instead.
-      return ["opencode", ...(ev.session ? ["--session", ev.session] : []), ...(ev.agent ? ["--agent", ev.agent] : []), "--prompt", ev.prompt];
+      return ["opencode", ...(ev.session ? ["--session", ev.session] : []), ...(ev.agent && agentFlag ? ["--agent", ev.agent] : []), "--prompt", ev.prompt];
     case "codex":
       return ev.session ? ["codex", "resume", ev.session, ev.prompt] : ["codex", "resume", "--last", ev.prompt];
     case "claude":
@@ -139,8 +143,8 @@ export interface LaunchPlan {
   shell?: boolean;
 }
 
-export function planOpen(ev: OpenEvent, platform: NodeJS.Platform, hasWindowsTerminal = false): LaunchPlan {
-  const resume = resumeArgs(ev);
+export function planOpen(ev: OpenEvent, platform: NodeJS.Platform, hasWindowsTerminal = false, agentFlag = true): LaunchPlan {
+  const resume = resumeArgs(ev, agentFlag);
   if (!resume) {
     // Copilot (or an unknown client): the editor in the repository; the chat is there.
     return { cmd: "code", args: [ev.repo], text: `code ${posix(ev.repo)}`, shell: platform === "win32" };
@@ -193,7 +197,7 @@ export function openEvent(ctx: Ctx, o: OpenOpts, launcher: Launcher = launch, pl
   }
   const ev = o.url ? readEvent(ctx.env, eventFromUrl(o.url)) : o.event ? readEvent(ctx.env, o.event) : o.last ? lastEvent(ctx.env) : undefined;
   if (!ev) throw new AihubError("usage: aihub open --event <id> | --last | --url aihub://open?event=<id> [--print]");
-  const plan = planOpen(ev, platform, wt);
+  const plan = planOpen(ev, platform, wt, ev.client === "opencode" && ev.agent ? opencodeTakesAgentFlag(ctx.env) : true);
   if (o.print) return plan.text;
   if (launcher(plan)) return `opened ${ev.client ?? "VS Code"} in ${ev.repo}: ${ev.message}`;
   return `could not launch a terminal here; run: ${plan.text}`;

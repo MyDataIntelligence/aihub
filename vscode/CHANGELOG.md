@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.10.1
+
+- Ask, Change, Wiki and the opencode terminal start with opencode 2.0 preview (no `--agent`).
+- New Set… "An Existing Branch per Repository…" takes a typed new branch per repository.
+- Run End to End passes the chosen active state (`activeState`) to `stories start`; the buttons need aihub 1.12.1.
+
 ## 3.10.0
 
 - aihub.bar.changeVerify: Run Checks for Change with Agent; Create Pull Request from a change asks first when criteria are not proven.

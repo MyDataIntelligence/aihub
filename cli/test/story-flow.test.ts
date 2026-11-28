@@ -111,6 +111,22 @@ describe("aihub story start", () => {
     expect(sh(bare, ["branch", "--list"])).not.toContain("feature/46");
   });
 
+  it("a story in another project of the organisation: started, with the states of its own project", async () => {
+    const parent = newParent();
+    const { dir } = makeNamedRepo(parent, "test-repo"); // the repository's project: test-project
+    const patches: { ops: any[]; contentType: string }[] = [];
+    // the repository's project has a Basic-like process, the story's project an Agile one
+    const repoStates: Route = { match: /\/test-project\/_apis\/wit\/workitemtypes\/User%20Story\/states/, respond: () => ({ body: { value: [{ name: "To Do", category: "Proposed" }, { name: "Doing", category: "InProgress" }, { name: "Done", category: "Completed" }] } }) };
+    const itemStates: Route = {
+      match: /\/story-project\/_apis\/wit\/workitemtypes\/User%20Story\/states/,
+      respond: () => ({ body: { value: [{ name: "New", category: "Proposed" }, { name: "Active", category: "InProgress" }, { name: "Resolved", category: "InProgress" }, { name: "Closed", category: "Completed" }] } }),
+    };
+    const r = await run(dir, [itemStates, repoStates, ...storyRoutes(47, { title: "Ander project", state: "New", project: "story-project" }, patches)], ["story", "start", "--id", "47", "--no-checkout"]);
+    expect(r.errs).toEqual([]);
+    expect(patches.flatMap((p) => p.ops).find((o) => o.path === "/fields/System.State").value).toBe("Active");
+    expect(r.lines.join("\n")).toContain("linked to the story");
+  });
+
   it("fails on an unknown team.yaml state before a branch is created, pushed or linked", async () => {
     const parent = newParent();
     const { dir, bare } = makeNamedRepo(parent, "test-repo");

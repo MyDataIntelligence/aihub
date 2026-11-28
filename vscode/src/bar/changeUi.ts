@@ -1,11 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { configHome } from "../../../cli/src/lib/configHome";
 import { browseErrorOf, type BrowseError } from "./browse";
-import { addPending, externalTerminal, opencodeLine, parseChangeStart, progressLines, startArgs, takePending, verifyArgs, workingCopyTask, type ChangeStartArg, type ChangeWhere } from "./change";
+import { addPending, agentConfigText, externalTerminal, helpTakesAgentFlag, opencodeLine, parseChangeStart, progressLines, startArgs, takePending, verifyArgs, workingCopyTask, type ChangeStartArg, type ChangeWhere } from "./change";
 import { cli, jsonOf } from "./runner";
 import { BAR_COMMANDS } from "./types";
 import { openPath } from "./window";
@@ -56,9 +56,35 @@ function agentName(): string | undefined {
   return n || undefined;
 }
 
-/** Starts opencode where the user asked. `folder` is where it works; `prompt` its first message. */
-async function startAgent(where: ChangeWhere, folder: string, prompt: string, label: string, log: (l: string) => void): Promise<{ started: boolean; how: string; terminal?: vscode.Terminal }> {
-  const line = opencodeLine(prompt, agentName());
+let agentFlag: Promise<boolean> | undefined;
+/** Whether this machine's opencode chat takes `--agent`: `opencode --help`, asked once per window and only when an agent starts; true when it cannot be asked. */
+export function opencodeTakesAgentFlag(): Promise<boolean> {
+  agentFlag ??= new Promise((done) =>
+    execFile("opencode", ["--help"], { timeout: 8000, windowsHide: true, shell: process.platform === "win32" }, (_e, out, err) => {
+      const help = `${out ?? ""}\n${err ?? ""}`;
+      done(help.trim() ? helpTakesAgentFlag(help) : true);
+    }),
+  );
+  return agentFlag;
+}
+
+/**
+ * Starts opencode where the user asked. `folder` is where it works; `prompt` its first message. `own`: the folder is aihub's (an Ask,
+ * a change, a wiki update, not a repository), so it gets an opencode.json that picks the agent for an opencode without `--agent`.
+ */
+async function startAgent(where: ChangeWhere, folder: string, prompt: string, label: string, log: (l: string) => void, own = false): Promise<{ started: boolean; how: string; terminal?: vscode.Terminal }> {
+  const agent = agentName();
+  const flag = agent ? await opencodeTakesAgentFlag() : true;
+  if (agent && own) {
+    try {
+      const file = join(folder, "opencode.json");
+      if (!existsSync(file)) writeFileSync(file, agentConfigText(agent), "utf8");
+    } catch (e) {
+      log(`change: no opencode.json in ${folder}: ${(e as Error).message}`);
+    }
+  }
+  if (agent && !flag) log(`change: this opencode has no --agent; ${own ? `the ${agent} agent comes from ${folder}/opencode.json` : "it starts with its default agent"}`);
+  const line = opencodeLine(prompt, agent, flag);
   if (where === "panel") {
     const t = vscode.window.createTerminal({ name: `opencode · ${label}`, cwd: folder });
     t.show(false);
@@ -68,10 +94,10 @@ async function startAgent(where: ChangeWhere, folder: string, prompt: string, la
   }
   if (where === "terminal") {
     const hasWt = !!process.env.LOCALAPPDATA && existsSync(join(process.env.LOCALAPPDATA, "Microsoft", "WindowsApps", "wt.exe"));
-    const ext = externalTerminal(folder, prompt, { hasWt, agent: agentName() });
+    const ext = externalTerminal(folder, prompt, { hasWt, agent, agentFlag: flag });
     if (!ext) {
       // no external terminal known on this system: the panel of this window
-      return startAgent("panel", folder, prompt, label, log);
+      return startAgent("panel", folder, prompt, label, log, own);
     }
     const p = spawn(ext.command, ext.args, { cwd: folder, detached: true, stdio: "ignore", windowsHide: false });
     p.on("error", (e) => log(`change: the terminal did not start: ${e.message}`));
@@ -121,7 +147,7 @@ export function registerChangeCommands(h: { reg: (id: string, f: (...a: any[]) =
     try {
       if (a.mode === "remote") {
         const s = await withFile("prompt.txt", a.prompt, async (f) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Preparing the change in ${a.repo}...` }, () => json<StartJson>(startArgs(a, f), cwdOf())) as Promise<StartJson>);
-        const agent = await startAgent(a.where, s.dir, s.agentPrompt, a.repo, h.log);
+        const agent = await startAgent(a.where, s.dir, s.agentPrompt, a.repo, h.log, true);
         track(s.id, agent.terminal);
         return { id: s.id, mode: a.mode, where: a.where, dir: s.dir, filesDir: s.filesDir, branch: s.branch, base: s.base, agent: agent.how, ...(agent.terminal ? { terminal: { name: agent.terminal.name } } : {}) };
       }
@@ -217,7 +243,7 @@ export function registerChangeCommands(h: { reg: (id: string, f: (...a: any[]) =
     const where: ChangeWhere = raw.where === "newWindow" || raw.where === "terminal" ? raw.where : "panel";
     try {
       const s = await withFile("question.txt", raw.prompt, (f) => json<{ id: string; dir: string; agentPrompt: string; limit: number }>(["browse", "ask", "start", "--scope", scope.join(","), "--prompt-file", f, ...(raw.story ? ["--story", String(raw.story)] : []), ...(raw.limit ? ["--limit", String(raw.limit)] : [])], cwdOf()));
-      const agent = await startAgent(where, s.dir, s.agentPrompt, `${scope.length} repositories`, h.log);
+      const agent = await startAgent(where, s.dir, s.agentPrompt, `${scope.length} repositories`, h.log, true);
       track(s.id, agent.terminal);
       return { id: s.id, where, dir: s.dir, limit: s.limit, agent: agent.how, ...(agent.terminal ? { terminal: { name: agent.terminal.name } } : {}) };
     } catch (e) {
@@ -288,7 +314,7 @@ export function registerChangeCommands(h: { reg: (id: string, f: (...a: any[]) =
           vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Preparing the wiki update in ${a.wiki}...` }, () => json<WikiUpdateStartJson>([...a.args, "--sources-file", sf, ...(a.prompt ? ["--prompt-file", pf] : [])], cwdOf())) as Promise<WikiUpdateStartJson>,
         ),
       );
-      const agent = await startAgent(a.where, s.dir, s.agentPrompt, a.wiki, h.log);
+      const agent = await startAgent(a.where, s.dir, s.agentPrompt, a.wiki, h.log, true);
       track(s.id, agent.terminal);
       return { ...s, where: a.where, agent: agent.how, ...(agent.terminal ? { terminal: { name: agent.terminal.name } } : {}) };
     } catch (e) {

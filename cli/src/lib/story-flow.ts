@@ -6,7 +6,7 @@ import { currentBranch, originDefaultBranch } from "./git.js";
 import { hasTrackedChanges, isAncestor, isDirty, listWorktrees, mustGit, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
 import { clientForDir, fetchOrigin, resolveRepoDirs, type RepoDir } from "./repos.js";
 import { defaultTargetFor, loadTeam, type TeamConfig } from "./team.js";
-import { detectGroup, type Detection } from "./team-detect.js";
+import { detectGroup, pickState, type Detection } from "./team-detect.js";
 import { missingSetting } from "./team-guide.js";
 import { linkBranch, storyWorktreesFileFor, updateStoryWorktrees } from "./storyWorktrees.js";
 import {
@@ -39,11 +39,28 @@ const stateIs = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 type StateKey = "active" | "finished";
 
 /** What team.yaml names, else what the process of this work item type says (cached by detectGroup), without asking. */
-async function stateHint(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem, key: StateKey): Promise<{ named?: string; found?: Detection }> {
+async function stateHint(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem, key: StateKey, client?: AdoClient): Promise<{ named?: string; found?: Detection }> {
   const named = ((team.workItems as { states?: Partial<StoryStates> } | undefined)?.states ?? {})[key];
   if (named) return { named };
+  // a work item from another project of the organisation has that project's process: its states are read there
+  if (wi.type && client && otherProject(client, wi)) return { found: await statesOfItemProject(client, wi, key) };
   const found = wi.type ? (await detectGroup(ctx, root, "workItems", { storyType: wi.type })).find((d) => d.key === `workItems.states.${key}`) : undefined;
   return { found };
+}
+
+const otherProject = (client: AdoClient, wi: WorkItem) => !!wi.project && wi.project.toLowerCase() !== client.remote.project.toLowerCase();
+
+/** The client for the work item's own project (states, types); the repository's client otherwise. */
+export const itemClient = (client: AdoClient, wi: WorkItem) => (otherProject(client, wi) ? client.forProject(wi.project!) : client);
+
+async function statesOfItemProject(client: AdoClient, wi: WorkItem, key: StateKey): Promise<Detection | undefined> {
+  const list = await workItemTypeStates(itemClient(client, wi), wi.type);
+  if (!list) return undefined;
+  const cat = key === "active" ? "InProgress" : "Completed";
+  const names = list.filter((x) => x.category === cat).map((x) => x.name);
+  if (!names.length) return undefined;
+  const pick = pickState(`workItems.states.${key}`, names);
+  return { key: `workItems.states.${key}`, value: pick ?? names[0], confidence: names.length === 1 || pick ? "sure" : "guess", source: `states of ${wi.type} in ${wi.project}`, choices: names };
 }
 
 /**
@@ -53,9 +70,9 @@ async function stateHint(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem,
  * "aihub team set ..."). When Azure DevOps does not answer, the default name is used as before.
  */
 export async function resolveStoryState(ctx: Ctx, root: string, client: AdoClient, team: TeamConfig, wi: WorkItem, key: StateKey): Promise<string> {
-  const { named, found } = await stateHint(ctx, root, team, wi, key);
+  const { named, found } = await stateHint(ctx, root, team, wi, key, client);
   if (named) {
-    const list = wi.type ? await workItemTypeStates(client, wi.type) : undefined;
+    const list = wi.type ? await workItemTypeStates(itemClient(client, wi), wi.type) : undefined;
     if (!list) return named;
     const hit = list.find((x) => stateIs(x.name, named));
     if (!hit) {
@@ -71,16 +88,16 @@ export async function resolveStoryState(ctx: Ctx, root: string, client: AdoClien
 }
 
 /** True when the work item already is in one of the states of this kind (named, detected or a candidate): nothing to set. */
-async function alreadyIn(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem, key: StateKey): Promise<boolean> {
+async function alreadyIn(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem, key: StateKey, client?: AdoClient): Promise<boolean> {
   if (stateIs(wi.state, storyStates(team)[key])) return true;
-  const { named, found } = await stateHint(ctx, root, team, wi, key);
+  const { named, found } = await stateHint(ctx, root, team, wi, key, client);
   const names = named ? [named] : [...(found?.choices ?? []), ...(found ? [String(found.value)] : [])];
   return names.some((n) => stateIs(wi.state, n));
 }
 
 /** A state the user chose for this start: the name as the process writes it, or a clear error with the states there are. */
 async function checkedState(client: AdoClient, wi: WorkItem, state: string): Promise<string> {
-  const list = wi.type ? await workItemTypeStates(client, wi.type) : undefined;
+  const list = wi.type ? await workItemTypeStates(itemClient(client, wi), wi.type) : undefined;
   if (!list) return state;
   const hit = list.find((x) => stateIs(x.name, state));
   if (!hit) throw new AihubError(`state '${state}' does not exist for ${wi.type} (this project uses: ${list.map((x) => x.name).join(", ")}); nothing was created`);
@@ -105,7 +122,7 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   const wi = await getWorkItem(mainClient, o.id);
   if (!wi.title) throw new AihubError(`work item ${o.id} not found or has no title`);
   // the state first: a wrong or unclear state must stop before a branch is created, pushed or linked
-  const needsState = !(await alreadyIn(ctx, root, team, wi, "active")) && !(await alreadyIn(ctx, root, team, wi, "finished"));
+  const needsState = !(await alreadyIn(ctx, root, team, wi, "active", mainClient)) && !(await alreadyIn(ctx, root, team, wi, "finished", mainClient));
   const active = needsState ? (o.activeState ? await checkedState(mainClient, wi, o.activeState) : await resolveStoryState(ctx, root, mainClient, team, wi, "active")) : undefined;
   const single = !o.repos?.length;
   const lines: string[] = [];
@@ -195,7 +212,7 @@ export async function finishStory(ctx: Ctx, o: FinishOpts): Promise<string> {
   const { root, client: mainClient } = repoClient(ctx);
   const team = loadTeam(root);
   const wi = await getWorkItem(mainClient, o.id);
-  const done = await alreadyIn(ctx, root, team, wi, "finished");
+  const done = await alreadyIn(ctx, root, team, wi, "finished", mainClient);
   // resolved before any branch is deleted, so an unclear state stops the run while nothing has changed yet
   const finished = done || o.noState ? wi.state : await resolveStoryState(ctx, root, mainClient, team, wi, "finished");
   const lines: string[] = [];
