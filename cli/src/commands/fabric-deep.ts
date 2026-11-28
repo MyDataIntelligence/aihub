@@ -16,6 +16,7 @@ import { isDroppedConnection, powershellSqlQuery } from "../lib/fabric-sql-fallb
 import { readKeyVaultSecret } from "../lib/fabric-auth.js";
 import { dryRun, emit, itemArg, makeClient, need, target, where, type Setup, type Target } from "./fabric.js";
 import { slim } from "./fabric-api.js";
+import { ADO_PARALLEL, pool } from "../lib/pool.js";
 
 const SEG: Record<string, string> = { Notebook: "notebooks", SparkJobDefinition: "sparkJobDefinitions", Lakehouse: "lakehouses" };
 const segOf = (item: FabricItem) => {
@@ -465,15 +466,21 @@ export async function failuresCmd(s: Setup): Promise<void> {
   const rows: { item: FabricItem; job: JobInstance }[] = [];
   // every run per item, kept for --since-green (the last green run comes from the same list)
   const all = new Map<string, JobInstance[]>();
-  for (const it of items) {
+  // the runs of the items ADO_PARALLEL at a time (Fabric backs off on 429 itself); the rows keep the order of the items
+  const perItem = await pool(items, ADO_PARALLEL, async (it) => {
     try {
-      const jobs = await client.jobs(t.id, it.id);
-      all.set(it.id, jobs);
-      for (const j of jobs) if (["Failed", "InProgress", "NotStarted"].includes(j.status)) rows.push({ item: it, job: j });
+      return await client.jobs(t.id, it.id);
     } catch (e) {
       if (e instanceof FabricHttpError && e.status === 401) throw e;
+      return undefined;
     }
-  }
+  });
+  items.forEach((it, i) => {
+    const jobs = perItem[i];
+    if (!jobs) return;
+    all.set(it.id, jobs);
+    for (const j of jobs) if (["Failed", "InProgress", "NotStarted"].includes(j.status)) rows.push({ item: it, job: j });
+  });
   rows.sort((a, b) => String(b.job.startTimeUtc).localeCompare(String(a.job.startTimeUtc)));
   for (const r of rows) rememberRun(s.ctx.env, r.job.id, { workspaceId: t.id, workspaceName: t.ws.name, itemId: r.item.id, itemName: r.item.displayName, itemType: r.item.type });
   const failed = rows.filter((r) => r.job.status === "Failed");
