@@ -6,6 +6,7 @@
 |---|---|
 | Other Fabric commands | Read, logs, write, git and deployment commands are in the `fabric` skill ([reference](../../fabric/references/fabric-commands.md)). |
 | `aihub fabric plan [--branch B] [--target T] [--workspace W]` | Maps changed files (`<name>.Notebook/`, `<name>.DataPipeline/`, lakehouse items) to Fabric items, ordered: dependencies, notebooks, pipelines. |
+| After a copy | `fabric run` refreshes the SQL endpoint of the lakehouses a Copy job or Copy activity wrote to (one line per lakehouse); never run your own refresh notebook |
 | `aihub fabric run --item N [--item M ...] [--workspace W]... [--workspaces GROUP] [--params-file F] [--wait]` | Starts a notebook or pipeline job; several `--item` (or `--items a,b`) start together in one call: pipelines all at once, notebooks `fabric.maxParallelSpark` (default 6) at a time, a full capacity (430) waits in the queue; one line per item, the exit code is the worst. With `--wait` waits and prints the end result and, on failure, the root cause (failed cell, exception, likely cause) in the same output. Several `--workspace` flags or a team.yaml group run it in each workspace: one results table, errors in one workspace do not stop the others. |
 | `aihub fabric status --item N --job ID [--workspace W] [--wait]` | Status of one job; `--wait` waits for a job that runs already (never start it again to wait). |
 | `aihub robot needed [--branch B]` | Which suites cover a changed flow, and whether a test changed with it. |

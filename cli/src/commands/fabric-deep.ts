@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { AihubError } from "../lib/errors.js";
 import { FabricHttpError, guardEnv, inferEnv, type FabricClient, type FabricItem, type JobInstance } from "../lib/fabric.js";
 import { MISSING_SETTING_EXIT } from "../lib/team-guide.js";
+import { refreshAfterCopy, refreshIfCopiedSince } from "../lib/fabric-sql-refresh.js";
 import { isEndpointUnreachable, plannedRoute, rememberEndpointUnreachable, sqlRouteSetting, toSparkSql } from "../lib/fabric-sql-route.js";
 import { causeOfChain, classifyError, codeRefusals, errorsOnly, failedCell, MAX_TAIL_LINES, parseSqlHost, rememberRun, searchLines, SPARK_VIEWS, sparkExecutor, sparkJob, sparkSql, sparkStage, sparkTask, sqlGuard, stagesSummary, tailLines, branchWorkspace, branchWorkspaceNames, isFeatureBranch, type SparkView } from "../lib/fabric-diag.js";
 import { COMMANDS, findProfiles, findProjects, jobDefinition, projectFiles, readRunResults, logTail, safeProjectDir, scaffoldFiles, setHash, writeScaffold, routeOf, MAX_FILES } from "../lib/fabric-dbt.js";
@@ -554,6 +555,8 @@ export async function sqlCmd(s: Setup): Promise<void> {
     if (s.v["dry-run"]) return dryRun(s, [`read-only query on ${it.displayName} through Livy (${why}): ${oneLine(query, 100)}`]);
     return sqlThroughLivy(s, client, t, it, query, max, `used Livy: ${why}`);
   }
+  // a Copy job wrote into this lakehouse after the last refresh of its SQL endpoint: refresh first, or the query misses the new rows
+  const refreshedFirst = lakehouse && refreshAfterCopy(s.team) && !s.v["dry-run"] ? await refreshIfCopiedSince(client, t.id, t.ws.name, it, s.ctx.env).catch((e) => `SQL endpoint not refreshed: ${(e as Error).message.split(String.fromCharCode(10))[0].slice(0, 120)}`) : undefined;
   const props = ((await client.request("GET", `/workspaces/${t.id}/${route}/${it.id}`)).data as any).properties ?? {};
   const conn: string | undefined = it.type === "Warehouse" ? props.connectionString : props.sqlEndpointProperties?.connectionString;
   if (!conn) throw new AihubError(`${it.displayName} has no SQL connection string yet (the SQL endpoint may still be provisioning)`);
@@ -585,7 +588,7 @@ export async function sqlCmd(s: Setup): Promise<void> {
     return sqlThroughLivy(s, client, t, it, query, max, "SQL endpoint unreachable from this PC, used Livy (remembered 12 hours; fabric.sqlRoute: livy in team.yaml or AIHUB_FABRIC_SQL_ROUTE=livy makes it permanent)");
   }
   const rows = r.rows.slice(0, max).map((row) => row.map((v) => (typeof v === "string" ? redact(v) : v)));
-  emit(s, { readOnly: true, route: "endpoint", columns: r.columns, rowCount: rows.length, truncated: r.rows.length > max, rows }, `${rows.length} row(s)${r.rows.length > max ? ` (first ${max})` : ""} from ${it.displayName} [read-only]\n${r.columns.join(" | ")}\n${rows.map((x) => x.join(" | ")).join("\n")}`);
+  emit(s, { readOnly: true, route: "endpoint", ...(refreshedFirst ? { sqlEndpointRefresh: refreshedFirst } : {}), columns: r.columns, rowCount: rows.length, truncated: r.rows.length > max, rows }, `${refreshedFirst ? `${refreshedFirst}${String.fromCharCode(10)}` : ""}${rows.length} row(s)${r.rows.length > max ? ` (first ${max})` : ""} from ${it.displayName} [read-only]\n${r.columns.join(" | ")}\n${rows.map((x) => x.join(" | ")).join("\n")}`);
 }
 
 /** A warehouse has no Spark: without its SQL endpoint it cannot be read. One clear message with the choices, no stack trace. */

@@ -44,7 +44,7 @@ export interface PlanItem {
   name: string;
   type: ItemType;
   /** Fabric job type when the item can run on demand. */
-  jobType?: "RunNotebook" | "Pipeline";
+  jobType?: "RunNotebook" | "Pipeline" | "CopyJob";
   files: number;
   /** Repository folder of the item (`fabric/nb.Notebook`), the source for create/update. */
   dir: string;
@@ -59,7 +59,7 @@ export interface PlanItem {
   note?: string;
 }
 
-export const jobTypeFor = (t: string): PlanItem["jobType"] => (t === "Notebook" ? "RunNotebook" : t === "DataPipeline" ? "Pipeline" : undefined);
+export const jobTypeFor = (t: string): PlanItem["jobType"] => (t === "Notebook" ? "RunNotebook" : t === "DataPipeline" ? "Pipeline" : t === "CopyJob" ? "CopyJob" : undefined);
 
 /** Map changed paths to Fabric items using the git-integration folder convention `<name>.<Type>/`. */
 export function mapItems(files: string[]): PlanItem[] {
