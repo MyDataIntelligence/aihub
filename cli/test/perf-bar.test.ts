@@ -77,7 +77,9 @@ describe("a refused credential", () => {
     const { ctx, lines } = ctxFor(dir, f.fn);
     expect(await main(["status", "--json"], ctx)).toBe(0);
     expect(JSON.parse(lines.join(""))).toMatchObject({ signedIn: false, pr: null });
-    expect(f.calls).toHaveLength(1);
+    expect(JSON.parse(lines.join("")).warnings).toHaveLength(1); // the two refused reads give one warning
+    // the work item and the active pull request go out side by side; after their sign-in pages nothing more is read
+    expect(f.calls).toHaveLength(2);
   });
 });
 

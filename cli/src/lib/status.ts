@@ -105,14 +105,6 @@ export async function getStatus(ctx: Ctx): Promise<Status> {
   const { client } = repoClientAt(ctx, root);
   const team = loadTeam(root);
   const warnings: string[] = [];
-  const guard = async <T>(what: string, fn: () => Promise<T>): Promise<T | undefined> => {
-    try {
-      return await fn();
-    } catch (e) {
-      warnings.push(`${what}: ${(e as Error).message}`);
-      return undefined;
-    }
-  };
 
   // without a credential every remote read would fail the same way: say so once and only read the local state
   let signedIn = await client.signIn().then(
@@ -122,13 +114,18 @@ export async function getStatus(ctx: Ctx): Promise<Status> {
   // a credential that Azure DevOps refuses (expired PAT) also stops the remaining reads after the first answer
   const remote = async <T>(what: string, fn: () => Promise<T>): Promise<T | undefined> => {
     if (!signedIn) return undefined;
-    const r = await guard(what, fn);
-    if (r === undefined && warnings[warnings.length - 1]?.includes(NOT_SIGNED_IN)) {
-      // reads that ran side by side and were refused the same way: one warning is enough
-      if (!signedIn || warnings.slice(0, -1).some((w) => w.includes(NOT_SIGNED_IN))) warnings.pop();
-      signedIn = false;
+    try {
+      return await fn();
+    } catch (e) {
+      const message = (e as Error).message;
+      // reads that ran side by side and were refused the same way: only the first says so
+      if (!message.includes(NOT_SIGNED_IN)) warnings.push(`${what}: ${message}`);
+      else if (signedIn) {
+        signedIn = false;
+        warnings.push(`${what}: ${message}`);
+      }
+      return undefined;
     }
-    return r;
   };
 
   const storyId = workItemFromBranch(branch);
