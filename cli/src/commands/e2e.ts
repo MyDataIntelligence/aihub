@@ -55,9 +55,10 @@ async function answer(ctx: Ctx, json: boolean, work: () => Promise<{ data: unkno
 
 async function stories(ctx: Ctx, v: V) {
   const core = await import("../lib/stories/core.js");
-  const s = core.storiesOf(ctx, { org: str(v, "org"), project: str(v, "project"), team: str(v, "team"), refresh: !!v.refresh });
-  // with an id: the item's own project (its link, area, iteration, template), never the saved or default project
   const id = str(v, "id");
+  // with an id no project is needed up front: the item's own project is read (no git, no saved choice needed)
+  const s = core.storiesOf(ctx, { org: str(v, "org"), project: str(v, "project"), team: str(v, "team"), refresh: !!v.refresh }, !id);
+  // with an id: the item's own project (its link, area, iteration, template), never the saved or default project
   return id && /^(AB#)?\d+$/i.test(id) ? core.storiesForItem(ctx, s, Number(id.replace(/^AB#/i, ""))) : s;
 }
 
