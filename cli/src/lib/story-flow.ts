@@ -4,7 +4,8 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, originDefaultBranch } from "./git.js";
 import { hasTrackedChanges, isAncestor, isDirty, listWorktrees, mustGit, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
-import { clientForDir, fetchOrigin, resolveRepoDirs, type RepoDir } from "./repos.js";
+import { clientForDir, resolveRepoDirs, type RepoDir } from "./repos.js";
+import { fetchOrigins } from "./parallel.js";
 import { defaultTargetFor, loadTeam, type TeamConfig } from "./team.js";
 import { detectGroup, pickState, type Detection } from "./team-detect.js";
 import { missingSetting } from "./team-guide.js";
@@ -128,9 +129,11 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   const lines: string[] = [];
   const results: Record<string, unknown>[] = [];
 
-  for (const r of targets(ctx, o.repos, root, team, o.root)) {
+  const repos = targets(ctx, o.repos, root, team, o.root);
+  // all repositories fetch at the same time; the rest (branches, links on the one work item) stays one after the other
+  await fetchOrigins(repos.map((r) => r.dir), ctx.env);
+  for (const r of repos) {
     const client = clientForDir(ctx, r.dir);
-    fetchOrigin(r.dir);
     const base = await baseFor(r.dir, client, team, o.base);
     const branch = findStoryBranchName(r.dir, o.id, storyBranchName(team, o.id, wi.title)) ?? storyBranchName(team, o.id, wi.title);
     const e = ensureBranch(r.dir, branch, base);
@@ -221,9 +224,11 @@ export async function finishStory(ctx: Ctx, o: FinishOpts): Promise<string> {
   const dry = !!o.dryRun;
   const act = (text: string) => lines.push(dry ? `would: ${text}` : text);
 
-  for (const r of targets(ctx, o.repos, root, team, o.root)) {
+  const repos = targets(ctx, o.repos, root, team, o.root);
+  // all repositories fetch at the same time; the rest (branches, links on the one work item) stays one after the other
+  await fetchOrigins(repos.map((r) => r.dir), ctx.env);
+  for (const r of repos) {
     const client = clientForDir(ctx, r.dir);
-    fetchOrigin(r.dir);
     const base = await baseFor(r.dir, client, team);
     const names = findStoryBranchNames(r.dir, o.id).filter((n) => !isProtected(team, n));
     if (!names.length) {

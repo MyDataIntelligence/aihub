@@ -1,3 +1,4 @@
+import { pushIfNeededAsync } from "./parallel.js";
 import {
   type AdoClient,
   branchRef,
@@ -16,12 +17,12 @@ import {
   diffSummary,
   currentBranch,
   mergeBase,
-  pushIfNeeded,
   listRefFiles,
   showFile,
   workItemFromBranch,
   git,
 } from "./git.js";
+import { resolvePrTemplate } from "./prTemplate.js";
 import { compose, DEFAULT_EMPTY, emptyFor, checkDescriptionLength, editSection, headingsMatch, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes } from "./notes.js";
 import { loadTeam, readUtf8 } from "./team.js";
@@ -90,7 +91,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     linked: linkedIds.length ? linkedIds.map((i) => `- !${i}`).join("\n") : undefined,
   };
 
-  const tpl = resolveTemplate(target, { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root });
+  const tpl = resolvePrTemplate(target, { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root }, team);
   const tplSource = templateSourceText(tpl, target);
   // Private branch notes (aihub note add) are woven into the context section as plain prose.
   const notes = o.noNotes ? [] : readNotes(root, branch);
@@ -142,7 +143,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
 
   if (o.dryRun) {
     return o.json
-      ? JSON.stringify({ dryRun: true, title, target, source: branch, workItem: wi, workItemTitle: wiTitle, template: tpl?.path, description, filled, emptyText, commits: commits.length })
+      ? JSON.stringify({ dryRun: true, title, target, source: branch, workItem: wi, workItemTitle: wiTitle, template: tpl?.path, templateSource: tpl?.source, description, filled, emptyText, commits: commits.length })
       : `dry-run: '${title}' ${branch} -> ${target} (${summary})\n${description}`;
   }
 
@@ -154,7 +155,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", summary }, `PR !${existing.pullRequestId} updated`, client, summary);
   }
 
-  pushIfNeeded(root, branch);
+  await pushIfNeededAsync(root, branch);
   const created = await client.post<PullRequest>(`${client.repoPath()}/pullrequests`, {
     sourceRefName: branchRef(branch),
     targetRefName: branchRef(target),
@@ -238,7 +239,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   let description = pr.description ?? "";
   const changed: string[] = [];
   // the headings the team template of the target has, plus those the PR already has: nothing else is added (no own headings)
-  const tplOfTarget = resolveTemplate(shortBranch(pr.targetRefName), { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root });
+  const tplOfTarget = resolvePrTemplate(shortBranch(pr.targetRefName), { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root }, loadTeam(root));
   const known = (h: string) =>
     [...parseSections(description).sections.map((s) => s.heading), ...(tplOfTarget ? parseSections(tplOfTarget.content).sections.map((s) => s.heading) : [])].some((k) => headingsMatch(k, h));
   const appendText0 = o.appendText ?? (o.appendFile ? readUtf8(o.appendFile) : undefined);

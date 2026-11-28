@@ -5,7 +5,8 @@ import type { Ctx } from "./context.js";
 import { git, repoRoot } from "./git.js";
 import { findSet } from "./setInfo.js";
 import { readSetFile } from "./setFile.js";
-import { readUtf8, TEAM_FILE, type TeamConfig } from "./team.js";
+import { defaultTargetFor, readUtf8, TEAM_FILE, type TeamConfig } from "./team.js";
+import { AIHUB_DEFAULT, resolvePrTemplate } from "./prTemplate.js";
 import { explainOf, nodeAt, schemaKeys, teamSchema, type SchemaNode } from "./teamSchema.js";
 import { isTemplateKey } from "./teamValidate.js";
 import { readCopy, repoLabel, teamRepoFor, writeCopy, type TeamCopy, type TeamRepo } from "./teamSource.js";
@@ -367,10 +368,19 @@ export async function teamShow(ctx: Ctx, o: ShowOpts = {}): Promise<TeamShow> {
   }
   views["*"] = sortRows(setRows);
 
-  const templates = templatesOf(sourceTeam).map((t) => ({
-    ...t,
-    exists: copy ? copy.files?.[t.path] : firstOwn ? existsSync(join(firstOwn.r.path, t.path)) : undefined,
-  }));
+  // the pull request template of the shown repository by the same rule as pr create (lib/prTemplate.ts): its default target,
+  // the working tree only (no git process); a branch block after the default and aihub's own default are named as such
+  const curRepo = own.find((x) => x.r.name === current);
+  const curTeam = curRepo ? (teamOf(curRepo) ?? {}) : sourceTeam;
+  const prTpl = curRepo ? resolvePrTemplate(defaultTargetFor(curTeam, current) ?? "main", { localRoot: curRepo.r.path }, curTeam) : undefined;
+  const templates = templatesOf(sourceTeam).map((t) =>
+    t.kind === "pr" && prTpl
+      ? { ...t, path: prTpl.source === AIHUB_DEFAULT ? AIHUB_DEFAULT : prTpl.parts.map((p) => p.path).join(" + "), exists: true }
+      : {
+          ...t,
+          exists: copy ? copy.files?.[t.path] : firstOwn ? existsSync(join(firstOwn.r.path, t.path)) : undefined,
+        },
+  );
 
   const groups = GROUPS.map((g) => ({ ...g, title: g.id === "tests" && sourceTeam.robot ? "Tests: Robot" : g.title })) as TeamShow["groups"];
   const cur = own.find((x) => x.r.name === current)!;
