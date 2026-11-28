@@ -23,7 +23,7 @@ import {
   git,
 } from "./git.js";
 import { resolvePrTemplate } from "./prTemplate.js";
-import { compose, DEFAULT_EMPTY, emptyFor, checkDescriptionLength, editSection, headingsMatch, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
+import { compose, DEFAULT_EMPTY, emptyFor, checkDescriptionLength, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes } from "./notes.js";
 import { loadTeam, readUtf8 } from "./team.js";
 import { prTitle } from "./prTitle.js";
@@ -240,8 +240,10 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   const changed: string[] = [];
   // the headings the team template of the target has, plus those the PR already has: nothing else is added (no own headings)
   const tplOfTarget = resolvePrTemplate(shortBranch(pr.targetRefName), { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root }, loadTeam(root));
-  const known = (h: string) =>
-    [...parseSections(description).sections.map((s) => s.heading), ...(tplOfTarget ? parseSections(tplOfTarget.content).sections.map((s) => s.heading) : [])].some((k) => headingsMatch(k, h));
+  const knownHeadings = [...parseSections(description).sections.map((s) => s.heading), ...(tplOfTarget ? parseSections(tplOfTarget.content).sections.map((s) => s.heading) : [])];
+  // the team's own heading for a section of the same kind ("Functionele tests" -> the template's "Testen"), else the heading itself
+  const teamHeading = (h: string) => knownHeadings.find((k) => headingsMatch(k, h)) ?? (resultKindOf(h) ? knownHeadings.find((k) => resultKindOf(k) === resultKindOf(h)) : undefined);
+  const known = (h: string) => teamHeading(h) !== undefined;
   const appendText0 = o.appendText ?? (o.appendFile ? readUtf8(o.appendFile) : undefined);
   const replaceText0 = o.replaceText ?? (o.replaceFile ? readUtf8(o.replaceFile) : undefined);
   const bodyText = o.bodyFile ? readUtf8(o.bodyFile) : undefined;
@@ -251,10 +253,16 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     let patch = bodyText;
     const parsed = parseSections(bodyText);
     if (!o.asIs && parsed.sections.length) {
-      const left = parsed.sections.filter((s) => !known(s.heading));
-      leftOut = left.length;
-      for (const s of left) ctx.err(`warning: section "${s.heading}" is not in the team template; left out`);
-      patch = renderSections(parsed.sections.filter((s) => known(s.heading)));
+      // a same-kind section ("Functionele tests") takes the team heading only when the body has no section of that heading itself
+      const own = new Set(parsed.sections.filter((s) => knownHeadings.some((k) => headingsMatch(k, s.heading))).map((s) => normHeading(knownHeadings.find((k) => headingsMatch(k, s.heading))!)));
+      const kept = parsed.sections.filter((s) => {
+        if (knownHeadings.some((k) => headingsMatch(k, s.heading))) return true;
+        const t = teamHeading(s.heading);
+        return !!t && !own.has(normHeading(t));
+      });
+      for (const s of parsed.sections.filter((x) => !kept.includes(x))) ctx.err(`warning: section "${s.heading}" is not in the team template; left out`);
+      leftOut = parsed.sections.length - kept.length;
+      patch = renderSections(kept.map((s) => ({ ...s, heading: teamHeading(s.heading) ?? s.heading })));
     }
     if (patch.trim()) {
       description = mergeSections(description, patch);
@@ -288,6 +296,8 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   }
   const patch: Record<string, unknown> = {};
   if (changed.length) {
+    // the block of the target's branch template stays last, also in a PR made before this rule (it gets its marker now)
+    description = tplOfTarget?.blockHeadings?.length ? markLast(description, tplOfTarget.blockHeadings) : keepMarkedLast(description);
     checkDescriptionLength(description);
     patch.description = description;
   }

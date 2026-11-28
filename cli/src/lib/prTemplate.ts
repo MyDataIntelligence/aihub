@@ -19,6 +19,8 @@ export interface PrTemplate extends ResolvedTemplate {
   parts: { path: string; from: ResolvedTemplate["from"] | "aihub" }[];
   /** "branches/staging.md + pull_request_template.md", "pull_request_template.md", "aihub default" */
   source: string;
+  /** the headings of the branch template's block: they stay the last part of the description (templates.ts LAST_MARK) */
+  blockHeadings?: string[];
 }
 
 export const AIHUB_DEFAULT = "aihub default";
@@ -72,6 +74,7 @@ export function resolvePrTemplate(target: string, src: TemplateSource, team: Tea
           { path: branch.path, from: branch.from },
         ],
         source: `${short(branch.path)} + ${base.from === "aihub" ? AIHUB_DEFAULT : short(base.path)}`,
+        blockHeadings: own,
       };
     }
     return one(branch);
