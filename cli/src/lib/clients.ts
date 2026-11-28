@@ -33,6 +33,25 @@ export function opencodeVersion(env: NodeJS.ProcessEnv): string | undefined {
   return probed || undefined;
 }
 
+/**
+ * Whether `opencode --help` lists `--agent` for the chat (TUI) itself. opencode 1.x does; the 2.0 preview has the flag only on `run` and
+ * `mini`, and its chat stops with "Unrecognized flag: --agent". Version numbers do not tell them apart (both ship 0.0.0-* builds), the help does.
+ */
+export const helpTakesAgentFlag = (help: string): boolean => /^\s*--agent\b/m.test(help);
+
+let probedHelp: string | undefined;
+
+/** `--agent` on the opencode chat: AIHUB_OPENCODE_AGENT_FLAG=0/1 (tests, overrides) or `opencode --help`, asked once; true when opencode cannot be asked. */
+export function opencodeTakesAgentFlag(env: NodeJS.ProcessEnv): boolean {
+  if (env.AIHUB_OPENCODE_AGENT_FLAG !== undefined) return env.AIHUB_OPENCODE_AGENT_FLAG !== "0";
+  if (probedHelp === undefined) {
+    const r = spawnSync("opencode", ["--help"], { encoding: "utf8", timeout: 8000, shell: process.platform === "win32" });
+    probedHelp = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+    if (!probedHelp.trim()) probedHelp = "--agent";
+  }
+  return helpTakesAgentFlag(probedHelp);
+}
+
 /** opencode 1.x reads `agent/` with a `permission` map; 2.x prefers `agents/` with a `permissions` list. Unknown (not installed) gets 1.x, which 2.x still translates. */
 export function opencodeAgentSource(env: NodeJS.ProcessEnv): "opencode" | "opencode2" {
   const major = Number(/^v?(\d+)/.exec(opencodeVersion(env) ?? "")?.[1]);
