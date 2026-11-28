@@ -16,7 +16,7 @@ Keep to the headings the PR already has (or the team template): the CLI leaves o
 aihub pr update --pr 42 --section "Tests" --replace-file evidence.md
 ```
 
-For a short literal addition use `--append-text`; long additions take `--append-file`. Use the actual team heading. For an actual run record, `aihub pr tests add --from-run 123` adds a sourced row; reference existing rows when updating criteria.
+For a short literal addition use `--append-text`; long additions take `--append-file`. Use the actual team heading. Every result goes in through the CLI, not only in the chat: a real run is `aihub pr tests add --from-run 123` (a sourced row), a detail is `aihub pr comment --title "<what>" --body-file d.md --closed --link-section "<test heading>"` (a closed, linked thread); reference existing rows when updating criteria. A branch template's block ("Release metadata") stays last.
 
 For user actions run `aihub pr impact`, then specify affected files, old and new fields and how to check. Check instructions against the current contract. Use `--as-is` only when requested. With configured dataChecks refresh figures after a data-changing push using `aihub pr data-diff --write`. Keep detail in linked artifacts if the description is full.
 

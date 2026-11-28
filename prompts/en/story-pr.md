@@ -15,7 +15,11 @@ Create or update the pull request for story #{{story.id}} {{story.title}} from {
    Acceptance criteria and "N/M proven" itself.
 3. Not all criteria proven: aihub stops with the choices: test first (/story-test-fabric {{story.id}}), as a draft
    (`--draft`) or anyway (`--anyway`).{{#if draft}} I chose: as a draft; use `--draft`.{{/if}}{{#if anyway}} I chose: create anyway; use `--anyway`.{{/if}}{{#if askChoice}} Put the choice to me; never pick `--anyway` yourself.{{/if}}
-4. Report the PR link and how many criteria are proven.
+4. Put every result into the PR through aihub, not only into the chat: a real run with `aihub pr tests add --from-run <id>`
+   (or `--from-robot`), a detail (log lines, query data, before/after) with `aihub pr comment --title "<what>" --body-file d.md
+   --closed --link-section "<test heading>"`, data before/after with `aihub pr data-diff --write`. A branch template's block
+   (e.g. "Release metadata") stays last; aihub keeps it there.
+5. Report the PR link and how many criteria are proven.
 
 ## Limits
 {{limits}}
