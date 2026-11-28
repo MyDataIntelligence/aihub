@@ -432,3 +432,19 @@ describe("the Fabric workspace as a field", () => {
   });
 });
 
+
+describe("the run state of a set that was made a moment ago", () => {
+  it("is found right away from another folder, also when the scan of this PC was cached before the set existed", () => {
+    const t = setup(); // the window's folder is outside the set; the scan looks in t.empty
+    const before = stateFile(t.ctx, 777, "run"); // caches a scan without the set
+    expect(before).not.toContain("777-new-set");
+    const set = join(t.empty, "777-new-set");
+    mkdirSync(join(set, "repo-a", ".git"), { recursive: true });
+    writeFileSync(join(set, ".aihub-set.json"), JSON.stringify({ story: 777, branch: "feature/777-x", repos: [{ name: "repo-a", source: "x", path: join(set, "repo-a") }] }));
+    expect(stateFile(t.ctx, 777, "run")).toBe(join(set, ".aihub-run-777.json"));
+    // what the agent writes in the set, the bar reads from the other folder
+    progress({ ...t.ctx, cwd: join(set, "repo-a") }, { id: 777, step: 1, total: 3, label: "Plan", action: "story-run" });
+    const seen = progress(t.ctx, { id: 777 });
+    expect([seen.running, seen.step, seen.stateFile]).toEqual([true, 1, join(set, ".aihub-run-777.json")]);
+  });
+});
