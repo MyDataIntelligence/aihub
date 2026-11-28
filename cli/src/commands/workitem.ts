@@ -18,6 +18,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     parent: { type: "string" },
     json: { type: "boolean" },
     "refresh-template": { type: "boolean" },
+    org: { type: "string" },
+    project: { type: "string" },
   });
   if (sub === "create") {
     ctx.out(
@@ -36,7 +38,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const id = posInt(v.id, "--id");
   const to = String(v.to ?? "").trim();
   if (!to) throw new AihubError("--to <state> is required (for example Active, Resolved, Done)");
-  const { client } = repoClient(ctx);
+  // a clone tells the project; without one the work item's own project (no git needed)
+  let client;
+  try {
+    if (v.project) throw new Error("--project given");
+    client = repoClient(ctx).client;
+  } catch {
+    client = (await (await import("../lib/storyNoRepo.js")).noRepoStories(ctx, { org: v.org as string | undefined, project: v.project as string | undefined }, id)).c;
+  }
   const wi = await getWorkItem(client, id);
   if (wi.state.toLowerCase() === to.toLowerCase()) {
     ctx.out(v.json ? JSON.stringify({ id, from: wi.state, to: wi.state, changed: false }) : `work item ${id} is already ${wi.state}`);
