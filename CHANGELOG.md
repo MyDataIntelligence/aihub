@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- PR templates: a branch template (`pull_request_template/branches/<target>.md`) that only adds a block (none of the default sections) is put after the default template instead of replacing it; one with its own sections still wins, as in Azure DevOps. team.yaml `pullRequest.template` counts as the default in pr create, pr update and a PR without a clone. Without a team and without a template aihub uses its own default; `pr create`, the preview and Team settings name the source ("branches/staging.md + pull_request_template.md", "aihub default").
+
 ## 1.12.0
 
 - `aihub search all <text>`: Search Everywhere over Azure DevOps (work items, pull requests, repositories, files, code, wiki, pipelines, builds), ranked like PyCharm; `--kinds logs` finds an earlier error in pipeline logs (with a disk cache).

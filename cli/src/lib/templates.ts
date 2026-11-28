@@ -36,7 +36,10 @@ export interface ResolvedTemplate {
 /** "template: <path> (origin/<target>)" for a result line; says so when there is none. */
 export function templateSourceText(t: ResolvedTemplate | undefined, target: string): string {
   if (!t) return "template: none (no pull_request_template.md in .azuredevops, .vsts, docs or the root; the body is used as is)";
-  return `template: ${t.path} (${t.from === "ref" ? `origin/${target}` : "working tree"})`;
+  // a PR template that is a branch block after the default (lib/prTemplate.ts) names both; aihub's own default says so
+  const source = (t as { source?: string }).source;
+  if (source === "aihub default") return "template: aihub default (no pull request template in the repository)";
+  return `template: ${source && source !== t.path ? source : t.path} (${t.from === "ref" ? `origin/${target}` : "working tree"})`;
 }
 
 /** The same path in another case, from a list of existing paths. */
@@ -76,7 +79,11 @@ export function templateCandidates(target: string): string[] {
 }
 
 export function resolveTemplate(target: string, src: TemplateSource): ResolvedTemplate | undefined {
-  const cands = templateCandidates(target);
+  return findTemplate(templateCandidates(target), target, src);
+}
+
+/** The first of `cands` that exists at origin/<target> (also in another case), else in the working tree. */
+export function findTemplate(cands: string[], target: string, src: TemplateSource): ResolvedTemplate | undefined {
   if (src.readRef) {
     for (const p of cands) {
       const c = src.readRef(target, p);

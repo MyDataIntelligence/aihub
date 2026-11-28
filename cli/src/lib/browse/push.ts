@@ -1,3 +1,4 @@
+import { resolvePrTemplate } from "../prTemplate.js";
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { getWorkItemTitle } from "../ado.js";
@@ -275,18 +276,23 @@ export async function createRemotePr(
 ): Promise<RemotePr> {
   const rc = repoClientOf(b, o.project, o.repo);
   const tplFiles = new Map<string, string>();
-  for (const p of templateCandidates(o.target)) {
-    try {
-      const f = await readFileAt(b, o.project, o.repo, `/${p}`, { name: o.target, kind: "branch" });
-      if (f.content !== null) {
-        tplFiles.set(p, f.content);
-        break;
+  // the branch template and the default template (both: a branch template that only adds a block goes after the default)
+  const configured = typeof o.team.pullRequest?.template === "string" && o.team.pullRequest.template.trim() ? [o.team.pullRequest.template.trim().replace(/^\/+/, "")] : [];
+  const cands = templateCandidates(o.target);
+  for (const group of [cands.filter((p) => p.includes("/branches/")), [...configured, ...cands.filter((p) => !p.includes("/branches/"))]]) {
+    for (const p of group) {
+      try {
+        const f = await readFileAt(b, o.project, o.repo, `/${p}`, { name: o.target, kind: "branch" });
+        if (f.content !== null) {
+          tplFiles.set(p, f.content);
+          break;
+        }
+      } catch {
+        /* not this one */
       }
-    } catch {
-      /* not this one */
     }
   }
-  const tpl = resolveTemplate(o.target, { readRef: (_b, p) => tplFiles.get(p) });
+  const tpl = resolvePrTemplate(o.target, { readRef: (_b, p) => tplFiles.get(p) }, o.team);
   const storyTitle = o.story ? await getWorkItemTitle(b.client.forProject(o.project), o.story) : undefined;
   const subject = o.message.trim().split(/\r?\n/)[0];
   const title = prTitle({ given: o.prTitle?.trim() || undefined, pattern: o.team.pullRequest?.title, storyId: o.story, storyTitle, branch: o.branch, firstCommit: subject });

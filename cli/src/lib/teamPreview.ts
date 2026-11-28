@@ -82,6 +82,7 @@ export async function teamPreview(ctx: Ctx, o: { kind: PreviewKind; repo?: strin
       workItem?: number;
       workItemTitle?: string;
       template?: string;
+      templateSource?: string;
       description: string;
       filled?: { heading: string; by: string }[];
       emptyText?: string;
@@ -120,7 +121,7 @@ export async function teamPreview(ctx: Ctx, o: { kind: PreviewKind; repo?: strin
       repo: name,
       branch,
       story: j.workItem,
-      template: { path: j.template, source: j.template ? `${name}: ${j.template}` : "no pull request template: aihub writes a plain description" },
+      template: { path: j.template === "aihub default" ? undefined : j.template, source: j.templateSource ? `from ${j.templateSource}` : j.template ? `${name}: ${j.template}` : "no pull request template: aihub writes a plain description" },
       title: { pattern, text: title, target: j.target, source: branch },
       markdown: j.description,
       emptyText: empty,
