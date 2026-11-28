@@ -30,6 +30,8 @@ export interface DataChecks {
   baseline?: string;
   feature?: string;
   section?: string;
+  /** At most this many queries at the same time, both workspaces together (default 15); throttling is retried. */
+  maxParallelQueries?: number;
   tables: DataTable[];
 }
 
@@ -104,29 +106,80 @@ const num = (v: unknown): number | undefined => {
   return undefined;
 };
 
-async function measure(run: DataRunner, ws: string, item: string, checks: DataChecks): Promise<{ values: Map<string, number | string | null>; errors: Map<string, string>; how: string }> {
-  const values = new Map<string, number | string | null>();
-  const errors = new Map<string, string>();
-  let how = "";
-  for (const t of checks.tables) {
-    try {
-      const q = queryFor(t);
-      const r = await run(ws, item, q.sql, checks.itemType ?? "Lakehouse");
-      how = how || r.how;
-      const row = r.rows[0] ?? [];
-      r.columns.forEach((c, i) => {
-        const v = row[i];
-        values.set(`${t.name}\u0000${c}`, num(v) ?? (v === null || v === undefined ? null : String(v)));
-      });
-    } catch (e) {
-      errors.set(t.name, (e as Error).message.split("\n")[0]);
+/** At most this many data-diff queries at the same time (both workspaces together); throttling (429/430) is retried. */
+export const DEFAULT_MAX_PARALLEL_QUERIES = 15;
+const THROTTLED = /\b(429|430)\b|TooManyRequests|throttl/i;
+
+/**
+ * Runs the tasks with at most `max` at a time, in their own order of start. A task that the service throttles (429, 430
+ * TooManyRequestsForCapacity) is tried again up to three times, 10, 20 and 30 seconds later; any other error is the task's result.
+ */
+export async function inParallel<T>(tasks: (() => Promise<T>)[], max: number, wait: (ms: number) => Promise<void>): Promise<PromiseSettledResult<T>[]> {
+  const out: PromiseSettledResult<T>[] = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const i = next++;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          out[i] = { status: "fulfilled", value: await tasks[i]() };
+          break;
+        } catch (e) {
+          if (attempt < 3 && THROTTLED.test((e as Error).message)) {
+            await wait(10_000 * (attempt + 1));
+            continue;
+          }
+          out[i] = { status: "rejected", reason: e };
+          break;
+        }
+      }
     }
-  }
-  return { values, errors, how };
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(max, tasks.length)) }, worker));
+  return out;
 }
 
-export async function computeDataDiff(run: DataRunner, checks: DataChecks, baseline: string, feature: string): Promise<DataDiff> {
-  const [a, b] = [await measure(run, baseline, checks.item, checks), await measure(run, feature, checks.item, checks)];
+interface Measured {
+  values: Map<string, number | string | null>;
+  errors: Map<string, string>;
+  how: string;
+}
+
+/** Every table in both workspaces at once (at most `max` queries together): the baseline and the feature measurement. */
+async function measureBoth(run: DataRunner, baseline: string, feature: string, checks: DataChecks, max: number, wait: (ms: number) => Promise<void>): Promise<[Measured, Measured]> {
+  const sides: Measured[] = [baseline, feature].map(() => ({ values: new Map(), errors: new Map(), how: "" }));
+  const jobs = [baseline, feature].flatMap((ws, side) => checks.tables.map((t) => ({ ws, side, t })));
+  const results = await inParallel(
+    jobs.map((j) => () => run(j.ws, checks.item, queryFor(j.t).sql, checks.itemType ?? "Lakehouse")),
+    max,
+    wait,
+  );
+  results.forEach((r, i) => {
+    const { side, t } = jobs[i];
+    const m = sides[side];
+    if (r.status === "rejected") {
+      m.errors.set(t.name, (r.reason as Error).message.split("\n")[0]);
+      return;
+    }
+    m.how = m.how || r.value.how;
+    const row = r.value.rows[0] ?? [];
+    r.value.columns.forEach((c, k) => {
+      const v = row[k];
+      m.values.set(`${t.name}\u0000${c}`, num(v) ?? (v === null || v === undefined ? null : String(v)));
+    });
+  });
+  return [sides[0], sides[1]];
+}
+
+export async function computeDataDiff(
+  run: DataRunner,
+  checks: DataChecks,
+  baseline: string,
+  feature: string,
+  opts: { maxParallel?: number; wait?: (ms: number) => Promise<void> } = {},
+): Promise<DataDiff> {
+  const max = Number.isInteger(checks.maxParallelQueries) && (checks.maxParallelQueries as number) >= 1 ? (checks.maxParallelQueries as number) : opts.maxParallel ?? DEFAULT_MAX_PARALLEL_QUERIES;
+  const [a, b] = await measureBoth(run, baseline, feature, checks, max, opts.wait ?? ((ms) => new Promise((r) => setTimeout(r, ms))));
   const metrics: Metric[] = [];
   for (const t of checks.tables) {
     const err = a.errors.get(t.name) ?? b.errors.get(t.name);
@@ -256,7 +309,7 @@ export async function prDataDiff(ctx: Ctx, o: DataDiffOpts, run: DataRunner): Pr
   const baseline = pickWorkspace(list, o.baseline ?? checks.baseline, target, "baseline");
   const feature = pickWorkspace(list, o.feature ?? checks.feature, source, "feature");
   if (baseline.toLowerCase() === feature.toLowerCase()) throw new AihubError(`baseline and feature are the same workspace (${baseline}); nothing to compare. Set dataChecks.feature or --feature <workspace>`);
-  const diff = await computeDataDiff(run, checks, baseline, feature);
+  const diff = await computeDataDiff(run, checks, baseline, feature, { wait: (ms) => (ctx.env.AIHUB_POLL_MS === "0" ? Promise.resolve() : new Promise((r) => setTimeout(r, ms))) });
   let written = false;
   if (o.write) {
     const lang = (team as { language?: string }).language;

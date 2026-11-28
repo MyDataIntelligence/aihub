@@ -116,7 +116,7 @@ describe("aihub fabric run with several items", () => {
     const bad = await run(team(), ["--item", "nb_a", "--item", "lh_core", "--wait"], fabric());
     expect(bad.errs.join(" ")).toContain("only notebooks and pipelines run on demand: lh_core (Lakehouse)");
     const dry = await run(team(), ["--item", "nb_a", "--item", "pl_x", "--dry-run"], fabric());
-    expect(dry.out).toContain("at most 2 at a time");
+    expect(dry.out).toContain("at most 6 at a time");
     expect(dry.calls.some((c) => c.method === "POST")).toBe(false);
   });
 
@@ -133,8 +133,8 @@ describe("helpers", () => {
     expect(itemNames({ itemList: ["a", "b"], items: "c, A ,d" })).toEqual(["a", "b", "c", "d"]);
     expect(itemNames({ item: "x" })).toEqual(["x"]);
     expect(maxParallelSpark({ fabric: { maxParallelSpark: 3 } })).toBe(3);
-    expect(maxParallelSpark({ fabric: { maxParallelSpark: 0 } })).toBe(2);
-    expect(maxParallelSpark(undefined)).toBe(2);
+    expect(maxParallelSpark({ fabric: { maxParallelSpark: 0 } })).toBe(6);
+    expect(maxParallelSpark(undefined)).toBe(6);
   });
   it("startable: pipelines always, Spark items up to the ceiling counting the running ones", () => {
     const row = (name: string, spark: boolean, state: RunRow["state"]): RunRow => ({ item: { id: name, displayName: name, type: spark ? "Notebook" : "DataPipeline" } as any, spark, state, capacityWaits: 0 });

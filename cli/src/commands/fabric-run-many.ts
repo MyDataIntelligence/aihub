@@ -9,7 +9,7 @@ import { dryRun, emit, type Setup } from "./fabric.js";
 /**
  * `aihub fabric run --item A --item B ... [--wait]` (or `--items A,B,C`): several items of one workspace in one call.
  *
- * Pipelines start at once, all of them. Spark items (notebooks) start up to `fabric.maxParallelSpark` (team.yaml, default 2) at a
+ * Pipelines start at once, all of them. Spark items (notebooks) start up to `fabric.maxParallelSpark` (team.yaml, default 6) at a
  * time: the capacity runs only so many Spark sessions, and a start that Fabric refuses because the capacity is full (430
  * TooManyRequestsForCapacity) goes back into the queue instead of failing. With --wait the call waits for all of them together and
  * ends with one line per item (status, duration, job, the short cause of a failure); the exit code is the worst result. Without
@@ -18,7 +18,7 @@ import { dryRun, emit, type Setup } from "./fabric.js";
  * Independent tests belong in one call; a step that needs another's result is a separate call after it.
  */
 
-export const DEFAULT_MAX_PARALLEL_SPARK = 2;
+export const DEFAULT_MAX_PARALLEL_SPARK = 6;
 const SPARK_TYPES = new Set(["Notebook", "SparkJobDefinition"]);
 export const isSparkItem = (type: string) => SPARK_TYPES.has(type);
 

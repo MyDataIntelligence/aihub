@@ -164,6 +164,7 @@ dataChecks:
   itemType: Lakehouse          # Lakehouse (default) or Warehouse
   baseline: DEV-shared         # optional; default: the workspace of the PR's target branch, else the dev workspace
   feature: DEV-anna            # optional; default: the workspace whose fabric.workspaces branches match the source branch
+  maxParallelQueries: 15       # optional; queries at the same time (both workspaces together), throttling (429/430) is retried
   tables:
     - name: gold.orders
       count: true
@@ -174,7 +175,7 @@ dataChecks:
 ```
 
 `aihub pr data-diff [--pr N] [--write] [--baseline W] [--feature W] [--json]` runs the same read-only checks in the baseline and the feature workspace and prints a before/after table with deltas
-and a one-line verdict. Identifiers are validated (plain letters, digits, underscore), a custom SELECT goes through the same read-only guard as `aihub fabric sql`. It reads through the SQL endpoint
+and a one-line verdict. Every table is measured in both workspaces at the same time, at most `dataChecks.maxParallelQueries` (default 15) queries together; a throttled query is asked again. Identifiers are validated (plain letters, digits, underscore), a custom SELECT goes through the same read-only guard as `aihub fabric sql`. It reads through the SQL endpoint
 (`fabric sql`) and falls back to Livy (Spark SQL in the Lakehouse), and says which one it used. ACC and PRD workspaces are refused. `--write` replaces the PR section "Data before/after"
 ("Data vóór/na" for a Dutch team, or `dataChecks.section`) with the table, like Changes it is code-owned.
 
@@ -255,7 +256,7 @@ robot:                                   # Robot integration tests for `aihub ro
 |---|---|
 | `fabric.workspaces[]` | Optional. Name, optional id, `environment` and optional `branches` patterns (the default workspace of a branch). Without an entry, any workspace the signed-in user can access is used by name or id, and its environment is read from the name (`acc`, `acceptance`, `prd`, `prod`, `production` mark ACC and PRD). Writes and runs are refused in `acc` and `prd` (and `test` when listed) unless `--allow-env` names that environment. |
 | `fabric.workspaces[].servicePrincipal` | Optional name of a service principal registered on the user's machine (`aihub fabric auth sp add`). Only the name lives here; tenant, client id and secret are in the user config and credential store. `--sp` and the environment variables still win. |
-| `fabric.maxParallelSpark` | Optional, default 2. `aihub fabric run --item A --item B ... --wait` starts pipelines all at once and Spark items (notebooks) at most this many at a time; a start the capacity refuses (430) waits in the queue instead of failing. A trial capacity runs one Spark session at a time: 1 there. |
+| `fabric.maxParallelSpark` | Optional, default 6. `aihub fabric run --item A --item B ... --wait` starts pipelines all at once and Spark items (notebooks) at most this many at a time; a start the capacity refuses (430) waits in the queue instead of failing. When the capacity cannot run that many, the queue absorbs it; a small or trial capacity may set a lower number. |
 | `fabric.sqlRoute` | Optional, default `auto`. How `aihub fabric sql` (and the data diff of a PR) reads data: `endpoint` only the SQL endpoint (TDS, port 1433); `livy` a lakehouse only through Livy (Spark SQL over HTTPS) and the SQL endpoint is never tried, for networks where port 1433 is closed; `auto` the SQL endpoint first and, when it cannot be reached from this PC, the same read-only query through Livy, remembered on that PC for 12 hours. One PC can override it with the environment variable `AIHUB_FABRIC_SQL_ROUTE`. A warehouse has no Spark: it needs the SQL endpoint. Reading an ACC or PRD lakehouse through Livy starts a Spark session on its capacity: aihub shows that and runs after the user's yes (`--yes`). `aihub doctor` shows the route in use. |
 | `fabric.branchWorkspacePrefixes` | Prefixes of the per-branch workspaces of feature branches: `aihub fabric branch-workspace` (the one rule Fabric Workbench and PyCharm Git ask for "Open Fabric Workspace") and `aihub fabric failures --branch B` look for them ("<prefix> <branch label>", compared without case and punctuation; repository names count as prefixes too). Two workspaces with the same normalised name are ambiguous and give no match. |
 | `fabric.workspaceGroups` | Named lists of workspace names. `aihub fabric run --item X --workspaces devs` runs X in every workspace of the group; `--workspace a --workspace b` does the same ad hoc. The result is one table per workspace and a failure in one does not stop the others. `aihub fabric plan` lists every workspace the branch rules match. |
