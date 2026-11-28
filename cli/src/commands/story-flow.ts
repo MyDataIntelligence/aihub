@@ -22,6 +22,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     "dry-run": { type: "boolean" },
     "no-state": { type: "boolean" },
     json: { type: "boolean" },
+    "active-state": { type: "string" },
   });
   if (!STORY_FLOW_SUBS.includes(sub ?? "")) throw new AihubError("usage: aihub story start|link|finish --id <story> [flags]");
   const id = posInt(v.id, "--id");
@@ -36,6 +37,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         checkout: v.checkout as boolean | undefined,
         noCheckout: v["no-checkout"] as boolean | undefined,
         json,
+        activeState: v["active-state"] as string | undefined,
       }),
     );
   } else if (sub === "link") {

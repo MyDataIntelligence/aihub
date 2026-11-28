@@ -293,6 +293,7 @@ describe("the options of Run End to End and bugs", () => {
     s.teamCfg = { language: "nl", fabric: { workspaces: [{ name: "ws-feature-101", environment: "feature", branches: ["feature/101-*"] }] } } as never;
     const all = await renderPrompt(t.ctx, s, "story-run", 101);
     expect(all.workspace).toBe("ws-feature-101");
+    expect(all.fabricWorkspace).toBe("ws-feature-101");
     expect(all.options).toEqual({ planFirst: true, fabric: true, setActive: false, draft: false, anyway: false });
     expect(all.text).toContain("## Plan first");
     expect(all.text).toContain("een Fabric-run in ws-feature-101");
@@ -417,6 +418,17 @@ describe("the agent waits for the user", () => {
     t.lines.length = 0;
     expect(await main(["story", "plan-file", "--id", "101", "--json"], t.ctx)).toBe(0);
     expect(JSON.parse(t.lines[0]).planFile).toMatch(/101-plan\.md$/);
+  });
+});
+
+describe("the Fabric workspace as a field", () => {
+  it("fabricWorkspace is null without a workspace in team.yaml (no text to match)", async () => {
+    const t = world();
+    const s = t.s();
+    s.teamCfg = { language: "en" } as never;
+    const r = await renderPrompt(t.ctx, s, "story-test-fabric", 101);
+    expect(r.fabricWorkspace).toBeNull();
+    expect(r.workspace).toBe("the workspace of the feature branch (team.yaml names none)");
   });
 });
 
