@@ -104,13 +104,28 @@ export function workingCopyTask(a: ChangeStartArg, branch: string, base: string)
   ].join("\n");
 }
 
-/** The line that starts opencode with a prompt (no path in the prompt, double quotes made single: safe in pwsh and cmd). */
-export const opencodeLine = (prompt: string, agent?: string): string => `opencode${agent ? ` --agent ${agent}` : ""} --prompt "${prompt.replace(/"/g, "'").replace(/[\r\n]+/g, " ")}"`;
+/**
+ * Whether `opencode --help` lists `--agent` for the chat itself. opencode 1.x does; the 2.0 preview has it only on `run` and `mini`, and
+ * its chat stops with "Unrecognized flag: --agent". Version numbers do not tell them apart (both ship 0.0.0-* builds), the help does.
+ */
+export const helpTakesAgentFlag = (help: string): boolean => /^\s*--agent\b/m.test(help);
+
+/**
+ * The project config a folder of aihub's own (an Ask, a change, a wiki update) gets, so opencode starts there with the agent also when
+ * its chat has no `--agent` (2.0 preview: `default_agent` in the folder's opencode.json). Never written into a repository.
+ */
+export const agentConfigText = (agent: string): string => `${JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: agent }, null, 2)}\n`;
+
+/**
+ * The line that starts opencode with a prompt (no path in the prompt, double quotes made single: safe in pwsh and cmd). `agentFlag`
+ * false (an opencode whose chat has no `--agent`) leaves the flag out: the folder's config chooses the agent.
+ */
+export const opencodeLine = (prompt: string, agent?: string, agentFlag = true): string => `opencode${agent && agentFlag ? ` --agent ${agent}` : ""} --prompt "${prompt.replace(/"/g, "'").replace(/[\r\n]+/g, " ")}"`;
 
 /** An opencode window outside VS Code: Windows Terminal when it is there, else a console window (cmd). */
-export function externalTerminal(cwd: string, prompt: string, o: { hasWt: boolean; platform?: NodeJS.Platform; agent?: string }): { command: string; args: string[] } | undefined {
+export function externalTerminal(cwd: string, prompt: string, o: { hasWt: boolean; platform?: NodeJS.Platform; agent?: string; agentFlag?: boolean }): { command: string; args: string[] } | undefined {
   const platform = o.platform ?? process.platform;
-  const line = opencodeLine(prompt, o.agent);
+  const line = opencodeLine(prompt, o.agent, o.agentFlag ?? true);
   if (platform !== "win32") return undefined;
   if (o.hasWt) return { command: "wt.exe", args: ["-d", cwd, "cmd", "/k", line] };
   return { command: "cmd.exe", args: ["/c", "start", "opencode", "/D", cwd, "cmd", "/k", line] };
