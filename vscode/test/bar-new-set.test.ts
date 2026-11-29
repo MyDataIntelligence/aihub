@@ -167,3 +167,13 @@ describe("the message after New Set: plain words, a fix button, the command line
     expect(s.lines[2]).toContain("--existing recreate");
   });
 });
+
+describe("the tooltip of a set: what is in it, from what is known", () => {
+  it("branch from HEAD, changes, ahead/behind and the pull request only when known", async () => {
+    const { memberOf } = await import("../src/bar/state");
+    const r = { name: "demo_dev", path: "/w/demo_dev", branch: "staging" };
+    expect(memberOf(r, {})).toEqual({ name: "demo_dev", branch: "staging", path: "/w/demo_dev" });
+    const known = memberOf(r, { head: () => "feature/integration_test", status: () => ({ changes: 3, ahead: 2, behindTarget: 1 }), pr: (_repo, b) => (b === "feature/integration_test" ? ({ id: 812, status: "active", url: "" } as never) : undefined) });
+    expect(known).toEqual({ name: "demo_dev", branch: "feature/integration_test", path: "/w/demo_dev", changes: 3, ahead: 2, behind: 1, pr: 812 });
+  });
+});
