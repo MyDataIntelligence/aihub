@@ -2,6 +2,9 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- Orchestrator fixes from the live test on opencode 2.0: while subagents run it waits with `aihub wait --id <story>` or the new `aihub wait --board <name>` (a task without a story) instead of ending its turn (headless the subagents were stopped with it); "with subagents" on a small fix means one `aihub-repo` with local tests, without asking for a story or pipeline id; the first line names a Dutch team's word (`Aanpak:`).
 ## 1.16.0
 
 - `aihub wait` follows several things side by side in one call: `--pr`, `--run`, `--robot`, `--fabric-job` and `--branch` may repeat, and `--id <story>` follows every open pull request of the story (in any repository) and every open job on its board. One line per outcome as it comes; `--all` (the default) waits for every one, `--first` stops at the first outcome. Exit 6 when something is still open at `--max` (4 min, under opencode's 300 s), naming what is open. The aihub agents, the story-run skill and the story-run prompt (nl, en) wait for several PRs with one call instead of one after another.

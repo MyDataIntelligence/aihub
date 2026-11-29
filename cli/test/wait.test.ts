@@ -147,3 +147,21 @@ describe("aihub wait with several things: side by side, one line per outcome", (
     expect(s.lines).toEqual(["story 124: no open pull request or job to wait for"]);
   });
 });
+
+describe("aihub wait --board: the jobs of a board without a story", () => {
+  it("waits for the open jobs of a named board, outside a repository too", async () => {
+    const { tmp, ctxFor: cf, fakeFetch: ff } = await import("./helpers.js");
+    const { boardFor, addJob, setState } = await import("../src/lib/jobs.js");
+    const c = cf(tmp(), ff([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: tmp("aihub-cfg-") };
+    let t = 0;
+    c.ctx.now = () => (t += 1000);
+    const b = boardFor(c.ctx, { board: "quick-fix" });
+    const big = { cores: 64, freeBytes: 64 * 1024 ** 3 };
+    addJob(b, { task: "fix the test", agent: "aihub-repo" }, Date.now(), big);
+    setState(b, "T1", "running", {}, Date.now(), big);
+    c.ctx.sleep = async () => void setState(b, "T1", "done", { last: "test green" }, Date.now(), big);
+    expect(await main(["wait", "--board", "quick-fix"], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toContain("job T1 (fix the test) done: test green");
+  });
+});
