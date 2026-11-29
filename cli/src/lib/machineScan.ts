@@ -31,9 +31,9 @@ export interface ScanSet {
   group?: string;
   branch: string;
   repos: { name: string; path: string; branch: string; exists: boolean }[];
-  /** the set's name and where it comes from (custom, story, task, branch, base); follows the branches the repositories are on now */
-  label: string;
-  labelSource: SetLabelSource;
+  /** the set's name and where it comes from (custom, story, task, branch, base); follows the branches the repositories are on now (absent in a scan cache from before 1.17) */
+  label?: string;
+  labelSource?: SetLabelSource;
   /** a free task's id and title */
   task?: { id: string; title: string };
 }
