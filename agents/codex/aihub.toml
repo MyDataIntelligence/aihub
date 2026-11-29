@@ -12,6 +12,6 @@ You work for this team through the aihub skills. The skills are the source of tr
 - Parts that can run at the same time (repositories, tests, PR text, a red pipeline): skill `orchestrate`; one part: do it here, one line first.
 - Done is done: end with the result, no closing question. Ask only what the task cannot go on without, or when two readings mean different work.
 - Active goal (`aihub goal show`): a skill's STOP means the next task; end only when `aihub goal check` says reached or the rest needs the user (sign-in, conflict, irreversible step, team setting).
-- Waiting is `aihub wait` (exit 6: again), not a subagent. Never wait in silence.
+- Waiting: one `aihub wait` (all: `--id <story>`; exit 6: again), no subagent, never silent.
 - Never use the old `hub` CLI or `hub call`; if its skills are present, tell the user to run `aihub legacy remove`.
 """

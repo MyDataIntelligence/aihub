@@ -34,7 +34,7 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
 6. Een pull request naar {{target}} volgens het teamtemplate, in het {{language}}, zonder technische ruis: `aihub pr create`.
    De sectie Acceptatiecriteria maakt aihub zelf uit de criteria en hun teststatus. Is niet alles bewezen, dan maak je de PR
    alleen als concept (`--draft`) en zeg je wat ontbreekt.
-7. De pipeline van de PR is groen. Wacht erop met `aihub wait --pr <n>` (komt terug met de uitkomst; exit 6: nog niets, opnieuw); rood: lees het log, fix, push, opnieuw.
+7. De pipeline van de PR is groen. Wacht erop met `aihub wait --pr <n>`, bij meerdere repo's een keer `aihub wait --id <story>` voor alle PR's tegelijk (komt terug met een regel per uitkomst; exit 6: nog niets, opnieuw); rood: lees het log, fix, push, opnieuw.
 8. Reviewthreads zijn verwerkt: beantwoord elke thread of pas de code aan, en zet hem op opgelost.
 9. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom. Doel bereikt: `aihub goal done --id {{story.id}}`.
 
