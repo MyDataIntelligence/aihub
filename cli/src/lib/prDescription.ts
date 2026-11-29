@@ -4,7 +4,7 @@ import type { Lang } from "./e2e/criteria.js";
 import { checkActionSections } from "./prActions.js";
 import { checkNoise } from "./prNoise.js";
 import type { TeamConfig } from "./team.js";
-import { compose, emptyFor, parseSections, type CodeValues, type ResolvedTemplate } from "./templates.js";
+import { compose, emptyFor, keepMarkedLast, markLast, parseSections, type CodeValues, type ResolvedTemplate } from "./templates.js";
 
 /**
  * The one rule for a pull request description, for `aihub pr create` and for a pull request made without a clone (Change
@@ -65,6 +65,9 @@ export async function describePr(ctx: Ctx, client: AdoClient, team: TeamConfig, 
     criteria = await ps.prCriteria(ctx, client, o.storyId, team.language as string | undefined).catch(() => undefined);
     if (criteria) description = ps.withCriteria(description, criteria.status, criteria.lang);
   }
+  // the block of a branch template ("Release metadata") stays the last part, below every result (templates.ts LAST_MARK)
+  const block = (o.tpl as { blockHeadings?: string[] } | undefined)?.blockHeadings ?? [];
+  description = block.length ? markLast(description, block) : keepMarkedLast(description);
   return { description, filled, dropped, emptyText, ...(criteria ? { criteria } : {}) };
 }
 

@@ -185,6 +185,15 @@ export function fallbackKindOf(heading: string): "changes" | "tests" | undefined
   return undefined;
 }
 
+/** A section about tests or about the changes, whatever its exact words ("Functionele tests", "Testresultaten", "Wat is er gewijzigd"). */
+export function resultKindOf(heading: string): "changes" | "tests" | undefined {
+  const h = heading.trim();
+  if (fallbackKindOf(h)) return fallbackKindOf(h);
+  if (/\b(functional tests?|functionele tests?|tests?|testen|testresultaten|test results|validatie|validation|verificatie|verification)\b/i.test(h)) return "tests";
+  if (/\b(changes|wijzigingen)\b/i.test(h)) return "changes";
+  return undefined;
+}
+
 export interface CodeValues {
   story?: string;
   commits?: string;
@@ -226,7 +235,11 @@ export function compose(input: ComposeInput): Composed {
 
   const take = (heading: string): string | undefined => {
     const exact = pool.find((p) => !p.used && normHeading(p.heading) === normHeading(heading));
-    const hit = exact ?? pool.find((p) => !p.used && headingsMatch(p.heading, heading));
+    // "Functionele tests" written by the agent fills the team's "Testen" (the same kind of section), instead of being left out
+    // only a section that would be left out otherwise (no template heading of its own, not kept by --as-is)
+    const kind = input.dropExtra ? resultKindOf(heading) : undefined;
+    const orphan = (h: string) => !tpl.some((t) => normHeading(t.heading) === normHeading(h) || headingsMatch(t.heading, h));
+    const hit = exact ?? pool.find((p) => !p.used && headingsMatch(p.heading, heading)) ?? (kind ? pool.find((p) => !p.used && orphan(p.heading) && resultKindOf(p.heading) === kind) : undefined);
     if (!hit) return undefined;
     hit.used = true;
     const t = stripComments(hit.body);
@@ -298,20 +311,55 @@ export function editSection(
   const exact = parsed.sections.findIndex((s) => normHeading(s.heading) === normHeading(heading));
   const idx = exact >= 0 ? exact : parsed.sections.findIndex((s) => headingsMatch(s.heading, heading));
   if (idx < 0) {
-    parsed.sections.push({ heading, body: (change.replace ?? change.append ?? "").trim() });
+    // a new section goes above the block that stays last (a branch template's block, see LAST_MARK)
+    const last = parsed.sections.findIndex((s) => s.body.includes(LAST_MARK));
+    const sec = { heading, body: (change.replace ?? change.append ?? "").trim() };
+    if (last >= 0) parsed.sections.splice(last, 0, sec);
+    else parsed.sections.push(sec);
   } else {
     const cur = parsed.sections[idx];
     const curText = stripComments(cur.body);
     const placeholder = curText === "" || normHeading(curText) === normHeading(DEFAULT_EMPTY);
+    const marked = cur.body.includes(LAST_MARK);
     cur.body =
       change.replace !== undefined
         ? change.replace.trim()
         : placeholder
           ? (change.append ?? "").trim()
           : `${cur.body}\n\n${(change.append ?? "").trim()}`;
+    if (marked && !cur.body.includes(LAST_MARK)) cur.body = `${LAST_MARK}\n${cur.body}`;
   }
   const head = parsed.preamble ? `${parsed.preamble}\n\n` : "";
-  return head + renderSections(parsed.sections);
+  return keepMarkedLast(head + renderSections(parsed.sections));
+}
+
+/**
+ * The block of a branch template (e.g. "Release metadata" of `pull_request_template/branches/staging.md`) stays the last part
+ * of a PR description, below every result aihub or the agent adds later. Each of its sections carries this invisible marker.
+ */
+export const LAST_MARK = "<!-- aihub: this block stays last -->";
+
+const unmark = (body: string) => body.split(LAST_MARK).join("").trim();
+
+/** Marks the sections with these headings as the block that stays last, and moves them to the end. */
+export function markLast(description: string, headings: string[]): string {
+  const parsed = parseSections(description);
+  const isBlock = (h: string) => headings.some((b) => normHeading(b) === normHeading(h) || headingsMatch(b, h));
+  if (!parsed.sections.some((s) => isBlock(s.heading))) return keepMarkedLast(description);
+  const sections = parsed.sections.map((s) => (isBlock(s.heading) ? { ...s, body: `${LAST_MARK}\n${unmark(s.body)}`.trim() } : s));
+  const head = parsed.preamble ? `${parsed.preamble}\n\n` : "";
+  return keepMarkedLast(head + renderSections(sections));
+}
+
+/** The marked sections go to the end, in their order; nothing marked: unchanged. */
+export function keepMarkedLast(description: string): string {
+  if (!description.includes(LAST_MARK)) return description;
+  const parsed = parseSections(description);
+  const marked = parsed.sections.filter((s) => s.body.includes(LAST_MARK));
+  if (!marked.length) return description;
+  const rest = parsed.sections.filter((s) => !s.body.includes(LAST_MARK));
+  const head = parsed.preamble ? `${parsed.preamble}\n\n` : "";
+  return head + renderSections([...rest, ...marked]);
 }
 
 /** Merge sections of `patch` into `description` (matching headings replace, new ones append). */

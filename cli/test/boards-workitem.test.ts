@@ -109,10 +109,13 @@ describe("aihub workitem (administration)", () => {
     expect(await main(["workitem", "attachments", "--id", "12", "--download", "shot.png", "--out", out], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
     expect(existsSync(join(out, "shot.png"))).toBe(true);
     expect(readFileSync(join(out, "shot.png"), "utf8")).toBe("PNGDATA");
-    expect(await main(["workitem", "delete", "--id", "12"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(1);
+    // deleting a work item is refused, also with --yes or --dry-run (user decision 2026-11-29)
+    for (const extra of [[], ["--yes"], ["--dry-run"]]) {
+      const x = ctxFor(dir, fakeFetch(r).fn);
+      expect(await main(["workitem", "delete", "--id", "12", ...extra], x.ctx)).toBe(1);
+      expect(x.errs.join(NL)).toContain("Refused: deleting work items is not allowed in aihub; do it in Azure DevOps/Fabric yourself if you really need to.");
+    }
     expect(del).toBe(0);
-    expect(await main(["workitem", "delete", "--id", "12", "--yes"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
-    expect(del).toBe(1);
     expect(await main(["workitem", "restore", "--id", "12"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
     expect(patches[1]).toEqual({ IsDeleted: false });
   });

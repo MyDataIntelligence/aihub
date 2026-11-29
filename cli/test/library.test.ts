@@ -112,7 +112,7 @@ describe("aihub library", () => {
     expect(posted[1]).toMatchObject({ type: "AzureKeyVault", providerData: { serviceEndpointId: "ep-guid", vault: "vault1" }, variables: { a: { isSecret: true }, b: { isSecret: true } } });
   });
 
-  it("deletes only with --yes, compares two groups and lists usage", async () => {
+  it("never deletes a variable group (also not with --yes), compares two groups and lists usage", async () => {
     const { dir } = makeRepo();
     let del = 0;
     const a = group(1, "vg-dev", { URL: { value: "a" }, ONLYA: { value: "x" }, S: { isSecret: true } });
@@ -121,11 +121,12 @@ describe("aihub library", () => {
       { method: "DELETE", match: /variablegroups\/1\?/, respond: () => (del++, { body: {} }) },
       { match: /_apis\/build\/definitions\?/, respond: () => ({ body: { value: [{ id: 5, name: "ci", variableGroups: [{ id: 1 }] }, { id: 6, name: "other", variableGroups: [] }] } }) },
     ]);
-    const x = ctxFor(dir, fakeFetch(r).fn);
-    expect(await main(["library", "delete", "--group", "vg-dev"], x.ctx)).toBe(1);
+    for (const extra of [[], ["--yes"], ["--dry-run"]]) {
+      const x = ctxFor(dir, fakeFetch(r).fn);
+      expect(await main(["library", "delete", "--group", "vg-dev", ...extra], x.ctx)).toBe(1);
+      expect(x.errs.join(NL)).toContain("Refused: deleting variable libraries is not allowed in aihub; do it in Azure DevOps/Fabric yourself if you really need to.");
+    }
     expect(del).toBe(0);
-    expect(await main(["library", "delete", "--group", "vg-dev", "--yes"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
-    expect(del).toBe(1);
     const d = ctxFor(dir, fakeFetch(r).fn);
     expect(await main(["library", "diff", "--group", "vg-dev", "--with", "vg-test"], d.ctx)).toBe(0);
     const out = d.lines.join(NL);

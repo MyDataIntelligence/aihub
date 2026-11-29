@@ -134,22 +134,22 @@ describe("aihub pr tests add", () => {
 
   it("--from-run: the real result, link, duration and test counts become one row", async () => {
     const w = world(D, "language: en\n", buildRoutes(build()));
-    expect(await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55"], w.ctx)).toBe(0);
+    expect(await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-run", "55"], w.ctx)).toBe(0);
     expect(w.patches[0].description).toContain(`| [ci #20261118.4](${EV.link}) | pass (12/12 tests) | 3m 12s |`);
     expect(w.lines.join("\n")).toContain("test row added in 'Tests': ci #20261118.4: pass (12/12 tests), 3m 12s");
   });
 
   it("a failed run is recorded as fail; a still running run is refused; --name renames; --from-robot labels it", async () => {
     const f = world(D, "language: en\n", buildRoutes(build({ result: "failed" }), []));
-    await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--name", "orders suite"], f.ctx);
+    await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-run", "55", "--name", "orders suite"], f.ctx);
     expect(f.patches[0].description).toContain("| [orders suite](");
     expect(f.patches[0].description).toContain("| fail | ");
     const r = world(D, "language: en\n", buildRoutes(build({ status: "inProgress", result: undefined })));
-    expect(await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55"], r.ctx)).toBe(1);
+    expect(await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-run", "55"], r.ctx)).toBe(1);
     expect(r.errs.join("\n")).toContain("still inProgress");
     expect(r.patches).toEqual([]);
     const robot = world(D, "language: nl\n", buildRoutes(build()));
-    await main(["pr", "tests", "add", "--pr", "7", "--from-robot", "55"], robot.ctx);
+    await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-robot", "55"], robot.ctx);
     expect(robot.patches[0].description).toContain("[Robot ci #20261118.4](");
     expect(robot.patches[0].description).toContain("geslaagd");
   });
@@ -162,16 +162,16 @@ describe("aihub pr tests add", () => {
     ];
     const ok = world(D, "language: en\n", fabric("Completed"));
     ok.ctx.env.AIHUB_FABRIC_TOKEN = "t";
-    expect(await main(["pr", "tests", "add", "--pr", "7", "--from-fabric-job", "aihub-test-dev-x/nb_ok/job-123456789"], ok.ctx)).toBe(0);
+    expect(await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-fabric-job", "aihub-test-dev-x/nb_ok/job-123456789"], ok.ctx)).toBe(0);
     expect(ok.patches[0].description).toContain("Fabric Notebook nb_ok");
     expect(ok.patches[0].description).toContain("pass (aihub-test-dev-x, job job-1234) | 12s |");
     const bad = world(D, "language: en\n", fabric("Failed", { failureReason: { errorCode: "SparkJobFailed" } }));
     bad.ctx.env.AIHUB_FABRIC_TOKEN = "t";
-    await main(["pr", "tests", "add", "--pr", "7", "--from-fabric-job", "aihub-test-dev-x/nb_ok/job-123456789"], bad.ctx);
+    await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-fabric-job", "aihub-test-dev-x/nb_ok/job-123456789"], bad.ctx);
     expect(bad.patches[0].description).toContain("fail (aihub-test-dev-x, job job-1234, SparkJobFailed)");
     const running = world(D, "language: en\n", fabric("InProgress"));
     running.ctx.env.AIHUB_FABRIC_TOKEN = "t";
-    expect(await main(["pr", "tests", "add", "--pr", "7", "--from-fabric-job", "aihub-test-dev-x/nb_ok/job-123456789"], running.ctx)).toBe(1);
+    expect(await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-fabric-job", "aihub-test-dev-x/nb_ok/job-123456789"], running.ctx)).toBe(1);
     expect(running.errs.join("\n")).toContain("still InProgress");
   });
 

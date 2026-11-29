@@ -146,6 +146,33 @@ describe("data diff in parallel", () => {
     expect(d.metrics.find((m) => m.table === "t1")?.error).toContain("Invalid object name");
     expect(d.metrics.find((m) => m.table === "t2")?.changed).toBe(false);
   });
+  it("with a batch runner: one call per workspace (one Livy session per lakehouse), errors stay per table", async () => {
+    const calls: string[][] = [];
+    const run = (async () => {
+      throw new Error("single calls are not used");
+    }) as unknown as DataRunner;
+    run.batch = async (ws, _item, sqls) => {
+      calls.push([ws, ...sqls]);
+      return sqls.map((q, i) => (i === 1 && ws === "F" ? { error: "Table or view not found" } : { columns: ["count"], rows: [[ws === "DEV" ? 1 : 2]], how: "Livy (Spark SQL; fabric.sqlRoute is livy)" }));
+    };
+    const d = await computeDataDiff(run, checks(3), "DEV", "F");
+    expect(calls.map((c) => [c[0], c.length - 1])).toEqual([["DEV", 3], ["F", 3]]);
+    expect(d.metrics.find((m) => m.table === "t1")?.error).toContain("Table or view not found");
+    expect(d.metrics.filter((m) => m.changed)).toHaveLength(2);
+    expect(d.how).toContain("Livy");
+  });
+  it("fabricRunner.batch: one fabric sql call with every --query; the results also when the call ends with an error", async () => {
+    const seen: string[][] = [];
+    const runner = fabricRunner({ env: {} } as any, async (argv, c) => {
+      seen.push(argv);
+      c.out(JSON.stringify({ result: { route: "livy", note: "used Livy: fabric.sqlRoute is livy", results: [{ columns: ["count"], rows: [[1]] }, { query: "x", error: "boom" }] } }));
+      throw new Error("1 of 2 queries failed (see above)");
+    });
+    const out = await runner.batch!("DEV", "lh", ["SELECT 1", "SELECT 2"]);
+    expect(seen[0].filter((x) => x === "--query")).toHaveLength(2);
+    expect(out[0]).toMatchObject({ columns: ["count"], how: "Livy (Spark SQL; used Livy: fabric.sqlRoute is livy)" });
+    expect(out[1]).toEqual({ error: "boom" });
+  });
   it("inParallel keeps the order of the results and gives up on throttling after three retries", async () => {
     const r = await inParallel([async () => 1, async () => Promise.reject(new Error("429 Too Many Requests")), async () => 3], 2, async () => undefined);
     expect(r.map((x) => x.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);

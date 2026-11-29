@@ -322,3 +322,90 @@ export function lookupRun(env: NodeJS.ProcessEnv, id: string): Seen | undefined 
     return undefined;
   }
 }
+
+// ---- no-delete guard: fabric sql and livy run may add and change data, never remove it --------------------------------------
+
+/** Statements that remove data or tables: always refused, also with --yes. */
+const DESTRUCTIVE = new Set(["DELETE", "DROP", "TRUNCATE", "PURGE", "VACUUM", "OVERWRITE", "RESTORE"]);
+/** Not data statements (permissions, procedures, server state): refused. */
+const NOT_DATA = new Set(["EXEC", "EXECUTE", "SP_EXECUTESQL", "GRANT", "REVOKE", "DENY", "BACKUP", "DBCC", "KILL", "SHUTDOWN", "RECONFIGURE", "OPENROWSET", "OPENQUERY", "OPENDATASOURCE", "BULK", "WRITETEXT", "UPDATETEXT"]);
+const READ_START = new Set(["SELECT", "WITH", "SHOW", "DESCRIBE", "DESC"]);
+const WRITE_START = new Set(["CREATE", "INSERT", "UPDATE", "MERGE", "ALTER"]);
+const WRITE_WORDS = new Set(["CREATE", "INSERT", "UPDATE", "MERGE", "ALTER", "INTO"]);
+
+/** The words of one statement with comments, string literals and quoted identifiers ([x], "x", `x`) taken out. */
+function statementWords(text: string, refuse: (why: string) => AihubError): string[] {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (c === "-" && n === "-") {
+      while (i < text.length && text[i] !== "\n") i++;
+      out += " ";
+    } else if (c === "/" && n === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end < 0) throw refuse("a /* comment is not closed");
+      i = end + 2;
+      out += " ";
+    } else if (c === "'" || c === '"' || c === "[" || c === "`") {
+      const close = c === "[" ? "]" : c;
+      let j = i + 1;
+      for (;;) {
+        if (j >= text.length) throw refuse("a quote or bracket is not closed");
+        if (text[j] === close) {
+          if (text[j + 1] === close) j += 2;
+          else break;
+        } else j++;
+      }
+      i = j + 1;
+      out += " ";
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  const body = out.trim().replace(/;\s*$/, "");
+  if (body.includes(";")) throw refuse("one statement per --query (pass several --query, or a --query-file with ';' between them)");
+  return body.toUpperCase().match(/[A-Z_][A-Z0-9_]*/g) ?? [];
+}
+
+/**
+ * `aihub fabric sql` and `livy run --kind sql` (team decision 2026-11-29): reads AND additions/changes (CREATE, INSERT, UPDATE, MERGE,
+ * ALTER ... ADD) are allowed; everything that removes data or tables is refused, always: DELETE, DROP, TRUNCATE, INSERT OVERWRITE,
+ * CREATE OR REPLACE, REPLACE TABLE/COLUMNS/WHERE, ALTER ... DROP, VACUUM, RESTORE, MERGE ... THEN DELETE. Comments, literals and quoted
+ * names are taken out first, case does not matter. `writes`: the statement changes something (ACC/PRD then asks first).
+ */
+export function sqlNoDeleteGuard(query: string): { sql: string; writes: boolean } {
+  const refuse = (why: string) => new AihubError(`Refused: fabric sql never removes data or tables; ${why}. Nothing was run.`);
+  const text = query.trim();
+  if (!text) throw new AihubError("needs --query <statement>");
+  if (text.length > MAX_QUERY_CHARS) throw refuse(`the statement is longer than ${MAX_QUERY_CHARS} characters`);
+  const words = statementWords(text, refuse);
+  if (!words.length) throw new AihubError("needs --query <statement>");
+  const bad = words.find((w) => DESTRUCTIVE.has(w));
+  if (bad) throw refuse(`it contains ${bad} (bracket a column of that name: [${bad}])`);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const next = words[i + 1];
+    if (w === "REPLACE" && (words[i - 1] === "OR" || ["TABLE", "COLUMNS", "WHERE", "VIEW", "FUNCTION"].includes(next ?? ""))) throw refuse(`it contains ${words[i - 1] === "OR" ? "OR REPLACE" : `REPLACE ${next}`}, which replaces what is there`);
+  }
+  const notData = words.find((w) => NOT_DATA.has(w));
+  if (notData) throw refuse(`${notData} is not a data statement`);
+  if (!READ_START.has(words[0]) && !WRITE_START.has(words[0])) throw refuse(`it must start with SELECT, WITH, SHOW, DESCRIBE, CREATE, INSERT, UPDATE, MERGE or ALTER (got ${words[0]})`);
+  return { sql: text.replace(/;\s*$/, ""), writes: words.some((w) => WRITE_WORDS.has(w)) };
+}
+
+/** PySpark code (`livy run --kind pyspark`): the same rule, as far as code can be read: no delete, drop, truncate, overwrite or file removal. */
+export function pysparkDeleteRefusals(code: string): string[] {
+  const out: string[] = [];
+  const checks: [RegExp, string][] = [
+    [/\b(DELETE|DROP|TRUNCATE|VACUUM|RESTORE)\b/i, "a SQL statement that removes data or tables"],
+    [/\bOR\s+REPLACE\b|\bREPLACE\s+(TABLE|COLUMNS|WHERE)\b/i, "a statement that replaces a table"],
+    [/mode\s*\(\s*["']overwrite["']\s*\)|["']overwrite["']\s*\)|\.overwrite\b|overwriteSchema/i, "an overwrite"],
+    [/\.(delete|rm|rmtree)\s*\(/i, "a call that removes files or rows"],
+    [/shutil\.|os\.remove|os\.unlink|mssparkutils\.fs\.rm|notebookutils\.fs\.rm/i, "a call that removes files"],
+  ];
+  for (const [re, what] of checks) if (re.test(code)) out.push(`the code contains ${what} (${re.exec(code)![0]}); fabric livy run never removes data or tables`);
+  return out;
+}
