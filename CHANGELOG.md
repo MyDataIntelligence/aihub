@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- The agent looks Fabric up itself and never asks the user to: new read-only `aihub fabric lakehouse columns` (name, type, nullable per column, from the Delta log), `lakehouse history` (the newest Delta commits: when, operation, rows written), `udf show` (functions with parameters and types, connections, libraries, state), `variables` (a variable library per value set, the active one marked) and `item definition --part P` (one part as text: a notebook cell, a pipeline's JSON); `fabric help look` lists every look-up. The `fabric` and `test` skills and the aihub agent say: never ask the user to look up what aihub can read; report only a look-up that fails, with its error line.
+
 ## 1.17.2
 
 - A subagent's tool call that hangs no longer holds the orchestrator forever: the opencode 2.0 plugin interrupts the subagent's session after 10 minutes on one call (once; a timer runs only while such a call is open), and the orchestrator starts the subagent once more with "write in smaller pieces". `aihub-repo` and `aihub-tests` write at most about 5 files or 5K characters per patch (in the core measurement both remaining hangs were one patch of 14 new files, ~12K characters).
