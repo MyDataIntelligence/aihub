@@ -73,6 +73,7 @@ export const commands: Record<string, CommandFn> = {
   token: lazy(() => import("./commands/token.js")),
   goal: lazy(() => import("./commands/goal.js")),
   wait: lazy(() => import("./commands/wait.js")),
+  session: lazy(() => import("./commands/session.js")),
   task: lazy(() => import("./commands/task.js")),
   watch: lazy(() => import("./commands/watch.js")),
   update: lazy(() => import("./commands/update.js")),
