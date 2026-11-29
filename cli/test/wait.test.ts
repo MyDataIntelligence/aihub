@@ -46,6 +46,17 @@ describe("aihub wait: the agent waits in the foreground for an outcome", () => {
     expect(JSON.parse(s.lines[0])).toEqual({ done: true, what: "run 77", failed: false, outcome: "run 77 (ci) succeeded on feature/12-export" });
   });
 
+  it("a PR without any pipeline run after a minute: nothing to wait for, exit 0 (no hang until the shell time-out)", async () => {
+    const routes: Route[] = [
+      { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [] } }) },
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
+    ];
+    const s = setup(routes, 20_000);
+    expect(await main(["wait", "--pr", "5"], s.ctx)).toBe(0);
+    expect(s.lines).toEqual(["no pipeline run or check on PR !5 after 1 min: nothing to wait for"]);
+  });
+
   it("one thing at a time, and --until only for a PR or branch", async () => {
     const s = setup([]);
     expect(await main(["wait"], s.ctx)).toBe(1);

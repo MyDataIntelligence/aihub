@@ -12,7 +12,7 @@ class WaitAgain extends AihubError {
 
 /**
  * aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr N | --branch B [--until done|comment|vote]
- * [--max 9m] [--interval 30s] [--json]: waits in the foreground until there is an outcome the agent can act on (a run ended, a
+ * [--max 4m] [--interval 30s] [--json]: waits in the foreground until there is an outcome the agent can act on (a run ended, a
  * Fabric job ended, a comment or vote on the PR) and prints it in one line. The agent's turn does not end while it waits; the
  * user's `aihub watch --notify` stays for the user. Nothing is recorded or notified: the answer is the output.
  */
@@ -30,9 +30,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }).values;
   const runs = [v.run, v.robot, v["fabric-job"]].filter(Boolean).length;
   if (runs > 1 || (runs && (v.pr || v.branch)) || (v.pr && v.branch)) throw new AihubError("aihub wait follows one thing: --run, --robot, --fabric-job, --pr or --branch");
-  if (!runs && !v.pr && !v.branch) throw new AihubError("usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until done|comment|vote] [--max 9m]");
+  if (!runs && !v.pr && !v.branch) throw new AihubError("usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until done|comment|vote] [--max 4m]");
   if (runs && v.until) throw new AihubError("--until is for --pr and --branch; a run waits until it ends");
-  const maxMs = parseDuration(v.max ?? "9m", 9 * 60_000, { flag: "--max", unitRequired: true });
+  // under the shell-tool limit of the agent clients (opencode: 300 s), so the agent gets an answer and calls again
+  const maxMs = parseDuration(v.max ?? "4m", 4 * 60_000, { flag: "--max", unitRequired: true });
   // at most one REST call per 10 s (the speed rules): a shorter --interval is raised to 10 s
   const intervalMs = Math.max(10_000, parseDuration(v.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true }));
   const { repoClient } = await import("../lib/context.js");
@@ -55,7 +56,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const pr = v.pr ? parsePrRef(v.pr) : undefined;
     const branch = pr ? undefined : (v.branch as string);
     what = pr ? `PR !${pr}` : `branch ${branch}`;
-    const o = await watch.runWatch(ctx, { ...base, pr, branch, until }, { record: false });
+    // no pipeline run at all after a minute (a repository without checks): nothing to wait for
+    const o = await watch.runWatch(ctx, { ...base, pr, branch, until }, { record: false, noChecksAfterMs: 60_000 });
+    if (o.reason === "no-checks") return void ctx.out(v.json ? JSON.stringify({ done: true, what, failed: false, outcome: "no checks" }) : `no pipeline run or check on ${what} after 1 min: nothing to wait for`);
     const last = o.events.filter((e) => e.kind !== "timeout").map((e) => e.message);
     r = { reason: o.reason, message: last.length ? last.join("; ") : o.reason, failed: o.events.some((e) => /fail|rejected/i.test(e.message)) };
   }

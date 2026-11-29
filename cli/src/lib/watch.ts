@@ -224,6 +224,8 @@ export interface RunDeps {
   notifier?: Notifier;
   /** false (`aihub wait`): events are only returned, not logged, stored or notified. */
   record?: boolean;
+  /** `aihub wait`: a PR or branch without any pipeline run this long is not waited for (reason "no-checks"). */
+  noChecksAfterMs?: number;
 }
 
 /** Polls until the condition, the PR is closed or the timeout. Logs every event; notifies when asked. */
@@ -258,6 +260,7 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       for (const e of events) await emit(e, label);
       prev = cur;
       if (reachedUntil(spec.until, events, cur)) return { reason: events.length ? events[events.length - 1].message : "done", events: all };
+      if (deps.noChecksAfterMs !== undefined && spec.until === "done" && !cur.builds.length && now() - start >= deps.noChecksAfterMs) return { reason: "no-checks", events: all };
     } catch (e) {
       if (++failures >= 5) {
         await emit({ kind: "timeout", message: `watch stopped: ${(e as Error).message}` }, label);
