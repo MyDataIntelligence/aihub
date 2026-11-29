@@ -10,7 +10,7 @@ import { CLIENTS, clientDirs, opencodeVersion } from "./clients.js";
 import type { Ctx } from "./context.js";
 import { originDefaultBranch, remoteUrl, repoRoot, showFile } from "./git.js";
 import { permissionState } from "./opencodePermission.js";
-import { clientHasAgents, compareVersions, installedVersion } from "./install.js";
+import { clientHasAgents, compareVersions, installedVersion, subagentModels } from "./install.js";
 import { cliVersion, packRoot } from "./pack.js";
 import { requiredPaths, validateTeam } from "./schema.js";
 import { defaultTargetFor, loadTeam, readUtf8, TEAM_FILE } from "./team.js";
@@ -179,6 +179,17 @@ export function runChecks(ctx: Ctx): Check[] {
             : v && compareVersions(v, current) < 0
               ? fix(`agents:${c}`, `stale agents, older than the CLI ${current}: ${where} (aihub ${v})`, "run 'aihub skills update'")
               : ok(`agents:${c}`, `${where} (aihub ${v ?? current})${want}`),
+      );
+    }
+    if (c === "opencode" && agents) {
+      // the models of the aihub agents: a flex tier is refused; not set means every agent runs on the chat's model
+      const m = subagentModels(ctx.env);
+      checks.push(
+        m.refused?.length
+          ? fix("models:opencode", `flex-tier model refused (never used): ${m.refused.join(", ")}`, "set a model without flex: AIHUB_MODEL_CHEAP / AIHUB_MODEL_STRONG / AIHUB_MODEL_ORCHESTRATOR or subagentModels in settings.json")
+          : !m.cheap || !m.orchestrator
+            ? ok("models:opencode", "models of the aihub agents not set: the orchestrator and every subagent run on the chat's model (optional: subagentModels { orchestrator, cheap, strong } in settings.json, for example openai/gpt-5.6-terra and openai/gpt-5.6-luna, then aihub skills install)")
+            : ok("models:opencode", `orchestrator ${m.orchestrator}, subagents ${m.cheap}, second try ${m.strong ?? m.orchestrator}`),
       );
     }
     if (c === "opencode" && found.some((p) => p.label === "global")) {

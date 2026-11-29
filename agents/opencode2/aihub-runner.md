@@ -1,6 +1,7 @@
 ---
 description: Runs one long aihub job (story-run, pipeline-fix, pr-watch, review-process) and reports in five lines
 mode: subagent
+model: "{{aihub.model.cheap}}"
 permissions:
   - action: shell
     resource: "*"
