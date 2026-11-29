@@ -107,6 +107,17 @@ describe("the opencode 2.0 plugin: the same run state from 2.0's events, only fo
     expect(run(dir, 7)).toMatchObject({ waiting: true, waitingFor: "input", waitingBy: "idle" });
   });
 
+  it("a question of the agent is a form in 2.0 (form.created / form.replied): the run waits for input, the answer clears it", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEvent };
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-6.json"), JSON.stringify({ schema: 1, id: 6, running: true, step: 1, total: 2, label: "x", steps: [] }));
+    const seen = new Set<string>();
+    m.onEvent(dir, seen, { type: "form.created", location: { directory: dir }, data: { form: { id: "frm_1", sessionID: "ses_q", fields: [{ key: "q0", description: "Which branch?" }] } } });
+    expect(run(dir, 6)).toMatchObject({ waiting: true, waitingFor: "input" });
+    m.onEvent(dir, seen, { type: "form.replied", data: { id: "frm_1", sessionID: "ses_q", answer: { q0: "main" } } });
+    expect(run(dir, 6).waiting).toBeUndefined();
+  });
+
   it("an event of another folder or of an unknown session (one 2.0 server serves every folder) changes nothing", async () => {
     const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEvent };
     const dir = tmp("aihub-set-");
