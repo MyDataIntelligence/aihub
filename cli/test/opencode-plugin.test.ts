@@ -177,6 +177,23 @@ describe("the opencode 2.0 plugin with a goal: the agent goes on until the goal 
     expect(run(t.dir, 9).waiting).toBeUndefined();
   });
 
+  it("a commit in a repository of the set counts as progress (the agent did not update its steps)", async () => {
+    const m = await load();
+    const t = setup();
+    const repo = join(t.dir, "repo-a");
+    const { execFileSync } = await import("node:child_process");
+    const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@x", ...a], { stdio: "ignore" });
+    execFileSync("git", ["init", "-q", repo]);
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(run(t.dir, 9).nudge.count).toBe(2);
+    await new Promise((r) => setTimeout(r, 30));
+    git("commit", "-q", "--allow-empty", "-m", "two");
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(run(t.dir, 9).nudge.count).toBe(1);
+  });
+
   it("nothing is sent when the goal is done or paused, the run was stopped, or the user must answer", async () => {
     const m = await load();
     for (const over of [{ goal: { text: "x", state: "done" } }, { goal: { text: "x", state: "paused" } }, { stopped: true }, { waiting: true, waitingFor: "plan", planFile: "p.md" }, { waiting: true, waitingFor: "approval", waitingBy: "opencode" }]) {

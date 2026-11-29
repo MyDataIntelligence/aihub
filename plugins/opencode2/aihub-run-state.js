@@ -10,7 +10,7 @@
 // waits for the user, the session gets a short follow-up message; after a model error it is tried again (30 s, 2 min,
 // 10 min). The brake: three follow-ups without progress (the steps and the job board did not change) and the run is
 // marked blocked instead of asking.
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const RUN_FILE = /^\.aihub-run-\d+\.json$/;
@@ -94,7 +94,33 @@ function progressOf(directory, run) {
   } catch {
     jobs = "?";
   }
-  return `${run.step}/${run.total}|${run.label}|${jobs}`;
+  return `${run.step}/${run.total}|${run.label}|${jobs}|${gitActivity(directory)}`;
+}
+
+/** The newest change in the reflog (a commit, a checkout) of the folder and its repositories: a stat per repository, no process. */
+function gitActivity(directory) {
+  let newest = 0;
+  const look = (dir) => {
+    try {
+      const dot = join(dir, ".git");
+      if (!existsSync(dot)) return;
+      let gitDir = dot;
+      const text = statSync(dot).isFile() ? readFileSync(dot, "utf8") : "";
+      const m = /^gitdir:\s*(.+)$/m.exec(text);
+      if (m) gitDir = m[1].trim();
+      const t = statSync(join(gitDir, "logs", "HEAD")).mtimeMs;
+      if (t > newest) newest = t;
+    } catch {
+      // no reflog: no git activity to count
+    }
+  };
+  look(directory);
+  try {
+    for (const d of readdirSync(directory, { withFileTypes: true })) if (d.isDirectory() && !d.name.startsWith(".")) look(join(directory, d.name));
+  } catch {
+    // an unreadable folder counts as no activity
+  }
+  return Math.floor(newest);
 }
 
 /** The turn ended: a follow-up for a run whose goal is not reached; false when nothing was sent (the run then waits for input). */
@@ -120,7 +146,7 @@ function nudge(directory, sessionID, send, eventID) {
       const goal = String(run.goal.text).slice(0, 200);
       text =
         count === 1
-          ? `The goal is not reached yet: ${goal}. Go on with the next task (check with: aihub goal check --id ${run.id}).`
+          ? `The goal is not reached yet: ${goal}. Go on with the next task (check with: aihub goal check --id ${run.id}; reached: aihub goal done --id ${run.id}).`
           : `Still not reached and no progress since the last follow-up: ${goal}. Take a different approach for the step that is stuck, or note it as blocked and go on with the rest (aihub goal check --id ${run.id}).`;
       return true;
     },
