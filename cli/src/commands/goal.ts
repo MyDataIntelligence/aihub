@@ -1,7 +1,7 @@
 import { num, parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { goalStory, openJobs, readGoal, writeGoal, type Goal } from "../lib/goal.js";
+import { goalStory, openJobs, reachedByWork, readGoal, writeGoal, type Goal } from "../lib/goal.js";
 
 const USAGE = "usage: aihub goal set --id <story> --text \"<goal>\" | show | check | done | pause | resume | clear [--id <story>] [--json]";
 
@@ -26,11 +26,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (sub === "show") return void ctx.out(show(readGoal(ctx, id)));
   if (sub === "check") {
-    const g = readGoal(ctx, id);
+    let g = readGoal(ctx, id);
     const open = openJobs(ctx, id);
+    // the work itself can reach it: a linked PR open and every criterion proven (then the goal is marked done)
+    const by = g?.state === "active" && !open ? await reachedByWork(ctx, id) : undefined;
+    if (by) g = writeGoal(ctx, id, (cur) => (cur ? { ...cur, state: "done" } : cur));
     const reached = !g || g.state === "done";
     const state = !g ? "no goal" : reached ? "reached" : g.state === "paused" ? "paused" : open ? `not reached: ${open} open task(s) on the board` : "not reached";
-    return void ctx.out(v.json ? JSON.stringify({ id, reached, state: g?.state ?? null, openJobs: open, goal: g?.text ?? null }) : `goal ${state}${g ? `: ${g.text}` : ""}`);
+    return void ctx.out(v.json ? JSON.stringify({ id, reached, state: g?.state ?? null, openJobs: open, goal: g?.text ?? null, ...(by ? { by } : {}) }) : `goal ${state}${g ? `: ${g.text}` : ""}${by ? ` (${by})` : ""}`);
   }
   const g = writeGoal(ctx, id, (cur) => {
     if (sub === "clear") return undefined;

@@ -56,7 +56,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const pr = v.pr ? parsePrRef(v.pr) : undefined;
     const branch = pr ? undefined : (v.branch as string);
     what = pr ? `PR !${pr}` : `branch ${branch}`;
-    // no pipeline run at all after a minute (a repository without checks): nothing to wait for
+    // a PR without any pipeline run and without a build policy: nothing will run, so nothing to wait for (at once)
+    if (pr && until === "done") {
+      const { client } = repoClient(ctx);
+      const [snap, policies] = await Promise.all([watch.takeSnapshot(client, root, { pr }), (await import("../lib/policy.js")).evaluations(client, pr).catch(() => undefined)]);
+      if (!snap.builds.length && policies && !policies.some((x) => x.kind === "build"))
+        return void ctx.out(v.json ? JSON.stringify({ done: true, what, failed: false, outcome: "no checks" }) : `${what}: no checks or build policies, ready for review`);
+    }
+    // no pipeline run at all after a minute (a build policy that has not started yet, a branch): nothing to wait for
     const o = await watch.runWatch(ctx, { ...base, pr, branch, until }, { record: false, noChecksAfterMs: 60_000 });
     if (o.reason === "no-checks") return void ctx.out(v.json ? JSON.stringify({ done: true, what, failed: false, outcome: "no checks" }) : `no pipeline run or check on ${what} after 1 min: nothing to wait for`);
     const last = o.events.filter((e) => e.kind !== "timeout").map((e) => e.message);
