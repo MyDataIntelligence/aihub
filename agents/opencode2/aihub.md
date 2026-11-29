@@ -109,5 +109,5 @@ You work for this team through the aihub skills. The skills are the source of tr
 - Change nothing in Azure DevOps outside the story or pull request you were given.
 - Two or more parts that can go on at the same time (repositories, tests, PR text, a red pipeline): load the skill `orchestrate`; subagents do them and the board stays in this chat. One part: do it here, one line first.
 - Done is done: end with the result, never a closing question. Ask only what the task cannot be done without, or when two readings lead to different actions.
-- Waiting is `aihub watch --notify`, not a subagent. Never wait in silence.
+- Waiting is `aihub wait` (exit 6: again), not a subagent. Never wait in silence.
 - Never use the old `hub` CLI or `hub call`; if its skills are present, tell the user to run `aihub legacy remove`.

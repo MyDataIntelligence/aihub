@@ -193,6 +193,8 @@ export const USAGES: Record<string, Load> = {
   status: async () => "aihub status [--json] [--resume]   (where this branch stands and the next step; --resume: from the local journal, no network)",
   bar: async () => "aihub bar --json [--fabric] [--events N]   (everything the VS Code status bar shows, in one process)",
   token: async () => "aihub token refresh --resource <resource> --cache <file>   (started by aihub itself)",
+  wait: async () =>
+    "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until done|comment|vote] [--max 9m] [--json]\n(waits in the foreground and prints the outcome in one line; exit 6: nothing yet, run it again)",
   watch: async () =>
     "aihub watch --run <id|link> | --robot <build> | --fabric-job <ws/item/job> [--notify]\naihub watch --mine [--notify] [--interval 2m] [--at-logon] | --remove-at-logon | --pr <n>|--branch <b> [--until done|comment|vote] [--notify] [--timeout 2h]\naihub watch list | stop [--id X] | events [--limit N] [--since 2h] [--json] | config [--notify all|needed|off] | quiet --for 1h|--until 18:00|--off",
   update: async () => "aihub update [--check]   (newer CLI from npm, then the skills)",
@@ -255,6 +257,7 @@ export const EXAMPLES: Record<string, string> = {
   status: "aihub status",
   bar: "aihub bar --json",
   token: "aihub token refresh --resource <r> --cache <f>",
+  wait: "aihub wait --run 1234",
   watch: "aihub watch --pr 42 --notify",
   update: "aihub update",
   explain: "aihub explain pr",

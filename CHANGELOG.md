@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- New `aihub wait --run <id> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until …] [--max 9m]`: waits in the foreground until a run or Fabric job ends (or a PR gets the awaited event) and prints the outcome in one line, so an agent's turn does not end while it waits; exit 6 when nothing happened within `--max` (run it again). Nothing is recorded or notified; `aihub watch --notify` stays for the user. The story-run, fix-pipeline and bug-run prompts and the aihub agents now wait with it.
 - opencode 2.0 (preview `opencode2 v0.0.0-beta-…`) is recognised by its name, not only by a version 2: `aihub skills install` then installs the 2.0 agents (`agents/`) and a 2.0 run-state plugin (2.0 loads only a default definition with `id` and `setup`; the 1.x plugin did not load at all). The 2.0 plugin reads 2.0's events (`permission.asked`/`replied`, `session.execution.failed`/`succeeded`/`started`) and only for the sessions of its own folder, because one 2.0 server serves every folder. A story set's opencode.json names the chat's agent (`default_agent`, written by the bar when the set has none), so the set's chat runs as the aihub agent without `--agent`; YOLO keeps that agent and puts the agent-only file back when it goes off.
 
 ## 1.15.0
