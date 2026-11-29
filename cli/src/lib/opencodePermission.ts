@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clientDirs } from "./clients.js";
 import { configHome } from "./configHome.js";
@@ -28,6 +28,19 @@ export function skillsPattern(skillsDir: string): string {
 }
 
 /**
+ * The folder and, when it differs, its real path (a subst drive, a junction or a redirected OneDrive folder): opencode compares
+ * the real path, so a rule for only the given path still asks.
+ */
+export function withRealPath(dir: string): string[] {
+  try {
+    const real = realpathSync.native(dir);
+    return slash(real).toLowerCase() !== slash(dir).toLowerCase() ? [dir, real] : [dir];
+  } catch {
+    return [dir];
+  }
+}
+
+/**
  * The folders outside a project that the aihub skills and prompts use: the skills themselves (templates next to
  * SKILL.md), and the proposals the agent writes for the story browser or the user to apply (/story-criteria,
  * /story-refine, a draft). Without these rules opencode asks for every write there, and `opencode run` refuses it.
@@ -36,7 +49,7 @@ export function aihubPatterns(env: NodeJS.ProcessEnv): string[] {
   // the aihub config folder of this env (HOME/USERPROFILE of the env, as clientDirs does, so an isolated home stays isolated)
   const home = env.HOME || env.USERPROFILE;
   const aihubHome = env.AIHUB_CONFIG_HOME || env.XDG_CONFIG_HOME || !home ? configHome(env) : join(home, ".config", "aihub");
-  return [skillsPattern(clientDirs("opencode", env, { global: true }).skills), `${slash(join(aihubHome, "stories", "proposals"))}/**`];
+  return [...withRealPath(clientDirs("opencode", env, { global: true }).skills).map(skillsPattern), ...withRealPath(join(aihubHome, "stories", "proposals")).map((d) => `${slash(d)}/**`)];
 }
 
 export function configFile(env: NodeJS.ProcessEnv): string {

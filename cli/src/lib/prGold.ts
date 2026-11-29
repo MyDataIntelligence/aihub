@@ -1,4 +1,5 @@
 import { getPr, type AdoClient } from "./ado.js";
+import { teamLanguage } from "./language.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { checkDescriptionLength, fallbackKindOf, editSection, parseSections } from "./templates.js";
@@ -315,7 +316,7 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
     }
   }
   const full = await getPr(client, pr.pullRequestId);
-  const out = addTestRow(full.description ?? "", ev, (team as { language?: string }).language);
+  const out = addTestRow(full.description ?? "", ev, teamLanguage(team, full.description));
   checkDescriptionLength(out.description);
   await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { description: out.description });
   return o.json

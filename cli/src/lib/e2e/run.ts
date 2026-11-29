@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrowseError } from "../browse/core.js";
 import { configHome } from "../configHome.js";
+import { withRealPath } from "../opencodePermission.js";
 import type { Ctx } from "../context.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./state.js";
 
@@ -102,7 +103,8 @@ export function yoloConfig(storiesDir?: string): Record<string, unknown> {
       webfetch: "allow",
       bash: { "*": "allow", ...Object.fromEntries(LIMIT_DENY.map((p) => [p, "deny"])) },
       // the plan and the proposals of a run live in aihub's own config folder (stories/), outside the set: exactly that folder
-      ...(storiesDir ? { external_directory: { [`${storiesDir.replace(/\\/g, "/").replace(/\/$/, "")}/**`]: "allow" } } : {}),
+      // also its real path (subst, junction, a redirected OneDrive folder): opencode compares the real path
+      ...(storiesDir ? { external_directory: Object.fromEntries(withRealPath(storiesDir).map((d) => [`${d.replace(/\\/g, "/").replace(/\/$/, "")}/**`, "allow"])) } : {}),
     },
   };
 }
