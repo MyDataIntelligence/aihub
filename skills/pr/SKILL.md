@@ -15,7 +15,7 @@ First, in parallel: `aihub guidelines check`, `aihub pr impact`, `aihub dbt impa
 aihub pr create --summary-text "<1-2 sentences: what and why, in the team language>"
 ```
 
-In a worktree set add `--all-repos`. Show the PR link. Only when the user gave it: `--title`, `--draft`, `--target`, `--work-item`, `--body-file pr.md`. The CLI adds the story's criteria table; not all proven: exit 5, nothing written; ask: test first, `--draft` or `--anyway`. Local tests first: `aihub test changed --run --criterion <n>`.
+In a worktree set add `--all-repos`. Show the PR link. Only when the user gave it: `--title`, `--draft`, `--target`, `--work-item`, `--body-file pr.md`. The CLI adds the story's criteria table; not all proven: exit 5, nothing written; ask: test first, `--draft` or `--anyway`.
 
 Write short, for the reviewer, only under the team template's headings: what changes, why, what users must do. No unit-test counts, environment problems or coordination (refused). Test results, data before/after, dbt and the actions for users: [results](references/results.md).
 
