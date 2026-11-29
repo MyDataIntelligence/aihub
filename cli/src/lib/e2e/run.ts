@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrowseError } from "../browse/core.js";
+import { configHome } from "../configHome.js";
 import type { Ctx } from "../context.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./state.js";
 
@@ -91,13 +92,15 @@ export const LIMIT_DENY = [
   "az pipelines release*",
 ];
 
-export function yoloConfig(): Record<string, unknown> {
+export function yoloConfig(storiesDir?: string): Record<string, unknown> {
   return {
     $schema: "https://opencode.ai/config.json",
     permission: {
       edit: "allow",
       webfetch: "allow",
       bash: { "*": "allow", ...Object.fromEntries(LIMIT_DENY.map((p) => [p, "deny"])) },
+      // the plan and the proposals of a run live in aihub's own config folder (stories/), outside the set: exactly that folder
+      ...(storiesDir ? { external_directory: { [`${storiesDir.replace(/\\/g, "/").replace(/\/$/, "")}/**`]: "allow" } } : {}),
     },
   };
 }
@@ -109,7 +112,7 @@ export function yolo(ctx: Ctx, o: { on: boolean; folder?: string }): { yolo: boo
   if (!folder) throw new BrowseError("badInput", "YOLO works in the folder of a story set; open the set first (or pass --folder)");
   const file = join(folder, "opencode.json");
   const mark = join(folder, MARK);
-  const text = JSON.stringify(yoloConfig(), null, 2) + "\n";
+  const text = JSON.stringify(yoloConfig(join(configHome(ctx.env), "stories")), null, 2) + "\n";
   if (o.on) {
     if (existsSync(file) && !existsSync(mark) && readFileSync(file, "utf8") !== text) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
     writeFileSync(file, text, "utf8");

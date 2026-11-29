@@ -271,6 +271,9 @@ describe("run progress and YOLO", () => {
     for (const p of LIMIT_DENY) expect(cfg.permission.bash[p]).toBe("deny");
     expect(cfg.permission.bash["git push * staging*"]).toBe("deny");
     expect(cfg.permission.bash["aihub pr complete*"]).toBe("deny");
+    // exactly aihub's own stories folder (plans, proposals) outside the set, nothing wider
+    expect(Object.keys(cfg.permission.external_directory)).toHaveLength(1);
+    expect(Object.keys(cfg.permission.external_directory)[0]).toMatch(/\/stories\/\*\*$/);
     expect(yolo(t.ctx, { on: false })).toMatchObject({ yolo: false });
     expect(existsSync(on.file)).toBe(false);
     writeFileSync(on.file, "{}");
