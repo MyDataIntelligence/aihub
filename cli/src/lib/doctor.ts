@@ -11,6 +11,7 @@ import type { Ctx } from "./context.js";
 import { originDefaultBranch, remoteUrl, repoRoot, showFile } from "./git.js";
 import { permissionState } from "./opencodePermission.js";
 import { clientHasAgents, compareVersions, installedVersion, subagentModels } from "./install.js";
+import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
 import { cliVersion, packRoot } from "./pack.js";
 import { requiredPaths, validateTeam } from "./schema.js";
 import { defaultTargetFor, loadTeam, readUtf8, TEAM_FILE } from "./team.js";
@@ -165,6 +166,12 @@ export function runChecks(ctx: Ctx): Check[] {
           ? fix(`skills:${c}`, `stale copy, older than the CLI ${current}: ${where}`, "run 'aihub skills update'")
           : ok(`skills:${c}`, where),
     );
+    // skills that left the pack: `aihub skills install` removes them where aihub put them
+    const old = [
+      { label: "global", dir: clientDirs(c, ctx.env, { global: true }).skills },
+      ...(root ? [{ label: "project", dir: clientDirs(c, ctx.env, { global: false, root }).skills }] : []),
+    ].flatMap((p) => retiredPresent(p.dir).map((n) => `${n} (${p.label}, now ${RETIRED_SKILLS[n]})`));
+    if (old.length) checks.push(fix(`old-skills:${c}`, `old aihub skills still installed: ${old.join(", ")}`, `run 'aihub skills install --client ${c}' (a skill you changed yourself stays: remove it by hand when you no longer need it)`));
     const agents = clientDirs(c, ctx.env, { global: true }).agents;
     if (agents) {
       // the agents are optional: not installed is fine, a stale copy or the wrong opencode format is not

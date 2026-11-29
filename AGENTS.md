@@ -2,10 +2,43 @@
 
 - `cli/` is the npm package `@ferronhooi/aihub` (TypeScript, Node >= 18, no runtime daemon). Run `npm test` in `cli/` after changes.
 - `vscode/` is the VS Code extension `FerronHooi.ai-context-hub` (TypeScript, esbuild): a thin status bar and panel over the CLI. It holds no logic: every read is `aihub <command> --json` (spawned, time-limited, cached), every action is text put in the user's chat (Copilot Chat or opencode). Run `npm ci && npm run typecheck && npm run test:unit` in `vscode/` after changes; package with `npm run package` (output in `build/`, not tracked). Never publish to the Marketplace without an explicit request.
-- `skills/` is the generic skill pack. Each skill is `skills/<name>/SKILL.md` with front matter `name` and `description: "Use when ..."`, written in concise English, 200-500 tokens, one worked example with the exact `aihub` command. Run `npm run lint:skills` in `cli/`.
+- `skills/` is the generic skill pack: see "Skills: rules and limits" below. Run `npm run lint:skills` in `cli/`.
 - Team knowledge never goes into this repository: no organisation, project, repository or person names, no absolute paths. Examples use the synthetic project `ferron-test` / `test-project`.
 - Prose for pull requests, stories and comments is passed to the CLI as files (`--body-file`, `--replies-file`), never inline.
 - Keep each rule in one place; update existing files instead of duplicating.
+
+
+## Skills: rules and limits
+
+Why and where every old rule went: `docs/skills-consolidation.md`.
+
+Hard (enforced by `npm run lint:skills` in `cli/`, `cli/src/tools/lintSkills.ts`, and the tests named):
+- `skills/<name>/SKILL.md`: front matter `name` equal to the folder, 1-64 lower-case letters, digits and single hyphens; a
+  `description` starting with `Use when`, at most 1024 characters (Agent Skills spec); the sections `## When`, `## Steps`,
+  `## What the CLI fills`, `## If it fails`; a body of 200-800 tokens; links that resolve; no absolute paths or real names.
+- No skill folder named like a folder repositories ignore (`build`, `dist`, `out`, `bin`, `obj`, `target`, `tmp`, ...).
+- A reference over 100 lines starts with a `## Contents` list.
+- Agent texts (`agents/*/`): the same body in every format, at most 25 lines; 450 tokens for the main agent `aihub`, 400 for a
+  subagent.
+- Slash commands (`commands/*/`) are generated from `COMMANDS` in `lintSkills.ts` and name a skill that exists, or run the CLI.
+- A skill that leaves the pack: its name goes into `RETIRED_SKILLS` (`cli/src/lib/retiredSkills.ts`; `aihub skills install`
+  removes it where aihub put it, `aihub doctor` warns) and into `MOVED` (`cli/test/skills-consolidation.test.ts`: every old
+  name, slash command and trigger phrase still leads to a skill).
+
+Guidelines (sources: the Agent Skills specification, agentskills.io; Anthropic's "Skill authoring best practices"; the skill
+docs of opencode, GitHub Copilot and Codex):
+- The description says what the skill does and when to use it, with the user's trigger words (Dutch and English); the most
+  frequent one-command task first.
+- Progressive disclosure: the core and the one-command paths in `SKILL.md`, details in `references/<topic>.md`, linked from
+  `SKILL.md` only (one level deep).
+- Only what the model does not know already; exact commands for fragile steps, the goal for free ones; one example; one term
+  per thing; nothing time-bound.
+- Deterministic work belongs in the CLI, not in skill text.
+- Where a new wish goes: first a CLI command or option, then a line in an existing skill, then a reference, then an agent
+  text. A new skill only when an old one goes, or with the user's explicit consent.
+- Subagents carry their steps in their own agent text instead of loading a skill (the target; most still load one skill today).
+- Before merging a skill change: `npm run lint:skills`, `npx vitest run test/skills-consolidation.test.ts`, and the benchmark
+  cases of that skill (`scripts/aihub-bench` of the extensions repository) with Luna at least at the previous score.
 
 ## Who uses aihub
 

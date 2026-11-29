@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
 import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, type AgentSource, type Client } from "./clients.js";
 import { cliVersion, listFiles, packRoot, readPackFile, sha256, stamp } from "./pack.js";
+import { RETIRED_SKILLS, sweepRetired } from "./retiredSkills.js";
 
 // --dry-run: the same code path runs, but nothing is written and every planned write is printed.
 const wf = (p: string, c: string) => (trace.dryRun ? trace.plan(`would write ${p}`) : writeFileSync(p, c, "utf8"));
@@ -185,6 +186,17 @@ export function agentEntries(source: AgentSource, version = cliVersion(), env: N
   return listFiles(src).map((rel) => ({ rel, content: stamp(rel, withModels(readPackFile(join(src, rel)), models), version) }));
 }
 
+/** The old skills (RETIRED_SKILLS) whose folder a skills install removed: from the removed files and the sweep. */
+export function removedOldSkills(r: ClientReport): string[] {
+  const names = new Set<string>();
+  for (const x of r.results) {
+    if (x.action !== "removed" || !x.path.startsWith(r.dir)) continue;
+    const top = x.path.slice(r.dir.length).replace(/^[\\/]+/, "").split(/[\\/]/)[0];
+    if (top in RETIRED_SKILLS && !existsSync(join(r.dir, top))) names.add(top);
+  }
+  return [...names].sort();
+}
+
 export interface ClientReport {
   client: Client;
   dir: string;
@@ -210,7 +222,12 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
   const out: ClientReport[] = [];
   for (const c of clients) {
     const d = clientDirs(c, env, opts);
-    out.push({ client: c, dir: d.skills, results: installEntries(d.skills, skillEntries(version), version) });
+    const skills = installEntries(d.skills, skillEntries(version), version);
+    // old aihub skills the manifest no longer knows (an install without its record): aihub's when stamped and named so
+    const swept = sweepRetired(d.skills, Object.keys(readManifest(d.skills).files));
+    for (const n of swept.removed) skills.push({ action: "removed", path: join(d.skills, n), reason: "old aihub skill" });
+    for (const k of swept.kept) skills.push({ action: "skipped", path: join(d.skills, k.name), reason: `old aihub skill kept: ${k.reason}` });
+    out.push({ client: c, dir: d.skills, results: skills });
     if (d.commands) out.push({ client: c, dir: d.commands.dir, results: installEntries(d.commands.dir, commandEntries(d.commands.source, version), version) });
     const wantAgents = opts.agents === "installed" ? clientHasAgents(env, c) : opts.agents !== false;
     if (d.agents && wantAgents) {
