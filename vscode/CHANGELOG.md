@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.12.0
+
+- Answer a waiting agent from the bar (`aihub.bar.jobAnswer` / story answer, with the question on the board).
+- Free task sets: a free task (no story) as a set, the base branch per repository, prefilled forms, the set overview, and `aihub.bar.renameSet`.
+
 ## 3.11.0
 
 - Run End to End after Stop (or after a finished run) starts in a new opencode session: the bar closes the old opencode tab and opens a new one before it sends the command.
