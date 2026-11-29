@@ -59,7 +59,7 @@ describe("lintSkills", () => {
     expect(lint(pack("other", good())).join()).toMatch(/must equal folder/);
   });
   it("checks the token budget", () => {
-    expect(lint(pack("demo", good("x".repeat(4000)))).join()).toMatch(/max 500/);
+    expect(lint(pack("demo", good("x".repeat(4000)))).join()).toMatch(/max 800/);
   });
   it("flags broken links, absolute paths and forbidden names", () => {
     const e = lint(pack("demo", good("[a](nope.md) C:\\Users\\x IQBS"))).join("\n");

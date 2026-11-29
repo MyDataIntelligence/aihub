@@ -19,7 +19,10 @@ export const DEFAULT_FORBIDDEN = ["iqbs", "mydataintelligence", "ferronhooi", "f
 
 export interface CommandSpec {
   name: string;
-  skill: string;
+  /** The skill the command loads. */
+  skill?: string;
+  /** Instead of a skill: what to run, for a command that is one CLI call (no skill load, no extra turn). */
+  run?: string;
   description: string;
   hint: string;
   /** One more line after the load line, for a command whose first step must not be skipped. */
@@ -34,8 +37,18 @@ export const COMMANDS: CommandSpec[] = [
   { name: "cherry-pick", skill: "branch-sync", description: "Cherry-pick a PR to other branches", hint: "PR id and target branches" },
   { name: "story", skill: "story-create", description: "Create a story", hint: "what the story is about" },
   { name: "fix", skill: "pipeline-fix", description: "Fix a failed build or Fabric run on your own branch", hint: "run link or id (empty: newest failed run of this branch)" },
-  { name: "standup", skill: "standup", description: "What I did since yesterday, in 3 to 5 lines", hint: "optional window, e.g. 2d" },
-  { name: "handoff", skill: "standup", description: "Hand over my open work as a short note", hint: "optional name of the colleague" },
+  {
+    name: "standup",
+    run: "Run `aihub standup` (add `--since <window>` when the input names one, e.g. `--since 2d` or `--since today`). Show its 3 to 5 lines as they are, in the team language; add nothing. It only reads; 0 questions.",
+    description: "What I did since yesterday, in 3 to 5 lines",
+    hint: "optional window, e.g. 2d",
+  },
+  {
+    name: "handoff",
+    run: "Run `aihub handoff` (with `--to <name>` when the input names a colleague) and show the note. `--clipboard`, or `--wiki` (the one write), only when the input asks for it. 0 questions.",
+    description: "Hand over my open work as a short note",
+    hint: "optional name of the colleague",
+  },
   { name: "refine", skill: "story-refine", description: "Refine a story", hint: "story id" },
   { name: "review", skill: "review-process", description: "Process review comments", hint: "optional PR id" },
   { name: "watch", skill: "pr-watch", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },
@@ -82,7 +95,7 @@ export function expectedPromptCommand(kind: "opencode" | "copilot", c: PromptCom
 }
 
 export function expectedCommand(kind: "opencode" | "copilot", c: CommandSpec): string {
-  const load = `Load the \`${c.skill}\` skill and follow it exactly.${c.extra ? `
+  const load = `${c.run ?? `Load the \`${c.skill}\` skill and follow it exactly.`}${c.extra ? `
 ${c.extra}` : ""}`;
   if (kind === "opencode") {
     return `---\ndescription: ${c.description}\n---\n${load}\nArguments: $ARGUMENTS\n`;
@@ -136,7 +149,7 @@ export function checkText(file: string, text: string, forbidden: string[], error
 export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] {
   const errors: string[] = [];
   const forbidden = opts.forbidden ?? DEFAULT_FORBIDDEN;
-  const max = opts.maxTokens ?? 500;
+  const max = opts.maxTokens ?? 800;
   const min = opts.minTokens ?? 200;
   const skillNames: string[] = [];
 
@@ -184,7 +197,7 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
   if (fs.existsSync(commandsDir)) {
     for (const kind of ["opencode", "copilot"] as const) {
       for (const c of COMMANDS) {
-        if (!skillNames.includes(c.skill)) {
+        if (!c.run && (!c.skill || !skillNames.includes(c.skill))) {
           errors.push(`command ${c.name}: skill "${c.skill}" does not exist`);
           continue;
         }

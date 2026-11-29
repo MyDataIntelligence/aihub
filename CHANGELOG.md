@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- Skills, step 1 of 6 (39 to 14, `docs/skills-consolidation.md` says where every rule went): `resume` and `standup` are part of `start-here` ("waar was ik", a new chat, `aihub status`; standup and handoff), so a new chat loads one skill. `/standup` and `/handoff` run the CLI themselves, without loading a skill. A skill body may now be 800 tokens. A test checks that every old skill name, slash command and trigger phrase still leads to a skill.
+
 ## 1.16.0
 
 - Subagents only when they pay off: the aihub agents do a quick fix (1 repository, 3 files or fewer, cause known) themselves, without a board or subagent, with one approval for `aihub commit --push`; `orchestrate` only for 2+ independent parts of about 3 minutes of work or more each (or long test or Fabric waits); every task starts with one line `Approach: alone - <why>` or `Approach: N subagents (<parts>) - <why>` (in the team's language, e.g. `Aanpak: …`), the agent counts again after each step and says `Approach changed: <old> -> <new> - <why>` when it scales up or down, and the user's "with subagents" or "alone" wins; the main agent's text may be 450 tokens (lint) for this rule; small changes, also over several repositories, stay with one agent and parallel tool calls (measured: a small story over 3 repositories was slower with subagents, 189 s against 165 s, at about 3 times the tokens). `orchestrate` gets phases (F0 you: doctor, story context, plan, a short contract; F1 the parts; F2 you: integration and report), one writer per repository, and the orchestrator reads no code or logs itself (details in `orchestrate/references/phases.md`). Run End to End (skill and prompt, nl and en) points a story over several repositories to `orchestrate`. Models: the main `aihub` agent gets its own model (`AIHUB_MODEL_ORCHESTRATOR` or `subagentModels.orchestrator`, default the strong model), `aihub-researcher` and `aihub-runner` the cheap one; a flex-tier model is never used, and `aihub doctor` says so, and shows which models the agents use.
