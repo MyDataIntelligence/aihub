@@ -1,0 +1,146 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildSync } from "esbuild";
+import { describe, expect, it } from "vitest";
+import { addJob, boardText, MIN_FREE_BYTES, readJob, setState, STALE_MS, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
+import { main } from "../src/router.js";
+import { ctxFor, fakeFetch } from "./helpers.js";
+
+const NOW = Date.parse("2026-11-29T10:00:00Z");
+const BIG: Machine = { cores: 8, freeBytes: 16 * 1024 ** 3 };
+const board = (): Board => ({ dir: mkdtempSync(join(tmpdir(), "aihub-jobs-")), label: "test" });
+
+describe("jobs board: add, start, update, done", () => {
+  it("numbers jobs T1, T2 and keeps owner, state, last line and what is still to do", () => {
+    const b = board();
+    const a = addJob(b, { task: "repo-a: build and test", agent: "aihub-repo", key: "repo:repo-a", todo: "push" }, NOW, BIG);
+    const p = addJob(b, { task: "PR text repo-a", agent: "aihub-pr-text" }, NOW, BIG);
+    expect([a.job.id, p.job.id]).toEqual(["T1", "T2"]);
+    expect(setState(b, "T1", "running", {}, NOW + 1000, BIG).started).toBe(true);
+    setState(b, "T1", undefined, { last: "3 of 5 tests green" }, NOW + 2000, BIG);
+    setState(b, "T2", "done", { last: "pr.md written", link: "C:/Users/test-user/pr.md" }, NOW + 3000, BIG);
+    const j = readJob(b, "T1")!;
+    expect(j).toMatchObject({ state: "running", last: "3 of 5 tests green", todo: "push", attempts: 1 });
+    const text = boardText(view(b, NOW + 4000));
+    expect(text.split("\n")[0]).toBe("board test: 1 of 2 done, 1 running");
+    expect(text).toMatch(/running\s+T1\s+aihub-repo\s+repo-a: build and test\s+3 of 5 tests green/);
+    expect(text).toContain("still to do: T1 push");
+  });
+
+  it("a key is held by one running job: the second stays queued with the reason, and starts once the first is done", () => {
+    const b = board();
+    addJob(b, { task: "build repo-a", key: "repo:repo-a", start: true }, NOW, BIG);
+    const second = addJob(b, { task: "review repo-a", key: "repo:repo-a", start: true }, NOW, BIG);
+    expect(second).toMatchObject({ started: false, held: "repo:repo-a is busy with T1" });
+    expect(readJob(b, "T2")).toMatchObject({ state: "queued", reason: "repo:repo-a is busy with T1" });
+    // another repository goes at the same time
+    expect(addJob(b, { task: "build repo-b", key: "repo:repo-b", start: true }, NOW, BIG).started).toBe(true);
+    setState(b, "T1", "done", { last: "pushed" }, NOW + 1, BIG);
+    expect(setState(b, "T2", "running", {}, NOW + 2, BIG).started).toBe(true);
+  });
+
+  it("after: a job waits for its predecessors", () => {
+    const b = board();
+    addJob(b, { task: "build", start: true }, NOW, BIG);
+    expect(addJob(b, { task: "pr create", after: ["T1"], start: true }, NOW, BIG).held).toBe("after T1");
+    setState(b, "T1", "done", {}, NOW + 1, BIG);
+    expect(setState(b, "T2", "running", {}, NOW + 2, BIG).started).toBe(true);
+  });
+
+  it("the brakes are in the CLI: low memory, busy cores (light jobs count half), and a 429 halves the room for 10 minutes", () => {
+    const b = board();
+    expect(addJob(b, { task: "x", start: true }, NOW, { cores: 8, freeBytes: MIN_FREE_BYTES - 1 }).held).toMatch(/^low memory: 1\.\d GB free$/);
+    const two: Machine = { cores: 2, freeBytes: BIG.freeBytes };
+    const c = board();
+    addJob(c, { task: "a", start: true }, NOW, two);
+    addJob(c, { task: "b", start: true }, NOW, two);
+    expect(addJob(c, { task: "c", start: true }, NOW, two).held).toBe("2 of 2 cores busy");
+    const d = board();
+    addJob(d, { task: "read 1", agent: "aihub-researcher", start: true }, NOW, two);
+    addJob(d, { task: "read 2", agent: "aihub-researcher", start: true }, NOW, two);
+    expect(addJob(d, { task: "build", start: true }, NOW, two).started).toBe(true);
+    const e = board();
+    addJob(e, { task: "a", start: true }, NOW, BIG);
+    setState(e, "T1", "failed", { reason: "model returned 429 Too Many Requests" }, NOW, BIG);
+    for (let i = 0; i < 4; i++) expect(addJob(e, { task: `j${i}`, start: true }, NOW + 1, BIG).started).toBe(true);
+    expect(addJob(e, { task: "fifth", start: true }, NOW + 1, BIG).held).toMatch(/^model limit \(429\) until 10:10: 4 of 4 slots busy$/);
+    expect(addJob(e, { task: "later", start: true }, NOW + 11 * 60_000, BIG).started).toBe(true);
+  });
+
+  it("a running job without an update for 15 minutes is stale and no longer holds its key; a failed job runs again (attempt 2)", () => {
+    const b = board();
+    addJob(b, { task: "build", key: "repo:a", start: true }, NOW, BIG);
+    expect(boardText(view(b, NOW + STALE_MS + 1))).toMatch(/^stale\s+T1/m);
+    expect(whyNot(readJob(b, "T1")!, [], BIG, undefined, NOW)).toBeUndefined();
+    expect(addJob(b, { task: "other", key: "repo:a", start: true }, NOW + STALE_MS + 1, BIG).started).toBe(true);
+    setState(b, "T1", "failed", { last: "tests red" }, NOW, BIG);
+    setState(b, "T2", "done", {}, NOW + STALE_MS + 2, BIG);
+    expect(setState(b, "T1", "running", {}, NOW + STALE_MS + 2, { cores: 16, freeBytes: BIG.freeBytes }).job.attempts).toBe(2);
+  });
+
+  it("the board text: one totals line, at most 12 rows, the user's jobs first", () => {
+    const b = board();
+    for (let i = 0; i < 15; i++) addJob(b, { task: `job ${i}` }, NOW, BIG);
+    for (let i = 1; i <= 13; i++) setState(b, `T${i}`, "done", { last: `ok ${i}` }, NOW + i, BIG);
+    setState(b, "T15", "waiting", { reason: "az login needed" }, NOW + 20, BIG);
+    const lines = boardText(view(b, NOW + 30)).split("\n");
+    expect(lines[0]).toBe("board test: 13 of 15 done, 1 waiting, 1 queued");
+    expect(lines[1]).toMatch(/^waiting\s+T15\s+-\s+job 14\s+az login needed  <- you$/);
+    expect(lines).toHaveLength(1 + 12 + 1);
+    expect(lines.at(-1)).toBe("(+3 more done)");
+  });
+});
+
+describe("jobs board: writers at the same time", () => {
+  it("8 processes that each add 5 jobs at once get 40 different ids, and every job is on the board", async () => {
+    const b = board();
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-bundle-"));
+    const lib = join(dir, "jobs.cjs");
+    buildSync({ entryPoints: [join(__dirname, "..", "src", "lib", "jobs.ts")], bundle: true, platform: "node", format: "cjs", outfile: lib, logLevel: "silent" });
+    const script = join(dir, "add.cjs");
+    writeFileSync(script, `const j = require(${JSON.stringify(lib)}); const b = { dir: process.argv[2], label: "t" }; for (let i = 0; i < 5; i++) j.addJob(b, { task: "w" + process.argv[3] + "-" + i }, Date.now(), { cores: 64, freeBytes: 1e12 });`);
+    await Promise.all(
+      Array.from({ length: 8 }, (_, n) => new Promise<void>((done, fail) => {
+        const c = spawn(process.execPath, [script, b.dir, String(n)], { stdio: "ignore" });
+        c.on("error", fail);
+        c.on("close", (code) => (code === 0 ? done() : fail(new Error(`writer ${n} exited ${code}`))));
+      })),
+    );
+    const ids = view(b, Date.now()).jobs.map((j) => j.id);
+    expect(new Set(ids).size).toBe(40);
+    expect(readdirSync(b.dir).filter((f) => f.endsWith(".json"))).toHaveLength(40);
+  }, 60_000);
+});
+
+describe("aihub jobs", () => {
+  it("add, start, update, done and list through the command line, on a named board, with AIHUB_JOB", async () => {
+    const { ctx, lines, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
+    ctx.now = () => NOW;
+    const go = (a: string[]) => main(["jobs", ...a], ctx);
+    expect(await go(["add", "--board", "demo", "--task", "repo-a: build", "--agent", "aihub-repo", "--key", "repo:repo-a", "--start"])).toBe(0);
+    expect(lines.at(-1)).toBe("T1 added and running: repo-a: build");
+    ctx.env = { ...ctx.env, AIHUB_BOARD: "demo", AIHUB_JOB: "T1" };
+    expect(await go(["add", "--task", "repo-a: review", "--key", "repo:repo-a", "--start"])).toBe(0);
+    expect(lines.at(-1)).toBe("T2 stays queued: repo:repo-a is busy with T1; start it again when that changes");
+    expect(await go(["update", "--last", "tests green"])).toBe(0);
+    expect(await go(["done", "--result", "pushed 2 commits"])).toBe(0);
+    expect(await go(["start", "--job", "T2"])).toBe(0);
+    expect(lines.at(-1)).toBe("T2 running: repo-a: review");
+    expect(await go(["list"])).toBe(0);
+    expect(lines.at(-1)).toMatch(/^board demo: 1 of 2 done, 1 running\nrunning\s+T2/);
+    expect(await go(["list", "--json"])).toBe(0);
+    expect(JSON.parse(lines.at(-1)!).jobs.map((j: { id: string; state: string }) => `${j.id}:${j.state}`)).toEqual(["T1:done", "T2:running"]);
+    expect(await go(["update", "--state", "done"])).toBe(1);
+    expect(errs.at(-1)).toContain("aihub jobs done --job T1");
+    expect(await go(["clear"])).toBe(0);
+    expect(lines.at(-1)).toBe("removed 1 done job(s) from the board demo");
+  });
+
+  it("asks which board when there is none", async () => {
+    const { ctx, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
+    expect(await main(["jobs", "list"], ctx)).toBe(1);
+    expect(errs.at(-1)).toContain("which board? --id <story> or --board <name>");
+  });
+});
