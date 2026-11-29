@@ -228,7 +228,8 @@ export async function showOpened(res: OpenResultJson, window: "new" | "this", lo
     void showFailure(e, `the set is ready, but VS Code could not open ${to.file}`);
     return false;
   }
-  if (window === "new") void vscode.window.showInformationMessage(sum.title);
+  // after a fix the answer changed (the fix marks its repository ready): the sentence says how it is now
+  if (window === "new") void vscode.window.showInformationMessage(summarizeOpen(res).title);
   return true;
 }
 
