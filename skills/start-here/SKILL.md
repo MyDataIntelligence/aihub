@@ -13,7 +13,7 @@ A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-t
 | Intent or input | Skill |
 |---|---|
 | new story, bug or task / refine, "verfijn" | story-create / story-refine |
-| "implementeer", "werk uit" | implement |
+| "implementeer", "commit", code rules | code |
 | "maak een PR" / "update de PR" / PR link, "watch", "volg de build" | pr-create / pr-update / pr-watch |
 | "verwerk de comments" / review someone else's PR | review-process / pr-review |
 | cherry-pick, "update branch" / release, release train | branch-sync / release |
@@ -26,7 +26,7 @@ A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-t
 | policies, groups, PR admin / team.yaml, a template | devops-admin / team-settings |
 | screenshot, voice notes | evidence, voice-notes |
 
-## Where was I (new chat, "ga verder", after a compaction)
+## Where was I (new chat, compaction, "ga verder")
 One call: `aihub status` (story, PR, its pipeline, threads, working tree, `Last time:` = the last aihub step on THIS branch, private note, `Next step:`). Not also `status --resume` or `pipeline status`; no files or `team.yaml` first. Answer in two or three lines: where it stands, the next step. Then stop; do it only when asked to continue.
 - Offline or not signed in: `aihub status --resume` (local journal). A worktree set: `aihub status --all-repos`.
 - Only the story id: `aihub story recall --id 123`; only words: `aihub story search "<words>"`, then recall the fitting one.

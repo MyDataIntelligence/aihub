@@ -14,6 +14,9 @@ const old = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "fixtures"
 export const MOVED: Record<string, string> = {
   resume: "start-here",
   standup: "start-here",
+  implement: "code",
+  "code-guidelines": "code",
+  commit: "code",
 };
 
 const skillsDir = path.join(root, "skills");
