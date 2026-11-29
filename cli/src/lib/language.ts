@@ -1,4 +1,7 @@
-import type { TeamConfig } from "./team.js";
+import { loadTeam, type TeamConfig } from "./team.js";
+import { repoRoot } from "./git.js";
+
+const loadTeamAt = (cwd: string): TeamConfig => loadTeam(repoRoot(cwd));
 
 const NL = /\b(beschrijving|wijzigingen|testen|getest|resultaat|acceptatiecriteria|criteria|waarom|wat|hoe|bewijs|toelichting|gebruiker|context|risico'?s|niet van toepassing|uitgevoerd|functionele)\b/gi;
 const EN = /\b(description|changes|tests|testing|tested|result|acceptance|why|what|how|evidence|notes|user|risks|summary|functional)\b/gi;
@@ -23,4 +26,22 @@ export function teamLanguage(team: TeamConfig, ...texts: (string | undefined)[])
     if (g) return g;
   }
   return undefined;
+}
+
+/**
+ * The agent's first line in the team's language (the agent does not read team.yaml): printed by `aihub status` and
+ * `aihub story context`, which it runs anyway. English needs no hint.
+ */
+export function approachHint(cwd: string): string | undefined {
+  try {
+    return approachFor(cwd);
+  } catch {
+    return undefined;
+  }
+}
+
+function approachFor(cwd: string): string | undefined {
+  const lang = String(teamLanguage(loadTeamAt(cwd)) ?? "").toLowerCase();
+  if (!lang.startsWith("nl")) return undefined;
+  return "first line (team language nl): `Aanpak: alleen - <waarom>` or `Aanpak: N subagents (<delen>) - <waarom>`; changed: `Aanpak gewijzigd: <oud> -> <nieuw> - <waarom>`";
 }

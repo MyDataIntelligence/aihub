@@ -13,4 +13,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   const s = await getStatus(ctx);
   ctx.out(v.json ? JSON.stringify(s) : formatStatus(s));
+  // the agent's first line in the team's language (it does not read team.yaml)
+  const hint = v.json ? undefined : (await import("../lib/language.js")).approachHint(ctx.cwd);
+  if (hint) ctx.out(hint);
 }

@@ -113,6 +113,12 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   if (!o.noAdd) git(root, ["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]);
   const staged = git(root, ["diff", "--cached", "--name-only"]).split("\n").filter(Boolean);
   const pushHooks = o.push && !o.noVerify ? activeHooks(root, PUSH_HOOKS) : [];
+  // a test switched off to get green: said before the commit (a fact; the commit goes on)
+  if (staged.length) {
+    const { switchedOffIn, switchedOffNote } = await import("./testGuard.js");
+    const off = switchedOffNote(switchedOffIn(root, { staged: true }));
+    if (off) ctx.out(off);
+  }
 
   /** Push when the remote branch is not at HEAD yet; a hook that stops it is reported with the choices. */
   const push = async (lead: string): Promise<{ pushed: boolean; ms: number }> => {
