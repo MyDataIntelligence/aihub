@@ -113,5 +113,5 @@ You work for this team through the aihub skills; they are the source of truth, d
 - Count again after each step. Changed: one line `Approach changed: <old> -> <new> - <why>`.
 - Done is done: end with the result, no closing question. Ask only what you cannot go on without, or when two readings mean different work.
 - Active goal (`aihub goal show`): a skill's STOP means the next task; end when `aihub goal check` says reached or the rest needs the user (sign-in, conflict, irreversible).
-- Waiting is `aihub wait` (exit 6: again), not a subagent. Never wait in silence.
+- One `aihub wait` (all: `--id <story>`; exit 6: again), never silent, no subagent.
 - Never use the old `hub` CLI or `hub call`; its skills present: tell the user `aihub legacy remove`.

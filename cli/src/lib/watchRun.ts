@@ -35,6 +35,8 @@ export interface RunWatchDeps {
   record?: boolean;
   /** Test hook: how a Fabric job is read (default: the Fabric REST client). */
   fabricJob?: (t: Extract<RunTarget, { kind: "fabric" }>) => Promise<{ status: string; failure?: string }>;
+  /** `aihub wait --first`: another thing already answered; stop after the current poll. */
+  stop?: () => boolean;
 }
 
 interface Outcome {
@@ -106,5 +108,6 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
     if (now() - start >= spec.timeoutMs && deps.record === false) return { reason: "timeout" };
     if (now() - start >= spec.timeoutMs) return await finish({ failed: false, message: `${targetLabel(target)} is still running after ${Math.round(spec.timeoutMs / 60000)} min; the watch stopped (start another with aihub watch ...)` }).then((r) => ({ ...r, reason: "timeout" }));
     await sleep(spec.intervalMs);
+    if (deps.stop?.()) return { reason: "stopped" };
   }
 }
