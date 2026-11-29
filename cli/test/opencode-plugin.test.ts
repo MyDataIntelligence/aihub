@@ -80,3 +80,136 @@ describe("the opencode plugin: the run state says when opencode waits for the us
     expect(existsSync(f)).toBe(false);
   });
 });
+
+const plugin2 = join(repo, "plugins", "opencode2", "aihub-run-state.js");
+type OnEvent = (directory: string, sessions: Set<string>, event: unknown) => void;
+const loc = (directory: string) => ({ location: { directory } });
+
+describe("the opencode 2.0 plugin: the same run state from 2.0's events, only for this folder's sessions", () => {
+  it("2.0 loads a default definition with an id and setup; permission, failed and succeeded executions are read like 1.x", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { default: { id: string; setup: unknown }; onEvent: OnEvent };
+    expect(m.default.id).toBe("aihub-run-state");
+    expect(typeof m.default.setup).toBe("function");
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-7.json"), JSON.stringify({ schema: 1, id: 7, running: true, step: 3, total: 8, label: "Bouwen", steps: [] }));
+    const seen = new Set<string>();
+    m.onEvent(dir, seen, { type: "session.execution.started", data: { sessionID: "ses_1" } }); // no location, unknown session: not ours
+    m.onEvent(dir, seen, { type: "permission.asked", ...loc(dir), data: { sessionID: "ses_1", action: "shell" } });
+    expect(run(dir, 7)).toMatchObject({ waiting: true, waitingFor: "approval", step: 3 });
+    m.onEvent(dir, seen, { type: "permission.replied", ...loc(dir), data: { sessionID: "ses_1", reply: "once" } });
+    expect(run(dir, 7).waiting).toBeUndefined();
+    // the event of a failed execution has no location: the session tells it is this folder's
+    m.onEvent(dir, seen, { type: "session.execution.failed", data: { sessionID: "ses_1", error: { type: "provider.transport", message: "ConnectionRefused: Unable to connect." } } });
+    expect(run(dir, 7).error).toBe("ConnectionRefused: Unable to connect.");
+    m.onEvent(dir, seen, { type: "session.execution.started", data: { sessionID: "ses_1" } });
+    expect(run(dir, 7).error).toBeUndefined();
+    m.onEvent(dir, seen, { type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
+    expect(run(dir, 7)).toMatchObject({ waiting: true, waitingFor: "input", waitingBy: "idle" });
+  });
+
+  it("an event of another folder or of an unknown session (one 2.0 server serves every folder) changes nothing", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEvent };
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-8.json"), JSON.stringify({ schema: 1, id: 8, running: true, step: 1, total: 2, label: "x", steps: [] }));
+    const seen = new Set<string>();
+    m.onEvent(dir, seen, { type: "permission.asked", ...loc(tmp("other-")), data: { sessionID: "ses_9" } });
+    m.onEvent(dir, seen, { type: "session.execution.failed", data: { sessionID: "ses_9", error: { message: "x" } } });
+    expect(run(dir, 8).waiting).toBeUndefined();
+    expect(run(dir, 8).error).toBeUndefined();
+  });
+
+  it("aihub skills install with the 2.0 preview (opencode2 v0.0.0-beta-…) installs the 2.0 plugin and 2.0 agents", async () => {
+    const h = tmp("aihub-home-");
+    const { ctx } = ctxFor(tmp(), fakeFetch([]).fn);
+    ctx.env = { HOME: h, USERPROFILE: h, AIHUB_CONFIG_HOME: join(h, ".config", "aihub"), AIHUB_OPENCODE_VERSION: "opencode2 v0.0.0-beta-19271" };
+    expect(await main(["skills", "install", "--client", "opencode"], ctx)).toBe(0);
+    const text = readFileSync(join(h, ".config", "opencode", "plugin", "aihub-run-state.js"), "utf8");
+    expect(text).toContain("export default {");
+    expect(text).toContain('id: "aihub-run-state"');
+    expect(existsSync(join(h, ".config", "opencode", "agents", "aihub.md"))).toBe(true);
+  });
+});
+
+describe("the opencode 2.0 plugin with a goal: the agent goes on until the goal is reached", () => {
+  type Act = { send: (sessionID: string, text: string) => void; later: (ms: number, fn: () => void) => void };
+  type OnEventAct = (directory: string, sessions: Set<string>, event: unknown, act?: Act) => void;
+  const setup = (over: Record<string, unknown> = {}) => {
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-9.json"), JSON.stringify({ schema: 1, id: 9, running: true, step: 2, total: 6, label: "Bouwen", steps: [], goal: { text: "PR with every criterion proven", state: "active" }, autopilot: true, ...over }));
+    const sent: string[] = [];
+    const timers: number[] = [];
+    const act: Act = { send: (_s, t) => void sent.push(t), later: (ms, fn) => (timers.push(ms), fn()) };
+    return { dir, sent, timers, act, seen: new Set<string>(["ses_1"]) };
+  };
+  const load = async () => (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEventAct };
+  const ended = { type: "session.execution.succeeded", data: { sessionID: "ses_1" } };
+
+  it("a turn that ends before the goal: a follow-up in the same session, not 'waits for input'", async () => {
+    const m = await load();
+    const t = setup();
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toContain("The goal is not reached yet: PR with every criterion proven. Go on with the next task");
+    expect(run(t.dir, 9).waiting).toBeUndefined();
+  });
+
+  it("no progress: a different approach on the second follow-up, blocked after three, never a question", async () => {
+    const m = await load();
+    const t = setup();
+    for (let i = 0; i < 4; i++) m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(t.sent).toHaveLength(3);
+    expect(t.sent[1]).toContain("Take a different approach");
+    expect(run(t.dir, 9).blocked).toBe("no progress after 3 follow-ups");
+    // progress (a new step) counts again from one
+    const f = join(t.dir, ".aihub-run-9.json");
+    writeFileSync(f, JSON.stringify({ ...run(t.dir, 9), blocked: undefined, step: 3 }));
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(run(t.dir, 9).nudge.count).toBe(1);
+  });
+
+  it("one event, one follow-up: the same event twice (the plugin loaded twice) sends once and is not 'waits for input'", async () => {
+    const m = await load();
+    const t = setup();
+    const e = { id: "evt_1", ...ended };
+    m.onEvent(t.dir, t.seen, e, t.act);
+    m.onEvent(t.dir, t.seen, e, t.act);
+    expect(t.sent).toHaveLength(1);
+    expect(run(t.dir, 9).waiting).toBeUndefined();
+  });
+
+  it("a commit in a repository of the set counts as progress (the agent did not update its steps)", async () => {
+    const m = await load();
+    const t = setup();
+    const repo = join(t.dir, "repo-a");
+    const { execFileSync } = await import("node:child_process");
+    const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@x", ...a], { stdio: "ignore" });
+    execFileSync("git", ["init", "-q", repo]);
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(run(t.dir, 9).nudge.count).toBe(2);
+    await new Promise((r) => setTimeout(r, 30));
+    git("commit", "-q", "--allow-empty", "-m", "two");
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(run(t.dir, 9).nudge.count).toBe(1);
+  });
+
+  it("nothing is sent when the goal is done or paused, the run was stopped, or the user must answer", async () => {
+    const m = await load();
+    for (const over of [{ goal: { text: "x", state: "done" } }, { goal: { text: "x", state: "paused" } }, { stopped: true }, { waiting: true, waitingFor: "plan", planFile: "p.md" }, { waiting: true, waitingFor: "approval", waitingBy: "opencode" }]) {
+      const t = setup(over);
+      m.onEvent(t.dir, t.seen, ended, t.act);
+      expect(t.sent, JSON.stringify(over)).toEqual([]);
+    }
+  });
+
+  it("a model error: tried again after 30 s, 2 min and 10 min, then the error stays", async () => {
+    const m = await load();
+    const t = setup();
+    const failed = { type: "session.execution.failed", data: { sessionID: "ses_1", error: { message: "EPROTO: TLS handshake failed" } } };
+    for (let i = 0; i < 4; i++) m.onEvent(t.dir, t.seen, failed, t.act);
+    expect(t.timers).toEqual([30_000, 120_000, 600_000]);
+    expect(t.sent[0]).toBe("The last attempt stopped on an error (EPROTO: TLS handshake failed). Go on where you were.");
+    expect(run(t.dir, 9).error).toBe("EPROTO: TLS handshake failed");
+  });
+});

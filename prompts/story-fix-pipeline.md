@@ -12,7 +12,7 @@ Maak de pipeline van story #{{story.id}} ({{branch}}) groen.
 1. `aihub pipeline status` en `aihub pipeline logs --failed`: lees de eerste echte fout.
 2. Fix de oorzaak in de code (nooit de pipeline-definitie of een test verzwakken), draai de gerichte test, commit en push
    met aihub.
-3. Volg de nieuwe run: `aihub watch --pr <n> --notify`.
+3. Wacht op de nieuwe run: `aihub wait --pr <n>` (exit 6: nog niets, opnieuw).
 4. Dezelfde fout drie rondes achter elkaar: stop en vraag hoe verder.
 
 ## Grenzen

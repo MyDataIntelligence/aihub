@@ -71,6 +71,8 @@ export const commands: Record<string, CommandFn> = {
   status: lazy(() => import("./commands/status.js")),
   bar: lazy(() => import("./commands/bar.js")),
   token: lazy(() => import("./commands/token.js")),
+  goal: lazy(() => import("./commands/goal.js")),
+  wait: lazy(() => import("./commands/wait.js")),
   watch: lazy(() => import("./commands/watch.js")),
   update: lazy(() => import("./commands/update.js")),
   explain: lazy(() => import("./commands/explain.js")),
@@ -99,6 +101,7 @@ export const commands: Record<string, CommandFn> = {
   learn: lazy(() => import("./commands/learn.js")),
   standup: lazy(() => import("./commands/standup.js")),
   handoff: lazy(() => import("./commands/handoff.js")),
+  jobs: lazy(() => import("./commands/jobs.js")),
 };
 
 export const VERSION = cliVersion();
@@ -118,6 +121,48 @@ export function mergeDashValues(args: string[]): string[] {
     } else out.push(a);
   }
   return out;
+}
+
+/**
+ * Autopilot (an active goal or AIHUB_AUTOPILOT=1): a stop that asks the user and has a reversible default is answered with that
+ * default, once, with a `chose:` line. Each of these stops comes before anything was written, so the second call is safe.
+ * Criteria not all proven on `pr create`: a draft PR. An existing worktree: reuse it where it is (nothing moves or is removed).
+ * No clear base branch: the repository's default branch. A missing team setting, sign-in or a conflict still stops.
+ */
+async function runWithAutopilot(name: string, args: string[], ctx: Ctx, fn: CommandFn): Promise<void> {
+  let current = args;
+  for (let round = 0; ; round++) {
+    try {
+      return await fn(current, ctx);
+    } catch (e) {
+      if (round >= 2 || !(e instanceof AihubError)) throw e;
+      const { autopilotOn } = await import("./lib/goal.js");
+      const next = await autopilotChoice(name, current, e, ctx);
+      if (!next || !autopilotOn(ctx)) throw e;
+      ctx.out(`chose: ${next.what}`);
+      current = next.args;
+    }
+  }
+}
+
+async function autopilotChoice(name: string, args: string[], e: AihubError, ctx: Ctx): Promise<{ args: string[]; what: string } | undefined> {
+  const code = (e as { exitCode?: number }).exitCode;
+  if (code === 5 && name === "pr" && args[0] === "create" && !args.includes("--draft") && !args.includes("--anyway")) {
+    const m = /^(\d+) of (\d+) acceptance criteria/.exec(e.message);
+    return { args: [...args, "--draft"], what: `--draft (a draft pull request${m ? `: ${Number(m[2]) - Number(m[1])} of ${m[2]} criteria proven` : ""}; the open criteria say "not yet run")` };
+  }
+  const reuse = (e as { choices?: { choice: string; command: string }[] }).choices?.find((c) => c.choice === "reuse");
+  if (e.name === "WorktreeExists" && reuse?.command.startsWith(`aihub ${name} `) && !args.includes("--existing")) return { args: [...args, "--existing", "reuse"], what: "--existing reuse (the worktree stays where it is; nothing is moved or removed)" };
+  if (e.name === "MissingTeamSetting" && (e as { key?: string }).key === "repositories[0].defaultTarget" && !args.includes("--target")) {
+    try {
+      const { originDefaultBranch, repoRoot } = await import("./lib/git.js");
+      const target = originDefaultBranch(repoRoot(ctx.cwd));
+      if (target) return { args: [...args, "--target", target], what: `--target ${target} (the repository's default branch)` };
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /** Returns the process exit code. */
@@ -169,7 +214,7 @@ export async function main(argv: string[], ctx: Ctx, registry: Record<string, Co
   };
   try {
     if (wantsAllRepos(name, args)) await runAllRepos(name, args, run, registry);
-    else await fn(args, run);
+    else await runWithAutopilot(name, args, run, fn);
     keep(true);
     if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "preflight") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;

@@ -193,6 +193,10 @@ export const USAGES: Record<string, Load> = {
   status: async () => "aihub status [--json] [--resume]   (where this branch stands and the next step; --resume: from the local journal, no network)",
   bar: async () => "aihub bar --json [--fabric] [--events N]   (everything the VS Code status bar shows, in one process)",
   token: async () => "aihub token refresh --resource <resource> --cache <file>   (started by aihub itself)",
+  goal: async () =>
+    "aihub goal set --id <story> --text \"<goal>\" | show | check | done | pause | resume | clear [--id <story>] [--json]   (with an active goal aihub answers reversible questions itself: chose: lines)",
+  wait: async () =>
+    "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until done|comment|vote] [--max 9m] [--json]\n(waits in the foreground and prints the outcome in one line; exit 6: nothing yet, run it again)",
   watch: async () =>
     "aihub watch --run <id|link> | --robot <build> | --fabric-job <ws/item/job> [--notify]\naihub watch --mine [--notify] [--interval 2m] [--at-logon] | --remove-at-logon | --pr <n>|--branch <b> [--until done|comment|vote] [--notify] [--timeout 2h]\naihub watch list | stop [--id X] | events [--limit N] [--since 2h] [--json] | config [--notify all|needed|off] | quiet --for 1h|--until 18:00|--off",
   update: async () => "aihub update [--check]   (newer CLI from npm, then the skills)",
@@ -218,6 +222,7 @@ export const USAGES: Record<string, Load> = {
   learn: async () => (await import("../commands/learn.js")).LEARN_USAGE,
   standup: async () => "aihub standup [--since yesterday|today|<duration>] [--json]   (3-5 lines of what I did, read-only)",
   handoff: async () => "aihub handoff [--to <name>] [--clipboard] [--wiki [--wiki-page <path>]] [--json]   (my open work as a short note)",
+  jobs: async () => (await import("../commands/jobs.js")).JOBS_USAGE,
 };
 
 /** One example per command: the call an agent most often needs. */
@@ -250,9 +255,12 @@ export const EXAMPLES: Record<string, string> = {
   crossrepo: "aihub crossrepo status --story 123",
   guidelines: "aihub guidelines show --paths src/orders/export.py",
   note: 'aihub note add "ask about the date format"',
+  jobs: 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start',
   status: "aihub status",
   bar: "aihub bar --json",
   token: "aihub token refresh --resource <r> --cache <f>",
+  goal: "aihub goal set --id 123 --text \"PR with all criteria proven\"",
+  wait: "aihub wait --run 1234",
   watch: "aihub watch --pr 42 --notify",
   update: "aihub update",
   explain: "aihub explain pr",
