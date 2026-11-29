@@ -55,6 +55,9 @@ export const STALE_MS = 15 * 60_000;
 export const THROTTLE_MS = 10 * 60_000;
 /** Below this much free memory no new job starts. */
 export const MIN_FREE_BYTES = 1.5 * 1024 ** 3;
+/** A task is a title on the board and in the bar: short, and different from the other open jobs. */
+export const TASK_MAX = 40;
+
 /** Jobs that only read or write text count half against the cores. */
 export const LIGHT_AGENTS = ["aihub-researcher", "aihub-pr-text", "aihub-review"];
 
@@ -205,10 +208,18 @@ export interface Change {
 const iso = (now: number) => new Date(now).toISOString();
 
 export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachine()): Change {
-  if (!o.task?.trim()) throw new AihubError('what is the job? --task "<one line>"');
-  const base: Omit<Job, "id"> = { schema: 1, task: o.task.trim(), agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0 };
+  const task = (o.task ?? "").replace(/\s+/g, " ").trim();
+  if (!task) throw new AihubError('what is the job? --task "<short title>", e.g. "test-project: orders module"');
+  if (task.length > TASK_MAX) throw new AihubError(`--task is a title of at most ${TASK_MAX} characters, what tells it apart first ("test-project: orders module"); this one has ${task.length}. Put the details in the subagent's prompt or in --todo.`);
+  const same = readJobs(b).find((j) => j.state !== "done" && j.task.toLowerCase() === task.toLowerCase());
+  if (same) throw new AihubError(`--task "${task}" is already the title of ${same.id}; start each title with what is different (the repository or the part)`);
+  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0 };
   const id = claimId(b, o.job, base);
   const job = { ...base, id };
+  // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it
+  if (o.start && o.agent && o.agent !== "aihub") {
+    return { job, started: false, held: `added, not started: ${o.agent} starts it itself with aihub jobs start; start the subagent now` };
+  }
   return o.start ? setState(b, id, "running", {}, now, m) : { job };
 }
 
@@ -317,5 +328,8 @@ export function boardText(v: BoardView): string {
   });
   const hidden = total - rows.length;
   const todo = v.jobs.filter((j) => j.todo && j.state !== "done").map((j) => `${j.id} ${cut(j.todo, 50)}`);
-  return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
+  // a stale job has nobody working on it any more: say what to do, never leave it standing
+  const stale = v.jobs.filter((j) => j.shown === "stale").map((j) => j.id);
+  const staleLine = stale.length ? [`stale ${stale.join(", ")}: no update for ${STALE_MS / 60_000} min; start each again (aihub-retry) or aihub jobs done --job <job> --failed --reason "...", then go on`] : [];
+  return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...staleLine, ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
 }

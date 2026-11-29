@@ -131,6 +131,9 @@ export function yoloConfig(storiesDir?: string, agent?: string): Record<string, 
       // also its real path (subst, junction, a redirected OneDrive folder): opencode compares the real path
       ...(storiesDir ? { external_directory: Object.fromEntries(withRealPath(storiesDir).map((d) => [`${d.replace(/\\/g, "/").replace(/\/$/, "")}/**`, "allow"])) } : {}),
     },
+    // an agent's own rules win over the folder's (opencode 2.0: the aihub agent allows every command): the limits go into the
+    // aihub agents here too, so they hold for them as well
+    agent: Object.fromEntries([...new Set([agent ?? "aihub", "aihub", "aihub-runner"])].map((a) => [a, { permission: { bash: Object.fromEntries(LIMIT_DENY.map((p) => [p, "deny"])) } }])),
   };
 }
 
