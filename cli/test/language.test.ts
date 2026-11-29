@@ -25,7 +25,9 @@ describe("the first line in the team's language: status and story context name i
     const { dir } = makeRepo();
     expect(approachHint(dir)).toBeUndefined();
     write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
-    expect(approachHint(dir)).toContain("`Aanpak: alleen - <waarom>`");
-    expect(approachHint(dir)).toContain("`Aanpak gewijzigd: <oud> -> <nieuw> - <waarom>`");
+    // examples with a real reason, never a placeholder the model copies ("<waarom>" leaked into the chat)
+    expect(approachHint(dir)).toContain("`Aanpak: alleen - 1 repo, 2 bestanden`");
+    expect(approachHint(dir)).toContain("then go on");
+    expect(approachHint(dir)).not.toMatch(/<waarom>|<why>/);
   });
 });

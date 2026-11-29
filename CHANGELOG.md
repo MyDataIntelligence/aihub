@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- The first line of a task is an example with a real reason (`Aanpak: alleen - 1 repo, 2 bestanden`), no placeholder, and the agent goes on in the same turn: in the core measurement a lone agent wrote "Aanpak gewijzigd: alleen - <waarom> -> …" and ended its turn after it (agents, `aihub status`/`story context` hint, Run End to End prompt nl and en).
 - A subagent never types a long path itself: `aihub jobs add --folder <repo folder>` checks the folder once (a wrong one is refused), and `aihub jobs start` prints it (`work in: …`); `aihub-repo` works in exactly that folder. In the core measurement (G3) 3 of 4 hangs were a shell call with a garbled working folder that does not exist (opencode 2.0's shell then never returns).
 
 ## 1.17.0
