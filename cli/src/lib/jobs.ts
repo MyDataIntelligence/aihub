@@ -22,6 +22,13 @@ import { AihubError } from "./errors.js";
 export const JOB_STATES = ["queued", "running", "waiting", "done", "failed"] as const;
 export type JobState = (typeof JOB_STATES)[number];
 
+/** What a waiting job asks the user; the bar shows it and answers with `aihub jobs answer`. */
+export interface JobQuestion {
+  text: string;
+  choices?: { label: string; description?: string }[];
+  kind: "question" | "permission" | "chat";
+}
+
 export interface Job {
   schema: 1;
   id: string;
@@ -42,6 +49,8 @@ export interface Job {
   link?: string;
   /** where the work runs, so a click can open it: the opencode session id of the subagent, or a terminal name */
   session?: string;
+  /** set while the job waits for the user's answer */
+  question?: JobQuestion;
   createdAt: string;
   updatedAt: string;
   startedAt?: string;
@@ -230,6 +239,7 @@ export interface UpdateOpts {
   link?: string;
   agent?: string;
   session?: string;
+  question?: JobQuestion;
 }
 
 /**
@@ -245,6 +255,7 @@ export function setState(b: Board, id: string, state: JobState | undefined, o: U
   if (o.link !== undefined) next.link = o.link;
   if (o.agent !== undefined) next.agent = o.agent;
   if (o.session !== undefined) next.session = o.session || undefined;
+  if (o.question !== undefined) next.question = o.question;
   if (o.reason !== undefined) next.reason = o.reason || undefined;
   let change: Change = { job: next };
   if (state === "running" && old.state !== "running") {
@@ -264,6 +275,8 @@ export function setState(b: Board, id: string, state: JobState | undefined, o: U
     next.state = state;
     if (state === "done") next.reason = undefined;
   }
+  // a question belongs to a waiting job only
+  if (next.state !== "waiting") delete next.question;
   if (state === "failed" && (isModelLimit(o.reason) || isModelLimit(o.last))) {
     writeAtomic(throttleFile(b), { until: now + THROTTLE_MS, reason: "429" });
   }
