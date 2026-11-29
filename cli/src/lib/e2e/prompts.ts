@@ -145,7 +145,8 @@ export interface RunOptions {
 
 export function runOptions(given: Partial<Record<keyof RunOptions, unknown>> | undefined, hasWorkspace: boolean): RunOptions {
   const b = (v: unknown, d: boolean) => (v === undefined || v === null || v === "" ? d : v === true || v === "true" || v === "yes" || v === "1");
-  return { planFirst: b(given?.planFirst, true), fabric: b(given?.fabric, hasWorkspace), setActive: b(given?.setActive, false), draft: b(given?.draft, false), anyway: b(given?.anyway, false) };
+  // "plan first" only when the run chose it (the dialog's checkbox): from the chat, or with a goal, the plan never waits for an OK
+  return { planFirst: b(given?.planFirst, false), fabric: b(given?.fabric, hasWorkspace), setActive: b(given?.setActive, false), draft: b(given?.draft, false), anyway: b(given?.anyway, false) };
 }
 
 /** `{{#if name}}...{{/if}}`: kept when the value is "true", left out otherwise (a block on its own lines leaves no empty line). */
