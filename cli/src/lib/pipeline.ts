@@ -372,6 +372,37 @@ export async function pipelineRun(ctx: Ctx, o: { name?: string; branch?: string;
   return o.json ? JSON.stringify({ id: b.id, pipeline: o.name, branch }) : `queued ${o.name} on ${branch}: run ${b.id}`;
 }
 
+/** Pipelines queued in one `aihub pipeline run --name A --name B`: enough to try hypotheses side by side, few enough for the agents' pool. */
+export const MAX_RUNS_AT_ONCE = 6;
+
+/**
+ * `aihub pipeline run --name A --name B [--branch b]`: several pipelines queued side by side on one branch, for diagnosis. Only dev and
+ * test: a pipeline or branch that reads as ACC or PRD is refused before anything is queued, and at most MAX_RUNS_AT_ONCE at a time.
+ * Follow them with `aihub wait --run <id> --run <id> --first` (the first that ends answers).
+ */
+export async function pipelineRunMany(ctx: Ctx, o: { names: string[]; branch?: string; paramsFile?: string; json?: boolean }): Promise<string> {
+  const names = [...new Set(o.names.map((n) => n.trim()).filter(Boolean))];
+  if (names.length > MAX_RUNS_AT_ONCE) throw new AihubError(`at most ${MAX_RUNS_AT_ONCE} pipelines at once; you gave ${names.length}`);
+  const { root } = repoClient(ctx);
+  const branch = o.branch ?? currentBranch(root);
+  const { inferEnv } = await import("./fabric.js");
+  const guarded = [...names, branch].filter((n) => inferEnv(n) !== "dev");
+  if (guarded.length) throw new AihubError(`only dev and test runs are started side by side: ${guarded.map((n) => `'${n}' reads as ${inferEnv(n).toUpperCase()}`).join(", ")}; start that one alone if the developer asked for it`);
+  const runs = await pool(names, ADO_PARALLEL, async (name) => {
+    try {
+      return { name, ...(JSON.parse(await pipelineRun(ctx, { name, branch, paramsFile: o.paramsFile, json: true })) as { id: number }) };
+    } catch (e) {
+      return { name, error: (e as Error).message };
+    }
+  });
+  if (o.json) return JSON.stringify({ branch, runs });
+  const ok = runs.filter((r): r is { name: string; id: number } => "id" in r);
+  return [
+    ...runs.map((r) => ("id" in r ? `queued ${r.name} on ${branch}: run ${r.id}` : `not queued ${r.name}: ${r.error}`)),
+    ...(ok.length > 1 ? [`follow them: aihub wait ${ok.map((r) => `--run ${r.id}`).join(" ")} --first`] : []),
+  ].join("\n");
+}
+
 /** Re-runs the failed stage(s) of a finished run (or the named one); a run without stages is queued again as a new run. */
 export async function pipelineRetry(ctx: Ctx, o: { run: number; stage?: string; json?: boolean; project?: string; org?: string }): Promise<string> {
   const client = o.project ? await (await import("./pipelineView.js")).runClient(ctx, { project: o.project, org: o.org }) : repoClient(ctx).client;

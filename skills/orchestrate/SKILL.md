@@ -5,12 +5,12 @@ description: "Use when one request has two or more parts that can go on at the s
 # Orchestrate: subagents and the board
 
 ## When
-The agent chose subagents (its rule: 2+ independent parts of 3+ min each, or a long wait while other work is left). Phases, contract, scaling: [reference](references/phases.md).
+The agent chose subagents (its rule, or the user asked). "With subagents" on a small fix: one `aihub-repo`, local tests, no story or pipeline id needed. Phases, contract, scaling: [reference](references/phases.md).
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
-2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`); needs another: `--after T1`.
-3. Start the subagents yourself, all in the same message: board, job id, folder or PR, the contract path. Session ids: `aihub jobs update --job <job> --session <id>`. Reports come on their own: never `aihub watch` or poll.
+2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`, `fabric:<ws>`); needs another: `--after T1`.
+3. Start the subagents yourself, all in the same message: board, job id, folder or PR, the contract path. While jobs run, wait with `aihub wait --id <story>` (or `--board <name>`): never `aihub watch`, never end your turn.
 
 | Subagent | For |
 |---|---|
@@ -23,7 +23,8 @@ The agent chose subagents (its rule: 2+ independent parts of 3+ min each, or a l
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Fabric items that read each other: one `aihub fabric run`.
 5. After every report: `aihub jobs list --id <story>`, show the table, start what may start now. Stale: `aihub-retry`, or mark it failed and go on.
-6. Your turn ends when every job is done or waits for the user; then one line on what they do.
+6. A red run, cause unclear: one `aihub-diagnose` per log source ([diagnose](../pipeline-fix/references/diagnose.md)).
+7. Your turn ends when every job is done or waits for the user; then one line on what they do.
 
 ## What the CLI fills
 Job ids, the key check, the brakes: a job stays queued with the reason.

@@ -41,6 +41,8 @@ import { FabricIdentity, identityJson } from "../lib/fabric-auth.js";
 import { redact } from "../lib/fabric-redact.js";
 import { buildTestPlan, testStrategy } from "../lib/fabric-testplan.js";
 import { loadTeam } from "../lib/team.js";
+import { heartbeat } from "../lib/jobs.js";
+import { releaseWarmSessions } from "../lib/fabric-livy-warm.js";
 import { lastRefresh, refreshAfterCopyRun, refreshSqlEndpoint } from "../lib/fabric-sql-refresh.js";
 import { missingSetting } from "../lib/team-guide.js";
 
@@ -521,6 +523,11 @@ export async function startJob(s: Setup, client: FabricClient, ws: FabricWorkspa
     dryRun(s, [`start ${item.type} ${item.displayName} in ${ws.name} (${ws.environment})${exec ? ` with parameters ${JSON.stringify(exec)}` : ""}${v.wait ? " and wait for the result" : ""}`]);
     return;
   }
+  // our own warm Livy sessions in this workspace would hold the Spark slot a notebook needs: closed first
+  if (item.type === "Notebook") {
+    const freed = await releaseWarmSessions(ctx.env, wsId, (lh, sid) => client.request("DELETE", `/workspaces/${wsId}/lakehouses/${lh}/livyapi/versions/2023-12-01/sessions/${sid}`));
+    if (freed.length && !v.json) ctx.out(`closed ${freed.length} warm Livy session(s) of this PC in ${ws.name} to free the capacity for the notebook`);
+  }
   const jobId = await client.startJob(wsId, item, exec).catch((e) => {
     if (classifyError(String((e as Error).message)).kind === "capacity") throw new AihubError(`${(e as Error).message}; ${CAPACITY_HINT(ws.name)}`);
     throw e;
@@ -536,7 +543,7 @@ export async function startJob(s: Setup, client: FabricClient, ws: FabricWorkspa
 
 /** Wait for a job; print its end state, and when it failed the root cause (failed cell, exception, likely cause) too. */
 export async function finishJob(s: Setup, client: FabricClient, wsName: string, wsId: string, item: FabricItem, jobId: string): Promise<void> {
-  const j = await waitForJob(client, wsId, item.id, jobId, { pollMs: Number(s.ctx.env.AIHUB_POLL_MS ?? 5000) });
+  const j = await waitForJob(client, wsId, item.id, jobId, { pollMs: Number(s.ctx.env.AIHUB_POLL_MS ?? 5000), onPoll: (x) => heartbeat(s.ctx, `fabric: ${item.displayName} ${x.status}`) });
   const lines = [formatJob(j, item.displayName)];
   let chain: Link[] = [];
   if (j.status === "Failed") {

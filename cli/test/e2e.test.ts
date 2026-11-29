@@ -282,6 +282,20 @@ describe("run progress and YOLO", () => {
     expect(() => yolo(t.ctx, { on: true })).toThrow(/not from aihub/);
   });
 
+  it("the orchestrator's model goes into the set's opencode.json (opencode 2.0 ignores the main agent's model: line); a changed model setting is still aihub's file", () => {
+    const t = world();
+    t.ctx.env.AIHUB_MODEL_ORCHESTRATOR = "openai/gpt-5.6-terra";
+    const file = yolo(t.ctx, { on: false }).file;
+    writeFileSync(file, `${JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: "aihub" }, null, 2)}\n`);
+    yolo(t.ctx, { on: true });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ default_agent: "aihub", model: "openai/gpt-5.6-terra" });
+    t.ctx.env.AIHUB_MODEL_ORCHESTRATOR = "openai/gpt-5.6-sol";
+    expect(yolo(t.ctx, { on: true })).toMatchObject({ yolo: true });
+    expect(JSON.parse(readFileSync(file, "utf8")).model).toBe("openai/gpt-5.6-sol");
+    expect(yolo(t.ctx, { on: false })).toMatchObject({ yolo: false });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ $schema: "https://opencode.ai/config.json", default_agent: "aihub", model: "openai/gpt-5.6-sol" });
+  });
+
   it("YOLO keeps the agent of the set's agent-only opencode.json (opencode 2.0: default_agent) and puts it back when off", () => {
     const t = world();
     const off = yolo(t.ctx, { on: false });

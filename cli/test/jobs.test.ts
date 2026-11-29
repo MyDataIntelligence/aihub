@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { addJob, boardText, MIN_FREE_BYTES, readJob, setState, STALE_MS, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
+import { addJob, boardText, heartbeat, MIN_FREE_BYTES, readJob, resetHeartbeat, setState, STALE_FABRIC_MS, STALE_MS, STALE_READ_MS, staleMsFor, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch } from "./helpers.js";
 
@@ -119,7 +119,7 @@ describe("jobs board: who starts a job", () => {
     const b = board();
     addJob(b, { task: "test-project: orders" }, NOW, BIG);
     setState(b, "T1", "running", {}, NOW, BIG);
-    expect(boardText(view(b, NOW + STALE_MS + 1))).toContain("stale T1: no update for 15 min; start each again (aihub-retry) or aihub jobs done --job <job> --failed");
+    expect(boardText(view(b, NOW + STALE_MS + 1))).toContain("stale T1 (15 min): no update for that long; start each again (aihub-retry) or aihub jobs done --job <job> --failed");
   });
 });
 
@@ -195,5 +195,61 @@ describe("aihub jobs", () => {
     const { ctx, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
     expect(await main(["jobs", "list"], ctx)).toBe(1);
     expect(errs.at(-1)).toContain("which board? --id <story> or --board <name>");
+  });
+});
+
+describe("stale per kind of job, and the heartbeat of long waits", () => {
+  it("a reading job is stale after 5 min, a Fabric job after 30, the rest after 15", () => {
+    expect(staleMsFor({ agent: "aihub-researcher" })).toBe(STALE_READ_MS);
+    expect(staleMsFor({ agent: "aihub-tests", key: "fabric:aihub-test-dev bench" })).toBe(STALE_FABRIC_MS);
+    expect(staleMsFor({ agent: "aihub-repo", key: "repo:a" })).toBe(STALE_MS);
+    const b = board();
+    addJob(b, { task: "read the logs", agent: "aihub-researcher" }, NOW, BIG);
+    addJob(b, { task: "Fabric tests DEV", agent: "aihub-tests", key: "fabric:DEV" }, NOW, BIG);
+    setState(b, "T1", "running", {}, NOW, BIG);
+    setState(b, "T2", "running", {}, NOW, BIG);
+    const at20 = view(b, NOW + 20 * 60_000);
+    expect(at20.jobs.map((j) => j.shown)).toEqual(["stale", "running"]);
+    expect(boardText(at20)).toContain("stale T1 (5 min)");
+    expect(view(b, NOW + 31 * 60_000).jobs.map((j) => j.shown)).toEqual(["stale", "stale"]);
+    expect(view(b, NOW).jobs.map((j) => j.staleAfterMs)).toEqual([STALE_READ_MS, STALE_FABRIC_MS]);
+    // the bar reads the job files itself (no process at rest): the limit is in the file
+    expect([readJob(b, "T1")!.staleAfterMs, readJob(b, "T2")!.staleAfterMs]).toEqual([STALE_READ_MS, STALE_FABRIC_MS]);
+  });
+  it("heartbeat: keeps the job of AIHUB_JOB on AIHUB_BOARD fresh, at most once a minute, silent without them", () => {
+    const home = mkdtempSync(join(tmpdir(), "aihub-hb-"));
+    const ctx = { env: { AIHUB_CONFIG_HOME: home, AIHUB_BOARD: "hb", AIHUB_JOB: "T1" }, cwd: home } as any;
+    const b: Board = { dir: join(home, "jobs", "hb"), label: "hb" };
+    addJob(b, { task: "Fabric tests", agent: "aihub-tests", key: "fabric:DEV", start: true }, NOW, BIG);
+    resetHeartbeat();
+    heartbeat(ctx, "fabric run: 1 of 3 done", NOW + 10 * 60_000);
+    expect(readJob(b, "T1")).toMatchObject({ last: "fabric run: 1 of 3 done", updatedAt: new Date(NOW + 10 * 60_000).toISOString() });
+    heartbeat(ctx, "fabric run: 2 of 3 done", NOW + 10 * 60_000 + 30_000);
+    expect(readJob(b, "T1")!.last).toBe("fabric run: 1 of 3 done");
+    heartbeat(ctx, "fabric run: 2 of 3 done", NOW + 11 * 60_000 + 1);
+    expect(readJob(b, "T1")!.last).toBe("fabric run: 2 of 3 done");
+    resetHeartbeat();
+    expect(() => heartbeat({ env: {}, cwd: home } as any, "x", NOW)).not.toThrow();
+    expect(() => heartbeat({ env: { AIHUB_CONFIG_HOME: home, AIHUB_BOARD: "hb", AIHUB_JOB: "T9" }, cwd: home } as any, "x", NOW + 99 * 60_000)).not.toThrow();
+  });
+});
+
+describe("jobs board: the notes of a job", () => {
+  it("done --details-file keeps the notes beside the job; the result stays one line; clear removes both", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const notes = join(dir, "notes.md");
+    writeFileSync(notes, "pipeline run 374, step Tests, line 88: ModuleNotFoundError: No module named 'context_fixture_a'\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "diag", "--task", "diagnose pipeline log", "--agent", "aihub-diagnose", "--start"], ctx)).toBe(0);
+    expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--result", "missing module context_fixture_a (zeker)", "--details-file", notes], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "list", "--board", "diag", "--json"], ctx)).toBe(0);
+    const j = JSON.parse(lines.join("")).jobs[0];
+    expect(j).toMatchObject({ state: "done", last: "missing module context_fixture_a (zeker)" });
+    expect(readFileSync(j.details, "utf8")).toContain("line 88: ModuleNotFoundError");
+    expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--details-file", join(dir, "nope.md")], ctx)).not.toBe(0);
+    expect(await main(["jobs", "clear", "--board", "diag"], ctx)).toBe(0);
+    expect(existsSync(j.details)).toBe(false);
   });
 });

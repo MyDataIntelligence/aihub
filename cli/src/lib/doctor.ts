@@ -196,7 +196,7 @@ export function runChecks(ctx: Ctx): Check[] {
           ? fix("models:opencode", `flex-tier model refused (never used): ${m.refused.join(", ")}`, "set a model without flex: AIHUB_MODEL_CHEAP / AIHUB_MODEL_STRONG / AIHUB_MODEL_ORCHESTRATOR or subagentModels in settings.json")
           : !m.cheap || !m.orchestrator
             ? ok("models:opencode", "models of the aihub agents not set: the orchestrator and every subagent run on the chat's model (optional: subagentModels { orchestrator, cheap, strong } in settings.json, for example openai/gpt-5.6-terra and openai/gpt-5.6-luna, then aihub skills install)")
-            : ok("models:opencode", `orchestrator ${m.orchestrator}, subagents ${m.cheap}, second try ${m.strong ?? m.orchestrator}`),
+            : ok("models:opencode", `orchestrator ${m.orchestrator} (opencode 2.0 takes the chat's model from the set's opencode.json, which Run End to End writes; elsewhere choose it in the chat), subagents ${m.cheap}, second try ${m.strong ?? m.orchestrator}`),
       );
     }
     if (c === "opencode" && found.some((p) => p.label === "global")) {

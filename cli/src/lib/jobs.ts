@@ -56,10 +56,28 @@ export interface Job {
   startedAt?: string;
   /** how many times it ran (a failed job may run once more on a stronger model) */
   attempts: number;
+  /** after this long without an update a running job is stale (per kind of job, staleMsFor): the bar reads it from the file */
+  staleAfterMs?: number;
+  /** the subagent's notes (the full diagnosis, the log lines it read), kept beside the job: `jobs done --details-file` */
+  details?: string;
 }
 
-/** A running job without an update for this long is shown as stale (its subagent may have stopped). */
+/** The notes of a job are kept up to this size; a longer file is cut with a line that says so. */
+export const DETAILS_MAX = 256 * 1024;
+
+/** A running job without an update for this long is shown as stale (its subagent may have stopped): the default. */
 export const STALE_MS = 15 * 60_000;
+/** A job that only reads (research, review, PR text): it answers in minutes, so 5 minutes without a word is stale. */
+export const STALE_READ_MS = 5 * 60_000;
+/** A Fabric test job (key fabric:<workspace>): a run with notebooks and pipelines takes long; the CLI beats every minute while it waits. */
+export const STALE_FABRIC_MS = 30 * 60_000;
+
+/** How long a running job may go without an update before the board calls it stale: per kind of job. */
+export function staleMsFor(j: Pick<Job, "key" | "agent">): number {
+  if (j.key?.startsWith("fabric:")) return STALE_FABRIC_MS;
+  if (j.agent && LIGHT_AGENTS.includes(j.agent)) return STALE_READ_MS;
+  return STALE_MS;
+}
 /** After a model limit (429, quota) the board starts at most half as many jobs for this long. */
 export const THROTTLE_MS = 10 * 60_000;
 /** Below this much free memory no new job starts. */
@@ -68,7 +86,7 @@ export const MIN_FREE_BYTES = 1.5 * 1024 ** 3;
 export const TASK_MAX = 40;
 
 /** Jobs that only read or write text count half against the cores. */
-export const LIGHT_AGENTS = ["aihub-researcher", "aihub-pr-text", "aihub-review"];
+export const LIGHT_AGENTS = ["aihub-researcher", "aihub-diagnose", "aihub-pr-text", "aihub-review"];
 
 export interface Board {
   dir: string;
@@ -91,6 +109,22 @@ export function boardFor(ctx: Ctx, o: { id?: string; board?: string }): Board {
 }
 
 const jobFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.json`);
+const detailsFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.details.md`);
+
+/** Copies the notes of a job beside its file (at most DETAILS_MAX) and returns where they are. */
+function keepDetails(b: Board, id: string, from: string): string {
+  let text: string;
+  try {
+    text = readFileSync(from, "utf8");
+  } catch (e) {
+    throw new AihubError(`--details-file ${from}: ${(e as Error).message}`);
+  }
+  if (text.length > DETAILS_MAX) text = `${text.slice(0, DETAILS_MAX)}\n\n(cut at ${DETAILS_MAX / 1024} KB; the rest is in ${from})\n`;
+  const to = detailsFile(b, id);
+  mkdirSync(dirname(to), { recursive: true });
+  writeFileSync(to, text, "utf8");
+  return to;
+}
 
 function writeAtomic(file: string, data: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
@@ -122,6 +156,25 @@ export function readJobs(b: Board): Job[] {
 }
 
 const num = (id: string) => Number(/(\d+)$/.exec(id)?.[1] ?? 0);
+
+let lastBeat = 0;
+/**
+ * While a long command waits (fabric run --wait, a Livy statement, aihub wait), it keeps the job of the subagent that started it
+ * fresh on the board: at most once a minute it writes the progress line to the job in AIHUB_JOB on AIHUB_BOARD. Nothing without those
+ * two, and never an error: the board is a convenience for the orchestrator.
+ */
+export function heartbeat(ctx: Ctx, progress: string, now = Date.now()): void {
+  const job = ctx.env.AIHUB_JOB;
+  if (!job || !ctx.env.AIHUB_BOARD || now - lastBeat < 60_000) return;
+  lastBeat = now;
+  try {
+    setState(boardFor(ctx, {}), job, undefined, { last: progress }, now);
+  } catch {
+    /* no board, no job: nothing to keep fresh */
+  }
+}
+/** Tests: the next heartbeat writes at once. */
+export const resetHeartbeat = () => (lastBeat = 0);
 
 /** A new id T<n> that no other writer can take at the same time: the file is created exclusively. */
 function claimId(b: Board, wanted: string | undefined, job: Omit<Job, "id">): string {
@@ -194,7 +247,7 @@ export function whyNot(job: Job, all: Job[], m: Machine, throttle: Throttle | un
   return undefined;
 }
 
-export const isStale = (j: Job, now: number): boolean => j.state === "running" && now - Date.parse(j.updatedAt) > STALE_MS;
+export const isStale = (j: Job, now: number): boolean => j.state === "running" && now - Date.parse(j.updatedAt) > staleMsFor(j);
 
 export interface AddOpts {
   task: string;
@@ -222,7 +275,7 @@ export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachi
   if (task.length > TASK_MAX) throw new AihubError(`--task is a title of at most ${TASK_MAX} characters, what tells it apart first ("test-project: orders module"); this one has ${task.length}. Put the details in the subagent's prompt or in --todo.`);
   const same = readJobs(b).find((j) => j.state !== "done" && j.task.toLowerCase() === task.toLowerCase());
   if (same) throw new AihubError(`--task "${task}" is already the title of ${same.id}; start each title with what is different (the repository or the part)`);
-  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0 };
+  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
   const id = claimId(b, o.job, base);
   const job = { ...base, id };
   // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it
@@ -240,6 +293,8 @@ export interface UpdateOpts {
   agent?: string;
   session?: string;
   question?: JobQuestion;
+  /** a file with the subagent's notes: copied beside the job file (the subagent's own copy may be temporary) */
+  detailsFile?: string;
 }
 
 /**
@@ -254,9 +309,11 @@ export function setState(b: Board, id: string, state: JobState | undefined, o: U
   if (o.todo !== undefined) next.todo = o.todo || undefined;
   if (o.link !== undefined) next.link = o.link;
   if (o.agent !== undefined) next.agent = o.agent;
+  next.staleAfterMs = staleMsFor(next);
   if (o.session !== undefined) next.session = o.session || undefined;
   if (o.question !== undefined) next.question = o.question;
   if (o.reason !== undefined) next.reason = o.reason || undefined;
+  if (o.detailsFile !== undefined) next.details = keepDetails(b, id, o.detailsFile);
   let change: Change = { job: next };
   if (state === "running" && old.state !== "running") {
     const why = whyNot(next, readJobs(b), m, readThrottle(b, now), now);
@@ -291,6 +348,7 @@ export function clearDone(b: Board): number {
     if (j.state !== "done") continue;
     try {
       unlinkSync(jobFile(b, j.id));
+      if (j.details && existsSync(j.details)) unlinkSync(j.details);
       n++;
     } catch {
       /* gone already */
@@ -307,7 +365,8 @@ const ORDER: Record<string, number> = { waiting: 0, failed: 1, running: 2, stale
 export interface BoardView {
   board: string;
   counts: Record<string, number>;
-  jobs: (Job & { shown: string; seconds?: number })[];
+  /** shown: the state, or "stale"; staleAfterMs: this job's limit (per kind of job), so a UI reads it instead of guessing 15 min */
+  jobs: (Job & { shown: string; seconds?: number; staleAfterMs: number })[];
   /** the measurement of the board: first start to last end, how many ran at the same time at most, the busy seconds summed */
   timing: { wallSeconds?: number; mostAtOnce: number; busySeconds: number };
 }
@@ -320,7 +379,7 @@ export function secondsOf(j: Job, now: number): number | undefined {
 }
 
 export function view(b: Board, now: number): BoardView {
-  const jobs = readJobs(b).map((j) => ({ ...j, shown: isStale(j, now) ? "stale" : j.state, seconds: secondsOf(j, now) }));
+  const jobs = readJobs(b).map((j) => ({ ...j, shown: isStale(j, now) ? "stale" : j.state, seconds: secondsOf(j, now), staleAfterMs: staleMsFor(j) }));
   const counts: Record<string, number> = {};
   for (const j of jobs) counts[j.shown] = (counts[j.shown] ?? 0) + 1;
   const spans = jobs.filter((j) => j.startedAt && j.seconds !== undefined).map((j) => [Date.parse(j.startedAt!), Date.parse(j.startedAt!) + j.seconds! * 1000] as const);
@@ -356,7 +415,8 @@ export function boardText(v: BoardView): string {
   const hidden = total - rows.length;
   const todo = v.jobs.filter((j) => j.todo && j.state !== "done").map((j) => `${j.id} ${cut(j.todo, 50)}`);
   // a stale job has nobody working on it any more: say what to do, never leave it standing
-  const stale = v.jobs.filter((j) => j.shown === "stale").map((j) => j.id);
-  const staleLine = stale.length ? [`stale ${stale.join(", ")}: no update for ${STALE_MS / 60_000} min; start each again (aihub-retry) or aihub jobs done --job <job> --failed --reason "...", then go on`] : [];
+  const staleJobs = v.jobs.filter((j) => j.shown === "stale");
+  const stale = staleJobs.map((j) => `${j.id} (${staleMsFor(j) / 60_000} min)`);
+  const staleLine = stale.length ? [`stale ${stale.join(", ")}: no update for that long; start each again (aihub-retry) or aihub jobs done --job <job> --failed --reason "...", then go on`] : [];
   return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...staleLine, ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
 }
