@@ -3,7 +3,7 @@
 The pack had 39 skills. Many were one command, and many referred to each other (`commit` was named in 14 skills), so one task
 loaded three skills: three turns, each with the whole context. Now there are 14:
 
-`start-here`, `story`, `build`, `pr`, `review`, `pipeline`, `test`, `fabric`, `dbt`, `repos`, `orchestrate`, `admin`,
+`start-here`, `story`, `code`, `pr`, `review`, `pipeline`, `test`, `fabric`, `dbt`, `repos`, `orchestrate`, `admin`,
 `explain`, `research`.
 
 **Rule: nothing gets lost.** Every section, rule and trigger of an old skill has a place below:
@@ -28,7 +28,7 @@ old trigger phrase is in a description) and `npm run lint:skills` (at most 15 sk
 |---|---|
 | start-here | start-here, resume, standup |
 | story | story-create, story-refine, story-start, story-finish, story-run, voice-notes |
-| build | implement, code-guidelines, commit |
+| code | implement, code-guidelines, commit |
 | pr | pr-create, pr-update, pr-watch, evidence |
 | review | review-process, pr-review |
 | pipeline | pipeline-fix, pipeline-author |
@@ -46,7 +46,7 @@ old trigger phrase is in a description) and `npm run lint:skills` (at most 15 sk
 | Command | Before | After |
 |---|---|---|
 | /pr | pr-create | `pr` |
-| /commit | commit | runs `aihub commit` directly (the one-command rule of `commit`), else `build` |
+| /commit | commit | runs `aihub commit` directly (the one-command rule of `commit`), else `code` |
 | /pr-update | pr-update | `pr` |
 | /cherry-pick | branch-sync | `repos` |
 | /story | story-create | `story` |
@@ -73,7 +73,7 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 
 | Subagent | Before | After |
 |---|---|---|
-| aihub-repo | "Load the skill `implement` ..., `test-run` ..., `commit`" | `build` (and `test` for tests) |
+| aihub-repo | "Load the skill `implement` ..., `test-run` ..., `commit`" | `code` (and `test` for tests) |
 | aihub-tests | `test-run` | `test` |
 | aihub-pipeline | `pipeline-fix` | `pipeline` |
 | aihub-review | `review-process` | `review` |
@@ -167,7 +167,7 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 | Triggers: "run story 123", "pak story 123 helemaal op", "maak het af tot een groene PR", "story-run" | desc:story |
 | Ask nothing except a genuinely ambiguous choice | story |
 | Resuming: `aihub status`; only the id: `aihub story recall --id N` | story |
-| `aihub prompt render story-run --id 123` first, then the chain: start (several repos, each 3+ min: `orchestrate`), build with guidelines, changed tests only, `aihub commit ... --push`, criteria record, `pr create`, `aihub wait --pr <n>` (exit 6: again), red: pipeline, same error three rounds: one other approach then blocked, threads: review, green: report; never complete the PR | story |
+| `aihub prompt render story-run --id 123` first, then the chain: start (several repos, each 3+ min: `orchestrate`), code with guidelines, changed tests only, `aihub commit ... --push`, criteria record, `pr create`, `aihub wait --pr <n>` (exit 6: again), red: pipeline, same error three rounds: one other approach then blocked, threads: review, green: report; never complete the PR | story |
 | `--all-repos` in a worktree set for commit, pr create, pipeline follow, status | story |
 | No questions, destructive git, merges or pipeline changes; report in at most 5 lines; never end with a question | story |
 | What the CLI fills; fails: sign-in or unresolvable conflict: stop with the exact error and the state | story/details |
@@ -181,39 +181,39 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 | After yes: a body file per story from the template, `aihub story create`; changes via refine; remarks as comments; report ids and links | story/voice-notes |
 | Nothing is created on a no; never invent ids, names or requirements; team language; no personal remarks about people | story/voice-notes |
 
-### implement -> build
+### implement -> code
 | Rule | Place |
 |---|---|
-| Triggers: "implement story 123", "implementeer deze story", "werk story 123 uit", "start met de story" | desc:build |
-| `aihub story context --id 123`; follow its criteria; read the listed files with your own tools | build |
-| Branch named per `branches.feature`, own git tools | build |
-| `aihub guidelines show --paths` first; code and test with own tools; minimal change; `aihub test changed --run`, never the whole suite | build |
-| dbt project: `dbt`; YAML under `preflight.watch`: `aihub preflight` first (`test`) | build |
-| `aihub guidelines check` until exit 0; one logical change per commit; `aihub commit` with `commits.format`, else plain git and the commit template (else `<type>: <summary> (#<id>)`) | build |
-| Push; hooks report and slowness; a hook stops it: fix, again; `--no-verify` only on the user's word; `--all-repos` in a set; then `pr` | build |
-| The CLI fills story text, links, branch pattern; never ask for the story or the format | build |
-| Unknown id: `aihub doctor`; unclear requirement: decide and note it in the PR | build |
-| No ceremony; own tools for local git; commit language per template; never invent ids or links | build |
+| Triggers: "implement story 123", "implementeer deze story", "werk story 123 uit", "start met de story" | desc:code |
+| `aihub story context --id 123`; follow its criteria; read the listed files with your own tools | code |
+| Branch named per `branches.feature`, own git tools | code |
+| `aihub guidelines show --paths` first; code and test with own tools; minimal change; `aihub test changed --run`, never the whole suite | code |
+| dbt project: `dbt`; YAML under `preflight.watch`: `aihub preflight` first (`test`) | code |
+| `aihub guidelines check` until exit 0; one logical change per commit; `aihub commit` with `commits.format`, else plain git and the commit template (else `<type>: <summary> (#<id>)`) | code |
+| Push; hooks report and slowness; a hook stops it: fix, again; `--no-verify` only on the user's word; `--all-repos` in a set; then `pr` | code |
+| The CLI fills story text, links, branch pattern; never ask for the story or the format | code |
+| Unknown id: `aihub doctor`; unclear requirement: decide and note it in the PR | code |
+| No ceremony; own tools for local git; commit language per template; never invent ids or links | code |
 
-### code-guidelines -> build
+### code-guidelines -> code
 | Rule | Place |
 |---|---|
-| Triggers: "follow the code rules", "volg de richtlijnen", "check the guidelines", "controleer de codestijl"; before and after a change | desc:build |
-| `aihub guidelines show --paths ...` before the first edit: rules with source (AGENTS.md nearest first, CLAUDE.md, copilot instructions, `.instructions.md`, team `guidelines:`); do not open them yourself | build |
-| `aihub guidelines check` after: changed lines incl. uncommitted, linters, rules; exit 1: do each finding, again; never reword or hide code to silence a linter; a rule over the task: say so; exit 0: check the lines against the rules yourself | build |
-| Rules contradict: nearest AGENTS.md wins | build |
-| Example (CSV export) | build/guidelines |
-| What the CLI fills; `base ... not found`: `git fetch` or `--base`; a linter `skipped`: go on and say so; an unfixable violation: name it under the open points in one sentence | build/guidelines |
+| Triggers: "follow the code rules", "volg de richtlijnen", "check the guidelines", "controleer de codestijl"; before and after a change | desc:code |
+| `aihub guidelines show --paths ...` before the first edit: rules with source (AGENTS.md nearest first, CLAUDE.md, copilot instructions, `.instructions.md`, team `guidelines:`); do not open them yourself | code |
+| `aihub guidelines check` after: changed lines incl. uncommitted, linters, rules; exit 1: do each finding, again; never reword or hide code to silence a linter; a rule over the task: say so; exit 0: check the lines against the rules yourself | code |
+| Rules contradict: nearest AGENTS.md wins | code |
+| Example (CSV export) | code/guidelines |
+| What the CLI fills; `base ... not found`: `git fetch` or `--base`; a linter `skipped`: go on and say so; an unfixable violation: name it under the open points in one sentence | code/guidelines |
 
-### commit -> build, /commit
+### commit -> code, /commit
 | Rule | Place |
 |---|---|
-| Triggers: "commit", "commit mijn wijzigingen", "commit en push", "commit and push", "/commit"; the whole task is one command | desc:build, /commit |
-| The ONE command `aihub commit --type <...> --subject "<...>" [--push]`, nothing before it; `--push` only when asked; every changed and new file; `--all-repos` in a set or "in alle repos"; no `git status`, `git log` or template read; no questions | build (top), /commit |
-| Example "commit mijn wijzigingen en push ze" | build, /commit |
-| What the CLI fills (format, scope, story id, staging, protected branches) | build |
-| Fails: read the error; never invent a story id | build |
-| A hook stopped it: fixable: fix and the same command again, no question; else the choices in one line, `--skip-hooks <id>` or `--no-verify` only after the user's word; `not pushed`: the same command again only pushes | build/guidelines |
+| Triggers: "commit", "commit mijn wijzigingen", "commit en push", "commit and push", "/commit"; the whole task is one command | desc:code, /commit |
+| The ONE command `aihub commit --type <...> --subject "<...>" [--push]`, nothing before it; `--push` only when asked; every changed and new file; `--all-repos` in a set or "in alle repos"; no `git status`, `git log` or template read; no questions | code (top), /commit |
+| Example "commit mijn wijzigingen en push ze" | code, /commit |
+| What the CLI fills (format, scope, story id, staging, protected branches) | code |
+| Fails: read the error; never invent a story id | code |
+| A hook stopped it: fixable: fix and the same command again, no question; else the choices in one line, `--skip-hooks <id>` or `--no-verify` only after the user's word; `not pushed`: the same command again only pushes | code/guidelines |
 
 ### pr-create -> pr, /pr
 | Rule | Place |
@@ -457,10 +457,13 @@ Unchanged (also their references), except that a name of an old skill in their t
 | PR | Cluster | Benchmark cases afterwards |
 |---|---|---|
 | 1 (5a) | standup and resume into `start-here`; slash commands that run the CLI directly; lint: body up to 800 tokens; the routing test | W01 |
-| 2 (5b) | `build` (implement, code-guidelines, commit; /commit runs the CLI) | B02, B03 (+ Q01 when it exists) |
+| 2 (5b) | `code` (implement, code-guidelines, commit; /commit runs the CLI) | B02, B03 (+ Q01 when it exists) |
 | 3 (5c) | `pr` (pr-create, pr-update, pr-watch, evidence) | B01, B05, B06 |
 | 4 (5d) | `story` (with story-start, story-finish; /start and /finish run the CLI), `review` | L01, S01, S02, L02, R01 |
 | 5 (5e) | `pipeline`, `test`, `repos` (with devops-repos), `admin`, `explain` (with pr-explain; /explain runs the CLI), `research` | P01, F01-F05, B04, K01, E01 |
 | 6 (5f) | lint: at most 15 skills, the description budget; the whole benchmark once, also `-Team en` | all |
 
 Each old skill moves in the pull request of its new skill, so no rule needs an interim place.
+
+`code` was planned as `build`; it is `code` because many repositories ignore every `build/` folder (`.gitignore`), and a
+skill installed into a repository (`aihub skills install --into-repo`) must be committable there.

@@ -9,6 +9,9 @@ import { trace } from "./trace.js";
 export const RETIRED_SKILLS: Record<string, string> = {
   resume: "start-here",
   standup: "start-here",
+  implement: "code",
+  "code-guidelines": "code",
+  commit: "code",
 };
 
 const AIHUB_MARK = /^(?:---\n[\s\S]*?\n---\n)?(?:<!-- aihub \d[^>]*-->|# aihub \d\S*|\/\/ aihub \d\S*)\n/;
