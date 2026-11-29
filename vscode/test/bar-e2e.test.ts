@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { STOP_ELSEWHERE, checkStoryAction, e2eArgs, needsStart, PENDING_FILE, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STORY_ACTIONS, takePending, writePending } from "../src/bar/e2e";
+import { STOP_ELSEWHERE, checkStoryAction, e2eArgs, needsFreshSession, needsStart, PENDING_FILE, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STORY_ACTIONS, takePending, writePending } from "../src/bar/e2e";
 import { BAR_COMMANDS } from "../src/bar/types";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { contributes: { commands: { command: string }[] } };
@@ -90,5 +90,15 @@ describe("Run End to End: a set that opens in another window", () => {
       expect(BAR_COMMANDS[k]).toBe(`aihub.bar.${k}`);
       expect(contributed.has(BAR_COMMANDS[k])).toBe(true);
     }
+  });
+});
+
+describe("Run End to End again after Stop: a new opencode session", () => {
+  it("a stopped or ended run starts in a new session; a first run or one that goes on keeps its session", () => {
+    expect(needsFreshSession({ running: false, stopped: true, step: 0 })).toBe(true);
+    expect(needsFreshSession({ running: false, stopped: false, step: 6 })).toBe(true);
+    expect(needsFreshSession({ running: false, stopped: false, step: 0 })).toBe(false);
+    expect(needsFreshSession({ running: true, stopped: false, step: 2 })).toBe(false);
+    expect(needsFreshSession(undefined)).toBe(false);
   });
 });

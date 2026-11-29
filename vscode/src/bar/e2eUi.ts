@@ -5,7 +5,7 @@ import { cli, jsonOf } from "./runner";
 import { BrowseMemo, type BrowseError } from "./browse";
 import { storyErrorOf } from "./storiesUi";
 import { STOP_ELSEWHERE } from "./e2e";
-import { checkStoryAction, e2eArgs, idOf, needsStart, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STOP_ACTION, takePending, writePending, type RunChoices } from "./e2e";
+import { checkStoryAction, e2eArgs, idOf, needsFreshSession, needsStart, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STOP_ACTION, takePending, writePending, type RunChoices } from "./e2e";
 import { BAR_COMMANDS } from "./types";
 
 /** The CLI runs in this window's first folder, else in the home folder. */
@@ -24,7 +24,7 @@ export function windowIsSet(set: { folder: string; workspace?: string }): boolea
  * Registers the Run End to End commands. `toOpencode` starts (or finds) the opencode tab of this window and sends the
  * slash command with Enter. Nothing runs at activation except one read of the pending-action file (see runPending).
  */
-export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknown) => void, toOpencode: (text: string, submit?: boolean) => Promise<boolean>): void {
+export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknown) => void, toOpencode: (text: string, submit?: boolean, onlyOpen?: boolean) => Promise<boolean>): void {
   const memo = new BrowseMemo();
   const json = async (args: string[]) => jsonOf<unknown>(await cli(args, cwdOf()));
   const read = <A>(build: (a: A) => string[]) => async (a: A) => {
@@ -120,12 +120,19 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
       }
       if (!set) return { error: { kind: "failed", message: `no set was made for ${id}` } };
       if (a?.yolo !== undefined) await json(e2eArgs.yolo(set.folder, a.yolo === true));
+      // the run before this one (read before the options reset it): stopped or ended means a new opencode session
+      const before = await json(e2eArgs.runState({ id }))
+        .then(runStateOf)
+        .catch(() => undefined);
       // the dialog's options go into the run state; the prompt is filled with them (plan first, Fabric, Active, draft/anyway)
       await json(e2eArgs.options(id, action, a ?? {}));
       if (a?.setActive === true) await json(e2eArgs.activate(id, { org: a.org, project: a.project }));
       if (windowIsSet(set)) {
+        // only an opencode tab that is already open gets /new (a tab that opens now starts with a new session)
+        const fresh = needsFreshSession(before) && (await toOpencode("/new", true, true));
+        if (fresh) await new Promise((r) => setTimeout(r, 800));
         const started = await toOpencode(command);
-        return { id, action, command, folder: set.folder, window: "this", started };
+        return { id, action, command, folder: set.folder, window: "this", started, ...(fresh ? { newSession: true } : {}) };
       }
       // another window: it starts the command itself when it opens (one small file, at most 2 minutes old)
       writePending(set.folder, { id, action, command, at: Date.now() });

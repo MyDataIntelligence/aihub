@@ -163,6 +163,14 @@ export function takePending(folder: string | undefined, now: number): PendingAct
 }
 
 /** The run state for the badge: the CLI's answer with its steps view under `steps`. */
+/**
+ * A start after a stopped or ended run needs a new opencode session: in the old one the agent sees its own earlier plan
+ * ("already submitted, waiting for approval") and ignores the new choices (plan first off). A run that still goes on keeps its session.
+ */
+export function needsFreshSession(before: { running: boolean; stopped: boolean; step: number } | undefined): boolean {
+  return !!before && (before.stopped || (!before.running && before.step > 0));
+}
+
 export function runStateOf(answer: unknown): { id: number; running: boolean; stopped: boolean; step: number; total: number; label: string; steps: { label: string; state: string }[]; updatedAt: string; stateFile?: string; waiting: boolean; waitingFor?: string; planFile?: string } {
   const j = answer as { id: number; running?: boolean; stopped?: boolean; step?: number; total?: number; label?: string; stepsView?: { label: string; state: string }[]; updatedAt?: string; stateFile?: string; waiting?: boolean; waitingFor?: string; planFile?: string };
   return {

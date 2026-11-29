@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- Run End to End again after Stop (or after a finished run) in the same window starts in a new opencode session (`/new` first, only in an opencode tab that is already open): in the old session the agent saw its own earlier plan and ignored the new choices, so nothing ran.
 - Run End to End no longer stops on a permission prompt for aihub's own folder: with YOLO on, the set's `opencode.json` also allows `external_directory` for exactly `<aihub config>/stories/**` (the run's plan and proposals), nothing wider. `aihub skills install` adds an opencode plugin (`plugin/aihub-run-state.js`): when opencode asks for a permission or the agent asks a question, it marks the running run state in its folder as waiting (`approval` or `input`), so the bar shows "Agent waits for you", and clears it on the answer; it only reads and writes that run file, starts no process and uses no network.
 
 ## 1.14.0
