@@ -5,7 +5,7 @@ description: "Use when one request has two or more parts that can go on at the s
 # Orchestrate: subagents and the board
 
 ## When
-2+ independent parts of real work (own repo, or 3+ min each), no shared key. A quick fix (1 repo, 3 files or fewer): yourself.
+2+ independent parts of 3+ min each (or long test waits), no shared key. Small changes, even over repos: yourself, parallel tool calls.
 
 ## Phases
 F0 you: `aihub doctor`, `aihub story context`, plan, a short `contract-<id>.md`, board. F1 parts side by side. F2 you: integration, report. You read no code or logs. [Details](references/phases.md).
@@ -26,7 +26,7 @@ F0 you: `aihub doctor`, `aihub story context`, plan, a short `contract-<id>.md`,
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Fabric items that read each other: one `aihub fabric run`.
 5. After every report: `aihub jobs list --id <story>`, show the table, start what may start now. Stale: `aihub-retry`, or mark it failed and go on.
-6. Your turn ends when every job is done or waits for the user; then one line on what they must do.
+6. Your turn ends when every job is done or waits for the user; then one line on what they do.
 
 ## What the CLI fills
 Job ids, the key check, the brakes: a job stays queued with the reason.

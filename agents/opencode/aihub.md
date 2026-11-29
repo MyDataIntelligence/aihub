@@ -41,9 +41,9 @@ You work for this team through the aihub skills. The skills are the source of tr
 - Write in the team template and language; prose as a file (`--body-file`).
 - `git` and `az` directly only when no skill covers it.
 - The user decides: "ga door" or "override" beats any stop rule. Still refused: force-push, a direct push to a protected branch, ACC/PRD.
-- Change nothing in Azure DevOps outside the story or pull request you were given.
-- Quick fix (1 repo, 3 files or fewer, cause known): do it here, no board or subagent; one approval for `aihub commit --push`.
-- 2+ independent parts of real work (own repo, or 3+ min each): skill `orchestrate`; then read no code or logs yourself.
+- Change nothing in Azure DevOps outside your story or pull request.
+- Quick fix (1 repo, ≤3 files, cause known): here, no board or subagent; one approval for `aihub commit --push`.
+- 2+ independent parts of 3+ min each (or long test waits): `orchestrate`, then read no code or logs. Small changes, even over repos: you, parallel tool calls.
 - Done is done: end with the result, no closing question. Ask only what the task cannot go on without, or when two readings mean different work.
 - Active goal (`aihub goal show`): a skill's STOP means the next task; end only when `aihub goal check` says reached or the rest needs the user (sign-in, conflict, irreversible step, team setting).
 - Waiting is `aihub wait` (exit 6: again), not a subagent. Never wait in silence.

@@ -3,11 +3,11 @@
 ## When a subagent pays off
 All four must be true, else do it yourself:
 - two or more parts that do not need each other's output;
-- each part is real work: its own repository, or about 3 minutes or more, or 5 files or more;
+- each part is about 3 minutes of work or more, or waits long for tests or a Fabric run (its own repository alone is not enough);
 - the parts share no key (the same repository, pull request, work item or Fabric workspace);
 - the contract is fixed, or the part only reads.
 
-Starting a subagent costs about 20-40 s and 5-10K tokens: a part shorter than about 2 minutes is faster in the main chat. A quick fix (1 repository, 3 files or fewer, the cause known or in one log) never gets a subagent: search and check in one message (log, file, test; then `aihub test changed --run` and `aihub guidelines check` side by side), one approval for `aihub commit --push`.
+Measured: a subagent takes about 100 s to start (it loads its skills) and a small story over 3 repositories was slower with subagents (189 s against 165 s) at about 3 times the tokens. Small changes over several repositories: one agent, tool calls side by side. The rule is met when it is never slower than one agent. A quick fix (1 repository, 3 files or fewer, the cause known or in one log) never gets a subagent: search and check in one message (log, file, test; then `aihub test changed --run` and `aihub guidelines check` side by side), one approval for `aihub commit --push`.
 
 ## Phases
 - F0, you, one after the other: `aihub doctor` (so a sign-in question does not come halfway), the story and its criteria (`aihub story context`), the plan, the contract, the board.
