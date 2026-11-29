@@ -215,6 +215,213 @@ export async function deploymentCmd(s: Setup, sub: string | undefined): Promise<
   throw new AihubError("usage: aihub fabric deployment list|stages|deploy --pipeline P [--from-stage S --to-stage T]");
 }
 
+// ---- read-only look-ups an agent needs while testing: columns, variable values ----------------------
+
+const DFS = "https://onelake.dfs.fabric.microsoft.com";
+const dfsUrl = (wsId: string, itemId: string, path: string) => `${DFS}/${wsId}/${itemId}/${path.split("/").map(encodeURIComponent).join("/")}`;
+
+export interface TableColumns {
+  table: string;
+  columns: { name: string; type: string; nullable: boolean }[];
+  /** the Delta commit the schema came from */
+  version?: number;
+  /** why there are no columns */
+  missing?: string;
+}
+
+/** The columns of a Delta table from the newest commit of its _delta_log that holds metaData (no Spark, no SQL endpoint). */
+export async function deltaColumns(client: FabricClient, wsId: string, lhId: string, table: string): Promise<TableColumns> {
+  const dir = table.replace(/\./g, "/");
+  let logs: { name: string }[];
+  try {
+    logs = await oneLakeListDir(client, wsId, lhId, `Tables/${dir}/_delta_log`);
+  } catch (e) {
+    if (e instanceof FabricHttpError && e.status === 404) return { table, columns: [], missing: `no table '${table}' (Tables/${dir} not found); list them with: aihub fabric lakehouse tables` };
+    throw e;
+  }
+  const commits = logs
+    .map((l) => l.name.split("/").pop() ?? "")
+    .filter((n) => /^\d{20}\.json$/.test(n))
+    .sort()
+    .reverse();
+  for (const n of commits.slice(0, 25)) {
+    const r = await client.request("GET", dfsUrl(wsId, lhId, `Tables/${dir}/_delta_log/${n}`), undefined, { storage: true, accept: "*/*" });
+    for (const line of String(r.text ?? "").split("\n")) {
+      if (!line.includes('"metaData"')) continue;
+      const schema = JSON.parse(JSON.parse(line).metaData.schemaString) as { fields: { name: string; type: unknown; nullable?: boolean }[] };
+      return { table, version: Number(n.slice(0, 20)), columns: schema.fields.map((f) => ({ name: f.name, type: typeof f.type === "string" ? f.type : JSON.stringify(f.type), nullable: f.nullable !== false })) };
+    }
+  }
+  return { table, columns: [], missing: `the newest ${Math.min(commits.length, 25)} commit(s) of ${table} hold no schema (it is in a checkpoint); read it with: aihub fabric sql --item <lakehouse> --query "select top 1 * from ${table}"` };
+}
+
+async function oneLakeListDir(client: FabricClient, wsId: string, lhId: string, dir: string): Promise<{ name: string }[]> {
+  const out: { name: string }[] = [];
+  let cont: string | undefined;
+  for (let i = 0; i < 50; i++) {
+    const url = `${DFS}/${wsId}?resource=filesystem&recursive=false&directory=${encodeURIComponent(`${lhId}/${dir}`)}${cont ? `&continuation=${encodeURIComponent(cont)}` : ""}`;
+    const r = await client.request("GET", url, undefined, { storage: true });
+    for (const p of (r.data?.paths ?? []) as { name: string }[]) out.push({ name: p.name });
+    cont = r.headers.get("x-ms-continuation") ?? undefined;
+    if (!cont) break;
+  }
+  return out;
+}
+
+/** aihub fabric lakehouse columns --lakehouse L [--table T[,U]]: name, type and nullable per column; without --table every table (at most 30). */
+export async function lakehouseColumns(s: Setup): Promise<void> {
+  const client = makeClient(s.ctx, s.v);
+  const t = await target(s, client, false);
+  const lh = await client.resolveItem(t.id, need(s.v, "lakehouse", "name|id"), "Lakehouse");
+  let tables = String(s.v.table ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (!tables.length) {
+    const listed = await client.list<{ name: string }>(`/workspaces/${t.id}/lakehouses/${lh.id}/tables`).catch(async () => (await oneLakeListDir(client, t.id, lh.id, "Tables")).map((p) => ({ name: p.name.split("/").pop() ?? "" })));
+    tables = listed.map((x) => x.name).filter(Boolean).slice(0, 30);
+  }
+  const out = await Promise.all(tables.map((x) => deltaColumns(client, t.id, lh.id, x)));
+  const text = out.map((c) => (c.missing ? `${c.table}: ${c.missing}` : [`${c.table} (${c.columns.length} column(s), Delta version ${c.version})`, ...c.columns.map((x) => `  ${x.name} ${x.type}${x.nullable ? "" : " not null"}`)].join("\n")));
+  emit(s, { lakehouse: lh.displayName, tables: out }, [`columns in ${lh.displayName} (${where(t)}) [source: Delta log in OneLake]`, ...text].join("\n"));
+}
+
+/** aihub fabric lakehouse history --lakehouse L --table T [--top N]: the newest Delta commits (when, operation, rows written). */
+export async function lakehouseHistory(s: Setup): Promise<void> {
+  const client = makeClient(s.ctx, s.v);
+  const t = await target(s, client, false);
+  const lh = await client.resolveItem(t.id, need(s.v, "lakehouse", "name|id"), "Lakehouse");
+  const table = need(s.v, "table", "table name");
+  const dir = table.replace(/\./g, "/");
+  const top = Math.max(1, Math.min(Number(s.v.top ?? 10) || 10, 50));
+  let logs: { name: string }[];
+  try {
+    logs = await oneLakeListDir(client, t.id, lh.id, `Tables/${dir}/_delta_log`);
+  } catch (e) {
+    if (e instanceof FabricHttpError && e.status === 404) throw new AihubError(`no table '${table}' in ${lh.displayName}; list them with: aihub fabric lakehouse tables --workspace ${t.ws.name} --lakehouse ${lh.displayName}`);
+    throw e;
+  }
+  const commits = logs.map((l) => l.name.split("/").pop() ?? "").filter((n) => /^\d{20}\.json$/.test(n)).sort().reverse().slice(0, top);
+  const rows = await Promise.all(
+    commits.map(async (n) => {
+      const r = await client.request("GET", dfsUrl(t.id, lh.id, `Tables/${dir}/_delta_log/${n}`), undefined, { storage: true, accept: "*/*" });
+      const info = String(r.text ?? "").split("\n").find((l) => l.includes('"commitInfo"'));
+      const c = info ? (JSON.parse(info).commitInfo as { timestamp?: number; operation?: string; operationMetrics?: Record<string, string> }) : {};
+      const m = c.operationMetrics ?? {};
+      return { version: Number(n.slice(0, 20)), when: c.timestamp ? new Date(c.timestamp).toISOString() : "-", operation: c.operation ?? "-", rowsWritten: m.numOutputRows ?? m.numTargetRowsInserted ?? "-", files: m.numFiles ?? m.numAddedFiles ?? "-" };
+    }),
+  );
+  emit(s, { lakehouse: lh.displayName, table, commits: rows }, rows.length ? [`newest ${rows.length} commit(s) of ${table} in ${lh.displayName} (${where(t)}) [source: Delta log]`, toTable([["version", "when (UTC)", "operation", "rows written", "files"], ...rows.map((x) => [String(x.version), x.when, x.operation, String(x.rowsWritten), String(x.files)])])].join("\n") : `${table} has no commits in its Delta log`);
+}
+
+export interface UdfFunction {
+  name: string;
+  parameters: { name: string; type: string }[];
+  returns?: string;
+}
+
+/** The functions of a User Data Functions item from its Python parts: every def under @udf.function(), with parameters and types. */
+export function udfFunctions(code: string): UdfFunction[] {
+  const out: UdfFunction[] = [];
+  const re = /@\w+\.function\([^)]*\)\s*(?:@[^\n]*\n\s*)*def\s+(\w+)\s*\(([\s\S]*?)\)\s*(?:->\s*([^:]+))?:/g;
+  for (const m of code.matchAll(re)) {
+    const parameters = m[2]
+      .split(",")
+      .map((p) => p.trim())
+      .filter((p) => p && !p.startsWith("*"))
+      .map((p) => {
+        const [name, rest] = p.split(":");
+        return { name: name.trim(), type: (rest ?? "-").split("=")[0].trim() || "-" };
+      })
+      .filter((p) => p.name !== "self");
+    out.push({ name: m[1], parameters, ...(m[3] ? { returns: m[3].trim() } : {}) });
+  }
+  return out;
+}
+
+/** aihub fabric udf show --item U: functions with parameters, the connections (alias -> item), the libraries and the item's state; read-only. */
+export async function udfShow(s: Setup): Promise<void> {
+  const client = makeClient(s.ctx, s.v);
+  const t = await target(s, client, false);
+  const it = await client.resolveItem(t.id, need(s.v, "item", "user data functions item name|id"), "UserDataFunction");
+  const r = await client.lro("POST", `/workspaces/${t.id}/items/${it.id}/getDefinition`);
+  const parts = (r.data?.definition?.parts ?? []) as { path: string; payload?: string }[];
+  const fns = parts.filter((p) => p.path.endsWith(".py")).flatMap((p) => udfFunctions(decode(p)));
+  const json = parts.filter((p) => p.path.endsWith(".json")).map((p) => {
+    try {
+      return JSON.parse(decode(p)) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  });
+  const conns = json.flatMap((j) => ((j.connectedDataSources ?? j.connections ?? []) as { alias?: string; artifactId?: string; workspaceId?: string; sourceType?: string }[]));
+  const libs = json.flatMap((j) => (((j.libraries as { public?: { name: string; version?: string }[] } | undefined)?.public ?? []) as { name: string; version?: string }[]));
+  const props = await client
+    .request("GET", `/workspaces/${t.id}/userDataFunctions/${it.id}`)
+    .then((x) => ((x.data as { properties?: Record<string, unknown> })?.properties ?? {}) as Record<string, unknown>)
+    .catch(() => ({}) as Record<string, unknown>);
+  const lines = [
+    `${it.displayName} (${where(t)}): ${fns.length} function(s); code: aihub fabric item definition --workspace ${t.ws.name} --item ${it.displayName} --part function_app.py`,
+    ...fns.map((f) => `  ${f.name}(${f.parameters.map((p) => `${p.name}: ${p.type}`).join(", ")})${f.returns ? ` -> ${f.returns}` : ""}`),
+    conns.length ? `connections: ${conns.map((c) => `${c.alias ?? "-"} -> ${c.sourceType ?? "item"} ${c.artifactId ?? "-"}`).join("; ")}` : "connections: none",
+    ...(libs.length ? [`libraries: ${libs.map((l) => `${l.name}${l.version ? `==${l.version}` : ""}`).join(", ")}`] : []),
+    ...(Object.keys(props).length ? [`state: ${Object.entries(props).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(", ")}`] : []),
+    `test one (dev/test workspace only): aihub fabric udf invoke --workspace ${t.ws.name} --item ${it.displayName} --function <name> --args-file params.json`,
+  ];
+  emit(s, { item: it.displayName, functions: fns, connections: conns, libraries: libs, properties: props }, lines.join("\n"));
+}
+
+interface VariableRow {
+  name: string;
+  type: string;
+  value: unknown;
+  note?: string;
+  /** the value per value set that overrides it */
+  overrides: Record<string, unknown>;
+}
+
+const decode = (p: { payload?: string }) => Buffer.from(p.payload ?? "", "base64").toString("utf8").replace(/^﻿/, "");
+
+/** The variables of a variable library definition: default value and the value per value set. */
+export function variableRows(parts: { path: string; payload?: string }[]): { rows: VariableRow[]; valueSets: string[] } {
+  const vars = parts.find((p) => /(^|\/)variables\.json$/i.test(p.path));
+  const list = (vars ? (JSON.parse(decode(vars)).variables ?? []) : []) as { name: string; type?: string; value?: unknown; note?: string }[];
+  const rows: VariableRow[] = list.map((v) => ({ name: v.name, type: v.type ?? "-", value: v.value, ...(v.note ? { note: v.note } : {}), overrides: {} }));
+  const valueSets: string[] = [];
+  for (const p of parts.filter((x) => /(^|\/)valueSets\/[^/]+\.json$/i.test(x.path))) {
+    const vs = JSON.parse(decode(p)) as { name?: string; variableOverrides?: { name: string; value: unknown }[] };
+    const name = vs.name ?? p.path.split("/").pop()!.replace(/\.json$/i, "");
+    valueSets.push(name);
+    for (const o of vs.variableOverrides ?? []) {
+      const r = rows.find((x) => x.name === o.name);
+      if (r) r.overrides[name] = o.value;
+    }
+  }
+  return { rows, valueSets };
+}
+
+/** aihub fabric variables --workspace W --item L: the values of a variable library (read-only), the active value set marked. */
+export async function variablesCmd(s: Setup): Promise<void> {
+  const client = makeClient(s.ctx, s.v);
+  const t = await target(s, client, false);
+  const lib = await client.resolveItem(t.id, need(s.v, "item", "variable library name|id"), "VariableLibrary");
+  const r = await client.lro("POST", `/workspaces/${t.id}/items/${lib.id}/getDefinition`);
+  const { rows, valueSets } = variableRows((r.data?.definition?.parts ?? []) as { path: string; payload?: string }[]);
+  const active = await client
+    .request("GET", `/workspaces/${t.id}/variableLibraries/${lib.id}`)
+    .then((x) => String((x.data as { properties?: { activeValueSetName?: string } })?.properties?.activeValueSetName ?? ""))
+    .catch(() => "");
+  const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+  const head = ["name", "type", "default", ...valueSets.map((v) => (v === active ? `${v} (active)` : v))];
+  emit(
+    s,
+    { library: lib.displayName, activeValueSet: active || undefined, valueSets, variables: rows },
+    rows.length
+      ? [`${rows.length} variable(s) in ${lib.displayName} (${where(t)})${active ? `; active value set: ${active}` : ""}`, toTable([head, ...rows.map((x) => [x.name, x.type, show(x.value), ...valueSets.map((v) => (v in x.overrides ? show(x.overrides[v]) : "-"))])])].join("\n")
+      : `${lib.displayName} has no variables`,
+  );
+}
+
 // ---- auth: who am I, service principals ----------------------------------------------------------
 
 export async function authCmd(s: Setup, pos: string[]): Promise<void> {

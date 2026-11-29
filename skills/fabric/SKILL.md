@@ -20,6 +20,7 @@ Run the ONE command for the task (plain text: no `--json`, `--help` or reference
 | Change a notebook and rerun | `aihub fabric item edit --workspace W --item I --set name=value --run --wait` |
 | Commit the workspace to git | `aihub fabric git commit --workspace W --message "<what changed>"` |
 | Pull the branch in | `aihub fabric git update --workspace W` |
+| Look up while testing: ids, columns, last error, a variable, notebook code | `aihub fabric items`, `lakehouse columns --lakehouse L --table T`, `jobs --item I --top 3`, `variables --item L`, `item definition --item I --part notebook-content.py` (all `--workspace W`; more: `aihub fabric help look`) |
 
 Example: "Zet in notebook nb_orders de regio op noord en draai hem opnieuw" -> `aihub fabric item edit --workspace DEV-test-project --item nb_orders --set regio=noord --run --wait`
 
@@ -30,5 +31,7 @@ Ids, the token, waiting, the root cause, a commit message.
 
 ## If it fails
 The error gives the one usage line or a "did you mean". ACC/PRD writes are refused. 403: no access. Not signed in: `az login`. No port 1433: `sql` uses Livy. Else: `aihub fabric help`, [reference](references/fabric-commands.md).
+
+Never ask the user to look something up in Fabric that aihub can read: you have the same rights (their az login). Only a look-up that really fails (403, not found): say so with the error line and what you tried.
 
 Rules: 0 questions, no ACC/PRD, no deletes.

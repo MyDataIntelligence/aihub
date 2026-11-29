@@ -37,7 +37,7 @@ aihub watch --robot <build id> --notify
 `aihub test changed --run --criterion <n>`: aihub keeps the outcome; `pr create` / `pr update` put it in the test table and prove criterion n, labelled local. No other step. Parameters: `--params-file params.json` (Fabric), `--include <tag>` (Robot). A failed run: fix the cause, run again; never skip, deselect, delete or weaken a test (must it go: ask). Fabric or Robot result into the PR: `aihub pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr`). Not run: "nog niet uitgevoerd".
 
 ## What the CLI fills
-Changed items, the workspace by branch rule, item and job ids, the pipeline and branch; the steps and scripts of the pipeline YAML, the snapshot of your working tree, variables between steps, your sign-in tokens. Do not ask for ids or tokens.
+Changed items, the workspace by branch rule, item and job ids, the pipeline and branch; the steps and scripts of the pipeline YAML, the snapshot of your working tree, variables between steps, your sign-in tokens. Never ask for ids, tokens or anything in Fabric (a column, the last error): skill `fabric` looks it up; report only a look-up that fails, with its error line.
 
 ## If it fails
 Merge conflict: nothing pushed; merge the target into your branch. `aihub robot targets` lists targets; `--no-merge` skips the merge. Not signed in: `az login`. Details: [Fabric and Robot reference](references/fabric-robot.md), [preflight](references/preflight.md).

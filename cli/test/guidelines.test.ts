@@ -204,7 +204,7 @@ describe("error handling, logging and reuse: in guidelines show, and as notes in
     expect(text).toContain("No guideline files found for scripts/load_orders.py.");
     expect(text).toContain("- Log through the team logger: `from scripts.configs.logging_config import get_logger` (scripts/configs/logging_config.py, offers get_logger, level_from_env, log_debug_payload, configure_logging, found in the repository)");
     expect(text).toContain(
-      "- Logger setup: `LOGGER = get_logger(__name__)` per module; `configure_logging(...)` only in the entrypoint; debug on with APP_DEBUG=true, never a fixed level; big payloads only at debug (log_debug_payload).",
+      '- Logger setup: `LOGGER = get_logger(__name__)` per module (a logging.getLogger line you change becomes this); `configure_logging(...)` only in main() or if __name__ == "__main__", never at module level; debug on with APP_DEBUG=true, never a fixed level; big payloads only at debug (log_debug_payload).',
     );
     expect(text).toContain("error = failed; what went wrong and what to change");
     expect(text).toContain("what went wrong (with the value) and what to change");
@@ -232,7 +232,7 @@ describe("error handling, logging and reuse: in guidelines show, and as notes in
     };
     const py = formatGuidelines(collectGuidelines(dir, ["scripts/load_orders.py"], team as never));
     expect(py).toContain("`from common.log import get_logger` (common/log.py, team.yaml)");
-    expect(py).toContain("- Logger setup: `log = get_logger(__name__)` per module; `setup_logs(level_from_env())` only in the entrypoint; debug on with PIPELINE_DEBUG=true, never a fixed level.");
+    expect(py).toContain('- Logger setup: `log = get_logger(__name__)` per module (a logging.getLogger line you change becomes this); `setup_logs(level_from_env())` only in main() or if __name__ == "__main__", never at module level; debug on with PIPELINE_DEBUG=true, never a fixed level.');
     expect(py).toContain("info = start and end of every step");
     expect(py).toContain("what failed + which key in config.yaml to set");
     expect(py).not.toContain("Reuse first");
@@ -285,6 +285,35 @@ describe("error handling, logging and reuse: in guidelines show, and as notes in
     lines.length = 0;
     expect(await main(["guidelines", "check", "--base", "main"], ctx, commands)).toBe(0);
     expect(lines.join("\n")).toMatch(/\d+ note\(s\) on error handling, logging and reuse: the team rules for code you wrote\. Fix each one now/);
+  });
+
+  it("the team's choices: a print file keeps its style, a changed getLogger line becomes the team logger, configure only in the entrypoint, messages in the file's language", async () => {
+    const dir = loggerWorld();
+    write(dir, "scripts/report.py", "def report(rows):\n    print('rows', len(rows))\n    return rows\n");
+    write(dir, "scripts/run_c.py", "import logging\nfrom scripts.configs.logging_config import configure_logging, get_logger\n\nLOGGER = logging.getLogger('c')\n\ndef main():\n    LOGGER.info('c')\n\nif __name__ == \"__main__\":\n    main()\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-q", "-m", "more"]);
+    sh(dir, ["push", "-q", "origin", "main"]);
+    sh(dir, ["switch", "-q", "-c", "feature/4730-choices"]);
+    write(dir, "scripts/report.py", "def report(rows):\n    print('rows', len(rows))\n    if not rows:\n        print('no rows; fill in rows')\n    return rows\n");
+    write(
+      dir,
+      "scripts/run_c.py",
+      "import logging\nfrom scripts.configs.logging_config import configure_logging, get_logger\n\nLOGGER = logging.getLogger('run_c')\nconfigure_logging(20)\n\ndef main():\n    LOGGER.info('c')\n\nif __name__ == \"__main__\":\n    configure_logging(20)\n    main()\n",
+    );
+    write(dir, "scripts/new_tool.py", "def main():\n    print('hello')\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx, commands)).toBe(0);
+    const notes = JSON.parse(lines[0]).notes.map((n: { source: string; file: string; line?: number; message: string }) => `${n.source} ${n.file}:${n.line ?? ""} ${n.message}`).join("\n");
+    expect(notes).not.toMatch(/report\.py/);
+    expect(notes).toMatch(/logging scripts\/run_c\.py:4 logging\.getLogger beside the team logger/);
+    expect(notes).toMatch(/logging scripts\/run_c\.py:5 configure_logging\(\) at module level: call it once, in main\(\) or under if __name__ == "__main__"/);
+    expect(notes).not.toMatch(/run_c\.py:11 /);
+    expect(notes).toMatch(/logging scripts\/new_tool\.py:2 print\(\) on a changed line/);
+    const show = formatGuidelines(collectGuidelines(dir, ["scripts/report.py"], {}));
+    expect(show).toContain("(a file that already prints everywhere keeps its print style)");
+    expect(show).toContain("in the language of the file. E.g.");
+    expect(formatGuidelines(collectGuidelines(dir, ["scripts/report.py"], { guidelines: { errors: { messageLanguage: "nl" }, logging: { keepPrintStyleInPrintFiles: false } } } as never))).toMatch(/, in Dutch\. E\.g\.[\s\S]*/);
   });
 
   it("settings: defaults without team.yaml, a list form of guidelines keeps the defaults", () => {

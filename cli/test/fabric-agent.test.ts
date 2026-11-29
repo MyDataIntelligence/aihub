@@ -367,7 +367,7 @@ describe("F01 and the noise", () => {
     const a = await go([], ["definition", "--workspace", "aihub-test-dev-bench", "--item", "nb"]);
     expect(a.code).toBe(1);
     expect(a.errs[0]).toContain("unknown fabric command 'definition'; did you mean:");
-    expect(a.errs[0]).toContain("aihub fabric item definition --workspace W --item I [--out dir]");
+    expect(a.errs[0]).toContain("aihub fabric item definition --workspace W --item I [--part P] [--out dir]");
     expect(bytes(a.errs[0])).toBeLessThan(400);
     const b = await go([], ["items", "--nope"]);
     expect(b.errs[0]).toContain("Unknown option '--nope'");
