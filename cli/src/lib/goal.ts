@@ -92,3 +92,26 @@ export function openJobs(ctx: Ctx, id: number): number {
   }
   return n;
 }
+
+/**
+ * A story goal reached by the work itself: a pull request linked to the story is open (or completed) and every acceptance
+ * criterion is proven. Then the agent ends without a manual `aihub goal done`. Undefined when it cannot tell (no story, no
+ * criteria, Azure DevOps not reachable).
+ */
+export async function reachedByWork(ctx: Ctx, id: number): Promise<string | undefined> {
+  try {
+    const { noRepoStories } = await import("./storyNoRepo.js");
+    const s = await noRepoStories(ctx, {}, id);
+    const { criteriaStatus } = await import("./e2e/workitem.js");
+    const st = await criteriaStatus(ctx, s, id);
+    if (!st.total || st.proven < st.total) return undefined;
+    const { getWorkItemPrIds } = await import("./ado.js");
+    for (const pr of await getWorkItemPrIds(s.c, id)) {
+      const p = await s.c.get<{ status?: string }>(`git/pullrequests/${pr}`).catch(() => undefined);
+      if (p?.status === "active" || p?.status === "completed") return `PR !${pr} ${p.status === "active" ? "open" : "completed"} and ${st.proven}/${st.total} criteria proven`;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
