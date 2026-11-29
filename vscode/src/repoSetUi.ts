@@ -30,6 +30,7 @@ import {
   type BranchChoice,
   type BranchesJson,
   type GroupJson,
+  type OpenFix,
   type OpenResultJson,
   type OpenWay,
   type PickItem,
@@ -177,7 +178,7 @@ Smart Checkout carries them along to ${branch}; when they do not fit there, ever
   return go === smart;
 }
 
-export async function showOpened(res: OpenResultJson, window: "new" | "this", log: (l: string) => void, meta?: OpenMeta): Promise<boolean> {
+export async function showOpened(res: OpenResultJson, window: "new" | "this", log: (l: string) => void, meta?: OpenMeta, o: { fix?: (f: OpenFix) => Promise<string> } = {}): Promise<boolean> {
   // a repository whose clone cannot be found is no result to show: it fails the action like any other failure, so the bar can ask for the folder and repeat the action
   const lost = lostCloneIn(res.repos);
   if (lost) throw new Error(lost);
@@ -196,10 +197,28 @@ export async function showOpened(res: OpenResultJson, window: "new" | "this", lo
     void vscode.window.showErrorMessage(`AI Context Hub: ${to.error}\n${detail}`, { modal: true });
     return false;
   }
-  // repositories that need attention are reported before the window changes (a reload would drop the message)
+  // repositories that need attention are reported before the window changes (a reload would drop the message): one plain line
+  // per repository, a button per failure that can be fixed, the command lines only under Show Details
   if (!sum.ok) {
-    const go = await vscode.window.showWarningMessage(`${sum.title}\n${detail}`, { modal: true }, "Open the others");
-    if (go !== "Open the others") return false;
+    const others = "Open the others";
+    const details = "Show Details";
+    const fixes = o.fix ? sum.fixes : [];
+    for (;;) {
+      const go = await vscode.window.showWarningMessage(`AI Context Hub: ${sum.title}`, { modal: true, detail: sum.plain.join("\n") }, ...fixes.map((f) => f.button), others, details);
+      if (go === details) {
+        await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ content: `${sum.title}\n\n${detail}\n`, language: "plaintext" }), { preview: true });
+        continue;
+      }
+      const fix = fixes.find((f) => f.button === go);
+      if (fix) {
+        const said = await o.fix!(fix).catch((e: Error) => `${fix.repo} could not be recreated: ${e.message.split("\n")[0]}`);
+        log(said);
+        void vscode.window.showInformationMessage(`AI Context Hub: ${said}`);
+        break;
+      }
+      if (go !== others) return false;
+      break;
+    }
   }
   log(`open ${to.file} ${window === "this" ? "in this window" : "in a new window"}`);
   await openRecorder?.(res, meta).catch((e: Error) => log(`recent list not updated: ${e.message}`));
