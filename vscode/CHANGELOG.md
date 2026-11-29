@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.10.3
+
+- The run state passes the agent's `error` (a short reason, for example "EPROTO: TLS handshake failed"), so the bar shows "#… · error" instead of a spinner.
+
 ## 3.10.2
 
 - Stop Run from a window without the opencode tab gives a plain note ("The agent runs in the set's window; it stops after its current step.") instead of "Could not start opencode"; the run state passes `stopped: true`.

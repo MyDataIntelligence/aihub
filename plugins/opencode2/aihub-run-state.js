@@ -22,7 +22,7 @@ function update(directory, change) {
   for (const name of names) {
     const file = join(directory, name);
     try {
-      const run = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")); // a file saved by an editor may carry a BOM
+      const run = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")); // a file saved by an editor may carry a BOM
       if (!run || !run.running) continue;
       if (change(run) === false) continue;
       run.updatedAt = new Date().toISOString();

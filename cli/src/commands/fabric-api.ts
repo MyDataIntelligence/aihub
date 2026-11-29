@@ -1,7 +1,7 @@
 import { isVariableLibrary, refuseDelete } from "../lib/refusedDeletes.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { AihubError } from "../lib/errors.js";
-import { didYouMean, FabricHttpError, type FabricClient } from "../lib/fabric.js";
+import { didYouMean, FabricHttpError, lakehouseNameProblem, type FabricClient } from "../lib/fabric.js";
 import { FABRIC_ROWS, type FabricRow } from "../lib/fabric-table.js";
 import { oneLine, toTable } from "../lib/fabric-ops.js";
 import { redact } from "../lib/fabric-redact.js";
@@ -94,8 +94,18 @@ export async function apiCmd(s: Setup, pos: string[]): Promise<void> {
   const pbi = row.res === "pbi";
   const path = /^https?:\/\//.test(url) ? url : `/${url}`;
   const shown = `${row.method} ${url.replace("https://api.powerbi.com/v1.0/myorg/", "powerbi:")}`;
+  const fromBody = (body && typeof body === "object" ? (body as Record<string, unknown>) : {}) as Record<string, unknown>;
+  if (row.name === "create_item" && String(fromBody.type ?? a.itemType ?? "") === "Lakehouse") {
+    const bad = lakehouseNameProblem(String(fromBody.displayName ?? a.displayName ?? ""));
+    if (bad) throw new AihubError(`${bad}. Nothing was created.`);
+  }
   if (row.write && (s.v["dry-run"] || (row.method === "DELETE" && !s.v.yes))) {
-    if (s.v["dry-run"]) return dryRun(s, [t ? `${row.phrase ?? row.name} in ${where(t)}` : (row.phrase ?? row.name), shown, ...(body !== undefined ? [`body: ${redact(JSON.stringify(body)).slice(0, 300)}`] : [])]);
+    // the phrase with its {placeholders} filled from --arg, the body and the workspace ("Create the Lakehouse 'lh' in Fabric workspace 'W'")
+    const phrase = (row.phrase ?? row.name).replace(/\{(\w+)\}/g, (m, k: string) => {
+      const val = k === "ws" ? t?.ws.name : (a[k] ?? (k === "itemType" ? fromBody.type : fromBody[k]));
+      return val === undefined || val === null || val === "" ? `<${k}>` : String(val);
+    });
+    if (s.v["dry-run"]) return dryRun(s, [phrase.includes(t?.ws.name ?? "\u0000") || !t ? phrase : `${phrase} in ${where(t)}`, shown, ...(body !== undefined ? [`body: ${redact(JSON.stringify(body)).slice(0, 300)}`] : [])]);
     throw new AihubError(`${row.name} deletes: add --yes (or --dry-run to look first)`);
   }
   let data: unknown;
