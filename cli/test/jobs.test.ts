@@ -105,6 +105,24 @@ describe("jobs board: titles", () => {
   });
 });
 
+describe("jobs board: who starts a job", () => {
+  it("a subagent's job is not started by add --start: the subagent starts it itself; the orchestrator's own job is", () => {
+    const b = board();
+    const c = addJob(b, { task: "test-project: orders", agent: "aihub-repo", start: true }, NOW, BIG);
+    expect(c).toMatchObject({ started: false, held: "added, not started: aihub-repo starts it itself with aihub jobs start; start the subagent now" });
+    expect(readJob(b, "T1")!.state).toBe("queued");
+    expect(addJob(b, { task: "plan", agent: "aihub", start: true }, NOW, BIG).started).toBe(true);
+    expect(addJob(b, { task: "plan 2", start: true }, NOW, BIG).started).toBe(true);
+  });
+
+  it("the board says what to do with a stale job", () => {
+    const b = board();
+    addJob(b, { task: "test-project: orders" }, NOW, BIG);
+    setState(b, "T1", "running", {}, NOW, BIG);
+    expect(boardText(view(b, NOW + STALE_MS + 1))).toContain("stale T1: no update for 15 min; start each again (aihub-retry) or aihub jobs done --job <job> --failed");
+  });
+});
+
 describe("jobs board: writers at the same time", () => {
   it("8 processes that each add 5 jobs at once get 40 different ids, and every job is on the board", async () => {
     const b = board();
@@ -132,7 +150,9 @@ describe("aihub jobs", () => {
     ctx.now = () => NOW;
     const go = (a: string[]) => main(["jobs", ...a], ctx);
     expect(await go(["add", "--board", "demo", "--task", "repo-a: build", "--agent", "aihub-repo", "--key", "repo:repo-a", "--start"])).toBe(0);
-    expect(lines.at(-1)).toBe("T1 added and running: repo-a: build");
+    expect(lines.at(-1)).toBe("T1 added, not started: aihub-repo starts it itself with aihub jobs start; start the subagent now");
+    expect(await go(["start", "--job", "T1", "--board", "demo"])).toBe(0);
+    expect(lines.at(-1)).toBe("T1 running: repo-a: build");
     ctx.env = { ...ctx.env, AIHUB_BOARD: "demo", AIHUB_JOB: "T1" };
     expect(await go(["add", "--task", "repo-a: review", "--key", "repo:repo-a", "--start"])).toBe(0);
     expect(lines.at(-1)).toBe("T2 stays queued: repo:repo-a is busy with T1; start it again when that changes");
