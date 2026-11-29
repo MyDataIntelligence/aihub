@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { gitEnvironment } from "../../../cli/src/lib/gitEnv";
@@ -21,7 +22,7 @@ import { nextStoryBranch, openStoryArgs, rowDescription, storyNumberOf, storyPic
 import { windowChoice, openPath } from "./window";
 import { withUndo } from "./undoUi";
 import { addable, branchChoices, singleToSetArgs, validBranchName, type RepoPick } from "./singleToSet";
-import { branchBases, freeTaskRows, newBranchRows, notOnThisPc, openReposArgOf, prefilledBranch, preTicked, setSummary, taskBranchName, type NewSetRepo, type PerRepoBranch } from "./newSet";
+import { branchBases, freeTaskRows, newBranchRows, notOnThisPc, openReposArgOf, prefilledBranch, preTicked, setSummary, taskBranchName, type NewSetRepo, type PerRepoBranch, slugOf } from "./newSet";
 import { configHome } from "../../../cli/src/lib/configHome";
 import { BAR_COMMANDS } from "./types";
 import { targetInfo } from "./repoStatus";
@@ -727,10 +728,26 @@ async function newSet(h: StoryHooks, arg: unknown, task?: { title: string }): Pr
     if (!pickedStory) return;
     story = pickedStory.story.id;
   }
-  const arg2 = { ...openReposArgOf(chosen.map((c) => c.repo), choice, story), ...(task ? { title: task.title } : {}) };
+  // the instructions go to aihub as a file (it keeps them as <set>/.aihub-task.md); a scratch copy outside every repository
+  let instructionsFile: string | undefined;
+  if (task && instructions) {
+    instructionsFile = join(tmpdir(), `aihub-task-${slugOf(task.title) || "task"}-${Date.now()}.md`);
+    writeFileSync(instructionsFile, `# ${task.title}
+
+${instructions}
+`, "utf8");
+  }
+  const arg2 = { ...openReposArgOf(chosen.map((c) => c.repo), choice, story), ...(task ? { title: task.title } : {}), ...(instructionsFile ? { instructionsFile } : {}) };
   h.log(`new set: ${arg2.repos.map((r) => r.name).join(", ")}${story ? ` for story #${story}` : ""} -> aihub.bar.openReposAsSet`);
   // one engine for every "repositories as a set": clone, one story one set, the set in a new window, Undo
   const res = (await vscode.commands.executeCommand(BAR_COMMANDS.openReposAsSet, arg2)) as ({ error?: { kind: string; message: string } } & Partial<import("./openReposAsSet").OpenReposResult>) | undefined;
+  if (instructionsFile) {
+    try {
+      unlinkSync(instructionsFile);
+    } catch {
+      /* a scratch file; the temp folder is cleaned anyway */
+    }
+  }
   if (res?.error) {
     // never silent: a closed question says what did not happen, a failure says why
     if (res.error.kind === "cancelled") void vscode.window.showInformationMessage(`AI Context Hub: ${res.error.message}`);
@@ -743,14 +760,6 @@ async function newSet(h: StoryHooks, arg: unknown, task?: { title: string }): Pr
   h.log(`new set: ${sum.text}${sum.missing.length ? ` · not in it: ${sum.missing.map((m) => `${m.repo} (${m.why})`).join("; ")}` : ""}`);
   if (sum.missing.length) void vscode.window.showWarningMessage(`AI Context Hub: ${sum.text}. Not in the set: ${sum.missing.map((m) => `${m.repo}: ${m.why}`).join("; ")}. Add it with "Add Repository…" in the set's menu.`);
   else void vscode.window.setStatusBarMessage(`AI Context Hub: ${sum.text}`, 10000);
-  // a free task: its title and instructions in the set folder (never in a repository's working folder)
-  if (task && res.folder) {
-    try {
-      writeFileSync(join(res.folder, ".aihub-task.md"), `# ${task.title}\n\n${instructions ?? task.title}\n`, "utf8");
-    } catch (e) {
-      h.log(`free task: the instructions could not be written in ${res.folder}: ${(e as Error).message}`);
-    }
-  }
 }
 
 /**

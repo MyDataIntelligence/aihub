@@ -127,7 +127,7 @@ export function registerOpenReposAsSet(h: Pick<StoryHooks, "engine" | "log" | "c
       return resultOf(res.json, { opened: res.opened, cloned, failed });
     } catch (e) {
       const err = browseErrorOf(e).error;
-      if (/Unknown option .--(from-for|new-set)/i.test(err.message)) return fail("cliTooOld", "This needs a newer aihub CLI (worktree open --from-for). Update it with: npm i -g @ferronhooi/aihub@next");
+      if (/Unknown option .--(from-for|new-set|title|instructions-file)/i.test(err.message)) return fail("cliTooOld", "This needs a newer aihub CLI (worktree open --from-for). Update it with: npm i -g @ferronhooi/aihub@next");
       return fail(err.kind === "cliMissing" || err.kind === "cliTooOld" ? err.kind : "failed", err.message);
     }
   });

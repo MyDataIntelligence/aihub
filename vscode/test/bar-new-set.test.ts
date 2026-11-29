@@ -106,3 +106,14 @@ describe("the question about a branch that already has a folder (repo not in the
     expect(existingOptions(q, offerOwnWindow(1)).map((o) => o.key)).toContain("own");
   });
 });
+
+describe("a free task goes to aihub as --title and --instructions-file", () => {
+  it("passes both to worktree open and refuses instructions without a title", async () => {
+    const { openArgs } = await import("../src/bar/openReposAsSet");
+    const arg = parseOpenRepos({ repos: [{ name: "demo_dev", newBranch: "feature/orders-export" }], title: "orders export", instructionsFile: "/tmp/t.md" });
+    if ("problem" in arg) throw new Error(arg.problem);
+    const args = openArgs(arg, [{ name: "demo_dev", cliName: "demo_dev", path: "/src/demo_dev" }]);
+    expect(args.slice(args.indexOf("--title"), args.indexOf("--title") + 4)).toEqual(["--title", "orders export", "--instructions-file", "/tmp/t.md"]);
+    expect(parseOpenRepos({ repos: [{ name: "demo_dev", branch: "main" }], instructionsFile: "/tmp/t.md" })).toHaveProperty("problem");
+  });
+});
