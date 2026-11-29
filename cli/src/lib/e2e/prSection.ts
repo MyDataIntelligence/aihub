@@ -90,7 +90,7 @@ export async function prCriteria(ctx: Ctx, client: AdoClient, story: number, lan
 export function notProvenError(st: CriteriaStatus, story: number, lang: Lang): CriteriaNotProven {
   const open = st.criteria.filter((c) => c.result !== "pass").map((c) => `${c.n}. ${c.text.replace(/[.\s]+$/, "")}${c.result === "fail" ? ` (${lang === "nl" ? "gefaald" : "failed"})` : ""}`);
   return new CriteriaNotProven(
-    `${st.total - st.proven} of ${st.total} acceptance criteria of story ${story} are not proven: ${open.join("; ")}. Nothing was written. Choose: test first (/story-test-fabric ${story}), --draft (create as draft) or --anyway (create anyway).`,
+    `${st.total - st.proven} of ${st.total} acceptance criteria of story ${story} are not proven: ${open.join("; ")}. Nothing was written. Choose: test first (/story-tests ${story}; a Fabric change: /story-test-fabric ${story}), --draft (create as draft) or --anyway (create anyway).`,
     st.proven,
     st.total,
   );

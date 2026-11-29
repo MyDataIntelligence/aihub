@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.11.0
+
+- Run End to End after Stop (or after a finished run) starts in a new opencode session: the bar closes the old opencode tab and opens a new one before it sends the command.
+- opencode 2.0: the set's opencode.json names the chat's agent (`default_agent`), so the chat runs as the aihub agent without `--agent`; YOLO keeps it. With a CLI before 1.16 that refuses that file, YOLO still starts (with opencode's default agent).
+- A story set opened as one folder starts opencode in the set folder.
+
 ## 3.10.3
 
 - The run state passes the agent's `error` (a short reason, for example "EPROTO: TLS handshake failed"), so the bar shows "#… · error" instead of a spinner.

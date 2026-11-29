@@ -1,12 +1,40 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { cli, jsonOf } from "./runner";
 import { BrowseMemo, type BrowseError } from "./browse";
 import { storyErrorOf } from "./storiesUi";
 import { STOP_ELSEWHERE } from "./e2e";
-import { checkStoryAction, e2eArgs, idOf, needsStart, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STOP_ACTION, takePending, writePending, type RunChoices } from "./e2e";
+import { checkStoryAction, e2eArgs, idOf, needsFreshSession, needsStart, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STOP_ACTION, takePending, writePending, type RunChoices } from "./e2e";
 import { BAR_COMMANDS } from "./types";
+import { agentConfigText } from "./change";
+
+/**
+ * The set folder (aihub's own, not a repository) names the chat's agent in its opencode.json: opencode 2.0 has no `--agent` on its chat,
+ * `default_agent` chooses it (1.x reads it too). Written once, only when the folder has no opencode.json (YOLO keeps the agent).
+ */
+function ensureSetAgent(folder: string): void {
+  const agent = String(vscode.workspace.getConfiguration("aihub").get("chatAgentName", "aihub") ?? "");
+  if (!agent) return;
+  try {
+    const file = join(folder, "opencode.json");
+    if (!existsSync(file)) writeFileSync(file, agentConfigText(agent), "utf8");
+  } catch {
+    // a set folder that cannot be written: opencode starts with its own default agent
+  }
+}
+
+/** An opencode.json that only names the chat's agent ($schema and default_agent): aihub's own, safe to replace. */
+function isAgentOnly(file: string): boolean {
+  try {
+    const j = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const keys = Object.keys(j).filter((k) => k !== "$schema");
+    return keys.length === 1 && keys[0] === "default_agent";
+  } catch {
+    return false;
+  }
+}
 
 /** The CLI runs in this window's first folder, else in the home folder. */
 const cwdOf = (): string => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? homedir();
@@ -24,7 +52,7 @@ export function windowIsSet(set: { folder: string; workspace?: string }): boolea
  * Registers the Run End to End commands. `toOpencode` starts (or finds) the opencode tab of this window and sends the
  * slash command with Enter. Nothing runs at activation except one read of the pending-action file (see runPending).
  */
-export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknown) => void, toOpencode: (text: string, submit?: boolean) => Promise<boolean>): void {
+export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknown) => void, toOpencode: (text: string, submit?: boolean, fresh?: boolean) => Promise<boolean>): void {
   const memo = new BrowseMemo();
   const json = async (args: string[]) => jsonOf<unknown>(await cli(args, cwdOf()));
   const read = <A>(build: (a: A) => string[]) => async (a: A) => {
@@ -119,13 +147,31 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
         set = setOf(await json(e2eArgs.start({ id, repos: a?.repos, activeState: (a as { activeState?: unknown })?.activeState, org: a?.org, project: a?.project })));
       }
       if (!set) return { error: { kind: "failed", message: `no set was made for ${id}` } };
-      if (a?.yolo !== undefined) await json(e2eArgs.yolo(set.folder, a.yolo === true));
+      ensureSetAgent(set.folder);
+      if (a?.yolo !== undefined) {
+        try {
+          await json(e2eArgs.yolo(set.folder, a.yolo === true));
+        } catch (e) {
+          // an aihub CLI older than the agent-only opencode.json (before 1.16) refuses it as "not from aihub": take our own file
+          // away and let YOLO write its file (the chat then starts with its default agent until the CLI is updated)
+          const file = join(set.folder, "opencode.json");
+          if (!/not from aihub/.test(String((e as Error).message)) || !isAgentOnly(file)) throw e;
+          rmSync(file, { force: true });
+          await json(e2eArgs.yolo(set.folder, a.yolo === true));
+        }
+      }
+      // the run before this one (read before the options reset it): stopped or ended means a new opencode session
+      const before = await json(e2eArgs.runState({ id }))
+        .then(runStateOf)
+        .catch(() => undefined);
       // the dialog's options go into the run state; the prompt is filled with them (plan first, Fabric, Active, draft/anyway)
       await json(e2eArgs.options(id, action, a ?? {}));
       if (a?.setActive === true) await json(e2eArgs.activate(id, { org: a.org, project: a.project }));
       if (windowIsSet(set)) {
-        const started = await toOpencode(command);
-        return { id, action, command, folder: set.folder, window: "this", started };
+        // after a stopped or ended run: a new opencode tab, so a new session (the old one holds the earlier plan)
+        const fresh = needsFreshSession(before);
+        const started = await toOpencode(command, true, fresh);
+        return { id, action, command, folder: set.folder, window: "this", started, ...(fresh ? { newSession: true } : {}) };
       }
       // another window: it starts the command itself when it opens (one small file, at most 2 minutes old)
       writePending(set.folder, { id, action, command, at: Date.now() });

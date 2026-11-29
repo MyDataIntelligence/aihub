@@ -271,6 +271,8 @@ describe("run progress and YOLO", () => {
     for (const p of LIMIT_DENY) expect(cfg.permission.bash[p]).toBe("deny");
     expect(cfg.permission.bash["git push * staging*"]).toBe("deny");
     expect(cfg.permission.bash["aihub pr complete*"]).toBe("deny");
+    // the aihub agents allow every command themselves (their rules win over the folder's): the limits go into them too
+    for (const a of ["aihub", "aihub-runner"]) for (const p of LIMIT_DENY) expect(cfg.agent[a].permission.bash[p]).toBe("deny");
     // exactly aihub's own stories folder (plans, proposals) outside the set, nothing wider
     expect(Object.keys(cfg.permission.external_directory)).toHaveLength(1);
     expect(Object.keys(cfg.permission.external_directory)[0]).toMatch(/\/stories\/\*\*$/);
@@ -278,6 +280,23 @@ describe("run progress and YOLO", () => {
     expect(existsSync(on.file)).toBe(false);
     writeFileSync(on.file, "{}");
     expect(() => yolo(t.ctx, { on: true })).toThrow(/not from aihub/);
+  });
+
+  it("YOLO keeps the agent of the set's agent-only opencode.json (opencode 2.0: default_agent) and puts it back when off", () => {
+    const t = world();
+    const off = yolo(t.ctx, { on: false });
+    const agentOnly = `${JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: "aihub" }, null, 2)}\n`;
+    writeFileSync(off.file, agentOnly);
+    const on = yolo(t.ctx, { on: true });
+    const cfg = JSON.parse(readFileSync(on.file, "utf8"));
+    expect(cfg.default_agent).toBe("aihub");
+    expect(cfg.permission.bash["git merge *"]).toBe("deny");
+    expect(yolo(t.ctx, { on: true })).toMatchObject({ yolo: true }); // again: the same file
+    expect(JSON.parse(readFileSync(on.file, "utf8")).default_agent).toBe("aihub");
+    expect(yolo(t.ctx, { on: false })).toMatchObject({ yolo: false });
+    expect(readFileSync(on.file, "utf8")).toBe(agentOnly);
+    expect(yolo(t.ctx, { on: false })).toMatchObject({ yolo: false });
+    expect(readFileSync(on.file, "utf8")).toBe(agentOnly);
   });
 });
 

@@ -18,7 +18,7 @@ Fix Bug #{{story.id}} {{story.title}} up to a green pull request to {{target}}.
    `aihub test changed --run`.
 3. Guidelines: before your first edit `aihub guidelines show --paths <files>`, before every commit and the PR `aihub guidelines check`; fix what it lists. Commits with aihub: `aihub commit --type fix --subject "<what>" --push`.
 4. `aihub pr create` with the case from Repro Steps and its outcome in the tests; never invent an outcome.
-5. Pipeline green (`aihub watch --pr <n> --notify`), review threads handled, a report with the PR link, what the fix proves
+5. Pipeline green (`aihub wait --pr <n>`), review threads handled, a report with the PR link, what the fix proves
    and what did not run.
 
 ## Limits

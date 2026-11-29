@@ -8,7 +8,7 @@ import { CleanupController } from "./cleanupUi";
 import { RobotController } from "./robotUi";
 import { existsSync, promises as fs, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import * as vscode from "vscode";
 import { ACTIONS, actionById, actionsFor, isOpencodeTerminalName, pickTarget, type ChatSetting, type ChatTarget } from "./actions";
 import { checkCli, CLI_VERSION_KEY, cliVersionStillKnown, CliError, INSTALL_COMMAND, makeRunner, type CachedCliVersion, type Runner } from "./cli";
@@ -67,7 +67,13 @@ function opencodeFolder(fallback: string | undefined): string | undefined {
     home: homedir(),
     isSetFolder: (dir) => SET_FILES.some((f) => existsSync(join(dir, f))),
   });
-  return root ?? fallback;
+  if (root) return root;
+  // one folder open (terminalRoot answers only for several): a story set still starts opencode in the set folder, not in its repo
+  const one = (vscode.workspace.workspaceFolders ?? []).find((f) => f.uri.scheme === "file")?.uri.fsPath;
+  for (const dir of [file?.scheme === "file" ? dirname(file.fsPath) : undefined, one ? dirname(one) : undefined]) {
+    if (dir && dir !== dirname(dir) && SET_FILES.some((f) => existsSync(join(dir, f)))) return dir;
+  }
+  return fallback;
 }
 
 export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -407,9 +413,12 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   /** Run End to End: the slash command goes to opencode (never Copilot) and is sent with Enter; the user chose Start. */
-  async sendToOpencode(text: string, submit = true): Promise<boolean> {
+  async sendToOpencode(text: string, submit = true, fresh = false): Promise<boolean> {
+    // fresh (a start after a stopped or ended run): the old opencode tab closes and a new one opens, so the run gets a new
+    // session; typing /new into the old tab was not enough, the command after it got lost while the TUI switched
+    if (fresh && submit) for (const t of vscode.window.terminals.filter((x) => isOpencodeTerminalName(x.name))) t.dispose();
     // a key without Enter (Stop sends Escape) never starts opencode
-    const open = vscode.window.terminals.find((t) => isOpencodeTerminalName(t.name));
+    const open = fresh && submit ? undefined : vscode.window.terminals.find((t) => isOpencodeTerminalName(t.name));
     const term = open ?? (submit ? await this.openOpencodeTerminal() : undefined);
     this.log.appendLine(`${new Date().toISOString()} opencode: ${submit ? text : "(key)"}`);
     if (!term) {
@@ -445,9 +454,12 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
       return vscode.window.activeTerminal;
     }
     const name = String(cfg().get("chatAgentName", "aihub"));
-    const t = vscode.window.createTerminal({ name: "opencode", cwd: opencodeFolder(this.cwd) });
+    const cwd = opencodeFolder(this.cwd);
+    const t = vscode.window.createTerminal({ name: "opencode", cwd });
     t.show(false);
-    t.sendText(name && (await opencodeTakesAgentFlag()) ? `opencode --agent ${name}` : "opencode", true);
+    // YOLO in a story set (its .aihub-yolo.json): --auto approves what is not denied; the deny list of the set's opencode.json and the agent stays
+    const auto = cwd && existsSync(join(cwd, ".aihub-yolo.json")) ? " --auto" : "";
+    t.sendText(`${name && (await opencodeTakesAgentFlag()) ? `opencode --agent ${name}` : "opencode"}${auto}`, true);
     // give the TUI time to start before the text goes to its prompt
     await new Promise((r) => setTimeout(r, 12000));
     return t;
@@ -555,7 +567,7 @@ function activateRest(ctx: vscode.ExtensionContext, bar: Bar, phase: (name: stri
   // the groups come from the CLI: ask again once the first status read is behind us
   trackedTimeout("worktreeSets.firstRefresh", () => refreshSets(), 4000);
   phase("bar commands");
-  const handle = registerBar(ctx, { log: (l) => bar.logLine(l), extraPlaces: () => recents.get().sets.map((s) => s.id), toChat: (t) => bar.sendText(t), toOpencode: (t, submit) => bar.sendToOpencode(t, submit) });
+  const handle = registerBar(ctx, { log: (l) => bar.logLine(l), extraPlaces: () => recents.get().sets.map((s) => s.id), toChat: (t) => bar.sendText(t), toOpencode: (t, submit, fresh) => bar.sendToOpencode(t, submit, fresh) });
   // a window that opened for a story's set with a pending agent action starts it (one small file read, a few seconds after start)
   trackedTimeout("e2e.pending", () => void runPending((t) => bar.sendToOpencode(t), (l) => bar.logLine(l)), 3000);
   // a window with one repository: the review comments follow the pull request the status bar read (no read while it has no open thread)
