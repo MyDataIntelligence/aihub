@@ -14,6 +14,19 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 - On the way: a part turns out bigger (3+ minutes, many files, a long test or Fabric run): start subagents for the rest and say so in one line (`scale up: 2 subagents for tests + Fabric`). Smaller than thought: start nothing new.
 - The user says "do it with subagents", "parallel" or "only you": follow that at once, whatever the rule says.
 
+## Signals to count again after each step
+| Signal | Choice |
+|---|---|
+| a part turns out to touch 5+ files or a second repository | that part to `aihub-repo` |
+| a test, Fabric run or pipeline takes over 2 min and other work is left | the other work to a subagent; waiting stays `aihub wait` |
+| your own reading goes past about 30K tokens (a big log, many files) | a subagent reads it and reports in 5 lines |
+| 2+ red PRs, or the cause unknown after 2 rounds | one subagent per PR or per log source |
+| one part left, or the rest is under 2 min | finish it yourself |
+| parts turn out to share a key (repository, PR, workspace) | one after the other, one writer |
+| the board keeps a job queued twice (memory, model limit) | do that part yourself after the running jobs |
+
+The user's "with subagents" on a small task: 1 cheap subagent (you read no code). "Alone" on a big task: no subagent, and say the fact once ("alone, as you asked; 3 repositories one after the other").
+
 ## Phases
 - F0, you, one after the other: `aihub doctor` (so a sign-in question does not come halfway), the story and its criteria (`aihub story context`), the plan, the contract, the board.
 - F1, the parts side by side: one subagent per part.

@@ -5,10 +5,7 @@ description: "Use when one request has two or more parts that can go on at the s
 # Orchestrate: subagents and the board
 
 ## When
-2+ independent parts of 3+ min each (or long test waits), no shared key. Small changes, even over repos: yourself.
-
-## Decide
-First one line in the chat and on the board: `approach: alone | N subagents, because …`. Bigger than thought: scale up in one line. The user's "with subagents" or "alone" wins. Phases, contract: [reference](references/phases.md).
+The agent chose subagents (its rule: 2+ independent parts of 3+ min each, or a long wait while other work is left). Phases, contract, scaling: [reference](references/phases.md).
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.

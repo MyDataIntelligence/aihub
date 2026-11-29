@@ -218,6 +218,8 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
 
 export const AGENT_MAX_LINES = 25;
 export const AGENT_MAX_TOKENS = 400;
+/** The main `aihub` agent also carries the decision rule (alone or subagents): a little more room. */
+export const MAIN_AGENT_MAX_TOKENS = 450;
 
 /** One folder per client format under agents/: the front matter differs, the body is one text. */
 const AGENT_SETS: Array<{ kind: "opencode" | "opencode2" | "copilot" | "codex" | "claude"; ext: string }> = [
@@ -304,7 +306,8 @@ export function lintAgents(agentsDir: string, skillNames: string[], opts: { forb
       if (typeof description !== "string" || !description.trim()) errors.push(`${file}: description missing`);
       const lines = body.split("\n").filter((l) => l.trim()).length;
       if (lines > AGENT_MAX_LINES) errors.push(`${file}: body is ${lines} lines, max ${AGENT_MAX_LINES}`);
-      if (tokens(body) > AGENT_MAX_TOKENS) errors.push(`${file}: body is ~${tokens(body)} tokens, max ${AGENT_MAX_TOKENS}`);
+      const maxTokens = name === "aihub" ? MAIN_AGENT_MAX_TOKENS : AGENT_MAX_TOKENS;
+      if (tokens(body) > maxTokens) errors.push(`${file}: body is ~${tokens(body)} tokens, max ${maxTokens}`);
       // an agent points at skills and never repeats them: every skill it names must exist
       for (const s of body.matchAll(/(?:skill|skills) `([a-z-]+)`|`([a-z-]+)` skill/g)) {
         const n = s[1] ?? s[2];
