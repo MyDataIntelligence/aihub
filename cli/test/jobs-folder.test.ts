@@ -14,4 +14,19 @@ describe("a job's folder: checked once, printed by jobs start, never typed by th
     expect(await main(["jobs", "start", "--board", "g3", "--job", "T1"], c.ctx)).toBe(0);
     expect(c.lines.join("\n")).toContain(`work in: ${repo} (use this path as it is; never type it yourself)`);
   });
+
+  it("in a set: jobs start also prints the short folder for shell commands (no workdir, cd <short> &&)", async () => {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const c = ctxFor(tmp(), fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: tmp("aihub-cfg-") };
+    const set = tmp("aihub-set-");
+    writeFileSync(join(set, ".aihub-set.json"), JSON.stringify({ story: 9, branch: "feature/9-x", repos: [] }));
+    const repo = join(set, "test-developers");
+    mkdirSync(repo);
+    await main(["jobs", "add", "--board", "g4", "--task", "developers", "--agent", "aihub-repo", "--folder", repo], c.ctx);
+    c.lines.length = 0;
+    await main(["jobs", "start", "--board", "g4", "--job", "T1"], c.ctx);
+    expect(c.lines.join("\n")).toContain("shell: no workdir; start each command with cd test-developers &&");
+  });
 });

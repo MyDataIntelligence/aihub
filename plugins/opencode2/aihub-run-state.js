@@ -240,14 +240,28 @@ function writeJob(file, job) {
   renameSync(tmp, file);
 }
 
-/** A permission prompt for a path inside a running job's folder: that job waits, with the prompt as its question. */
+/** The job a subagent session works on, learnt from its own `aihub jobs start|update|done --job <id>` calls. */
+export const jobOfSession = new Map();
+
+/** A subagent's shell call: `aihub jobs … --job T2` tells which job its session belongs to. */
+export function learnJob(data) {
+  const cmd = String((data.input && (data.input.command || data.input.cmd)) || "");
+  const m = /aihub\s+jobs\s+(?:start|update|done)\b[^\n]*?--job\s+("?)([A-Za-z0-9._-]+)\1/.exec(cmd);
+  if (m && data.sessionID) jobOfSession.set(data.sessionID, m[2]);
+}
+
+/**
+ * A permission prompt: the running job whose folder holds the path waits, with the prompt as its question; a path outside every
+ * job folder (a garbled one) is matched by the session's job instead.
+ */
 function jobWaits(directory, data) {
   const paths = (data.resources || []).map(norm).filter(Boolean);
-  if (!paths.length) return;
+  const byJob = data.sessionID && jobOfSession.get(data.sessionID);
   for (const { file, job } of boardJobs(directory)) {
-    if (job.state !== "running" || !job.folder) continue;
-    const folder = norm(job.folder);
-    if (!paths.some((p) => p === folder || p.startsWith(folder + "/"))) continue;
+    if (job.state !== "running") continue;
+    const folder = job.folder ? norm(job.folder) : "";
+    const inFolder = folder && paths.some((p) => p === folder || p.startsWith(folder + "/"));
+    if (!inFolder && !(byJob && job.id === byJob)) continue;
     job.state = "waiting";
     job.permission = data.id;
     // the session that asks: `aihub jobs answer` replies to it (once, or reject)
@@ -452,6 +466,7 @@ export function onEvent(directory, sessions, event, act) {
     if (!same(where, directory)) return;
     if (data.sessionID) sessions.add(data.sessionID);
   } else if (!data.sessionID || !sessions.has(data.sessionID)) return;
+  if (type === "session.tool.called") learnJob(data);
   if (type === "permission.asked") {
     update(directory, wait("approval", "opencode"));
     // a subagent's permission prompt is not seen by its orchestrator: the job that works in that folder shows it on the board
