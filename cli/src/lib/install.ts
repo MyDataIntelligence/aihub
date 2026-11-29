@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync
 import { trace } from "./trace.js";
 import { dirname, join } from "node:path";
 import { ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
-import { clientDirs, CLIENTS, DEFAULT_CLIENTS, type AgentSource, type Client } from "./clients.js";
+import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, type AgentSource, type Client } from "./clients.js";
 import { cliVersion, listFiles, packRoot, readPackFile, sha256, stamp } from "./pack.js";
 
 // --dry-run: the same code path runs, but nothing is written and every planned write is printed.
@@ -130,9 +130,12 @@ export function commandEntries(source: "opencode" | "copilot", version = cliVers
   return listFiles(src).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
 }
 
-/** The opencode plugins (plugins/opencode in the pack): the run state of a story says when opencode waits for the user. */
-export function pluginEntries(version = cliVersion()): Entry[] {
-  const src = join(packRoot(), "plugins", "opencode");
+/**
+ * The opencode plugins (plugins/opencode, or plugins/opencode2 for opencode 2.0, in the pack): the run state of a story says when
+ * opencode waits for the user. Both have the same file names: an update to 2.0 replaces the 1.x plugin, which 2.0 cannot load.
+ */
+export function pluginEntries(version = cliVersion(), source: "opencode" | "opencode2" = "opencode"): Entry[] {
+  const src = join(packRoot(), "plugins", source);
   if (!existsSync(src)) return [];
   return listFiles(src).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
 }
@@ -181,7 +184,7 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
       if (d.agents.other && Object.keys(readManifest(d.agents.other).files).length) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
     }
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [ensureSkillsPermission(env)] });
-    if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: installEntries(opencodePluginDir(d.skills), pluginEntries(version), version) });
+    if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: installEntries(opencodePluginDir(d.skills), pluginEntries(version, opencodeAgentSource(env)), version) });
   }
   return out;
 }

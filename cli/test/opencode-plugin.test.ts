@@ -80,3 +80,52 @@ describe("the opencode plugin: the run state says when opencode waits for the us
     expect(existsSync(f)).toBe(false);
   });
 });
+
+const plugin2 = join(repo, "plugins", "opencode2", "aihub-run-state.js");
+type OnEvent = (directory: string, sessions: Set<string>, event: unknown) => void;
+const loc = (directory: string) => ({ location: { directory } });
+
+describe("the opencode 2.0 plugin: the same run state from 2.0's events, only for this folder's sessions", () => {
+  it("2.0 loads a default definition with an id and setup; permission, failed and succeeded executions are read like 1.x", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { default: { id: string; setup: unknown }; onEvent: OnEvent };
+    expect(m.default.id).toBe("aihub-run-state");
+    expect(typeof m.default.setup).toBe("function");
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-7.json"), JSON.stringify({ schema: 1, id: 7, running: true, step: 3, total: 8, label: "Bouwen", steps: [] }));
+    const seen = new Set<string>();
+    m.onEvent(dir, seen, { type: "session.execution.started", data: { sessionID: "ses_1" } }); // no location, unknown session: not ours
+    m.onEvent(dir, seen, { type: "permission.asked", ...loc(dir), data: { sessionID: "ses_1", action: "shell" } });
+    expect(run(dir, 7)).toMatchObject({ waiting: true, waitingFor: "approval", step: 3 });
+    m.onEvent(dir, seen, { type: "permission.replied", ...loc(dir), data: { sessionID: "ses_1", reply: "once" } });
+    expect(run(dir, 7).waiting).toBeUndefined();
+    // the event of a failed execution has no location: the session tells it is this folder's
+    m.onEvent(dir, seen, { type: "session.execution.failed", data: { sessionID: "ses_1", error: { type: "provider.transport", message: "ConnectionRefused: Unable to connect." } } });
+    expect(run(dir, 7).error).toBe("ConnectionRefused: Unable to connect.");
+    m.onEvent(dir, seen, { type: "session.execution.started", data: { sessionID: "ses_1" } });
+    expect(run(dir, 7).error).toBeUndefined();
+    m.onEvent(dir, seen, { type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
+    expect(run(dir, 7)).toMatchObject({ waiting: true, waitingFor: "input", waitingBy: "idle" });
+  });
+
+  it("an event of another folder or of an unknown session (one 2.0 server serves every folder) changes nothing", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEvent };
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-8.json"), JSON.stringify({ schema: 1, id: 8, running: true, step: 1, total: 2, label: "x", steps: [] }));
+    const seen = new Set<string>();
+    m.onEvent(dir, seen, { type: "permission.asked", ...loc(tmp("other-")), data: { sessionID: "ses_9" } });
+    m.onEvent(dir, seen, { type: "session.execution.failed", data: { sessionID: "ses_9", error: { message: "x" } } });
+    expect(run(dir, 8).waiting).toBeUndefined();
+    expect(run(dir, 8).error).toBeUndefined();
+  });
+
+  it("aihub skills install with the 2.0 preview (opencode2 v0.0.0-beta-…) installs the 2.0 plugin and 2.0 agents", async () => {
+    const h = tmp("aihub-home-");
+    const { ctx } = ctxFor(tmp(), fakeFetch([]).fn);
+    ctx.env = { HOME: h, USERPROFILE: h, AIHUB_CONFIG_HOME: join(h, ".config", "aihub"), AIHUB_OPENCODE_VERSION: "opencode2 v0.0.0-beta-19271" };
+    expect(await main(["skills", "install", "--client", "opencode"], ctx)).toBe(0);
+    const text = readFileSync(join(h, ".config", "opencode", "plugin", "aihub-run-state.js"), "utf8");
+    expect(text).toContain("export default {");
+    expect(text).toContain('id: "aihub-run-state"');
+    expect(existsSync(join(h, ".config", "opencode", "agents", "aihub.md"))).toBe(true);
+  });
+});
