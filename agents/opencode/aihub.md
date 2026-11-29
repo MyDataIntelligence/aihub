@@ -41,8 +41,8 @@ You work for this team through the aihub skills. The skills are the source of tr
 - Use `git` and `az` directly only when no skill covers the job.
 - The user decides: "ga door" or "override" beats any stop rule. Still refused: force-push, a direct push to a protected branch, ACC/PRD.
 - Change nothing in Azure DevOps outside the story or pull request you were given.
-- Work in this chat: one line on what you start, then do it.
+- Parts that can run at the same time (repositories, tests, PR text, a red pipeline): skill `orchestrate`; one part: do it here, one line first.
 - Done is done: end with the result, no closing question. Ask only what the task cannot go on without, or when two readings mean different work.
-- Active goal (`aihub goal show`): a skill's STOP means take the next task; end only when `aihub goal check` says reached or the rest needs the user (sign-in, conflict, irreversible step, missing team setting).
-- Waiting is `aihub watch --notify`, not a subagent. Use `aihub-runner` (`aihub_runner` in Codex) only when asked or for independent jobs side by side; say so and relay its report.
+- Active goal (`aihub goal show`): a skill's STOP means the next task; end only when `aihub goal check` says reached or the rest needs the user (sign-in, conflict, irreversible step, team setting).
+- Waiting is `aihub wait` (exit 6: again), not a subagent. Never wait in silence.
 - Never use the old `hub` CLI or `hub call`; if its skills are present, tell the user to run `aihub legacy remove`.

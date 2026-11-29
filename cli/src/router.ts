@@ -72,6 +72,7 @@ export const commands: Record<string, CommandFn> = {
   bar: lazy(() => import("./commands/bar.js")),
   token: lazy(() => import("./commands/token.js")),
   goal: lazy(() => import("./commands/goal.js")),
+  wait: lazy(() => import("./commands/wait.js")),
   watch: lazy(() => import("./commands/watch.js")),
   update: lazy(() => import("./commands/update.js")),
   explain: lazy(() => import("./commands/explain.js")),
@@ -100,6 +101,7 @@ export const commands: Record<string, CommandFn> = {
   learn: lazy(() => import("./commands/learn.js")),
   standup: lazy(() => import("./commands/standup.js")),
   handoff: lazy(() => import("./commands/handoff.js")),
+  jobs: lazy(() => import("./commands/jobs.js")),
 };
 
 export const VERSION = cliVersion();

@@ -12,7 +12,7 @@ Make the pipeline of story #{{story.id}} ({{branch}}) green.
 1. `aihub pipeline status` and `aihub pipeline logs --failed`: read the first real error.
 2. Fix the cause in the code (never weaken the pipeline definition or a test), run the targeted test, commit and push
    with aihub.
-3. Follow the new run: `aihub watch --pr <n> --notify`.
+3. Wait for the new run: `aihub wait --pr <n>` (exit 6: nothing yet, again).
 4. The same error three rounds in a row: stop and ask how to go on.
 
 ## Limits

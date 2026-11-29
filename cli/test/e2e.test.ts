@@ -279,6 +279,23 @@ describe("run progress and YOLO", () => {
     writeFileSync(on.file, "{}");
     expect(() => yolo(t.ctx, { on: true })).toThrow(/not from aihub/);
   });
+
+  it("YOLO keeps the agent of the set's agent-only opencode.json (opencode 2.0: default_agent) and puts it back when off", () => {
+    const t = world();
+    const off = yolo(t.ctx, { on: false });
+    const agentOnly = `${JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: "aihub" }, null, 2)}\n`;
+    writeFileSync(off.file, agentOnly);
+    const on = yolo(t.ctx, { on: true });
+    const cfg = JSON.parse(readFileSync(on.file, "utf8"));
+    expect(cfg.default_agent).toBe("aihub");
+    expect(cfg.permission.bash["git merge *"]).toBe("deny");
+    expect(yolo(t.ctx, { on: true })).toMatchObject({ yolo: true }); // again: the same file
+    expect(JSON.parse(readFileSync(on.file, "utf8")).default_agent).toBe("aihub");
+    expect(yolo(t.ctx, { on: false })).toMatchObject({ yolo: false });
+    expect(readFileSync(on.file, "utf8")).toBe(agentOnly);
+    expect(yolo(t.ctx, { on: false })).toMatchObject({ yolo: false });
+    expect(readFileSync(on.file, "utf8")).toBe(agentOnly);
+  });
 });
 
 describe("the options of Run End to End and bugs", () => {

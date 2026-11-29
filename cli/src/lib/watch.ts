@@ -222,6 +222,8 @@ export function reachedUntil(until: Until, events: WatchEvent[], cur: Snapshot):
 
 export interface RunDeps {
   notifier?: Notifier;
+  /** false (`aihub wait`): events are only returned, not logged, stored or notified. */
+  record?: boolean;
 }
 
 /** Polls until the condition, the PR is closed or the timeout. Logs every event; notifies when asked. */
@@ -237,6 +239,7 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
   let seq = 0;
   const emit = async (e: WatchEvent, label: string) => {
     all.push(e);
+    if (deps.record === false) return;
     logEvent(root, now(), label, e.message);
     // every event can be reopened: aihub open --event <id> (also from the notification button)
     const id = `${spec.id}-${++seq}`;

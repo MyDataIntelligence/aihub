@@ -235,8 +235,10 @@ export async function renderPrompt(ctx: Ctx, s: Stories, action: Action, id: num
   const values = await valuesFor(ctx, s, id);
   const hasWs = values["workspace.known"] === "true";
   const { readState, stateFile } = await import("./state.js");
-  const run = readState<{ options?: Partial<RunOptions> }>(stateFile(ctx, id, "run"), {});
-  const options = runOptions({ ...run.options, ...given }, hasWs);
+  const run = readState<{ options?: Partial<RunOptions>; goal?: { state?: string } }>(stateFile(ctx, id, "run"), {});
+  // an active goal: no plan stop unless the user chose "plan first" for this run (then the plan waits for an OK)
+  const goalOn = run.goal?.state === "active";
+  const options = runOptions({ ...(goalOn ? { planFirst: false } : {}), ...run.options, ...given }, hasWs);
   const flags = { ...options, noFabric: !options.fabric, askChoice: !options.draft && !options.anyway };
   const f = fill(conditionals(body, flags), values);
   return {
