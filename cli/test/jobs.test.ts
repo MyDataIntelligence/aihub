@@ -176,8 +176,11 @@ describe("aihub jobs", () => {
     expect(lines.at(-1)).toBe("T2 stays queued: repo:repo-a is busy with T1; start it again when that changes");
     expect(await go(["update", "--last", "tests green"])).toBe(0);
     expect(await go(["done", "--result", "pushed 2 commits"])).toBe(0);
+    // T2's own subagent starts it (a subagent runs with the AIHUB_JOB of its own job)
+    ctx.env = { ...ctx.env, AIHUB_JOB: "T2" };
     expect(await go(["start", "--job", "T2", "--session", "ses_child_2"])).toBe(0);
     expect(lines.at(-1)).toBe("T2 running: repo-a: review");
+    ctx.env = { ...ctx.env, AIHUB_JOB: "T1" };
     expect(await go(["list"])).toBe(0);
     expect(lines.at(-1)).toMatch(/^board demo: 1 of 2 done, 1 running \(\d+s, at most \d at once\)\nrunning\s+T2/);
     expect(await go(["list", "--json"])).toBe(0);
@@ -187,6 +190,8 @@ describe("aihub jobs", () => {
     expect(json.counts).toEqual({ done: 1, running: 1 });
     expect(await go(["update", "--state", "done"])).toBe(1);
     expect(errs.at(-1)).toContain("aihub jobs done --job T1");
+    // clearing the board is the orchestrator's: without AIHUB_JOB
+    ctx.env = { ...ctx.env, AIHUB_JOB: "" };
     expect(await go(["clear"])).toBe(0);
     expect(lines.at(-1)).toBe("removed 1 done job(s) from the board demo");
   });

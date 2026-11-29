@@ -20,7 +20,7 @@ aihub release plan --stories 12,13 --target main --also-cherry-pick-to staging -
    What moves from one environment to the next: `aihub release plan --from DEV --to ACC --out plan.yaml --notes-out notes.md` (items new/changed/deleted with their PRs and stories, the cherry-pick list, release notes; read only; needs `fabric.environments` in team.yaml). Deploying stays `aihub fabric deployment deploy`.
 4. A few PRs to one existing release branch: `aihub cherry-pick --from 42,43 --to release/1.2 --pr`.
 5. Many PRs, branches or repositories: `aihub batch --select "ids:42,43" --run "cherry-pick --from {target} --to release/1.2 --pr"`.
-6. Show the resulting PR links; follow them with pr-watch.
+6. Show the resulting PR links; follow them with skill `pr`.
 
 Example: "release 12 en 13 naar main en staging" is the plan above, then `aihub release run --plan-file plan.yaml`.
 

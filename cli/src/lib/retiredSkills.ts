@@ -12,6 +12,18 @@ export const RETIRED_SKILLS: Record<string, string> = {
   implement: "code",
   "code-guidelines": "code",
   commit: "code",
+  "pr-create": "pr",
+  "pr-update": "pr",
+  "pr-watch": "pr",
+  evidence: "pr",
+  "story-create": "story",
+  "story-refine": "story",
+  "story-start": "story",
+  "story-finish": "story",
+  "story-run": "story",
+  "voice-notes": "story",
+  "review-process": "review",
+  "pr-review": "review",
 };
 
 const AIHUB_MARK = /^(?:---\n[\s\S]*?\n---\n)?(?:<!-- aihub \d[^>]*-->|# aihub \d\S*|\/\/ aihub \d\S*)\n/;

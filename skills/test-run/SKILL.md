@@ -28,7 +28,7 @@ aihub watch --robot <build id> --notify
 3. Local tests (pytest, dbt): `aihub test changed --run --criterion <n>`. aihub keeps the outcome; `pr create` / `pr update` put it in the test table and prove criterion n, labelled as a local run. No other step.
 4. Parameters: `--params-file params.json` (Fabric), `--include <tag>` (Robot).
 5. A failed run: fix the cause, run again. Never weaken a test.
-6. Fabric or Robot result into the PR: `aihub pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr-update`). Not run: "nog niet uitgevoerd".
+6. Fabric or Robot result into the PR: `aihub pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr`). Not run: "nog niet uitgevoerd".
 
 ## What the CLI fills
 Changed items, the workspace by branch rule, item and job ids, the pipeline and branch. Do not ask for ids.

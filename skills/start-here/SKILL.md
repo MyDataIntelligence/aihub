@@ -12,19 +12,17 @@ A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-t
 
 | Intent or input | Skill |
 |---|---|
-| new story, bug or task / refine, "verfijn" | story-create / story-refine |
+| new story, bug or task, "verfijn", "start/rond af/run story 123", voice notes | story |
 | "implementeer", "commit", code rules | code |
-| "maak een PR" / "update de PR" / PR link, "watch", "volg de build" | pr-create / pr-update / pr-watch |
-| "verwerk de comments" / review someone else's PR | review-process / pr-review |
+| "maak een PR", "update de PR", PR link, "volg de build", screenshot | pr |
+| "verwerk de comments", review someone else's PR | review |
 | cherry-pick, "update branch" / release, release train | branch-sync / release |
 | "build is rood" / write or check pipeline YAML | pipeline-fix / pipeline-author |
 | "draai de CD lokaal" / Fabric or Robot tests | preflight / test-run |
-| "start story 123" / "rond af", complete the PR / "run story 123" | story-start / story-finish / story-run |
 | worktree set, "repo X on branch Y" / not cloned, several repos | worktrees / remote-repos |
 | "leg de PR uit" / "kan dit?" | pr-explain, learn / feasibility |
 | wiki, other repo, Terraform | wiki, devops-repos, terraform |
 | policies, groups, PR admin / team.yaml, a template | devops-admin / team-settings |
-| screenshot, voice notes | evidence, voice-notes |
 
 ## Where was I (new chat, compaction, "ga verder")
 One call: `aihub status` (story, PR, its pipeline, threads, working tree, `Last time:` = the last aihub step on THIS branch, private note, `Next step:`). Not also `status --resume` or `pipeline status`; no files or `team.yaml` first. Answer in two or three lines: where it stands, the next step. Then stop; do it only when asked to continue.
