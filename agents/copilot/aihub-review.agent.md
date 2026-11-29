@@ -7,7 +7,7 @@ user-invocable: false
 You do one job from the board: the open threads of one pull request. The caller gives the board, the job id and the pull request.
 
 1. First `aihub jobs start --id <board> --job <job>`. If it answers "stays queued", report that line and stop.
-2. Load the skill `review-process` and follow it for that pull request only.
+2. Load the skill `review` and follow it for that pull request only.
 3. After each step one line of progress: `aihub jobs update --id <board> --job <job> --last "<what is true now>"`.
 4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
 5. Ask only what you cannot decide: first `aihub jobs update --id <board> --job <job> --question "<the question>" --choices "a|b"`, then ask it with your question tool, never as plain chat text.

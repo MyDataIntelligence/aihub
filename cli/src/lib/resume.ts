@@ -18,7 +18,7 @@ const MILESTONES: { key: string; nl: string; en: string; match: RegExp; command:
   { key: "commit", nl: "gecommit", en: "committed", match: /^aihub commit/, command: "aihub commit --type <type> --subject \"...\" --push" },
   { key: "pr", nl: "PR aangemaakt", en: "PR created", match: /^aihub pr create/, command: "aihub pr create" },
   { key: "green", nl: "pipeline groen", en: "pipeline green", match: /^aihub pipeline follow/, command: "aihub pipeline follow" },
-  { key: "review", nl: "review verwerkt", en: "review processed", match: /^aihub comments reply/, command: "aihub comments get (review-process)" },
+  { key: "review", nl: "review verwerkt", en: "review processed", match: /^aihub comments reply/, command: "aihub comments get (skill review)" },
 ];
 
 export function ago(at: string, nowMs: number, nl: boolean): string {
