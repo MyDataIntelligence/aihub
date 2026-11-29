@@ -2,7 +2,7 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
-## Unreleased
+## 1.17.2
 
 - A subagent's tool call that hangs no longer holds the orchestrator forever: the opencode 2.0 plugin interrupts the subagent's session after 10 minutes on one call (once; a timer runs only while such a call is open), and the orchestrator starts the subagent once more with "write in smaller pieces". `aihub-repo` and `aihub-tests` write at most about 5 files or 5K characters per patch (in the core measurement both remaining hangs were one patch of 14 new files, ~12K characters).
 - opencode 2.0: a question of the agent is a form (`form.created`, answered with `form.replied` or `form.cancelled`); the run-state plugin listened only to `question.*`, which 2.0 does not have, so a run never showed "waits for you" when the agent asked something. Both plugins now read the form (the question in its first field, the choices in its options).
