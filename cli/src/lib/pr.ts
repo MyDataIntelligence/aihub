@@ -31,6 +31,7 @@ import { prTitle } from "./prTitle.js";
 import { checkActionSections } from "./prActions.js";
 import { checkNoise } from "./prNoise.js";
 import { describePr, notRunYet } from "./prDescription.js";
+import { teamLanguage } from "./language.js";
 import { impactWarning } from "./prImpact.js";
 import { derivedNote, targetFor } from "./baseBranch.js";
 
@@ -111,7 +112,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     noiseText: given,
     code,
     // a local run of this branch (aihub test changed --run) is the honest test result before any pipeline ran
-    fallback: { changes: changesText(commits, diffSummary(root, mergeBase(root, target))), tests: localTestsTable(local, String(team.language ?? "").toLowerCase() === "nl") ?? notRunYet(team) },
+    fallback: { changes: changesText(commits, diffSummary(root, mergeBase(root, target))), tests: localTestsTable(local, String(teamLanguage(team, tpl?.content) ?? "").toLowerCase() === "nl") ?? notRunYet({ ...team, language: teamLanguage(team, tpl?.content) } as typeof team) },
     asIs: o.asIs,
     storyId: wi,
     draft: o.draft,
@@ -302,7 +303,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   }
   // a test section that still says "not run yet" gets the local runs of this branch (aihub test changed --run), labelled as local
   {
-    const nl = String(loadTeam(root).language ?? "").toLowerCase() === "nl";
+    const nl = String(teamLanguage(loadTeam(root), description) ?? "").toLowerCase() === "nl";
     const table = localTestsTable(localRuns(root, shortBranch(pr.sourceRefName)), nl);
     const sec = parseSections(description).sections.find((s) => resultKindOf(s.heading) === "tests");
     if (table && sec && /^(not run( yet)?|nog niet uitgevoerd)\.?$/i.test(sec.body.replace(/<!--[\s\S]*?-->/g, "").trim())) {
