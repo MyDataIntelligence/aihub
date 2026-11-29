@@ -162,7 +162,8 @@ export const USAGES: Record<string, Load> = {
   work: async () => "aihub work [--json]   (my open stories, PRs and runs in one view)",
   story: async () =>
     join(
-      "aihub story show --id <n> [--json] | create --title \"<title>\" --body-file story.md [--type T] [--parent N] | refine --id <n> --body-file story.md | template",
+      "aihub story show --id <n> [--json] | create --title \"<title>\" --body-file story.md [--type T] [--parent N] [--project P] | refine --id <n> --body-file story.md | template",
+      "aihub story draft-file [--name story.md]   (where to write the body file: aihub's stories folder, never the repository; --project P: the project of the stories, default team.yaml workItems.project or the repository's)",
       "aihub story start|link|finish --id <story> [--repos a,b] [--base <branch>] [--branch b] [--no-checkout] [--no-state] [--dry-run] [--json]",
       "aihub story progress --id <story> [--step k --total n --label t] [--steps a|b|c] [--done] [--waiting plan|input|approval [--plan-file f]] [--resume] [--json]",
       "aihub story plan-file --id <story>   (where the plan of a run goes)",

@@ -47,9 +47,25 @@ describe("the opencode plugin: the run state says when opencode waits for the us
     expect(run(dir, 8)).toMatchObject({ waiting: true, waitingFor: "plan" });
     await h.event({ event: { type: "permission.asked" } });
     expect(run(dir, 9).waiting).toBeUndefined();
-    await h.event({ event: { type: "session.idle" } });
-    expect(run(dir, 8).waitingFor).toBe("approval");
+    await h.event({ event: { type: "permission.asked" } });
+    expect(run(dir, 8).waitingFor).toBe("plan"); // the agent's own plan stop stays what it is
     await load(join(dir, "missing")).then((x) => x.event({ event: { type: "permission.asked" } })); // no folder: nothing breaks
+  });
+
+  it("a session error gives the reason; the turn ending without a word is waiting for input; new work clears both", async () => {
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-5.json"), JSON.stringify({ id: 5, running: true, step: 2, total: 8, label: "build" }));
+    const h = await load(dir);
+    await h.event({ event: { type: "session.error", properties: { error: { name: "UnknownError", data: { message: "EPROTO: TLS handshake failed" } } } } } as never);
+    expect(run(dir, 5)).toMatchObject({ running: true, error: "EPROTO: TLS handshake failed", step: 2 });
+    await h.event({ event: { type: "session.idle" } });
+    expect(run(dir, 5).waiting).toBeUndefined(); // an error keeps its reason, not "waiting"
+    await h.event({ event: { type: "session.status", properties: { status: { type: "busy" } } } } as never);
+    expect(run(dir, 5).error).toBeUndefined();
+    await h.event({ event: { type: "session.status", properties: { status: { type: "idle" } } } } as never);
+    expect(run(dir, 5)).toMatchObject({ waiting: true, waitingFor: "input", waitingBy: "idle" });
+    await h.event({ event: { type: "session.status", properties: { status: { type: "busy" } } } } as never);
+    expect(run(dir, 5).waiting).toBeUndefined();
   });
 
   it("aihub skills install puts the plugin in opencode's plugin folder, with the aihub marker as a JS comment", async () => {

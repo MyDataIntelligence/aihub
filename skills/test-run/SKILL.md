@@ -15,9 +15,9 @@ aihub fabric plan
 aihub fabric run --item nb_load_orders --item pl_copy_orders --wait
 ```
 
-Several workspaces ("in beide DEV's"): repeat `--workspace` or use `--workspaces <group>`. No wait: drop `--wait`, follow the printed `aihub watch` line.
+Several workspaces: repeat `--workspace` or `--workspaces <group>`. Without `--wait`: follow the printed `aihub watch` line.
 
-2. Robot: check first, then run only when needed. The target comes from the sentence: "test op staging" is `--on staging`, "draai Robot op feature" is `--on feature`. No target named: use the team default, do not ask. Run merges your branch into a merge target first and stops on a conflict:
+2. Robot: check first, run only when needed. "test op staging" is `--on staging`; no target named: the team default, do not ask. Run merges your branch into the target first and stops on a conflict:
 
 ```sh
 aihub robot needed
@@ -25,15 +25,15 @@ aihub robot run --on staging --suite orders --no-wait
 aihub watch --robot <build id> --notify
 ```
 
-3. dbt: `aihub test changed --run`.
+3. Local tests (pytest, dbt): `aihub test changed --run --criterion <n>`. aihub keeps the outcome; `pr create` / `pr update` put it in the test table and prove criterion n, labelled as a local run. No other step.
 4. Parameters: `--params-file params.json` (Fabric), `--include <tag>` (Robot).
 5. A failed run: fix the cause, run again. Never weaken a test.
-6. Report in the PR tests section only what ran, with the result. Not run: write "nog niet uitgevoerd".
+6. Fabric or Robot result into the PR: `aihub pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr-update`). Not run: "nog niet uitgevoerd".
 
 ## What the CLI fills
-Changed items versus the target, the workspace by branch rule, item and job ids, the pipeline and branch from the team file. Do not ask for ids.
+Changed items, the workspace by branch rule, item and job ids, the pipeline and branch. Do not ask for ids.
 
 ## If it fails
-Merge conflict: nothing was pushed; merge the target into your branch and fix it. `aihub robot targets` lists the targets; `--no-merge` skips the merge. Not signed in: `az login`. Item not found: check the plan. Never run ACC or PRD: the developer does that; the CLI refuses them. Details: [Fabric and Robot reference](references/fabric-robot.md).
+Merge conflict: nothing pushed; merge the target into your branch. `aihub robot targets` lists targets; `--no-merge` skips the merge. Not signed in: `az login`. Never ACC or PRD (refused). Details: [Fabric and Robot reference](references/fabric-robot.md).
 
 Rules: direct task, 0 questions. A new Robot test is only needed for a new or changed flow.

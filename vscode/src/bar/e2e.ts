@@ -163,8 +163,8 @@ export function takePending(folder: string | undefined, now: number): PendingAct
 }
 
 /** The run state for the badge: the CLI's answer with its steps view under `steps`. */
-export function runStateOf(answer: unknown): { id: number; running: boolean; stopped: boolean; step: number; total: number; label: string; steps: { label: string; state: string }[]; updatedAt: string; stateFile?: string; waiting: boolean; waitingFor?: string; planFile?: string } {
-  const j = answer as { id: number; running?: boolean; stopped?: boolean; step?: number; total?: number; label?: string; stepsView?: { label: string; state: string }[]; updatedAt?: string; stateFile?: string; waiting?: boolean; waitingFor?: string; planFile?: string };
+export function runStateOf(answer: unknown): { id: number; running: boolean; stopped: boolean; step: number; total: number; label: string; steps: { label: string; state: string }[]; updatedAt: string; stateFile?: string; waiting: boolean; waitingFor?: string; planFile?: string; error?: string } {
+  const j = answer as { id: number; running?: boolean; stopped?: boolean; step?: number; total?: number; label?: string; stepsView?: { label: string; state: string }[]; updatedAt?: string; stateFile?: string; waiting?: boolean; waitingFor?: string; planFile?: string; error?: string };
   return {
     id: j.id,
     running: !!j.running,
@@ -180,5 +180,7 @@ export function runStateOf(answer: unknown): { id: number; running: boolean; sto
     waiting: !!j.waiting,
     ...(j.waiting && j.waitingFor ? { waitingFor: j.waitingFor } : {}),
     ...(j.waiting && j.planFile ? { planFile: j.planFile } : {}),
+    // the agent's session stopped on an error: the bar shows "#… · error" with Open Terminal
+    ...(j.error ? { error: j.error } : {}),
   };
 }

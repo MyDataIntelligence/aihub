@@ -211,6 +211,8 @@ export interface ComposeInput {
   fallback?: { changes?: string; tests?: string };
   /** Sections of the body that the template does not have are left out (and listed in `dropped`) instead of appended. */
   dropExtra?: boolean;
+  /** Template sections whose own text stays when nobody fills them (a branch template's block: "- Release: ", "- Rollback plan: "). */
+  keepBody?: string[];
 }
 
 export interface Composed {
@@ -267,6 +269,12 @@ export function compose(input: ComposeInput): Composed {
       by = "body";
     }
     if (!text && s.body.split("\n").some((line) => line.trim() === "<!-- aihub:optional -->")) continue;
+    // the block of a branch template keeps its own lines for the author to fill, never the empty-section text
+    if (!text && input.keepBody?.some((h) => normHeading(h) === normHeading(s.heading)) && stripComments(s.body)) {
+      out.push({ heading: s.heading, body: stripComments(s.body) });
+      filled.push({ heading: s.heading, by: "empty" });
+      continue;
+    }
     out.push({ heading: s.heading, body: text ?? empty });
     filled.push({ heading: s.heading, by: text ? by : "empty" });
   }
