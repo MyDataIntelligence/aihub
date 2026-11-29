@@ -1,35 +1,112 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { readState, setFolderOf, stateFile, withStateLock, writeState, type RunState } from "./e2e/state.js";
+import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
 import { gitCommonDir } from "./storyWorktrees.js";
+import { readSetFile } from "./setFile.js";
 
 /**
- * The goal of a story run: the user sets it (or Run End to End does) and the agent goes on until it is reached. While it is
- * active aihub runs on autopilot: a question that has a reversible default (draft PR, reuse a worktree, the default branch as
- * base) is answered with that default and a `chose:` line; only real blockers (sign-in, a real conflict, an irreversible step,
- * a missing team setting) still ask.
+ * The goal of a run: the user sets it (or Run End to End does) and the agent goes on until it is reached. A goal belongs to a
+ * story (its id) or to a free task without a story (`task-<slug>`, the same id as a free task's set). While it is active aihub
+ * runs on autopilot: a question that has a reversible default (draft PR, reuse a worktree, the default branch as base) is
+ * answered with that default and a `chose:` line; only real blockers (sign-in, a real conflict, an irreversible step, a missing
+ * team setting) still ask.
  */
+export interface GoalCriterion {
+  text: string;
+  result?: "pass" | "fail";
+  evidence?: string;
+  reason?: string;
+}
 export interface Goal {
   text: string;
   state: "active" | "paused" | "done";
   setAt: string;
   by?: "user" | "run";
+  /** a free task's own criteria (a story's criteria live in the story) */
+  criteria?: GoalCriterion[];
 }
 
-const EMPTY = (id: number): RunState => ({ schema: 1, id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" });
-const RUN_FILE = /^\.aihub-run-(\d+)\.json$/;
+/** A story id (a number) or a free task's id (`task-<slug>`). */
+export type GoalId = number | string;
 
-/** The story whose goal is meant: --id, else the one run file with a goal in the set folder here. */
-export function goalStory(ctx: Ctx, id?: number): number {
-  if (id) return id;
+const RUN_FILE = /^\.aihub-run-(\d+|task-[a-z0-9-]+)\.json$/;
+const GIT_RUN_FILE = /^run-(\d+|task-[a-z0-9-]+)\.json$/;
+const idFrom = (s: string): GoalId => (/^\d+$/.test(s) ? Number(s) : s);
+export const isTaskId = (id: GoalId): id is string => typeof id === "string";
+
+/** `--id 123`, `--id AB#123` or `--id task-<slug>`. */
+export function parseGoalId(v: string | undefined): GoalId | undefined {
+  if (v === undefined || v === "") return undefined;
+  const t = v.trim().replace(/^AB#/i, "");
+  if (/^\d+$/.test(t) && Number(t) > 0) return Number(t);
+  if (/^task-[a-z0-9-]+$/.test(t)) return t;
+  throw new AihubError(`--id is a story number or a task id (task-<slug>), not "${v}"`);
+}
+
+/** The run file of a goal: a story's run state, or a free task's next to it (the set folder, else the repository's .git/aihub). */
+export function goalFile(ctx: Ctx, id: GoalId): string {
+  if (!isTaskId(id)) return stateFile(ctx, id, "run");
   const set = setFolderOf(ctx.cwd);
-  const ids = set ? readdirSync(set).map((f) => RUN_FILE.exec(f)?.[1]).filter(Boolean).map(Number) : [];
-  const withGoal = ids.filter((n) => !!readGoalFile(join(set!, `.aihub-run-${n}.json`)));
-  if (withGoal.length === 1) return withGoal[0];
-  if (ids.length === 1) return ids[0];
-  throw new AihubError("which story? pass --id <story id>");
+  if (set) return join(set, `.aihub-run-${id}.json`);
+  const common = gitCommonDir(ctx.cwd);
+  if (common) return join(common, "aihub", `run-${id}.json`);
+  return join(configHome(ctx.env), "stories", `run-${id}.json`);
+}
+
+/** The run files with a goal here: the set folder's, else the repository's .git/aihub. */
+function goalFilesHere(ctx: Ctx): { id: GoalId; file: string }[] {
+  const set = setFolderOf(ctx.cwd);
+  const common = set ? undefined : gitCommonDir(ctx.cwd);
+  const dir = set ?? (common ? join(common, "aihub") : undefined);
+  if (!dir || !existsSync(dir)) return [];
+  const re = set ? RUN_FILE : GIT_RUN_FILE;
+  try {
+    return readdirSync(dir)
+      .map((f) => ({ m: re.exec(f), f }))
+      .filter((x) => x.m)
+      .map((x) => ({ id: idFrom(x.m![1]), file: join(dir, x.f) }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The goal meant: --id; else the one active goal here (a story's or a free task's); else the only goal here; else the free task
+ * of this set. `text` (goal set without --id): a new free task's id from the goal's text.
+ */
+export function goalStory(ctx: Ctx, id?: GoalId, text?: string): GoalId {
+  if (id !== undefined) return id;
+  const here = goalFilesHere(ctx).map((x) => ({ ...x, goal: readGoalFile(x.file) })).filter((x) => x.goal);
+  const active = here.filter((x) => x.goal!.state === "active");
+  if (active.length === 1) return active[0].id;
+  if (here.length === 1) return here[0].id;
+  const task = setTaskId(ctx);
+  if (task) return task;
+  if (text) return taskIdOf(text);
+  if (active.length > 1 || here.length > 1) throw new AihubError(`several goals here (${here.map((x) => x.id).join(", ")}): pass --id`);
+  throw new AihubError("no goal here: set one with aihub goal set --text \"<what is done when it is reached>\" (or --id <story>)");
+}
+
+/** The free task of the set this runs in (its set file), if it is one. */
+function setTaskId(ctx: Ctx): string | undefined {
+  const set = setFolderOf(ctx.cwd);
+  return set ? readSetFile(set)?.top.task?.id : undefined;
+}
+
+/** The id of a free task from its title: `task-` and its slug (the same rule as a free task's set). */
+export function taskIdOf(title: string): string {
+  const slug = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/g, "");
+  return `task-${slug || "untitled"}`;
 }
 
 function readGoalFile(file: string): Goal | undefined {
@@ -40,51 +117,40 @@ function readGoalFile(file: string): Goal | undefined {
   }
 }
 
-export function readGoal(ctx: Ctx, id: number): Goal | undefined {
-  return readGoalFile(stateFile(ctx, id, "run"));
+export function readGoal(ctx: Ctx, id: GoalId): Goal | undefined {
+  return readGoalFile(goalFile(ctx, id));
 }
 
-export function writeGoal(ctx: Ctx, id: number, change: (g: Goal | undefined) => Goal | undefined): Goal | undefined {
-  const file = stateFile(ctx, id, "run");
-  return withStateLock(file, () => {
-    const cur = readState<RunState & { goal?: Goal; autopilot?: boolean }>(file, EMPTY(id));
-    const next = change(cur.goal);
-    if (next) cur.goal = next;
-    else delete cur.goal;
-    cur.autopilot = next?.state === "active";
-    if (!cur.autopilot) delete cur.autopilot;
-    cur.updatedAt = new Date((ctx.now ?? Date.now)()).toISOString();
-    writeState(file, cur);
-    return next;
-  });
+export function writeGoal(ctx: Ctx, id: GoalId, change: (g: Goal | undefined) => Goal | undefined): Goal | undefined {
+  const file = goalFile(ctx, id);
+  const empty = { schema: 1, id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" } as unknown as RunState;
+  const cur = readState<RunState & { goal?: Goal; autopilot?: boolean }>(file, empty as RunState & { goal?: Goal; autopilot?: boolean });
+  const next = change(cur.goal);
+  if (next) cur.goal = next;
+  else delete cur.goal;
+  cur.autopilot = next?.state === "active";
+  if (!cur.autopilot) delete cur.autopilot;
+  cur.updatedAt = new Date((ctx.now ?? Date.now)()).toISOString();
+  writeState(file, cur);
+  return next;
 }
 
-/** Autopilot: AIHUB_AUTOPILOT=1 (0 switches it off), else an active goal in a run file of the set folder here. */
+/** Autopilot: AIHUB_AUTOPILOT=1 (0 switches it off), else an active goal here (a story's or a free task's). */
 export function autopilotOn(ctx: Ctx): boolean {
   const v = ctx.env.AIHUB_AUTOPILOT;
   if (v !== undefined && v !== "") return v !== "0";
-  // the run files: in the set folder, else (a plain clone or worktree) in the repository's .git/aihub
-  const set = setFolderOf(ctx.cwd);
-  const common = set ? undefined : gitCommonDir(ctx.cwd);
-  const dir = set ?? (common ? join(common, "aihub") : undefined);
-  const name = set ? RUN_FILE : /^run-(\d+)\.json$/;
-  if (!dir || !existsSync(dir)) return false;
-  try {
-    return readdirSync(dir).some((f) => name.test(f) && readGoalFile(join(dir, f))?.state === "active");
-  } catch {
-    return false;
-  }
+  return goalFilesHere(ctx).some((x) => readGoalFile(x.file)?.state === "active");
 }
 
 /** Open on the job board (`aihub jobs`): queued, running, stale, waiting (the user), and failed until it is started again. */
 const OPEN_JOB = new Set(["queued", "running", "stale", "waiting", "failed"]);
 
-/** Open tasks on the story's job board (`.aihub-jobs-<id>/`, one JSON file per task with a `state`); 0 without a board. */
-export function openJobs(ctx: Ctx, id: number): number {
-  const dir = join(dirname(stateFile(ctx, id, "run")), `.aihub-jobs-${id}`);
+/** Open tasks on the board of a story (`.aihub-jobs-<id>/` next to its run state) or of a free task (`--board <task id>`). */
+export function openJobs(ctx: Ctx, id: GoalId): number {
+  const dir = isTaskId(id) ? join(configHome(ctx.env), "jobs", id) : join(dirname(stateFile(ctx, id, "run")), `.aihub-jobs-${id}`);
   if (!existsSync(dir)) return 0;
   let n = 0;
-  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json") && !x.startsWith("_"))) {
     try {
       const s = String((JSON.parse(readFileSync(join(dir, f), "utf8").replace(/^\uFEFF/, "")) as { state?: string }).state ?? "").toLowerCase();
       if (OPEN_JOB.has(s)) n++;
@@ -116,4 +182,50 @@ export async function reachedByWork(ctx: Ctx, id: number): Promise<string | unde
     return undefined;
   }
   return undefined;
+}
+
+/**
+ * A free task's goal, from what can be seen here: its own criteria (all passed), the branch pushed (no commit only here), a PR
+ * open when the goal asks for one. What cannot be checked is a fact in the answer, never an error and never a pause.
+ */
+export async function taskCheck(ctx: Ctx, g: Goal): Promise<{ reached: boolean; missing: string[]; facts: string[] }> {
+  const missing: string[] = [];
+  const facts: string[] = [];
+  const crit = g.criteria ?? [];
+  const open = crit.map((c, i) => ({ c, n: i + 1 })).filter((x) => x.c.result !== "pass");
+  for (const x of open) missing.push(`criterion ${x.n} ${x.c.result === "fail" ? "failed" : "not proven"}: ${x.c.text}`);
+  const repos = reposHere(ctx);
+  const { tryGit } = await import("./gitx.js");
+  for (const r of repos) {
+    // the upstream, else origin/<the branch> (a branch pushed without -u)
+    let ahead = tryGit(r, ["rev-list", "--count", "@{upstream}..HEAD"]);
+    if (!ahead.ok) {
+      const b = tryGit(r, ["branch", "--show-current"]).out.trim();
+      if (b) ahead = tryGit(r, ["rev-list", "--count", `origin/${b}..HEAD`]);
+    }
+    if (!ahead.ok) facts.push(`${r}: not pushed yet (no branch on origin)`);
+    else if (Number(ahead.out) > 0) missing.push(`${r}: ${ahead.out} commit(s) not pushed`);
+    if (tryGit(r, ["status", "--porcelain"]).out.trim()) missing.push(`${r}: uncommitted changes`);
+  }
+  if (/\b(pr|pull request|pull-request)\b/i.test(g.text)) {
+    try {
+      const { repoClient } = await import("./context.js");
+      const { findActivePr } = await import("./ado.js");
+      const { currentBranch } = await import("./git.js");
+      const { client, root } = repoClient(ctx);
+      const pr = await findActivePr(client, currentBranch(root));
+      if (!pr) missing.push("no open pull request for this branch");
+    } catch (e) {
+      facts.push(`could not check the pull request (${String((e as Error).message).split("\n")[0].slice(0, 80)}); going on`);
+    }
+  }
+  if (!crit.length) facts.push("the goal has no criteria of its own: when it is done, run aihub goal done");
+  return { reached: crit.length > 0 && !missing.length, missing, facts };
+}
+
+/** The repositories this runs in: the set's, else the clone here. */
+function reposHere(ctx: Ctx): string[] {
+  const set = setFolderOf(ctx.cwd);
+  if (set) return (readSetFile(set)?.top.repos ?? []).map((r) => r.path).filter((p) => existsSync(p));
+  return gitCommonDir(ctx.cwd) ? [ctx.cwd] : [];
 }

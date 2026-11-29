@@ -90,6 +90,11 @@ export async function runCriteria(argv: string[], ctx: Ctx): Promise<void> {
   if (!["show", "status", "record", "proposal-file", "proposal", "apply"].includes(sub ?? "")) throw new AihubError(CRITERIA_USAGE);
   const v = parse(rest, { ...COMMON, criterion: { type: "string" }, result: { type: "string" }, evidence: { type: "string" }, reason: { type: "string" }, rev: { type: "string" }, take: { type: "string" } }).values as V;
   const json = !!v.json;
+  // a free task's goal (task-<slug>) has its criteria in the goal itself: record and status go there
+  if (typeof v.id === "string" && /^task-[a-z0-9-]+$/.test(v.id) && (sub === "record" || sub === "status")) {
+    const { run: goal } = await import("./goal.js");
+    return goal(sub === "record" ? ["criterion", "--id", v.id, "--n", String(v.criterion ?? ""), "--result", String(v.result ?? ""), ...(v.evidence ? ["--evidence", String(v.evidence)] : []), ...(v.reason ? ["--reason", String(v.reason)] : []), ...(json ? ["--json"] : [])] : ["show", "--id", v.id, ...(json ? ["--json"] : [])], ctx);
+  }
   await answer(ctx, json, async () => {
     const w = await import("../lib/e2e/workitem.js");
     const s = await stories(ctx, v);
