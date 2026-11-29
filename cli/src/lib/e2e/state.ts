@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { configHome } from "../configHome.js";
 import type { Ctx } from "../context.js";
+import { AihubError } from "../errors.js";
+import { renameInPlace, withFileLock } from "../fileLock.js";
 import { gitCommonDir } from "../storyWorktrees.js";
 import { readSetFile } from "../setFile.js";
 import { scanThisPc } from "../machineFolders.js";
@@ -59,11 +61,37 @@ export function readState<T>(file: string, empty: T): T {
   }
 }
 
-export function writeState(file: string, data: unknown): void {
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
-  renameSync(tmp, file);
+/**
+ * One read-change-write of a state file at a time, across processes (the CLI of every agent and the opencode plugin, which
+ * takes the same `<file>.lock`): read the file inside `fn`, so what is written starts from the newest version.
+ */
+export function withStateLock<T>(file: string, fn: () => T): T {
+  return withFileLock(`${file}.lock`, basename(file), fn);
+}
+
+function revOnDisk(file: string): number {
+  try {
+    return Number((JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as { rev?: unknown }).rev ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Writes a state file with the next `rev`. `data.rev` is the rev it was read at: when the file has another rev now, another
+ * writer came in between and nothing is written (no "the last one wins"); read it again, inside withStateLock. Returns the new rev.
+ */
+export function writeState(file: string, data: unknown): number {
+  return withStateLock(file, () => {
+    const disk = revOnDisk(file);
+    const read = Number((data as { rev?: unknown }).rev ?? 0) || 0;
+    if (read !== disk) throw new AihubError(`${basename(file)} changed since it was read (rev ${read}, now rev ${disk}); nothing was written: run the same command again`);
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ ...(data as object), rev: disk + 1 }, null, 2) + "\n", "utf8");
+    renameInPlace(tmp, file);
+    return disk + 1;
+  });
 }
 
 // ---- test status per criterion ---------------------------------------------------------------------------------------
@@ -82,6 +110,8 @@ export interface Record_ {
 export interface CriteriaState {
   schema: 1;
   id: number;
+  /** raised by every write (writeState) */
+  rev?: number;
   /** criterion key (criterionKey of its text) -> the last recorded result */
   records: Record<string, Record_>;
 }
@@ -91,6 +121,8 @@ export interface CriteriaState {
 export interface RunState {
   schema: 1;
   id: number;
+  /** raised by every write, by the CLI (writeState) and the opencode plugin alike */
+  rev?: number;
   running: boolean;
   step: number;
   total: number;

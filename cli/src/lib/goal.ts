@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
+import { readState, setFolderOf, stateFile, withStateLock, writeState, type RunState } from "./e2e/state.js";
 import { gitCommonDir } from "./storyWorktrees.js";
 
 /**
@@ -46,15 +46,17 @@ export function readGoal(ctx: Ctx, id: number): Goal | undefined {
 
 export function writeGoal(ctx: Ctx, id: number, change: (g: Goal | undefined) => Goal | undefined): Goal | undefined {
   const file = stateFile(ctx, id, "run");
-  const cur = readState<RunState & { goal?: Goal; autopilot?: boolean }>(file, EMPTY(id));
-  const next = change(cur.goal);
-  if (next) cur.goal = next;
-  else delete cur.goal;
-  cur.autopilot = next?.state === "active";
-  if (!cur.autopilot) delete cur.autopilot;
-  cur.updatedAt = new Date((ctx.now ?? Date.now)()).toISOString();
-  writeState(file, cur);
-  return next;
+  return withStateLock(file, () => {
+    const cur = readState<RunState & { goal?: Goal; autopilot?: boolean }>(file, EMPTY(id));
+    const next = change(cur.goal);
+    if (next) cur.goal = next;
+    else delete cur.goal;
+    cur.autopilot = next?.state === "active";
+    if (!cur.autopilot) delete cur.autopilot;
+    cur.updatedAt = new Date((ctx.now ?? Date.now)()).toISOString();
+    writeState(file, cur);
+    return next;
+  });
 }
 
 /** Autopilot: AIHUB_AUTOPILOT=1 (0 switches it off), else an active goal in a run file of the set folder here. */
