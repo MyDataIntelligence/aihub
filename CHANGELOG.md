@@ -2,8 +2,9 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
-## Unreleased
+## 1.14.0
 
+- aihub never deletes work items or variable libraries, also not with `--yes`: `workitem delete` and `library delete` are always refused, `fabric item delete` and the api refuse a VariableLibrary, and the opencode agents refuse `az boards work-item delete*` and `az pipelines variable-group delete*`.
 - `aihub fabric sql` and `livy run` may now add and change data, never remove it: SELECT, CREATE, INSERT, UPDATE, MERGE and ALTER … ADD are allowed; DELETE, DROP, TRUNCATE, INSERT OVERWRITE, CREATE OR REPLACE / REPLACE TABLE, ALTER … DROP, VACUUM and RESTORE are always refused (also with --yes; comments, case and several statements checked). A change prints the rows affected; a lakehouse is changed through Livy (its SQL endpoint is read-only); a change in ACC/PRD shows the facts and asks first (exit 3, then --yes). Warm Livy sessions only in DEV/feature workspaces.
 - Several queries in one call: `aihub fabric sql --query A --query B` (or `--query-file` with `;`) and `livy run --code A --code B`; through Livy ONE session start for all of them, through the SQL endpoint up to 15 at a time; one block per query, exit 1 when one failed. A Livy session is kept warm `fabric.livyKeepWarmSeconds` (default 120) for the next call on the same lakehouse and then closed by a detached reaper (always within an hour). The PR data diff uses one call per workspace: one Livy session per lakehouse instead of one per query.
 - `aihub pr tests add` writes what was checked and what really came out: `--checked`, `--expected`, `--actual`, `--criterion`, `--details-file` (a closed comment linked from the row), also for a test without a run (`--link <url> --name`); the table has the columns test · what was checked · expected · actual · evidence. A status and a link alone are refused (`--as-is` when the user wants it). `aihub fabric run --wait` prints the facts a result can quote: the duration and the rows read and copied per Copy activity.
