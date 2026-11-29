@@ -17,7 +17,7 @@ Each one answers in at most 5 lines: cause, one evidence line copied literally f
 
 ## 2. Hypotheses side by side
 
-Only in dev and test. Start the runs that test the hypotheses together: `aihub pipeline run --name A --name B --branch <b>` (at most 6; a pipeline or branch that reads as ACC or PRD is refused), Robot suites with `aihub robot run --suite S --no-wait`, Fabric items in one `aihub fabric run --item A --item B`. Then `aihub wait --run 1 --run 2 --robot 3`: it answers as soon as the first one ends and names the ones still running; act on it and wait again for the rest.
+Only in dev and test. Start the runs that test the hypotheses together: `aihub pipeline run --name A --name B --branch <b>` (at most 6; a pipeline or branch that reads as ACC or PRD is refused), Robot suites with `aihub robot run --suite S --no-wait`, Fabric items in one `aihub fabric run --item A --item B`. Then `aihub wait --run 1 --run 2 --robot 3 --first`: it answers as soon as the first one ends; act on it and wait again for the rest.
 
 A check of under a minute: test the hypotheses one after the other instead.
 

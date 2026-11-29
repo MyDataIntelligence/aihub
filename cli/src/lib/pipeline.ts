@@ -378,7 +378,7 @@ export const MAX_RUNS_AT_ONCE = 6;
 /**
  * `aihub pipeline run --name A --name B [--branch b]`: several pipelines queued side by side on one branch, for diagnosis. Only dev and
  * test: a pipeline or branch that reads as ACC or PRD is refused before anything is queued, and at most MAX_RUNS_AT_ONCE at a time.
- * Follow them with `aihub wait --run <id> --run <id>` (the first that ends answers).
+ * Follow them with `aihub wait --run <id> --run <id> --first` (the first that ends answers).
  */
 export async function pipelineRunMany(ctx: Ctx, o: { names: string[]; branch?: string; paramsFile?: string; json?: boolean }): Promise<string> {
   const names = [...new Set(o.names.map((n) => n.trim()).filter(Boolean))];
@@ -399,7 +399,7 @@ export async function pipelineRunMany(ctx: Ctx, o: { names: string[]; branch?: s
   const ok = runs.filter((r): r is { name: string; id: number } => "id" in r);
   return [
     ...runs.map((r) => ("id" in r ? `queued ${r.name} on ${branch}: run ${r.id}` : `not queued ${r.name}: ${r.error}`)),
-    ...(ok.length > 1 ? [`follow them: aihub wait ${ok.map((r) => `--run ${r.id}`).join(" ")}`] : []),
+    ...(ok.length > 1 ? [`follow them: aihub wait ${ok.map((r) => `--run ${r.id}`).join(" ")} --first`] : []),
   ].join("\n");
 }
 

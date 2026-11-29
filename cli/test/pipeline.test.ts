@@ -147,7 +147,7 @@ describe("aihub pipeline run with several --name: side by side, dev and test onl
   it("queues them on one branch, in the order given, and says how to wait for the first", async () => {
     const { ctx, lines, f } = ctxWith([defs, post()]);
     expect(await main(["pipeline", "run", "--name", "test-project-ci", "--name", "tests-b", "--branch", "feature/5-x"], ctx, commands)).toBe(0);
-    expect(lines.join("\n").split("\n")).toEqual(["queued test-project-ci on feature/5-x: run 101", "queued tests-b on feature/5-x: run 102", "follow them: aihub wait --run 101 --run 102"]);
+    expect(lines.join("\n").split("\n")).toEqual(["queued test-project-ci on feature/5-x: run 101", "queued tests-b on feature/5-x: run 102", "follow them: aihub wait --run 101 --run 102 --first"]);
     expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(2);
   });
 

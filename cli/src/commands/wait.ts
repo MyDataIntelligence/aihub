@@ -17,9 +17,9 @@ class WaitAgain extends AihubError {
  * user's `aihub watch --notify` stays for the user. Nothing is recorded or notified: the answer is the output.
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
-  const all = parse(argv, {
-    run: { type: "string", multiple: true },
-    robot: { type: "string", multiple: true },
+  const v = parse(argv, {
+    run: { type: "string" },
+    robot: { type: "string" },
     "fabric-job": { type: "string" },
     pr: { type: "string" },
     branch: { type: "string" },
@@ -28,20 +28,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     interval: { type: "string" },
     json: { type: "boolean" },
   }).values;
-  const builds = [...(all.run ?? []).map((x) => ({ kind: "run" as const, ref: x })), ...(all.robot ?? []).map((x) => ({ kind: "robot" as const, ref: x }))];
-  // under the shell-tool limit of the agent clients (opencode: 300 s), so the agent gets an answer and calls again
-  const maxMs = parseDuration(all.max ?? "4m", 4 * 60_000, { flag: "--max", unitRequired: true });
-  // at most one REST call per 10 s (the speed rules): a shorter --interval is raised to 10 s
-  const intervalMs = Math.max(10_000, parseDuration(all.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true }));
-  if (builds.length > 1) {
-    if (all["fabric-job"] || all.pr || all.branch || all.until) throw new AihubError("several runs: only --run and --robot together (the first that ends answers)");
-    return waitFirst(ctx, builds, maxMs, intervalMs, !!all.json);
-  }
-  const v = { ...all, run: all.run?.[0], robot: all.robot?.[0] };
   const runs = [v.run, v.robot, v["fabric-job"]].filter(Boolean).length;
-  if (runs > 1 || (runs && (v.pr || v.branch)) || (v.pr && v.branch)) throw new AihubError("aihub wait follows one thing: --run, --robot, --fabric-job, --pr or --branch (several --run/--robot: the first that ends)");
-  if (!runs && !v.pr && !v.branch) throw new AihubError("usage: aihub wait --run <id|link> [--run ...] | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until done|comment|vote] [--max 4m]");
+  if (runs > 1 || (runs && (v.pr || v.branch)) || (v.pr && v.branch)) throw new AihubError("aihub wait follows one thing: --run, --robot, --fabric-job, --pr or --branch");
+  if (!runs && !v.pr && !v.branch) throw new AihubError("usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until done|comment|vote] [--max 4m]");
   if (runs && v.until) throw new AihubError("--until is for --pr and --branch; a run waits until it ends");
+  // under the shell-tool limit of the agent clients (opencode: 300 s), so the agent gets an answer and calls again
+  const maxMs = parseDuration(v.max ?? "4m", 4 * 60_000, { flag: "--max", unitRequired: true });
+  // at most one REST call per 10 s (the speed rules): a shorter --interval is raised to 10 s
+  const intervalMs = Math.max(10_000, parseDuration(v.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true }));
   const { repoClient } = await import("../lib/context.js");
   const { root } = repoClient(ctx);
   const watch = await import("../lib/watch.js");
@@ -82,43 +76,4 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (r.reason === "error") throw new AihubError(`aihub wait stopped: ${r.message}`);
   ctx.out(v.json ? JSON.stringify({ done: true, what, failed: r.failed, outcome: r.message }) : r.message);
-}
-
-/**
- * Several runs at once (`--run A --run B --robot C`): one look at all of them per interval (side by side), and the answer as soon as
- * the first one ends, with the ones still running, so the agent acts on it while the rest goes on. Nothing yet before --max: exit 6.
- */
-async function waitFirst(ctx: Ctx, list: { kind: "run" | "robot"; ref: string }[], maxMs: number, intervalMs: number, json: boolean): Promise<void> {
-  const { repoClient } = await import("../lib/context.js");
-  const { parseRunRef } = await import("../lib/pipeline.js");
-  const { summarize } = await import("../lib/robot.js");
-  const { client } = repoClient(ctx);
-  const now = ctx.now ?? Date.now;
-  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const targets = list.map((t) => ({ ...t, build: parseRunRef(t.ref) }));
-  const label = (t: (typeof targets)[number]) => `${t.kind} ${t.build}`;
-  const start = now();
-  type B = { id: number; status?: string; result?: string; buildNumber?: string; sourceBranch?: string; definition?: { name?: string } };
-  for (;;) {
-    const seen = await Promise.all(targets.map((t) => client.get<B>(`build/builds/${t.build}`)));
-    const ended = targets.map((t, i) => ({ t, b: seen[i] })).filter((x) => x.b.status === "completed");
-    if (ended.length) {
-      const running = targets.filter((t) => !ended.some((e) => e.t === t)).map(label);
-      const outcomes = await Promise.all(
-        ended.map(async ({ t, b }) => {
-          const branch = (b.sourceBranch ?? "").replace(/^refs\/heads\//, "");
-          const head = `${label(t)} (${b.definition?.name ?? b.buildNumber ?? ""}) ${b.result ?? "completed"}${branch ? ` on ${branch}` : ""}`;
-          const message = t.kind === "robot" ? (await summarize(client, b as never).catch(() => head)).split("\n").slice(0, 4).join(" | ") : head;
-          return { what: label(t), failed: b.result !== "succeeded", outcome: message };
-        }),
-      );
-      if (json) return void ctx.out(JSON.stringify({ done: true, ended: outcomes, running }));
-      return void ctx.out([...outcomes.map((o) => o.outcome), running.length ? `still running: ${running.join(", ")} (aihub wait again with those)` : "all ended"].join("\n"));
-    }
-    if (now() - start + intervalMs > maxMs) {
-      if (json) ctx.out(JSON.stringify({ done: false, running: targets.map(label) }));
-      throw new WaitAgain(`still waiting: none of ${targets.map(label).join(", ")} ended after ${Math.round(maxMs / 60000)} min; run the same aihub wait again`);
-    }
-    await sleep(intervalMs);
-  }
 }
