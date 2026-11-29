@@ -2,6 +2,9 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- The orchestrator's model (`AIHUB_MODEL_ORCHESTRATOR` / `subagentModels.orchestrator`) now really applies on opencode 2.0: 2.0 ignores the `model:` line of the main agent's file (it ran on opencode's free default model) and takes the chat's model only from `opencode.json`. The set's opencode.json that Run End to End writes (YOLO on and off) now carries `model`; subagents keep the model of their own file, which 2.0 does use. `aihub doctor` says where the chat's model comes from.
 ## 1.16.0
 
 <<<<<<< HEAD

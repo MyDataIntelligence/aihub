@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { BrowseError } from "../browse/core.js";
 import { configHome } from "../configHome.js";
 import { withRealPath } from "../opencodePermission.js";
+import { subagentModels } from "../install.js";
 import type { Ctx } from "../context.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./state.js";
 
@@ -114,18 +115,36 @@ export const LIMIT_DENY = [
 export function agentOnlyOf(text: string): string | undefined {
   try {
     const j = JSON.parse(text) as Record<string, unknown>;
-    const keys = Object.keys(j).filter((k) => k !== "$schema");
+    const keys = Object.keys(j).filter((k) => k !== "$schema" && k !== "model");
     return keys.length === 1 && keys[0] === "default_agent" && typeof j.default_agent === "string" ? j.default_agent : undefined;
   } catch {
     return undefined;
   }
 }
-const agentOnlyText = (agent: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: agent }, null, 2) + "\n";
+/**
+ * The chat's model goes into the folder's config too: opencode 2.0 ignores the `model:` of the primary agent's file (a subagent's
+ * is used), only `model` in opencode.json or `--model` choose the chat's model.
+ */
+const agentOnlyText = (agent: string, model?: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: agent, ...(model ? { model } : {}) }, null, 2) + "\n";
 
-export function yoloConfig(storiesDir?: string, agent?: string): Record<string, unknown> {
+/** Two configs that differ only in their `model` (the model setting changed since): still aihub's. */
+function sameButModel(a: string, b: string): boolean {
+  try {
+    const x = JSON.parse(a) as Record<string, unknown>;
+    const y = JSON.parse(b) as Record<string, unknown>;
+    delete x.model;
+    delete y.model;
+    return JSON.stringify(x) === JSON.stringify(y);
+  } catch {
+    return false;
+  }
+}
+
+export function yoloConfig(storiesDir?: string, agent?: string, model?: string): Record<string, unknown> {
   return {
     $schema: "https://opencode.ai/config.json",
     ...(agent ? { default_agent: agent } : {}),
+    ...(agent && model ? { model } : {}),
     permission: {
       edit: "allow",
       webfetch: "allow",
@@ -152,20 +171,24 @@ export function yolo(ctx: Ctx, o: { on: boolean; folder?: string }): { yolo: boo
   // the agent the folder's chat starts with: from the agent-only file, or from YOLO's own file (the mark keeps it)
   const markInfo = existsSync(mark) ? (JSON.parse(readFileSync(mark, "utf8")) as { agent?: string }) : {};
   const agent = (current !== undefined ? agentOnlyOf(current) : undefined) ?? markInfo.agent;
-  const text = JSON.stringify(yoloConfig(stories, agent), null, 2) + "\n";
+  // the orchestrator's model (AIHUB_MODEL_ORCHESTRATOR / subagentModels.orchestrator): opencode 2.0 takes the chat's model only from here
+  const model = agent ? subagentModels(ctx.env).orchestrator : undefined;
+  const text = JSON.stringify(yoloConfig(stories, agent, model), null, 2) + "\n";
   if (o.on) {
-    if (current !== undefined && !existsSync(mark) && current !== text && !agentOnlyOf(current)) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
+    if (current !== undefined && !existsSync(mark) && current !== text && !sameButModel(current, text) && !agentOnlyOf(current)) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
     writeFileSync(file, text, "utf8");
     writeFileSync(mark, JSON.stringify({ schema: 1, on: new Date((ctx.now ?? Date.now)()).toISOString(), ...(agent ? { agent } : {}) }) + "\n", "utf8");
     return { yolo: true, folder, file };
   }
   if (current === undefined || agentOnlyOf(current)) {
+    // the agent-only file stays, with the chat's model as configured now
+    if (current !== undefined && agent && current !== agentOnlyText(agent, model)) writeFileSync(file, agentOnlyText(agent, model), "utf8");
     rmSync(mark, { force: true });
     return { yolo: false, folder, file };
   }
-  if (current === text) {
+  if (current === text || sameButModel(current, text)) {
     // YOLO off: the agent-only file comes back when there was one, else the file goes
-    if (agent) writeFileSync(file, agentOnlyText(agent), "utf8");
+    if (agent) writeFileSync(file, agentOnlyText(agent, model), "utf8");
     else rmSync(file, { force: true });
     rmSync(mark, { force: true });
     return { yolo: false, folder, file };
