@@ -53,6 +53,11 @@ describe("Run End to End in the bar: arguments", () => {
     expect(needsStart("aihub: story 4711 has no branches yet; link one with: ...")).toBe(true);
   });
 
+  it("the run state carries the error of the agent's session", () => {
+    expect(runStateOf({ id: 1, running: true, step: 2, total: 8, error: "EPROTO: TLS handshake failed" })).toMatchObject({ running: true, error: "EPROTO: TLS handshake failed" });
+    expect("error" in runStateOf({ id: 1, running: true })).toBe(false);
+  });
+
   it("the run state says when the user pressed Stop", () => {
     expect(runStateOf({ id: 1, running: false, stopped: true, step: 2, total: 5 })).toMatchObject({ running: false, stopped: true });
     expect(runStateOf({ id: 1, running: false, step: 5, total: 5 }).stopped).toBe(false);

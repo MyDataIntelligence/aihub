@@ -108,4 +108,8 @@ export interface RunState {
   waitingFor?: "plan" | "input" | "approval";
   /** the plan file the agent wrote, when it waits for the plan */
   planFile?: string;
+  /** who set the waiting: "opencode" (a permission prompt or question) or "idle" (the turn ended); absent when the agent wrote it */
+  waitingBy?: string;
+  /** the agent's session stopped on an error (a TLS or network error of the model, ...): a short reason */
+  error?: string;
 }

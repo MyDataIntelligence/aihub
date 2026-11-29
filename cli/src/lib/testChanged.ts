@@ -1,3 +1,4 @@
+import { countsOf, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
 import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
@@ -121,6 +122,8 @@ export interface TestChangedOpts {
   base?: string;
   run?: boolean;
   json?: boolean;
+  /** the acceptance criterion this run proves (kept with the run for the criteria table) */
+  criterion?: number;
 }
 
 /** The branch this work targets and its merge base: --base, the team's default target for the repository, origin's default branch. */
@@ -138,7 +141,7 @@ export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target:
   return { target, base, team };
 }
 
-export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string) => number = defaultRunner): string {
+export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string) => number | { code: number; output: string } = defaultRunner): string {
   const root = repoRoot(ctx.cwd);
   const { target, base, team } = resolveBase(ctx, root, o.base);
   const cfg = ((team as { tests?: TestsConfig }).tests ?? {}) as TestsConfig;
@@ -166,20 +169,34 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     if (plan.unmapped.length) lines.push(`no test found for: ${plan.unmapped.join(", ")} (add tests.map in team.yaml, or write the test)`);
   }
   const runnable = [...plan.commands, ...dbt.filter((d) => d.command && !d.needsWorkspace).map((d) => d.command!)];
+  const runs: LocalRun[] = [];
   if (o.run && runnable.length) {
+    // each outcome is kept for the PR (lib/localTests.ts): pr create / pr update put it in the test table, honestly as a local run
+    const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
+    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
     for (const c of runnable) {
       if (!o.json) lines.push(`running: ${c}`);
-      const code = runner(c, root);
+      const started = Date.now();
+      const r = runner(c, root);
+      const code = typeof r === "number" ? r : r.code;
+      const output = typeof r === "number" ? "" : r.output;
+      const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}) };
+      runs.push(run);
+      if (branch) recordLocalRun(root, run);
       if (code !== 0) {
         if (!o.json) for (const l of lines) ctx.out(l);
         throw new AihubError(`tests failed (exit ${code}): ${c}`);
       }
     }
-    if (!o.json) lines.push("changed tests passed");
+    if (!o.json) lines.push(`changed tests passed (${runs.map((r) => outcomeOf(r, false)).join("; ")}); kept for the PR: aihub pr create / pr update put it in the test table`);
   }
-  return o.json ? JSON.stringify({ ...result, ran: !!o.run && runnable.length > 0 }) : lines.join("\n");
+  return o.json ? JSON.stringify({ ...result, ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}) }) : lines.join("\n");
 }
 
-function defaultRunner(cmd: string, cwd: string): number {
-  return spawnSync(cmd, { cwd, shell: true, stdio: "inherit" }).status ?? 1;
+/** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */
+function defaultRunner(cmd: string, cwd: string): { code: number; output: string } {
+  const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] });
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  return { code: r.status ?? 1, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
 }
