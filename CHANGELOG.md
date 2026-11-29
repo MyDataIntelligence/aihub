@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- A subagent never types a long path itself: `aihub jobs add --folder <repo folder>` checks the folder once (a wrong one is refused), and `aihub jobs start` prints it (`work in: …`); `aihub-repo` works in exactly that folder. In the core measurement (G3) 3 of 4 hangs were a shell call with a garbled working folder that does not exist (opencode 2.0's shell then never returns).
+
 ## 1.17.0
 
 - Answer a waiting agent from the bar: `aihub jobs answer` and `aihub story answer` send the answer to the waiting job or run; the board and the run state carry the question.
