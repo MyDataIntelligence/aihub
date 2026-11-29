@@ -165,3 +165,20 @@ describe("aihub wait --board: the jobs of a board without a story", () => {
     expect(c.lines.join("\n")).toContain("job T1 (fix the test) done: test green");
   });
 });
+
+describe("aihub wait on a board: a job that hangs is reported, not waited for forever", () => {
+  it("a running job without an update for its stale time comes back as stale (failed) with the way out", async () => {
+    const { tmp, ctxFor: cf, fakeFetch: ff } = await import("./helpers.js");
+    const { boardFor, addJob, setState } = await import("../src/lib/jobs.js");
+    const c = cf(tmp(), ff([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: tmp("aihub-cfg-") };
+    const big = { cores: 64, freeBytes: 64 * 1024 ** 3 };
+    const b = boardFor(c.ctx, { board: "story-x" });
+    addJob(b, { task: "repo c", agent: "aihub-repo" }, Date.now(), big);
+    setState(b, "T1", "running", {}, Date.now(), big);
+    c.ctx.now = () => Date.now() + 20 * 60_000;
+    c.ctx.sleep = async () => {};
+    expect(await main(["wait", "--board", "story-x"], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toMatch(/job T1 \(repo c\) stale: no update for 20 min; start it again with aihub-retry/);
+  });
+});
