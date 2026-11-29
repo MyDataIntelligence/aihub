@@ -18,7 +18,7 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 - Acceptance criteria from Azure DevOps, each with how tested and proof:
 {{criteria}}
 - Tasks: {{tasks}}
-- First line: `Approach: alone - <why>` or `Approach: N subagents (<parts>) - <why>`. Count again after each step; changed: `Approach changed: <old> -> <new> - <why>`. The user's word wins ("with subagents", "alone").
+- First line, with the real reason, then go on in the same turn: e.g. `Approach: alone - 1 repo, 2 files` or `Approach: 3 subagents (orders, service, fabric) - 8+ files each`. Count again after each step; changed: e.g. `Approach changed: alone -> 1 subagent (PR text) - the Fabric run takes 6 min`. The user's word wins ("with subagents", "alone").
 - The story touches several repositories with 3+ minutes of work each (or long tests or Fabric runs): follow the skill `orchestrate` (one `aihub-repo` per repository, you read no code or logs yourself). Small changes, also over several repositories: do it yourself, tool calls side by side.
 
 ## Definition of done
