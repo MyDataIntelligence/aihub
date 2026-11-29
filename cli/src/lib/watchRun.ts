@@ -36,6 +36,8 @@ export interface RunWatchDeps {
   record?: boolean;
   /** Test hook: how a Fabric job is read (default: the Fabric REST client). */
   fabricJob?: (t: Extract<RunTarget, { kind: "fabric" }>) => Promise<{ status: string; failure?: string }>;
+  /** `aihub wait --first`: another thing already answered; stop after the current poll. */
+  stop?: () => boolean;
 }
 
 interface Outcome {
@@ -109,5 +111,6 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
     // the subagent's job stays fresh on the board while it waits (a Fabric job, a pipeline, a PR)
     heartbeat(ctx, `waiting for ${targetLabel(target)}`);
     await sleep(spec.intervalMs);
+    if (deps.stop?.()) return { reason: "stopped" };
   }
 }

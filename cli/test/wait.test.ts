@@ -67,12 +67,83 @@ describe("aihub wait: the agent waits in the foreground for an outcome", () => {
     expect(s.lines).toEqual(["no pipeline run or check on PR !5 after 1 min: nothing to wait for"]);
   });
 
-  it("one thing at a time, and --until only for a PR or branch", async () => {
+  it("usage, --first or --all, and --until only for a PR, a branch or a story", async () => {
     const s = setup([]);
     expect(await main(["wait"], s.ctx)).toBe(1);
     expect(s.errs.join("\n")).toMatch(/usage: aihub wait/);
-    expect(await main(["wait", "--run", "1", "--pr", "2"], s.ctx)).toBe(1);
+    expect(await main(["wait", "--run", "1", "--run", "2", "--first", "--all"], s.ctx)).toBe(1);
+    expect(s.errs.join("\n")).toContain("--first or --all, not both");
     expect(await main(["wait", "--run", "1", "--until", "vote"], s.ctx)).toBe(1);
     expect(s.errs.join("\n")).toContain("--until is for --pr and --branch");
+  });
+});
+
+const run = (id: number, status: string, result?: string) => ({ ...build(status, result), id, definition: { name: `ci-${id}` } });
+
+/** A run that is in progress for `polls` reads, then completed with `result`. */
+const runRoute = (id: number, polls: number, result: string): Route => {
+  let n = 0;
+  return { match: new RegExp(`build/builds/${id}\\?`), respond: () => ({ body: n++ < polls ? run(id, "inProgress") : run(id, "completed", result) }) };
+};
+
+describe("aihub wait with several things: side by side, one line per outcome", () => {
+  it("--all (the default): every outcome as it comes, then exit 0", async () => {
+    const s = setup([runRoute(77, 0, "succeeded"), runRoute(78, 2, "failed")]);
+    expect(await main(["wait", "--run", "77", "--run", "78"], s.ctx)).toBe(0);
+    expect(s.lines).toEqual(["run 77 (ci-77) succeeded on feature/12-export", "run 78 (ci-78) failed on feature/12-export"]);
+  });
+
+  it("--first: the first outcome only; the other is not waited for", async () => {
+    let polls78 = 0;
+    const s = setup([
+      runRoute(77, 1, "succeeded"),
+      { match: /build\/builds\/78\?/, respond: () => (polls78++, { body: run(78, "inProgress") }) },
+    ]);
+    expect(await main(["wait", "--run", "77", "--run", "78", "--first", "--json"], s.ctx)).toBe(0);
+    expect(s.lines.map((l) => JSON.parse(l))).toEqual([{ done: true, what: "run 77", failed: false, outcome: "run 77 (ci-77) succeeded on feature/12-export" }]);
+    expect(polls78).toBeLessThanOrEqual(3);
+  });
+
+  it("--all with one still running at --max: the answered line, then exit 6 naming what is still open", async () => {
+    const s = setup([runRoute(77, 0, "succeeded"), { match: /build\/builds\/78\?/, respond: () => ({ body: run(78, "inProgress") }) }], 20_000);
+    expect(await main(["wait", "--run", "77", "--run", "78", "--max", "1m"], s.ctx)).toBe(6);
+    expect(s.lines).toEqual(["run 77 (ci-77) succeeded on feature/12-export"]);
+    expect(s.errs.join("\n")).toContain("still waiting on run 78 after 1 min; run the same aihub wait again");
+  });
+
+  it("--id <story>: its open pull requests (also in another repository) and the open jobs on its board", async () => {
+    const pr = (id: number, status: string, repo: string) => ({ pullRequestId: id, status, sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [], repository: { name: repo } });
+    const asked: string[] = [];
+    const s = setup([
+      { match: /wit\/workitems\/123\?/, respond: () => ({ body: { relations: [5, 6, 7].map((n) => ({ rel: "ArtifactLink", url: `vstfs:///Git/PullRequestId/p1%2Fr1%2F${n}` })) } }) },
+      { match: /git\/pullrequests\/5\?/, respond: () => ({ body: pr(5, "active", "test-repo") }) },
+      { match: /git\/pullrequests\/6\?/, respond: () => ({ body: pr(6, "active", "other-repo") }) },
+      { match: /git\/pullrequests\/7\?/, respond: () => ({ body: pr(7, "completed", "test-repo") }) },
+      { match: /pullrequests\/\d+\/threads/, respond: () => ({ body: { value: [] } }) },
+      { match: /repositories\/([^/?]+)\/pullrequests\/(\d+)\?/, respond: (c) => (asked.push(c.url), { body: pr(Number(/pullrequests\/(\d+)/.exec(c.url)![1]), "active", "x") }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
+      { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+      { match: /git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "r1", project: { id: "p1" } } }) },
+    ]);
+    const { addJob, boardFor, setState } = await import("../src/lib/jobs.js");
+    const b = boardFor(s.ctx, { id: "123" });
+    addJob(b, { task: "build repo-a", start: true }, Date.now(), { cores: 8, freeBytes: 16 * 1024 ** 3 });
+    // the job ends while the wait is running
+    let sleeps = 0;
+    s.ctx.sleep = async () => {
+      if (++sleeps === 2) setState(b, "T1", "done", { last: "pushed" }, Date.now(), { cores: 8, freeBytes: 16 * 1024 ** 3 });
+    };
+    const code = await main(["wait", "--id", "123"], s.ctx);
+    expect(s.errs.join("\n")).toBe("");
+    expect(code).toBe(0);
+    expect([...s.lines].sort()).toEqual(["PR !5: no checks or build policies, ready for review", "PR !6 (other-repo): no checks or build policies, ready for review", "job T1 (build repo-a) done: pushed"]);
+    // the completed PR 7 is not followed; PR 6 is read in its own repository
+    expect(s.lines.join("\n")).not.toContain("!7");
+  });
+
+  it("--id with nothing open: one line, exit 0", async () => {
+    const s = setup([{ match: /wit\/workitems\/124\?/, respond: () => ({ body: { relations: [] } }) }]);
+    expect(await main(["wait", "--id", "124"], s.ctx)).toBe(0);
+    expect(s.lines).toEqual(["story 124: no open pull request or job to wait for"]);
   });
 });

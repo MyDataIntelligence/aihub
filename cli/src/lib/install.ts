@@ -145,24 +145,36 @@ export function pluginEntries(version = cliVersion(), source: "opencode" | "open
 const opencodePluginDir = (skillsDir: string) => join(dirname(skillsDir), "plugin");
 
 /**
- * The models of the subagents: cheap (most subagents) and strong (a red pipeline, a second try). AIHUB_MODEL_CHEAP and
- * AIHUB_MODEL_STRONG, else `subagentModels: { cheap, strong }` in <config home>/settings.json. Not set: the subagent uses the
- * model of the chat that starts it (opencode's own default), so a colleague with another provider needs no setting.
+ * The models of the aihub agents: orchestrator (the main `aihub` agent; default the strong model), cheap (most subagents) and
+ * strong (a red pipeline, a second try). AIHUB_MODEL_ORCHESTRATOR, AIHUB_MODEL_CHEAP and AIHUB_MODEL_STRONG, else
+ * `subagentModels: { orchestrator, cheap, strong }` in <config home>/settings.json. Not set: the agent uses the model of the chat
+ * (opencode's own default), so a colleague with another provider needs no setting. A flex-tier model is never used.
  */
-export function subagentModels(env: NodeJS.ProcessEnv): { cheap?: string; strong?: string } {
-  let file: { cheap?: unknown; strong?: unknown } = {};
+export type ModelTier = "orchestrator" | "cheap" | "strong";
+export const isFlexModel = (m: string): boolean => /(^|[^a-z])flex([^a-z]|$)/i.test(m);
+
+export function subagentModels(env: NodeJS.ProcessEnv): Partial<Record<ModelTier, string>> & { refused?: string[] } {
+  let file: { orchestrator?: unknown; cheap?: unknown; strong?: unknown } = {};
   try {
     file = (JSON.parse(readFileSync(join(configHome(env), "settings.json"), "utf8")) as { subagentModels?: typeof file }).subagentModels ?? {};
   } catch {
     /* no settings file */
   }
-  const pick = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-  return { cheap: pick(env.AIHUB_MODEL_CHEAP) ?? pick(file.cheap), strong: pick(env.AIHUB_MODEL_STRONG) ?? pick(file.strong) };
+  const refused: string[] = [];
+  const pick = (v: unknown) => {
+    if (typeof v !== "string" || !v.trim()) return undefined;
+    if (isFlexModel(v)) return void refused.push(v.trim());
+    return v.trim();
+  };
+  const cheap = pick(env.AIHUB_MODEL_CHEAP) ?? pick(file.cheap);
+  const strong = pick(env.AIHUB_MODEL_STRONG) ?? pick(file.strong);
+  const orchestrator = pick(env.AIHUB_MODEL_ORCHESTRATOR) ?? pick(file.orchestrator) ?? strong;
+  return { orchestrator, cheap, strong, ...(refused.length ? { refused } : {}) };
 }
 
-/** An agent file's `model: "{{aihub.model.cheap|strong}}"` line: the configured model, or no line at all. */
-export function withModels(content: string, models: { cheap?: string; strong?: string }): string {
-  return content.replace(/^model: "\{\{aihub\.model\.(cheap|strong)\}\}"\r?\n/m, (_m, tier: "cheap" | "strong") => (models[tier] ? `model: ${JSON.stringify(models[tier])}\n` : ""));
+/** An agent file's `model: "{{aihub.model.orchestrator|cheap|strong}}"` line: the configured model, or no line at all. */
+export function withModels(content: string, models: Partial<Record<ModelTier, string>>): string {
+  return content.replace(/^model: "\{\{aihub\.model\.(orchestrator|cheap|strong)\}\}"\r?\n/m, (_m, tier: ModelTier) => (models[tier] ? `model: ${JSON.stringify(models[tier])}\n` : ""));
 }
 
 /** The optional aihub agents of one client (agents/<source> in the pack). */

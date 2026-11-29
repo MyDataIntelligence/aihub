@@ -45,9 +45,25 @@ async function local(sub: string, argv: string[], ctx: Ctx): Promise<void> {
   for (const s of suites) ctx.out(`${s.rel}: ${s.tests.map((t) => t.name).join("; ") || "no test cases"}`);
 }
 
+/** aihub robot logs --run <id|link> [--json]: the failing Robot tests of a pipeline run with their messages (test results, else output.xml). */
+async function logs(argv: string[], ctx: Ctx): Promise<void> {
+  let v: Record<string, string | boolean | undefined>;
+  try {
+    v = parseArgs({ args: argv, options: { run: { type: "string" }, json: { type: "boolean" } } }).values;
+  } catch (e) {
+    throw new AihubError((e as Error).message);
+  }
+  if (!v.run) throw new AihubError("usage: aihub robot logs --run <id|link> [--json]");
+  const { parseRunRef } = await import("../lib/pipeline.js");
+  const { robotRunLog, formatRobotRunLog } = await import("../lib/robotLogs.js");
+  const r = await robotRunLog(repoClient(ctx).client, parseRunRef(v.run as string));
+  ctx.out(v.json ? JSON.stringify(r) : formatRobotRunLog(r));
+}
+
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   if (sub === "local" || sub === "result") return local(sub, rest, ctx);
+  if (sub === "logs") return logs(rest, ctx);
   let v: Record<string, string | boolean | undefined>;
   try {
     v = parseArgs({
@@ -66,7 +82,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   } catch (e) {
     throw new AihubError((e as Error).message);
   }
-  if (sub !== "needed" && sub !== "run" && sub !== "targets") throw new AihubError("usage: aihub robot needed|run|targets [flags] | robot local [--json] [--command --file f --test t --env e] | robot result [--since <epoch ms>] [--dir d] [--json]");
+  if (sub !== "needed" && sub !== "run" && sub !== "targets") throw new AihubError("usage: aihub robot needed|run|targets [flags] | robot logs --run <id|link> [--json] | robot local [--json] [--command --file f --test t --env e] | robot result [--since <epoch ms>] [--dir d] [--json]");
 
   const { root, client } = repoClient(ctx);
   const team = loadTeam(root);

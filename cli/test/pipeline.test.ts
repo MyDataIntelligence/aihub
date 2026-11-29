@@ -140,4 +140,24 @@ describe("pipeline runs/logs/run", () => {
   });
 });
 
+describe("aihub pipeline run with several --name: side by side, dev and test only", () => {
+  const defs: Route = { match: /build\/definitions\?/, respond: (c) => ({ body: { value: [{ id: /tests-b/.test(c.url) ? 4 : 3, name: decodeURIComponent(/name=([^&]+)/.exec(c.url)?.[1] ?? "") }] } }) };
+  const post = (): Route => ({ method: "POST", match: /build\/builds\?/, respond: (c) => ({ body: { id: (c.body as { definition: { id: number } }).definition.id === 4 ? 102 : 101 } }) });
+
+  it("queues them on one branch, in the order given, and says how to wait for the first", async () => {
+    const { ctx, lines, f } = ctxWith([defs, post()]);
+    expect(await main(["pipeline", "run", "--name", "test-project-ci", "--name", "tests-b", "--branch", "feature/5-x"], ctx, commands)).toBe(0);
+    expect(lines.join("\n").split("\n")).toEqual(["queued test-project-ci on feature/5-x: run 101", "queued tests-b on feature/5-x: run 102", "follow them: aihub wait --run 101 --run 102 --first"]);
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(2);
+  });
+
+  it("refuses an ACC or PRD pipeline or branch before anything is queued", async () => {
+    const { ctx, errs, f } = ctxWith([defs, post()]);
+    expect(await main(["pipeline", "run", "--name", "test-project-ci", "--name", "deploy-acc", "--branch", "feature/5-x"], ctx, commands)).not.toBe(0);
+    expect(errs.join("\n")).toContain("'deploy-acc' reads as ACC");
+    expect(await main(["pipeline", "run", "--name", "a", "--name", "b", "--branch", "release/prd"], ctx, commands)).not.toBe(0);
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+});
+
 void B;
