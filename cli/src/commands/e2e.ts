@@ -17,7 +17,7 @@ export const CRITERIA_USAGE = `usage: aihub criteria show|status --id N [--json]
        aihub criteria proposal-file --id N | proposal --id N [--json] | apply --id N --rev R --take 1,2,3
   criteria live in the criteria field of the work item, each with "Hoe getest:" and "Bewijs:" under it; the status is kept in the set or branch`;
 
-export const STORY_E2E_SUBS = ["progress", "yolo", "plan-file"];
+export const STORY_E2E_SUBS = ["progress", "yolo", "plan-file", "answer"];
 
 type V = Record<string, string | boolean | undefined>;
 
@@ -125,7 +125,7 @@ export async function runCriteria(argv: string[], ctx: Ctx): Promise<void> {
 /** aihub story progress --id N [--step k --total n --label t] [--steps a|b|c] [--done] | aihub story yolo --on|--off [--folder F] */
 export async function runStoryE2e(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  const v = parse(rest, { ...COMMON, step: { type: "string" }, total: { type: "string" }, label: { type: "string" }, steps: { type: "string" }, done: { type: "boolean" }, stop: { type: "boolean" }, options: { type: "string" }, action: { type: "string" }, waiting: { type: "string" }, "plan-file": { type: "string" }, resume: { type: "boolean" }, on: { type: "boolean" }, off: { type: "boolean" }, folder: { type: "string" } }).values as V;
+  const v = parse(rest, { ...COMMON, step: { type: "string" }, total: { type: "string" }, label: { type: "string" }, steps: { type: "string" }, done: { type: "boolean" }, stop: { type: "boolean" }, options: { type: "string" }, action: { type: "string" }, waiting: { type: "string" }, "plan-file": { type: "string" }, resume: { type: "boolean" }, on: { type: "boolean" }, off: { type: "boolean" }, folder: { type: "string" }, question: { type: "string" }, choices: { type: "string" }, kind: { type: "string" }, session: { type: "string" }, choice: { type: "string" }, "text-file": { type: "string" } }).values as V;
   const json = !!v.json;
   await answer(ctx, json, async () => {
     const run = await import("../lib/e2e/run.js");
@@ -138,6 +138,17 @@ export async function runStoryE2e(argv: string[], ctx: Ctx): Promise<void> {
       const f = criteriaProposalFile(s, idOf(v)).replace(/-criteria\.md$/, "-plan.md");
       mkdirSync(dirname(f), { recursive: true });
       return { data: { id: idOf(v), planFile: f }, text: f };
+    }
+    if (sub === "answer") {
+      // the bar (or a colleague's terminal) answers what the run waits for, in the run's own opencode session
+      const { answerValue } = await import("./jobs.js");
+      const { answerSession } = await import("../lib/opencodeApi.js");
+      const cur = run.progress(ctx, { id: idOf(v) });
+      if (!cur.session) throw new BrowseError("badInput", `story ${idOf(v)}: the run has no session to answer in (aihub story progress --id ${idOf(v)} --session <id>)`);
+      const a = answerValue(cur.question, str(v, "choice"), str(v, "text-file"));
+      const r = answerSession(cur.session, a.value, { choice: a.choice });
+      run.progress(ctx, { id: idOf(v), resume: true });
+      return { data: { ...r, id: idOf(v) }, text: `story ${idOf(v)}: answered (${r.kind}) in ${r.sessionID}` };
     }
     if (sub === "yolo") {
       if (!v.on === !v.off) throw new BrowseError("badInput", "pass --on or --off");
@@ -155,6 +166,8 @@ export async function runStoryE2e(argv: string[], ctx: Ctx): Promise<void> {
       waiting: str(v, "waiting"),
       planFile: str(v, "plan-file"),
       resume: !!v.resume,
+      session: str(v, "session"),
+      question: (await import("./jobs.js")).questionOf(str(v, "question"), str(v, "choices"), str(v, "kind")),
       action: str(v, "action"),
       options: str(v, "options") ? Object.fromEntries(str(v, "options")!.split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.includes("=") ? [x.split("=")[0], /^(true|yes|1)$/i.test(x.split("=")[1])] : [x, true]))) : undefined,
     });

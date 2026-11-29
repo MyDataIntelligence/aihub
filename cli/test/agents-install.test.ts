@@ -70,6 +70,23 @@ describe("aihub skills install: optional agents", () => {
     expect(readFileSync(join(oc2, "aihub-tests.md"), "utf8")).toMatch(/^model: "provider\/cheap-model"$/m);
   });
 
+  it("the orchestrator (aihub) gets its own model, default the strong one; researcher and runner the cheap one; a flex model is never used", async () => {
+    const { h, env } = fakeHome();
+    const v2 = { ...env, AIHUB_OPENCODE_VERSION: "2.0.0", AIHUB_MODEL_CHEAP: "openai/gpt-5.6-luna", AIHUB_MODEL_STRONG: "openai/gpt-5.6-terra" };
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], v2)).code).toBe(0);
+    const oc2 = join(h, ".config", "opencode", "agents");
+    expect(readFileSync(join(oc2, "aihub.md"), "utf8")).toMatch(/^model: "openai\/gpt-5.6-terra"$/m);
+    expect(readFileSync(join(oc2, "aihub-researcher.md"), "utf8")).toMatch(/^model: "openai\/gpt-5.6-luna"$/m);
+    expect(readFileSync(join(oc2, "aihub-runner.md"), "utf8")).toMatch(/^model: "openai\/gpt-5.6-luna"$/m);
+    // an orchestrator of its own, and a flex model refused (that agent then runs on the chat's model)
+    const own = { ...v2, AIHUB_MODEL_ORCHESTRATOR: "openai/gpt-5.6-sol", AIHUB_MODEL_CHEAP: "openai/gpt-5.6-luna-flex" };
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], own)).code).toBe(0);
+    expect(readFileSync(join(oc2, "aihub.md"), "utf8")).toMatch(/^model: "openai\/gpt-5.6-sol"$/m);
+    expect(readFileSync(join(oc2, "aihub-repo.md"), "utf8")).not.toMatch(/^model:/m);
+    const { subagentModels } = await import("../src/lib/install.js");
+    expect(subagentModels(own).refused).toEqual(["openai/gpt-5.6-luna-flex"]);
+  });
+
   it("accepts --client copilot as an alias for github-copilot", async () => {
     const { h, env } = fakeHome();
     await run(["skills", "install", "--global", "--client", "copilot"], env);

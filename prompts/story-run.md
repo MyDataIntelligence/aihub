@@ -18,6 +18,8 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 - Acceptatiecriteria uit Azure DevOps, elk met Hoe getest en Bewijs:
 {{criteria}}
 - Taken: {{tasks}}
+- Eerste regel: `Aanpak: alleen - <waarom>` of `Aanpak: N subagents (<delen>) - <waarom>`. Tel na elke stap opnieuw; gewijzigd: `Aanpak gewijzigd: <oud> -> <nieuw> - <waarom>`. Het woord van de gebruiker gaat voor ("met subagents", "alleen").
+- Raakt de story meerdere repo's met elk 3+ minuten werk (of lange tests of Fabric-runs): volg de skill `orchestrate` (een `aihub-repo` per repo, jij leest zelf geen code of logs). Kleine wijzigingen, ook over meerdere repo's: doe het zelf, met tool-aanroepen naast elkaar.
 
 ## Definition of done
 Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak het niet mooier.
