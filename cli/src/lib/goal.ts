@@ -69,7 +69,8 @@ export function autopilotOn(ctx: Ctx): boolean {
   }
 }
 
-const OPEN_JOB = new Set(["queued", "running", "blocked", "waiting", "todo", "open"]);
+/** Open on the job board (`aihub jobs`): queued, running, stale, waiting (the user), and failed until it is started again. */
+const OPEN_JOB = new Set(["queued", "running", "stale", "waiting", "failed"]);
 
 /** Open tasks on the story's job board (`.aihub-jobs-<id>/`, one JSON file per task with a `state`); 0 without a board. */
 export function openJobs(ctx: Ctx, id: number): number {
