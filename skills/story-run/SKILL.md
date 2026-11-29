@@ -14,7 +14,7 @@ First `aihub prompt render story-run --id 123` (the team's goal prompt and limit
 1. story-start: `aihub story start --id 123` (add `--repos` when the story names several repositories).
 2. implement (with code-guidelines: `guidelines show` before, `guidelines check` after): code and tests; run only the changed tests (`aihub test changed --run`), never the whole suite; commit with `aihub commit --type <type> --subject "<what>" --push`, never plain git.
 3. Per criterion a test and its outcome: `aihub criteria record --id 123 --criterion 2 --result pass --evidence <link>`.
-4. pr-create, then pr-watch in the background: `aihub pr create`, `aihub watch --pr <n> --notify`; `pipeline follow` only when asked to wait.
+4. pr-create, then wait for the checks: `aihub pr create`, `aihub wait --pr <n>` (it returns with the outcome; exit 6: nothing yet, run it again).
 5. Red pipeline: pipeline-fix, push, watch again. The same error three rounds in a row: say so and ask how to go on.
 6. Open threads: review-process, then watch again.
 7. Green and no open threads: report the PR link, the story state and what was not done. Do not complete the PR; that is story-finish and the user's call.

@@ -34,7 +34,7 @@ Done is done only when everything below is true. If something is not true, say s
 6. A pull request to {{target}} by the team template, in {{language}}, without technical noise: `aihub pr create`.
    aihub writes the section Acceptance criteria from the criteria and their status. Not all proven: create it only as a
    draft (`--draft`) and say what is missing.
-7. The PR's pipeline is green. Follow it with `aihub watch --pr <n> --notify`; red: read the log, fix, push, again.
+7. The PR's pipeline is green. Wait for it with `aihub wait --pr <n>` (returns with the outcome; exit 6: nothing yet, again); red: read the log, fix, push, again.
 8. Review threads are handled: answer every thread or change the code, and resolve it.
 9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why.
 
