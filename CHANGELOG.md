@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- PR descriptions say what really happened: the block of a branch template keeps its own lines ("- Release: ") until the author fills them; `aihub test changed --run [--criterion <n>]` keeps its outcome (counts, command, time, commit) and `pr create` / `pr update` put it in the test table and prove that criterion, labelled as a local run; a PR made with `--anyway` says it is not a draft at the user's request.
 - A Run End to End whose agent stops on an error (for example "EPROTO: TLS handshake failed") or ends its turn without a word no longer shows as busy: the opencode plugin writes `error` (a short reason) or `waiting` (`input`) into the run state, and new work clears it; `aihub.bar.storyRunState` answers `error`.
 
 ## 1.14.1
