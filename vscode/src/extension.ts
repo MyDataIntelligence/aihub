@@ -8,7 +8,7 @@ import { CleanupController } from "./cleanupUi";
 import { RobotController } from "./robotUi";
 import { existsSync, promises as fs, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import * as vscode from "vscode";
 import { ACTIONS, actionById, actionsFor, isOpencodeTerminalName, pickTarget, type ChatSetting, type ChatTarget } from "./actions";
 import { checkCli, CLI_VERSION_KEY, cliVersionStillKnown, CliError, INSTALL_COMMAND, makeRunner, type CachedCliVersion, type Runner } from "./cli";
@@ -67,7 +67,13 @@ function opencodeFolder(fallback: string | undefined): string | undefined {
     home: homedir(),
     isSetFolder: (dir) => SET_FILES.some((f) => existsSync(join(dir, f))),
   });
-  return root ?? fallback;
+  if (root) return root;
+  // one folder open (terminalRoot answers only for several): a story set still starts opencode in the set folder, not in its repo
+  const one = (vscode.workspace.workspaceFolders ?? []).find((f) => f.uri.scheme === "file")?.uri.fsPath;
+  for (const dir of [file?.scheme === "file" ? dirname(file.fsPath) : undefined, one ? dirname(one) : undefined]) {
+    if (dir && dir !== dirname(dir) && SET_FILES.some((f) => existsSync(join(dir, f)))) return dir;
+  }
+  return fallback;
 }
 
 export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -445,9 +451,12 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
       return vscode.window.activeTerminal;
     }
     const name = String(cfg().get("chatAgentName", "aihub"));
-    const t = vscode.window.createTerminal({ name: "opencode", cwd: opencodeFolder(this.cwd) });
+    const cwd = opencodeFolder(this.cwd);
+    const t = vscode.window.createTerminal({ name: "opencode", cwd });
     t.show(false);
-    t.sendText(name && (await opencodeTakesAgentFlag()) ? `opencode --agent ${name}` : "opencode", true);
+    // YOLO in a story set (its .aihub-yolo.json): --auto approves what is not denied; the deny list of the set's opencode.json and the agent stays
+    const auto = cwd && existsSync(join(cwd, ".aihub-yolo.json")) ? " --auto" : "";
+    t.sendText(`${name && (await opencodeTakesAgentFlag()) ? `opencode --agent ${name}` : "opencode"}${auto}`, true);
     // give the TUI time to start before the text goes to its prompt
     await new Promise((r) => setTimeout(r, 12000));
     return t;

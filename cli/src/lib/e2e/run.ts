@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrowseError } from "../browse/core.js";
 import { configHome } from "../configHome.js";
+import { withRealPath } from "../opencodePermission.js";
 import type { Ctx } from "../context.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./state.js";
 
@@ -33,6 +34,12 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
     // a new action starts a new run: old steps and a Stop are forgotten
     if (o.action !== cur.action || cur.stopped || !cur.running) Object.assign(next, { step: 0, total: 0, label: "", steps: [], running: false, stopped: false, options: undefined });
     next.action = o.action;
+    // Run End to End has a goal: the story finished (the user's own goal wins); the agent goes on until it is reached
+    const g = (next as { goal?: { state: string; by?: string } }).goal;
+    if (o.action === "story-run" && g && g.state === "paused") Object.assign(next, { goal: { ...g, state: "active" }, autopilot: true });
+    else if (o.action === "story-run" && (!g || (g.by === "run" && g.state === "done"))) {
+      Object.assign(next, { goal: { text: `story ${o.id}: a pull request with every acceptance criterion proven and a green pipeline`, state: "active", setAt: now, by: "run" }, autopilot: true });
+    }
   }
   if (o.options) next.options = o.options;
   if (o.steps?.length) next.steps = o.steps;
@@ -55,6 +62,9 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
   if (o.stop) {
     next.running = false;
     next.stopped = true;
+    // Stop pauses the goal: no autopilot until the user starts again
+    const g = (next as { goal?: { state: string } }).goal;
+    if (g && g.state === "active") Object.assign(next, { goal: { ...g, state: "paused" }, autopilot: undefined });
   }
   writeState(file, next);
   return { ...next, stateFile: file };
@@ -118,7 +128,8 @@ export function yoloConfig(storiesDir?: string, agent?: string): Record<string, 
       webfetch: "allow",
       bash: { "*": "allow", ...Object.fromEntries(LIMIT_DENY.map((p) => [p, "deny"])) },
       // the plan and the proposals of a run live in aihub's own config folder (stories/), outside the set: exactly that folder
-      ...(storiesDir ? { external_directory: { [`${storiesDir.replace(/\\/g, "/").replace(/\/$/, "")}/**`]: "allow" } } : {}),
+      // also its real path (subst, junction, a redirected OneDrive folder): opencode compares the real path
+      ...(storiesDir ? { external_directory: Object.fromEntries(withRealPath(storiesDir).map((d) => [`${d.replace(/\\/g, "/").replace(/\/$/, "")}/**`, "allow"])) } : {}),
     },
     // an agent's own rules win over the folder's (opencode 2.0: the aihub agent allows every command): the limits go into the
     // aihub agents here too, so they hold for them as well
