@@ -31,6 +31,8 @@ export function parseFabricJob(s: string): RunTarget {
 
 export interface RunWatchDeps {
   notifier?: Notifier;
+  /** false (`aihub wait`): the outcome is only returned, not logged, stored as an event or notified. */
+  record?: boolean;
   /** Test hook: how a Fabric job is read (default: the Fabric REST client). */
   fabricJob?: (t: Extract<RunTarget, { kind: "fabric" }>) => Promise<{ status: string; failure?: string }>;
 }
@@ -63,6 +65,7 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
   const start = now();
   let failures = 0;
   const finish = async (o: Outcome) => {
+    if (deps.record === false) return { reason: o.failed ? "failed" : "done", outcome: o.message };
     logEvent(root, now(), `run/${targetLabel(target).replace(/\s+/g, "-")}`, o.message);
     const id = `${spec.id}-done`;
     storeEvent(ctx.env, { id, repo: spec.repo ?? root, client: spec.client, session: spec.session, message: o.message, prompt: o.fix ?? `${o.message} — ga verder`, agent: o.fix ? "aihub" : undefined, at: now() });
@@ -100,6 +103,7 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
     } catch (e) {
       if (++failures >= 5) return await finish({ failed: true, message: `watch of ${targetLabel(target)} stopped: ${(e as Error).message}` });
     }
+    if (now() - start >= spec.timeoutMs && deps.record === false) return { reason: "timeout" };
     if (now() - start >= spec.timeoutMs) return await finish({ failed: false, message: `${targetLabel(target)} is still running after ${Math.round(spec.timeoutMs / 60000)} min; the watch stopped (start another with aihub watch ...)` }).then((r) => ({ ...r, reason: "timeout" }));
     await sleep(spec.intervalMs);
   }

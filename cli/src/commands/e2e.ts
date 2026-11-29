@@ -159,7 +159,7 @@ export async function runStoryE2e(argv: string[], ctx: Ctx): Promise<void> {
       options: str(v, "options") ? Object.fromEntries(str(v, "options")!.split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.includes("=") ? [x.split("=")[0], /^(true|yes|1)$/i.test(x.split("=")[1])] : [x, true]))) : undefined,
     });
     const data = { ...r, stepsView: run.stepsView(r) };
-    const waits = r.waiting ? ` (waits for ${r.waitingFor}${r.planFile ? `: ${r.planFile}` : ""})` : "";
+    const waits = r.error ? ` (error: ${r.error})` : r.waiting ? ` (waits for ${r.waitingFor}${r.planFile ? `: ${r.planFile}` : ""})` : "";
     return { data, text: r.running ? `story ${r.id}: step ${r.step}/${r.total} ${r.label}${waits}` : `story ${r.id}: ${r.stopped ? "stopped" : r.step ? `done (${r.total} steps)` : "no run"}` };
   });
 }

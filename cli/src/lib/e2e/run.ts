@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrowseError } from "../browse/core.js";
 import { configHome } from "../configHome.js";
+import { withRealPath } from "../opencodePermission.js";
 import type { Ctx } from "../context.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./state.js";
 
@@ -19,6 +20,8 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
   delete next.waiting;
   delete next.waitingFor;
   delete next.planFile;
+  delete next.waitingBy;
+  delete next.error;
   if (o.waiting !== undefined) {
     if (!(WAITING_FOR as readonly string[]).includes(o.waiting)) throw new BrowseError("badInput", `--waiting is ${WAITING_FOR.join(", ")}`);
     if (o.waiting === "plan" && !o.planFile) throw new BrowseError("badInput", "--waiting plan needs --plan-file (aihub story plan-file --id N names it)");
@@ -31,6 +34,12 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
     // a new action starts a new run: old steps and a Stop are forgotten
     if (o.action !== cur.action || cur.stopped || !cur.running) Object.assign(next, { step: 0, total: 0, label: "", steps: [], running: false, stopped: false, options: undefined });
     next.action = o.action;
+    // Run End to End has a goal: the story finished (the user's own goal wins); the agent goes on until it is reached
+    const g = (next as { goal?: { state: string; by?: string } }).goal;
+    if (o.action === "story-run" && g && g.state === "paused") Object.assign(next, { goal: { ...g, state: "active" }, autopilot: true });
+    else if (o.action === "story-run" && (!g || (g.by === "run" && g.state === "done"))) {
+      Object.assign(next, { goal: { text: `story ${o.id}: a pull request with every acceptance criterion proven and a green pipeline`, state: "active", setAt: now, by: "run" }, autopilot: true });
+    }
   }
   if (o.options) next.options = o.options;
   if (o.steps?.length) next.steps = o.steps;
@@ -53,6 +62,9 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
   if (o.stop) {
     next.running = false;
     next.stopped = true;
+    // Stop pauses the goal: no autopilot until the user starts again
+    const g = (next as { goal?: { state: string } }).goal;
+    if (g && g.state === "active") Object.assign(next, { goal: { ...g, state: "paused" }, autopilot: undefined });
   }
   writeState(file, next);
   return { ...next, stateFile: file };
@@ -92,15 +104,32 @@ export const LIMIT_DENY = [
   "az pipelines release*",
 ];
 
-export function yoloConfig(storiesDir?: string): Record<string, unknown> {
+/**
+ * The set folder's own opencode.json that only names the chat's agent (opencode 2.0 has no `--agent` on its chat: `default_agent`
+ * chooses it). The bar writes it; YOLO keeps its agent and puts it back when YOLO goes off.
+ */
+export function agentOnlyOf(text: string): string | undefined {
+  try {
+    const j = JSON.parse(text) as Record<string, unknown>;
+    const keys = Object.keys(j).filter((k) => k !== "$schema");
+    return keys.length === 1 && keys[0] === "default_agent" && typeof j.default_agent === "string" ? j.default_agent : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const agentOnlyText = (agent: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: agent }, null, 2) + "\n";
+
+export function yoloConfig(storiesDir?: string, agent?: string): Record<string, unknown> {
   return {
     $schema: "https://opencode.ai/config.json",
+    ...(agent ? { default_agent: agent } : {}),
     permission: {
       edit: "allow",
       webfetch: "allow",
       bash: { "*": "allow", ...Object.fromEntries(LIMIT_DENY.map((p) => [p, "deny"])) },
       // the plan and the proposals of a run live in aihub's own config folder (stories/), outside the set: exactly that folder
-      ...(storiesDir ? { external_directory: { [`${storiesDir.replace(/\\/g, "/").replace(/\/$/, "")}/**`]: "allow" } } : {}),
+      // also its real path (subst, junction, a redirected OneDrive folder): opencode compares the real path
+      ...(storiesDir ? { external_directory: Object.fromEntries(withRealPath(storiesDir).map((d) => [`${d.replace(/\\/g, "/").replace(/\/$/, "")}/**`, "allow"])) } : {}),
     },
   };
 }
@@ -112,19 +141,26 @@ export function yolo(ctx: Ctx, o: { on: boolean; folder?: string }): { yolo: boo
   if (!folder) throw new BrowseError("badInput", "YOLO works in the folder of a story set; open the set first (or pass --folder)");
   const file = join(folder, "opencode.json");
   const mark = join(folder, MARK);
-  const text = JSON.stringify(yoloConfig(join(configHome(ctx.env), "stories")), null, 2) + "\n";
+  const stories = join(configHome(ctx.env), "stories");
+  const current = existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  // the agent the folder's chat starts with: from the agent-only file, or from YOLO's own file (the mark keeps it)
+  const markInfo = existsSync(mark) ? (JSON.parse(readFileSync(mark, "utf8")) as { agent?: string }) : {};
+  const agent = (current !== undefined ? agentOnlyOf(current) : undefined) ?? markInfo.agent;
+  const text = JSON.stringify(yoloConfig(stories, agent), null, 2) + "\n";
   if (o.on) {
-    if (existsSync(file) && !existsSync(mark) && readFileSync(file, "utf8") !== text) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
+    if (current !== undefined && !existsSync(mark) && current !== text && !agentOnlyOf(current)) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
     writeFileSync(file, text, "utf8");
-    writeFileSync(mark, JSON.stringify({ schema: 1, on: new Date((ctx.now ?? Date.now)()).toISOString() }) + "\n", "utf8");
+    writeFileSync(mark, JSON.stringify({ schema: 1, on: new Date((ctx.now ?? Date.now)()).toISOString(), ...(agent ? { agent } : {}) }) + "\n", "utf8");
     return { yolo: true, folder, file };
   }
-  if (!existsSync(file)) {
+  if (current === undefined || agentOnlyOf(current)) {
     rmSync(mark, { force: true });
     return { yolo: false, folder, file };
   }
-  if (readFileSync(file, "utf8") === text) {
-    rmSync(file, { force: true });
+  if (current === text) {
+    // YOLO off: the agent-only file comes back when there was one, else the file goes
+    if (agent) writeFileSync(file, agentOnlyText(agent), "utf8");
+    else rmSync(file, { force: true });
     rmSync(mark, { force: true });
     return { yolo: false, folder, file };
   }

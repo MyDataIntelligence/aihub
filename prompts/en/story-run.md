@@ -22,8 +22,8 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 ## Definition of done
 Done is done only when everything below is true. If something is not true, say so; do not make it look better.
 1. Acceptance criteria: every criterion is testable and has How tested and Proof.
-   - A vague criterion ("fast", "good")? Sharpen it first and show it to me. Do not build on.
-   - How tested or Proof missing, or no criteria: propose them with /story-criteria {{story.id}} and wait for my OK.
+   - A vague criterion ("fast", "good")? Sharpen it with the most literal reading and put that assumption in the PR; show it to me only when two readings lead to different work.
+   - How tested or Proof missing, or no criteria: propose them with /story-criteria {{story.id}} and build on that proposal (put it in the PR).
 2. A test per criterion: a unit or integration test{{#if fabric}}, a Fabric run in {{workspace}}{{/if}}, or a data check with a query and the
    expected outcome. No criterion without a test.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
 3. Run only the targeted tests (the files and models you touch), never the whole suite: `aihub test changed --run`.
@@ -34,9 +34,9 @@ Done is done only when everything below is true. If something is not true, say s
 6. A pull request to {{target}} by the team template, in {{language}}, without technical noise: `aihub pr create`.
    aihub writes the section Acceptance criteria from the criteria and their status. Not all proven: create it only as a
    draft (`--draft`) and say what is missing.
-7. The PR's pipeline is green. Follow it with `aihub watch --pr <n> --notify`; red: read the log, fix, push, again.
+7. The PR's pipeline is green. Wait for it with `aihub wait --pr <n>` (returns with the outcome; exit 6: nothing yet, again); red: read the log, fix, push, again.
 8. Review threads are handled: answer every thread or change the code, and resolve it.
-9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why.
+9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why. Goal reached: `aihub goal done --id {{story.id}}`.
 
 {{#if planFirst}}
 ## Plan first
@@ -61,9 +61,9 @@ Before you ask me something or wait for my approval, run
 `aihub story progress` call clears it.
 
 ## Stop rules
-- The same error three rounds in a row: stop, show the error and the state, ask how to go on.
+- The same error three rounds in a row: try one other approach; if that fails too, note the task as blocked (error and state) and go on with the rest. Ask only when nothing else is left.
 - A sign-in problem (`aihub doctor`) or a conflict you cannot resolve safely: stop and show the exact error.
-- In doubt about what the story asks: ask, do not guess.
+- In doubt about what the story asks: take the most literal reading and note the assumption; ask only when two readings lead to different work.
 
 ## Limits
 {{limits}}

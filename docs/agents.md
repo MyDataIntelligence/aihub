@@ -1,12 +1,20 @@
 # Agents (optional)
 
-`aihub skills install` also installs two optional agents for opencode, GitHub Copilot, Codex and (on request) Claude Code. They are a thin layer over the skills: the skills stay the source of truth, the agent only says "use the matching skill and its one `aihub` command, ask nothing a skill or `team.yaml` answers". Your default agent is never touched; an aihub agent is only used when you pick it.
+`aihub skills install` also installs optional agents for opencode, GitHub Copilot, Codex and (on request) Claude Code. They are a thin layer over the skills: the skills stay the source of truth, the agent only says "use the matching skill and its one `aihub` command, ask nothing a skill or `team.yaml` answers". Your default agent is never touched; an aihub agent is only used when you pick it.
 
 | Agent | Kind | For |
 |---|---|---|
-| `aihub` | primary | Stories, pull requests, pipelines, reviews, Fabric through the skills |
-| `aihub-runner` | subagent | Only on request or for independent jobs side by side: one long job (story-run, pipeline-fix, pr-watch, review-process), reported in at most 5 lines. By default the `aihub` agent does long jobs itself, in the chat the user is looking at |
+| `aihub` | primary | Stories, pull requests, pipelines, reviews, Fabric through the skills. With two or more parts that can go on at the same time it is the orchestrator (skill `orchestrate`): it puts the parts on the jobs board (`aihub jobs`), starts the subagents below in the background and shows the board in the chat after every event |
+| `aihub-repo` | subagent (cheap model) | One repository of a story: the change, its tests, commit, push |
+| `aihub-tests` | subagent (cheap) | The tests of the acceptance criteria, recorded with `aihub criteria record` |
+| `aihub-pipeline` | subagent (strong) | One red pipeline: log, fix, push |
+| `aihub-review` | subagent (cheap) | The open threads of one pull request |
+| `aihub-pr-text` | subagent (cheap) | The PR text and impact into a file while the tests run; never creates the PR |
+| `aihub-retry` | subagent (strong) | A job that failed once, again on the stronger model (without asking) |
+| `aihub-runner` | subagent | One long job on request (story-run, pipeline-fix, pr-watch, review-process), reported in at most 5 lines |
 | `aihub-researcher` | subagent | One research angle of a feasibility question (docs, community or live probes); read-only; reports with sources |
+
+Every board subagent starts with `aihub jobs start`, writes one progress line per step (`aihub jobs update`), ends with `aihub jobs done` and answers its caller in at most 3 lines. Models: `AIHUB_MODEL_CHEAP` and `AIHUB_MODEL_STRONG`, or `"subagentModels": { "cheap": "<provider/model>", "strong": "<provider/model>" }` in `<config home>/settings.json`, then `aihub skills install` again. Without them a subagent uses the model of the chat that starts it. opencode 2.0 runs subagents in the background always; opencode 1.x only with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true`.
 
 The source files live in `agents/<format>/` (`opencode`, `opencode2`, `copilot`, `codex`, `claude`): one body, a front matter per client. `npm run lint:skills` checks that the bodies are equal and that every front matter is valid.
 

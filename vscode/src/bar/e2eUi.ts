@@ -1,5 +1,6 @@
+import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { cli, jsonOf } from "./runner";
 import { BrowseMemo, type BrowseError } from "./browse";
@@ -7,6 +8,22 @@ import { storyErrorOf } from "./storiesUi";
 import { STOP_ELSEWHERE } from "./e2e";
 import { checkStoryAction, e2eArgs, idOf, needsFreshSession, needsStart, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STOP_ACTION, takePending, writePending, type RunChoices } from "./e2e";
 import { BAR_COMMANDS } from "./types";
+import { agentConfigText } from "./change";
+
+/**
+ * The set folder (aihub's own, not a repository) names the chat's agent in its opencode.json: opencode 2.0 has no `--agent` on its chat,
+ * `default_agent` chooses it (1.x reads it too). Written once, only when the folder has no opencode.json (YOLO keeps the agent).
+ */
+function ensureSetAgent(folder: string): void {
+  const agent = String(vscode.workspace.getConfiguration("aihub").get("chatAgentName", "aihub") ?? "");
+  if (!agent) return;
+  try {
+    const file = join(folder, "opencode.json");
+    if (!existsSync(file)) writeFileSync(file, agentConfigText(agent), "utf8");
+  } catch {
+    // a set folder that cannot be written: opencode starts with its own default agent
+  }
+}
 
 /** The CLI runs in this window's first folder, else in the home folder. */
 const cwdOf = (): string => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? homedir();
@@ -119,6 +136,7 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
         set = setOf(await json(e2eArgs.start({ id, repos: a?.repos, activeState: (a as { activeState?: unknown })?.activeState, org: a?.org, project: a?.project })));
       }
       if (!set) return { error: { kind: "failed", message: `no set was made for ${id}` } };
+      ensureSetAgent(set.folder);
       if (a?.yolo !== undefined) await json(e2eArgs.yolo(set.folder, a.yolo === true));
       // the run before this one (read before the options reset it): stopped or ended means a new opencode session
       const before = await json(e2eArgs.runState({ id }))

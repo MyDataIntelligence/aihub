@@ -58,6 +58,36 @@ describe("story commands without a git repository", () => {
     expect(JSON.parse(t.lines[0]).total).toBe(1);
   });
 
+  it("story create --project makes the story in that project; show --project of another project says so", async () => {
+    const t = setup();
+    const body = join(tmp(), "story.md");
+    writeFileSync(body, "## Description\n\nExport the returns.\n");
+    t.lines.length = 0;
+    expect(await main(["story", "create", "--title", "bench-d4e5f6 Returns", "--body-file", body, "--project", "test-project-agile"], t.ctx)).toBe(0);
+    expect(t.written.at(-1)!.url).toContain("/test-project-agile/_apis/wit/workitems/$");
+    expect(t.lines.join("\n")).toContain("/test-project-agile/_workitems/edit/");
+    t.errs.length = 0;
+    t.lines.length = 0;
+    expect(await main(["story", "show", "--id", "401", "--project", "test-project"], t.ctx)).toBe(0);
+    expect(t.errs.join("\n")).toBe("note: work item 401 is in project test-project-agile, not test-project; shown from test-project-agile");
+    expect(t.lines.join("\n")).toContain("/test-project-agile/_workitems/edit/401");
+  });
+
+  it("a flag the sub-command does not use is an error, never ignored", async () => {
+    const t = setup();
+    expect(await main(["story", "show", "--id", "101", "--title", "x"], t.ctx)).toBe(1);
+    expect(t.errs.join("\n")).toContain("aihub story show does not use --title");
+  });
+
+  it("story draft-file: a draft goes into aihub's own stories folder, never the working folder", async () => {
+    const t = setup();
+    t.lines.length = 0;
+    expect(await main(["story", "draft-file", "--name", "refined.md"], t.ctx)).toBe(0);
+    const f = t.lines[0];
+    expect(f.replace(/\\/g, "/")).toMatch(/\/stories\/drafts\/refined\.md$/);
+    expect(f.startsWith(t.ctx.cwd)).toBe(false);
+  });
+
   it("no organisation known: one clear sentence what to do, never a git error", async () => {
     const { ctx, errs } = ctxFor(tmp(), fakeFetch([]).fn);
     expect(await main(["story", "show", "--id", "40"], ctx)).toBe(1);

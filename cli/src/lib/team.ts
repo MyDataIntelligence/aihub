@@ -21,6 +21,8 @@ export interface TeamConfig {
   };
   workItems?: {
     storyType?: string;
+    /** the Azure DevOps project of the team's stories when it is not the repository's (same organisation) */
+    project?: string;
     storyTemplate?: string;
     /** template path per work item type, e.g. Bug and Task (aihub workitem create) */
     templates?: Record<string, string>;

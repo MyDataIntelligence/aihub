@@ -17,7 +17,21 @@ export function withHidden(args: unknown[]): unknown[] {
 }
 
 /** The arguments every child process of aihub starts with: hidden, and without the repository variables (dbt deps, a test command or a hook may run git). */
-const prepared = (args: unknown[]): unknown[] => withHidden(withGitEnvironment(args));
+const prepared = (args: unknown[]): unknown[] => nonInteractive(withHidden(withGitEnvironment(args)));
+
+/**
+ * A hidden child never waits for a prompt nobody sees: no git or credential-manager prompt and no "install the az extension?"
+ * question. In an agent run stdin is a pipe that stays open, so such a prompt hung until the tool's time-out (300 s). A caller's
+ * own value wins; a visible process (`windowsHide: false`, the terminal `aihub open` starts) keeps the normal prompts.
+ */
+export const NON_INTERACTIVE = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", AZURE_EXTENSION_USE_DYNAMIC_INSTALL: "yes_without_prompt" } as const;
+function nonInteractive(args: unknown[]): unknown[] {
+  const o = args[args.length - 1] as { windowsHide?: boolean; env?: NodeJS.ProcessEnv };
+  if (!o || o.windowsHide === false) return args;
+  const env = { ...(o.env ?? process.env) };
+  for (const [k, v] of Object.entries(NON_INTERACTIVE)) if (env[k] === undefined) env[k] = v;
+  return [...args.slice(0, -1), { ...o, env }];
+}
 
 /** No child process inherits GIT_DIR and the other repository variables (see gitEnv.ts). */
 function withGitEnvironment(args: unknown[]): unknown[] {
