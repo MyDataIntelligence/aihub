@@ -245,16 +245,75 @@ export interface OpenSummary {
   ok: boolean;
   failed: number;
   title: string;
+  /** the full answer per repository (state and the CLI's note): the log and Show Details */
   lines: string[];
+  /** one plain line per repository (the message itself) */
+  plain: string[];
+  /** the failures one button can fix */
+  fixes: OpenFix[];
 }
 
 export function summarizeOpen(r: OpenResultJson): OpenSummary {
   const failed = r.repos.filter((x) => !x.ok).length;
   const lines = r.repos.map((x) => `${x.ok ? "ok" : "FAIL"}  ${x.repo}: ${x.state} - ${plainPathsIn(x.note, 200)}`);
+  // the repositories may each be on their own branch: the title names no branch when one needs attention
   const title = failed
-    ? `${r.repos.length - failed} of ${r.repos.length} repositories are open on ${r.branch}; ${failed} need attention`
+    ? `${r.repos.length - failed} of ${r.repos.length} repositories are ready; ${failed} ${failed === 1 ? "needs" : "need"} attention`
     : `${r.repos.length} repositories on ${r.branch} (${r.mode})`;
-  return { ok: failed === 0, failed, title, lines };
+  return { ok: failed === 0, failed, title, lines, plain: r.repos.map(plainRepoLine), fixes: r.repos.flatMap((x) => fixOf(x) ?? []) };
+}
+
+const baseOf = (from: string | undefined) => (from ? from.replace(/^origin\//, "") : undefined);
+
+/**
+ * One repository of an open in plain words, without a command line or flags (those are in Show Details):
+ * "demo_central: new branch from staging ✓", "demo_third: a folder with that name already exists ✗".
+ */
+export function plainRepoLine(x: OpenRepoJson): string {
+  const ok = (what: string) => `${x.repo}: ${what} ✓`;
+  const no = (what: string) => `${x.repo}: ${what} ✗`;
+  if (x.ok) {
+    switch (x.state) {
+      case "created":
+        return ok(baseOf(x.from) ? `new branch ${x.branch} from ${baseOf(x.from)}` : `new folder on ${x.branch}`);
+      case "reused-worktree":
+        return ok(`uses the existing folder on ${x.branch}`);
+      case "moved":
+        return ok(`its folder on ${x.branch} moved into the set`);
+      case "recreated":
+        return ok(`a fresh folder on ${x.branch}; your local files were saved first`);
+      case "switched":
+        return ok(`switched to ${x.branch}`);
+      case "already-on":
+      case "existing":
+        return ok(`on ${x.branch}`);
+      default:
+        return ok(`on ${x.branch}`);
+    }
+  }
+  if (/exists and is not a worktree/.test(x.note)) return no("a folder with that name already exists");
+  if (/folder not found on this PC/.test(x.note)) return no("not found on this PC");
+  if (x.checkedOutIn || /is checked out in/.test(x.note)) return no(`${x.branch} is checked out in another folder`);
+  if (/uncommitted changes/.test(x.note)) return no("has uncommitted changes; commit or stash them first");
+  // anything else: its first sentence, never a command line
+  return no((x.note.split(/[;:]\s/)[0] || x.state).trim());
+}
+
+/** A failure the bar can fix with one button: a plain folder in the way (it is renamed to <name>.old-<time>, nothing is deleted). */
+export interface OpenFix {
+  repo: string;
+  branch: string;
+  /** the folder in the way */
+  path: string;
+  button: string;
+}
+
+export function fixOf(x: OpenRepoJson): OpenFix | undefined {
+  if (x.ok) return undefined;
+  const m = /^(.+?) exists and is not a worktree on this branch/.exec(x.note);
+  if (!m) return undefined;
+  const name = m[1].split(/[\\/]/).pop() ?? x.repo;
+  return { repo: x.repo, branch: x.branch, path: m[1], button: `Recreate ${x.repo} (the old folder is kept as ${name}.old-…)` };
 }
 
 /**

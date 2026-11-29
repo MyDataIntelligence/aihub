@@ -147,13 +147,14 @@ export function newBranchRows(typed: string, existing: readonly string[], bases:
  * "Set: 3 repos" and a line per repository with its branch; every repository that was asked for but is not in the set, with
  * its reason (the CLI's, else "no answer for it"), so nothing is skipped without a word.
  */
-export function setSummary(asked: readonly string[], res: Pick<OpenReposResult, "repos">): { text: string; missing: { repo: string; why: string }[] } {
+export function setSummary(asked: readonly string[], res: { repos: { repo: string; ok: boolean; branch: string; state?: string; error?: string }[] }): { text: string; missing: { repo: string; why: string }[] } {
   const ok = res.repos.filter((r) => r.ok);
   const missing: { repo: string; why: string }[] = [];
   for (const name of asked) {
     const row = res.repos.find((r) => r.repo.toLowerCase() === name.toLowerCase());
     if (!row) missing.push({ repo: name, why: "aihub gave no answer for it, so it is not in the set" });
-    else if (!row.ok) missing.push({ repo: name, why: row.error || "it could not be added" });
+    // a failure aihub reported (it has a state) was already in the message before the window opened, with its fix: not twice
+    else if (!row.ok && !row.state) missing.push({ repo: name, why: row.error || "it could not be added" });
   }
   const text = `Set: ${ok.length} ${ok.length === 1 ? "repo" : "repos"} — ${ok.map((r) => `${r.repo} (${r.branch})`).join(", ")}`;
   return { text, missing };
