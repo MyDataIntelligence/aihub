@@ -10,7 +10,7 @@ Two or more parts can go on at the same time. One part: do it yourself, no subag
 ## Steps
 1. One `aihub` call that does several things beats several subagents (`--all-repos`, `fabric run --item A --item B`). Waiting is `aihub watch --notify`. Only work that needs thinking goes to a subagent.
 2. Every part on the board first: `aihub jobs add --id <story> --task "<one line>" --agent <subagent> --key repo:<name>` (or `pr:<id>`, `workitem:<id>`); a part that needs another gets `--after T1`.
-3. Start all jobs that may start at once, in the background; each subagent gets one short prompt: board, job id, folder or pull request.
+3. Start all jobs that may start at once, in the background; each subagent gets one short prompt: board, job id, folder or pull request. Its session id goes on the board: `aihub jobs update --job <job> --session <id>`.
 
 | Subagent | For |
 |---|---|
