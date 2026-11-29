@@ -23,8 +23,14 @@ function write(file, status) {
   }
 }
 
-/** The question of a question event, as the bar shows it: its text and its choices. */
+/** The question of a form (opencode 2.0: form.created, the question in fields[0].description, the choices in its options). */
 function questionOf(data) {
+  const f = data.form && Array.isArray(data.form.fields) && data.form.fields[0];
+  if (f) {
+    const text = oneLine(f.description || f.title || data.form.title, 300) || "the agent asks a question";
+    const choices = (Array.isArray(f.options) ? f.options : []).map((c) => ({ label: oneLine(c.label ?? c.value, 80), ...(c.description ? { description: oneLine(c.description, 160) } : {}) })).filter((c) => c.label);
+    return { text, choices, kind: "question" };
+  }
   const q = (Array.isArray(data.questions) && data.questions[0]) || data.question || data;
   const text = oneLine(q.question ?? q.text ?? q.header ?? (typeof q === "string" ? q : ""), 300) || "the agent asks a question";
   const raw = q.options ?? q.choices ?? [];
@@ -38,7 +44,8 @@ function questionOf(data) {
  */
 export function onStatusEvent(directory, mem, event, put) {
   const type = event && event.type;
-  const data = (event && event.data) || {};
+  const raw = (event && event.data) || {};
+  const data = raw.sessionID || !raw.form ? raw : { ...raw, sessionID: raw.form.sessionID };
   const where = event && event.location && event.location.directory;
   const id = data.sessionID;
   if (!id) return;
@@ -54,8 +61,8 @@ export function onStatusEvent(directory, mem, event, put) {
   const now = new Date().toISOString();
   const base = { schema: 1, directory, session: id, updatedAt: now };
   let next;
-  if (type === "session.execution.started" || type === "permission.replied" || type === "question.replied" || type === "question.rejected") next = { ...base, state: "working" };
-  else if (type === "question.asked") next = { ...base, state: "waiting", waitingFor: "input", question: questionOf(data) };
+  if (type === "session.execution.started" || type === "permission.replied" || type === "form.replied" || type === "form.cancelled" || type === "question.replied" || type === "question.rejected") next = { ...base, state: "working" };
+  else if (type === "form.created" || type === "question.asked") next = { ...base, state: "waiting", waitingFor: "input", question: questionOf(data) };
   else if (type === "permission.asked")
     next = { ...base, state: "waiting", waitingFor: "approval", question: { text: `approval: ${data.action || "permission"} ${oneLine((data.resources || [])[0], 160)}`.trim(), choices: [{ label: "once" }, { label: "reject" }], kind: "permission" } };
   else if (type === "session.execution.succeeded") next = { ...base, state: "done", ...(mem.last[id] ? { last: mem.last[id] } : {}) };

@@ -390,7 +390,9 @@ function retry(directory, sessionID, reason, send, later, eventID) {
  */
 export function onEvent(directory, sessions, event, act) {
   const type = event && event.type;
-  const data = (event && event.data) || {};
+  const raw = (event && event.data) || {};
+  // a question of the agent is a form in opencode 2.0 (form.created carries its session inside data.form)
+  const data = raw.sessionID || !raw.form ? raw : { ...raw, sessionID: raw.form.sessionID };
   const where = event && event.location && event.location.directory;
   if (where !== undefined) {
     if (!same(where, directory)) return;
@@ -402,8 +404,8 @@ export function onEvent(directory, sessions, event, act) {
     jobWaits(directory, data);
   } else if (type === "permission.replied") jobGoesOn(directory, data);
 
-  else if (type === "question.asked") update(directory, wait("input", "opencode"));
-  if (type === "permission.replied" || type === "question.replied" || type === "question.rejected") update(directory, resume);
+  else if (type === "form.created" || type === "question.asked") update(directory, wait("input", "opencode"));
+  if (type === "permission.replied" || type === "form.replied" || type === "form.cancelled" || type === "question.replied" || type === "question.rejected") update(directory, resume);
   else if (type === "session.execution.failed") {
     update(directory, (run) => {
       run.error = reasonOf(data.error);

@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- opencode 2.0: a question of the agent is a form (`form.created`, answered with `form.replied` or `form.cancelled`); the run-state plugin listened only to `question.*`, which 2.0 does not have, so a run never showed "waits for you" when the agent asked something. Both plugins now read the form (the question in its first field, the choices in its options).
 - The agent's status for the bar, also in a plain chat (no Run End to End, no job): a new opencode 2.0 plugin keeps one file per folder in `<config home>/sessions/<key>.agent.json` (never in a work folder): `working`, `waiting` (`input` or `approval`, with the question and its choices), `done` (with the agent's last line) or `error` (one line), only for top-level sessions, written only on a change. `aihub session status --folder <dir>` reads it and `aihub session answer --folder <dir> (--choice <n> | --text-file <file>)` answers what the agent waits for in its own session.
 - A subagent's permission prompt no longer hangs a run in silence: the opencode 2.0 plugin puts the running job whose folder holds the path on `waiting` with the prompt ("approval: edit …") and the asking session, so `aihub wait --id` returns it and `aihub jobs answer` can reply; the answer lets the job run again. `aihub-repo` writes at most about 6 files per patch, the tests in a separate patch (in the core measurement one patch of 14 new files hung, every patch of 8 or fewer finished).
 

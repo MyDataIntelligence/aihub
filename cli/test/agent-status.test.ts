@@ -22,8 +22,9 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     ev("session.execution.started", { sessionID: "ses_top" });
     ev("session.execution.started", { sessionID: "ses_top" }); // the same state: not written again
     ev("session.execution.started", { sessionID: "ses_kid" }); // a subagent: not shown
-    ev("question.asked", { sessionID: "ses_top", questions: [{ question: "Which branch?", options: [{ label: "main" }, { label: "staging", description: "the integration branch" }] }] });
-    ev("question.replied", { sessionID: "ses_top" });
+    // opencode 2.0: a question of the agent is a form (form.created, the session inside data.form), answered with form.replied
+    ev("form.created", { form: { id: "frm_1", sessionID: "ses_top", title: "Question", metadata: { kind: "question" }, fields: [{ key: "q0", title: "Branch", description: "Which branch?", options: [{ value: "main", label: "main" }, { value: "staging", label: "staging", description: "the integration branch" }] }] } });
+    ev("form.replied", { id: "frm_1", sessionID: "ses_top", answer: { q0: "main" } });
     ev("permission.asked", { sessionID: "ses_top", action: "edit", resources: ["C:/x/a.py"] });
     ev("permission.replied", { sessionID: "ses_top" });
     ev("session.text.ended", { sessionID: "ses_top", text: "Done.\nPR !12 is open." });
