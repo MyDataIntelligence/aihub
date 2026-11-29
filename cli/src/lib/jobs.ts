@@ -307,14 +307,26 @@ const ORDER: Record<string, number> = { waiting: 0, failed: 1, running: 2, stale
 export interface BoardView {
   board: string;
   counts: Record<string, number>;
-  jobs: (Job & { shown: string })[];
+  jobs: (Job & { shown: string; seconds?: number })[];
+  /** the measurement of the board: first start to last end, how many ran at the same time at most, the busy seconds summed */
+  timing: { wallSeconds?: number; mostAtOnce: number; busySeconds: number };
+}
+
+/** How long a job ran: from its start to its end (done/failed) or to now while it runs; undefined before it started. */
+export function secondsOf(j: Job, now: number): number | undefined {
+  if (!j.startedAt) return undefined;
+  const end = j.state === "running" || j.state === "waiting" ? now : Date.parse(j.updatedAt);
+  return Math.max(0, Math.round((end - Date.parse(j.startedAt)) / 1000));
 }
 
 export function view(b: Board, now: number): BoardView {
-  const jobs = readJobs(b).map((j) => ({ ...j, shown: isStale(j, now) ? "stale" : j.state }));
+  const jobs = readJobs(b).map((j) => ({ ...j, shown: isStale(j, now) ? "stale" : j.state, seconds: secondsOf(j, now) }));
   const counts: Record<string, number> = {};
   for (const j of jobs) counts[j.shown] = (counts[j.shown] ?? 0) + 1;
-  return { board: b.label, counts, jobs };
+  const spans = jobs.filter((j) => j.startedAt && j.seconds !== undefined).map((j) => [Date.parse(j.startedAt!), Date.parse(j.startedAt!) + j.seconds! * 1000] as const);
+  const mostAtOnce = spans.reduce((m, [s]) => Math.max(m, spans.filter(([a, e]) => a <= s && s <= e).length), 0);
+  const wallSeconds = spans.length ? Math.round((Math.max(...spans.map((x) => x[1])) - Math.min(...spans.map((x) => x[0]))) / 1000) : undefined;
+  return { board: b.label, counts, jobs, timing: { wallSeconds, mostAtOnce, busySeconds: jobs.reduce((s, j) => s + (j.seconds ?? 0), 0) } };
 }
 
 const cut = (s: string | undefined, n: number) => {
@@ -331,7 +343,9 @@ export function boardText(v: BoardView): string {
   const c = v.counts;
   const total = v.jobs.length;
   const parts = ["running", "stale", "waiting", "queued", "failed"].filter((k) => c[k]).map((k) => `${c[k]} ${k}`);
-  const head = `board ${v.board}: ${c.done ?? 0} of ${total} done${parts.length ? `, ${parts.join(", ")}` : ""}`;
+  const t = v.timing;
+  const timing = t?.wallSeconds !== undefined ? ` (${t.wallSeconds}s, at most ${t.mostAtOnce} at once)` : "";
+  const head = `board ${v.board}: ${c.done ?? 0} of ${total} done${parts.length ? `, ${parts.join(", ")}` : ""}${timing}`;
   const sorted = [...v.jobs].sort((a, b) => ORDER[a.shown] - ORDER[b.shown] || (a.shown === "done" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : num(a.id) - num(b.id)));
   const rows = sorted.slice(0, BOARD_ROWS);
   const w = { s: Math.max(...rows.map((r) => r.shown.length)), id: Math.max(...rows.map((r) => r.id.length)), a: Math.max(...rows.map((r) => (r.agent ?? "-").length)) };
