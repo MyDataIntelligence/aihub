@@ -7,7 +7,7 @@ import { progress } from "../src/lib/e2e/run.js";
 import { askExisting } from "../src/lib/existingWorktree.js";
 import { missingSetting } from "../src/lib/team-guide.js";
 import { autopilotOn } from "../src/lib/goal.js";
-import { ctxFor, fakeFetch, tmp } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, tmp } from "./helpers.js";
 
 function inSet() {
   const set = join(tmp("aihub-sets-"), "101-export");
@@ -48,6 +48,15 @@ describe("aihub goal: the goal of a story run in its run state", () => {
     await main(["goal", "clear"], t.ctx);
     expect(runFile(t.set).goal).toBeUndefined();
     expect(autopilotOn(t.ctx)).toBe(false);
+  });
+
+  it("a plain clone (no set folder): the goal lives in .git/aihub and autopilot sees it", async () => {
+    const { dir } = makeRepo();
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_AUTOPILOT: "" };
+    expect(autopilotOn(c.ctx)).toBe(false);
+    expect(await main(["goal", "set", "--id", "5", "--text", "PR"], c.ctx)).toBe(0);
+    expect(autopilotOn(c.ctx)).toBe(true);
   });
 
   it("Run End to End sets its own goal; Stop pauses it and a new start resumes it", () => {
