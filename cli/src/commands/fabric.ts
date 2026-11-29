@@ -33,7 +33,7 @@ import { clampLines, digestJob, formatDigest, WINDOW_BYTES, writeFullLog } from 
 import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, factsLine, failuresCmd, formatChain, runFacts, resolveBranchWorkspace, livyCmd, notebookTestCmd, rootCause, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
 import { apiCmd, onelakeCmd, queryCmd } from "./fabric-api.js";
 import { itemNames, runItems } from "./fabric-run-many.js";
-import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, workspaceCmd } from "./fabric-extra.js";
+import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseColumns, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, variablesCmd, workspaceCmd } from "./fabric-extra.js";
 import { fabricHelp, unknownCommand, usageOf } from "./fabric-help.js";
 import { durationText, filterLines, formatSections, oneLine, parseSince, parseUtc, readDefinitionDir, toTable, writeDefinitionParts } from "../lib/fabric-ops.js";
 import { git, repoRoot } from "../lib/git.js";
@@ -283,11 +283,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     case "lakehouse":
       if (pos[0] === "tables") return lakehouseTables(s);
       if (pos[0] === "files") return lakehouseFiles(s);
+      if (pos[0] === "columns") return lakehouseColumns(s);
       if (pos[0] === "load") return lakehouseLoad(s);
       if (pos[0] === "maintenance") return lakehouseMaintenance(s);
-      throw new AihubError("usage: aihub fabric lakehouse tables|files|load|maintenance --workspace W --lakehouse L");
+      throw new AihubError("usage: aihub fabric lakehouse tables|columns|files|load|maintenance --workspace W --lakehouse L [--table T]");
     case "shortcuts":
       return shortcutsCmd(s);
+    case "variables":
+      return variablesCmd(s);
     case "schedules":
       return schedulesCmd(s);
     case "environment":
@@ -677,13 +680,22 @@ async function itemDefinition(s: Setup): Promise<void> {
   const parts = (r.data?.definition?.parts ?? []) as { path: string; payload: string; payloadType?: string }[];
   if (!parts.length) throw new AihubError(`${it.type} '${it.displayName}' has no definition (not every item type supports getDefinition)`);
   const out = s.v.out as string | undefined;
+  const part = s.v.part as string | undefined;
+  if (part) {
+    // one part as text, so the agent reads it without writing files: a notebook cell, a pipeline's JSON, a model's TMDL
+    const hit = parts.find((p) => p.path === part) ?? parts.find((p) => p.path.toLowerCase().endsWith(part.toLowerCase()));
+    if (!hit) throw new AihubError(`${it.displayName} has no part '${part}'; its parts: ${parts.map((p) => p.path).join(", ")}`);
+    const body = Buffer.from(hit.payload ?? "", "base64").toString("utf8");
+    const max = num(s.v, "max-bytes", 20_000);
+    return emit(s, { path: hit.path, truncated: body.length > max, text: body.slice(0, max) }, `${hit.path} of ${it.type} ${it.displayName}${body.length > max ? ` (first ${max} of ${body.length} characters; --max-bytes for more, --out for all)` : ""}:\n${body.slice(0, max)}`);
+  }
   if (out) {
     const names = writeDefinitionParts(parts, out);
     emit(s, { out, files: names }, `wrote ${names.length} file(s) of ${it.type} ${it.displayName} to ${out}:\n${names.map((n) => `  ${n}`).join("\n")}`);
     return;
   }
   const rows = parts.map((p) => ({ path: p.path, bytes: Buffer.from(p.payload ?? "", "base64").length }));
-  emit(s, rows, [`${parts.length} definition part(s) of ${it.type} ${it.displayName}; add --out <dir> to write them`, ...rows.map((p) => `  ${p.path} (${p.bytes} bytes)`)].join("\n"));
+  emit(s, rows, [`${parts.length} definition part(s) of ${it.type} ${it.displayName}; add --part <path> to read one, --out <dir> to write them`, ...rows.map((p) => `  ${p.path} (${p.bytes} bytes)`)].join("\n"));
 }
 
 async function jobsCmd(s: Setup): Promise<void> {
