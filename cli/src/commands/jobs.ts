@@ -6,7 +6,7 @@ import { addJob, boardFor, boardText, clearDone, JOB_STATES, readJob, setState, 
 import { answerSession } from "../lib/opencodeApi.js";
 
 export const JOBS_USAGE =
-  'aihub jobs add --id <story>|--board <name> --task "<short unique title, max 40>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>|fabric:<workspace>] [--after T1,T2] [--todo "..."] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] [--rev n] | done --job T1 [--result "<one line>"] [--link url] [--failed] [--details-file <notes.md>] [--rev n] | answer --job T1 (--choice <n> | --text-file <file>) [--json] | list [--json] | clear\n' +
+  'aihub jobs add --id <story>|--board <name> --task "<short unique title, max 40>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>|fabric:<workspace>] [--after T1,T2] [--folder <repo folder>] [--todo "..."] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] [--rev n] | done --job T1 [--result "<one line>"] [--link url] [--failed] [--details-file <notes.md>] [--rev n] | answer --job T1 (--choice <n> | --text-file <file>) [--json] | list [--json] | clear\n' +
   "    The jobs board of the orchestrator and its subagents: one file per job, safe when they write at the same time. A job with --key holds it while it runs. start (or --state running) keeps a job queued with the reason when its key is busy, a job in --after is not done, memory is low, the cores are busy, or a model limit (429) was hit in the last 10 minutes. waiting = it waits for the user. --details-file keeps the subagent's notes beside the job (jobs list --json: details); the result stays one line. --job defaults to AIHUB_JOB, the board to AIHUB_BOARD. A running job is stale after 5 min without an update for a reading job (researcher, review, PR text), 30 min for a Fabric job (key fabric:<workspace>; fabric run --wait, Livy and aihub wait keep it fresh every minute), else 15 min. Every write raises the job's rev; --rev n refuses the write when the job changed since you read rev n. With AIHUB_JOB set (a subagent) only that job can be changed and clear is refused; reading works for everyone.";
 
 const list = (v: unknown): string[] | undefined => (typeof v === "string" && v.trim() ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
@@ -37,6 +37,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     failed: { type: "boolean" },
     "details-file": { type: "string" },
     rev: { type: "string" },
+    folder: { type: "string" },
     json: { type: "boolean" },
   });
   if (!sub || !["add", "start", "update", "done", "list", "clear", "answer"].includes(sub)) throw new AihubError(`usage: ${JOBS_USAGE}`);
@@ -44,7 +45,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const now = (ctx.now ?? Date.now)();
   const say = (c: Change, what: string) => {
     if (v.json) return ctx.out(JSON.stringify({ job: c.job, started: c.started, held: c.held }));
-    ctx.out(c.held ? `${c.job.id} stays queued: ${c.held}; start it again when that changes` : `${c.job.id} ${what}${c.job.task ? `: ${c.job.task}` : ""}`);
+    ctx.out(c.held ? `${c.job.id} stays queued: ${c.held}; start it again when that changes` : `${c.job.id} ${what}${c.job.task ? `: ${c.job.task}` : ""}${c.job.folder ? `\nwork in: ${c.job.folder} (use this path as it is; never type it yourself)` : ""}`);
   };
   if (sub === "list") {
     const b = view(board, now);
@@ -56,7 +57,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const rev = v.rev === undefined ? undefined : Number(v.rev);
   if (rev !== undefined && (!Number.isInteger(rev) || rev < 0)) throw new AihubError("--rev is the rev you read (a whole number, aihub jobs list --json shows it)");
   if (sub === "add") {
-    const c = addJob(board, { task: v.task ?? "", job: v.job, agent: v.agent, key: v.key, after: list(v.after), todo: v.todo, session: v.session, start: v.start }, now);
+    const c = addJob(board, { task: v.task ?? "", folder: v.folder as string | undefined, job: v.job, agent: v.agent, key: v.key, after: list(v.after), todo: v.todo, session: v.session, start: v.start }, now);
     if (c.held && !c.started && c.job.state === "queued" && c.held.includes("starts")) return ctx.out(v.json ? JSON.stringify({ job: c.job, started: false, note: c.held }) : `${c.job.id} ${c.held}`);
     return say(c, c.started ? "added and running" : "added");
   }
