@@ -159,6 +159,7 @@ guidelines:                       # optional. A list of repo files the agent rea
     configureInEntrypoint: "configure_logging(level_from_env())"   # the call that configures logging, only in the script's if __name__ == "__main__" part (optional)
     debugFlagEnvVar: APP_DEBUG     # environment variable that turns debug logging on (=true); empty: read from the logger module (optional)
     payloadsOnlyAtDebug: true      # boolean, large payloads (JSON, definitions) only at debug level (optional)
+    keepPrintStyleInPrintFiles: true   # boolean, a file that already prints everywhere (without the team logger) keeps its print style; new files and files with the team logger: no print (optional)
     levels:                        #   what each log level is for; a level left out keeps the default (optional)
       debug: "details to find a fault (payloads, ids)"   # (optional)
       info: "one line per step the user sees (start, done, counts)"   # (optional)
@@ -167,6 +168,7 @@ guidelines:                       # optional. A list of repo files the agent rea
     printAllowedIn: ["tests/**", "scripts/cli/**"]   # list, globs where print() is fine; default: test files (optional)
   errors:                          #   how error messages and error logs read (optional)
     messageStyle: "what went wrong (with the value) and what to change (file, key or parameter, a valid example)"   # the rule shown to the agent (optional)
+    messageLanguage: followFile   # followFile: the language the file already uses (a new file: the code around it), or a language such as nl or en (optional)
   reuse:                           #   reuse before new files (optional)
     preferExistingFiles: true      # boolean, extend an existing file or function first; a new file only when nothing fits; check notes a new file next to a similar one (optional)
 
