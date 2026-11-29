@@ -9,6 +9,11 @@ All four must be true, else do it yourself:
 
 Measured: a subagent takes about 100 s to start (it loads its skills) and a small story over 3 repositories was slower with subagents (189 s against 165 s) at about 3 times the tokens. Small changes over several repositories: one agent, tool calls side by side. The rule is met when it is never slower than one agent. A quick fix (1 repository, 3 files or fewer, the cause known or in one log) never gets a subagent: search and check in one message (log, file, test; then `aihub test changed --run` and `aihub guidelines check` side by side), one approval for `aihub commit --push`.
 
+## Decide at the start, again on the way, and as the user says
+- At the start of every task one line, in the chat and on the board: `approach: alone | N subagents, because <independent parts, estimated minutes per part, long waits for tests, Fabric or pipelines>`.
+- On the way: a part turns out bigger (3+ minutes, many files, a long test or Fabric run): start subagents for the rest and say so in one line (`scale up: 2 subagents for tests + Fabric`). Smaller than thought: start nothing new.
+- The user says "do it with subagents", "parallel" or "only you": follow that at once, whatever the rule says.
+
 ## Phases
 - F0, you, one after the other: `aihub doctor` (so a sign-in question does not come halfway), the story and its criteria (`aihub story context`), the plan, the contract, the board.
 - F1, the parts side by side: one subagent per part.

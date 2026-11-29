@@ -5,13 +5,13 @@ description: "Use when one request has two or more parts that can go on at the s
 # Orchestrate: subagents and the board
 
 ## When
-2+ independent parts of 3+ min each (or long test waits), no shared key. Small changes, even over repos: yourself, parallel tool calls.
+2+ independent parts of 3+ min each (or long test waits), no shared key. Small changes, even over repos: yourself.
 
-## Phases
-F0 you: `aihub doctor`, `aihub story context`, plan, a short `contract-<id>.md`, board. F1 parts side by side. F2 you: integration, report. You read no code or logs. [Details](references/phases.md).
+## Decide
+First one line in the chat and on the board: `approach: alone | N subagents, because …`. Bigger than thought: scale up in one line. The user's "with subagents" or "alone" wins. Phases, contract: [reference](references/phases.md).
 
 ## Steps
-1. One `aihub` call that does several things (`--all-repos`, `fabric run --item A --item B`) beats subagents.
+1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
 2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name>` (`pr:<id>`, `workitem:<id>`); needs another: `--after T1`. The board only records.
 3. Start the subagents yourself, all in one message: board, job id, folder or PR, the contract path. Session ids: `aihub jobs update --job <job> --session <id>`. Reports come on their own: never poll.
 
