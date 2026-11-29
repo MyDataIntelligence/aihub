@@ -6,13 +6,17 @@
 // The next work clears what it set. Only a run that is running is touched; no process is started, no network is used,
 // nothing but that run file is read or written. opencode 2.0 runs one background server for all folders: only the
 // sessions of this plugin's folder count.
-import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+// A run with an active goal (`aihub goal`) goes on by itself: when the turn ends and the goal is not reached, and nothing
+// waits for the user, the session gets a short follow-up message; after a model error it is tried again (30 s, 2 min,
+// 10 min). The brake: three follow-ups without progress (the steps and the job board did not change) and the run is
+// marked blocked instead of asking.
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const RUN_FILE = /^\.aihub-run-\d+\.json$/;
 
-/** Changes every running run file of the folder; `change` returns false to leave a file as it is. */
-function update(directory, change) {
+/** Changes every running run file of the folder (`all`: also one that is not running); `change` returns false to leave it. */
+function update(directory, change, all = false) {
   let names = [];
   try {
     names = readdirSync(directory).filter((f) => RUN_FILE.test(f));
@@ -22,8 +26,8 @@ function update(directory, change) {
   for (const name of names) {
     const file = join(directory, name);
     try {
-      const run = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")); // a file saved by an editor may carry a BOM
-      if (!run || !run.running) continue;
+      const run = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")); // a file saved by an editor may carry a BOM
+      if (!run || (!all && !run.running)) continue;
       if (change(run) === false) continue;
       run.updatedAt = new Date().toISOString();
       const tmp = `${file}.${process.pid}.tmp`;
@@ -69,8 +73,88 @@ function reasonOf(error) {
 
 const same = (a, b) => typeof a === "string" && typeof b === "string" && a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 
-/** One event of opencode 2.0 for the run files of `directory`; `sessions` holds the sessions seen in that folder. */
-export function onEvent(directory, sessions, event) {
+export const NUDGE_MAX = 3;
+export const RETRY_MS = [30_000, 120_000, 600_000];
+
+const goalActive = (run) => !!run.goal && run.goal.state === "active" && !run.stopped;
+/** Waits for the user: a plan to approve, an opencode prompt or question (not the plugin's own "turn ended"). */
+const waitsForUser = (run) => !!run.waiting && (!!run.planFile || run.waitingBy !== "idle");
+
+/** What changes when the agent makes progress: its step and label, and the states of the story's job board. */
+function progressOf(directory, run) {
+  const board = join(directory, `.aihub-jobs-${run.id}`);
+  let jobs = "";
+  try {
+    if (existsSync(board))
+      jobs = readdirSync(board)
+        .filter((f) => f.endsWith(".json"))
+        .sort()
+        .map((f) => `${f}:${String(JSON.parse(readFileSync(join(board, f), "utf8")).state ?? "")}`)
+        .join(",");
+  } catch {
+    jobs = "?";
+  }
+  return `${run.step}/${run.total}|${run.label}|${jobs}`;
+}
+
+/** The turn ended: a follow-up for a run whose goal is not reached; false when nothing was sent (the run then waits for input). */
+function nudge(directory, sessionID, send, eventID) {
+  let text;
+  let seen = false;
+  update(
+    directory,
+    (run) => {
+      if (!goalActive(run) || waitsForUser(run) || run.blocked) return false;
+      // one event, one follow-up (also when the plugin runs twice for this folder)
+      if (eventID && run.lastEvent === eventID) return !(seen = true) && false;
+      run.lastEvent = eventID;
+      const sig = progressOf(directory, run);
+      const count = run.nudge && run.nudge.sig === sig ? run.nudge.count + 1 : 1;
+      if (count > NUDGE_MAX) {
+        run.blocked = `no progress after ${NUDGE_MAX} follow-ups`;
+        delete run.nudge;
+        return true;
+      }
+      run.nudge = { count, sig, at: new Date().toISOString() };
+      delete run.retries;
+      const goal = String(run.goal.text).slice(0, 200);
+      text =
+        count === 1
+          ? `The goal is not reached yet: ${goal}. Go on with the next task (check with: aihub goal check --id ${run.id}).`
+          : `Still not reached and no progress since the last follow-up: ${goal}. Take a different approach for the step that is stuck, or note it as blocked and go on with the rest (aihub goal check --id ${run.id}).`;
+      return true;
+    },
+    true,
+  );
+  if (text) send(sessionID, text);
+  return !!text || seen;
+}
+
+/** A model error during a run with a goal: try again later, at most three times. */
+function retry(directory, sessionID, reason, send, later, eventID) {
+  let delay;
+  update(
+    directory,
+    (run) => {
+      if (!goalActive(run) || waitsForUser(run)) return false;
+      if (eventID && run.lastEvent === eventID) return false;
+      run.lastEvent = eventID;
+      const n = run.retries || 0;
+      if (n >= RETRY_MS.length) return false;
+      run.retries = n + 1;
+      delay = RETRY_MS[n];
+      return true;
+    },
+    true,
+  );
+  if (delay !== undefined) later(delay, () => send(sessionID, `The last attempt stopped on an error (${reason}). Go on where you were.`));
+}
+
+/**
+ * One event of opencode 2.0 for the run files of `directory`; `sessions` holds the sessions seen in that folder. `act` sends a
+ * follow-up message (`send(sessionID, text)`) and plans a retry (`later(ms, fn)`); without it nothing is sent.
+ */
+export function onEvent(directory, sessions, event, act) {
   const type = event && event.type;
   const data = (event && event.data) || {};
   const where = event && event.location && event.location.directory;
@@ -81,14 +165,17 @@ export function onEvent(directory, sessions, event) {
   if (type === "permission.asked") update(directory, wait("approval", "opencode"));
   else if (type === "question.asked") update(directory, wait("input", "opencode"));
   else if (type === "permission.replied" || type === "question.replied" || type === "question.rejected") update(directory, resume);
-  else if (type === "session.execution.failed")
+  else if (type === "session.execution.failed") {
     update(directory, (run) => {
       run.error = reasonOf(data.error);
       return true;
     });
-  else if (type === "session.execution.succeeded")
-    // the turn ended while the run still says busy: the agent waits for the user (an error keeps its reason)
+    if (act) retry(directory, data.sessionID, reasonOf(data.error), act.send, act.later, event.id);
+  } else if (type === "session.execution.succeeded") {
+    // a goal that is not reached: the agent goes on; else the turn ended while the run says busy: it waits for the user
+    if (act && nudge(directory, data.sessionID, act.send, event.id)) return;
     update(directory, (run) => (run.error || run.waiting ? false : wait("input", "idle")(run)));
+  }
   else if (type === "session.execution.started") update(directory, resume);
 }
 
@@ -101,7 +188,11 @@ export default {
     const events = ctx.event.subscribe();
     void (async () => {
       try {
-        for await (const event of events) onEvent(directory, sessions, event);
+        const act = {
+          send: (sessionID, text) => void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}),
+          later: (ms, fn) => setTimeout(fn, ms).unref?.(),
+        };
+        for await (const event of events) onEvent(directory, sessions, event, act);
       } catch {
         // the event stream ended (the server stops): nothing to clean up
       }
