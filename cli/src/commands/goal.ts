@@ -69,7 +69,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         // a free task: its own criteria, pushed, a PR when the goal asks for one; what cannot be checked is a fact, not an error
         const t = await taskCheck(ctx, g);
         ({ missing, facts } = t);
-        if (t.reached) by = `${g.criteria!.length}/${g.criteria!.length} criteria passed, pushed`;
+        if (t.reached) by = `${g.criteria!.length}/${g.criteria!.length} criteria passed${t.pushed ? ", pushed" : ""}`;
       } else by = await reachedByWork(ctx, id);
     }
     if (by) g = writeGoal(ctx, id, (cur) => (cur ? { ...cur, state: "done" } : cur));

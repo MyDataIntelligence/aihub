@@ -33,7 +33,7 @@ describe("a goal without a story (a free task)", () => {
     expect(await main(["criteria", "record", "--id", "task-integratie-van-zip-bestand", "--criterion", "2", "--result", "pass", "--evidence", "test_import"], t.ctx)).toBe(0);
     t.lines.length = 0;
     expect(await main(["goal", "check", "--json"], t.ctx)).toBe(0);
-    expect(JSON.parse(t.lines[0])).toMatchObject({ reached: true, state: "done", by: "2/2 criteria passed, pushed" });
+    expect(JSON.parse(t.lines[0])).toMatchObject({ reached: true, state: "done", by: "2/2 criteria passed" });
     expect(autopilotOn(t.ctx)).toBe(false);
   });
 

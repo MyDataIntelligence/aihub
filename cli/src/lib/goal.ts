@@ -188,13 +188,14 @@ export async function reachedByWork(ctx: Ctx, id: number): Promise<string | unde
  * A free task's goal, from what can be seen here: its own criteria (all passed), the branch pushed (no commit only here), a PR
  * open when the goal asks for one. What cannot be checked is a fact in the answer, never an error and never a pause.
  */
-export async function taskCheck(ctx: Ctx, g: Goal): Promise<{ reached: boolean; missing: string[]; facts: string[] }> {
+export async function taskCheck(ctx: Ctx, g: Goal): Promise<{ reached: boolean; missing: string[]; facts: string[]; pushed: boolean }> {
   const missing: string[] = [];
   const facts: string[] = [];
   const crit = g.criteria ?? [];
   const open = crit.map((c, i) => ({ c, n: i + 1 })).filter((x) => x.c.result !== "pass");
   for (const x of open) missing.push(`criterion ${x.n} ${x.c.result === "fail" ? "failed" : "not proven"}: ${x.c.text}`);
   const repos = reposHere(ctx);
+  let pushed = repos.length > 0;
   const { tryGit } = await import("./gitx.js");
   for (const r of repos) {
     // the upstream, else origin/<the branch> (a branch pushed without -u)
@@ -203,7 +204,10 @@ export async function taskCheck(ctx: Ctx, g: Goal): Promise<{ reached: boolean; 
       const b = tryGit(r, ["branch", "--show-current"]).out.trim();
       if (b) ahead = tryGit(r, ["rev-list", "--count", `origin/${b}..HEAD`]);
     }
-    if (!ahead.ok) facts.push(`${r}: not pushed yet (no branch on origin)`);
+    if (!ahead.ok) {
+      pushed = false;
+      facts.push(`${r}: not pushed yet (no branch on origin)`);
+    }
     else if (Number(ahead.out) > 0) missing.push(`${r}: ${ahead.out} commit(s) not pushed`);
     if (tryGit(r, ["status", "--porcelain"]).out.trim()) missing.push(`${r}: uncommitted changes`);
   }
@@ -220,7 +224,7 @@ export async function taskCheck(ctx: Ctx, g: Goal): Promise<{ reached: boolean; 
     }
   }
   if (!crit.length) facts.push("the goal has no criteria of its own: when it is done, run aihub goal done");
-  return { reached: crit.length > 0 && !missing.length, missing, facts };
+  return { reached: crit.length > 0 && !missing.length, missing, facts, pushed: pushed && !missing.some((m) => /not pushed/.test(m)) };
 }
 
 /** The repositories this runs in: the set's, else the clone here. */
