@@ -41,7 +41,12 @@ export interface CommandSpec {
 /** The slash commands, each loading one skill. Files must equal expectedCommand(). */
 export const COMMANDS: CommandSpec[] = [
   { name: "pr", skill: "pr-create", description: "Create a pull request", hint: "optional story id or remarks" },
-  { name: "commit", skill: "commit", description: "Commit the working changes", hint: "optional type and remarks" },
+  {
+    name: "commit",
+    run: "Run ONE command, nothing before it: `aihub commit --type <feat|fix|docs|test|chore|refactor> --subject \"<what changed, in the team language>\"`; add `--push` only when the input asks to push, `--all-repos` in a worktree set or for 'in alle repos'. No questions. A hook or another error stops it: load the `code` skill.",
+    description: "Commit the working changes",
+    hint: "optional type and remarks",
+  },
   { name: "pr-update", skill: "pr-update", description: "Update the open pull request", hint: "optional remarks" },
   { name: "cherry-pick", skill: "branch-sync", description: "Cherry-pick a PR to other branches", hint: "PR id and target branches" },
   { name: "story", skill: "story-create", description: "Create a story", hint: "what the story is about" },
