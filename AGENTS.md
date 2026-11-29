@@ -14,10 +14,13 @@ Why and where every old rule went: `docs/skills-consolidation.md`.
 
 Hard (enforced by `npm run lint:skills` in `cli/`, `cli/src/tools/lintSkills.ts`, and the tests named):
 - `skills/<name>/SKILL.md`: front matter `name` equal to the folder, 1-64 lower-case letters, digits and single hyphens; a
-  `description` starting with `Use when`, at most 1024 characters (Agent Skills spec); the sections `## When`, `## Steps`,
+  `description` that says what the skill does (third person) and then `Use when ...` with the trigger words, at most 1024
+  characters (Agent Skills spec); the sections `## When`, `## Steps`,
   `## What the CLI fills`, `## If it fails`; a body of 200-800 tokens; links that resolve; no absolute paths or real names.
 - No skill folder named like a folder repositories ignore (`build`, `dist`, `out`, `bin`, `obj`, `target`, `tmp`, ...).
-- A reference over 100 lines starts with a `## Contents` list.
+- At most 15 skills; all descriptions together at most 2400 tokens (they are in every session and every subagent).
+- References are linked from `SKILL.md` only (one level deep, no link from one reference to another); a reference over 100 lines
+  starts with a `## Contents` list.
 - Agent texts (`agents/*/`): the same body in every format, at most 25 lines; 450 tokens for the main agent `aihub`, 400 for a
   subagent.
 - Slash commands (`commands/*/`) are generated from `COMMANDS` in `lintSkills.ts` and name a skill that exists, or run the CLI.

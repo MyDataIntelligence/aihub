@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Use when review comments on your own pull request must be handled: 'verwerk de comments', 'verwerk de review', 'process the review', 'reageer op de review', '/review', open threads on a pull request; or when someone else's pull request must be reviewed: 'review PR 42', 'bekijk deze PR', 'beoordeel PR 42', a dev.azure.com pullrequest link plus 'review', '/review-pr', 'pre-review'."
+description: "Processes the review threads of your pull request, or pre-reviews someone else's. Use when review comments on your own pull request must be handled: 'verwerk de comments', 'verwerk de review', 'process the review', 'reageer op de review', '/review', open threads on a pull request; or when someone else's pull request must be reviewed: 'review PR 42', 'bekijk deze PR', 'beoordeel PR 42', a dev.azure.com pullrequest link plus 'review', '/review-pr', 'pre-review'."
 ---
 # Review: your threads, someone else's PR
 
