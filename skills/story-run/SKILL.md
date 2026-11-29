@@ -12,7 +12,7 @@ Resuming? `aihub status` once (the last step on this branch). Only the story id:
 
 First `aihub prompt render story-run --id 123` (the team's goal prompt and limits); follow it, chaining these skills:
 1. story-start: `aihub story start --id 123` (add `--repos` when the story names several repositories). Several repos, each 3+ min of work: `orchestrate`.
-2. implement (with code-guidelines: `guidelines show` before, `guidelines check` after): code and tests; run only the changed tests (`aihub test changed --run`), never the whole suite; commit with `aihub commit --type <type> --subject "<what>" --push`, never plain git.
+2. code (`guidelines show` before, `guidelines check` after): code and tests; run only the changed tests (`aihub test changed --run`), never the whole suite; commit with `aihub commit --type <type> --subject "<what>" --push`, never plain git.
 3. Per criterion a test and its outcome: `aihub criteria record --id 123 --criterion 2 --result pass --evidence <link>`.
 4. pr-create, then wait for the checks: `aihub pr create`, `aihub wait --id <story>` (all its PRs at once; exit 6: nothing yet, run it again).
 5. Red pipeline: pipeline-fix, push, wait. Same error three rounds: one other approach, then note it as blocked and go on.

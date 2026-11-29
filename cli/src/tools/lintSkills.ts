@@ -17,9 +17,21 @@ export interface LintOptions {
 
 export const DEFAULT_FORBIDDEN = ["iqbs", "mydataintelligence", "ferronhooi", "ferron hooi"];
 
+/** Agent Skills spec: 1-64 lower-case letters, digits and single hyphens, not at either end. */
+export const SKILL_NAME = /^(?=.{1,64}$)[a-z0-9]+(-[a-z0-9]+)*$/;
+/** Agent Skills spec: a description is 1-1024 characters. */
+export const MAX_DESCRIPTION_CHARS = 1024;
+/** Folder names many repositories ignore (.gitignore): a skill installed into such a repository could not be committed. */
+export const FORBIDDEN_SKILL_DIRS = ["build", "dist", "out", "bin", "obj", "target", "node_modules", "coverage", "tmp", "temp", "vendor", "log", "logs"];
+/** A reference longer than this many lines starts with a table of contents (Anthropic skill authoring best practices). */
+export const REFERENCE_TOC_LINES = 100;
+
 export interface CommandSpec {
   name: string;
-  skill: string;
+  /** The skill the command loads. */
+  skill?: string;
+  /** Instead of a skill: what to run, for a command that is one CLI call (no skill load, no extra turn). */
+  run?: string;
   description: string;
   hint: string;
   /** One more line after the load line, for a command whose first step must not be skipped. */
@@ -29,13 +41,28 @@ export interface CommandSpec {
 /** The slash commands, each loading one skill. Files must equal expectedCommand(). */
 export const COMMANDS: CommandSpec[] = [
   { name: "pr", skill: "pr-create", description: "Create a pull request", hint: "optional story id or remarks" },
-  { name: "commit", skill: "commit", description: "Commit the working changes", hint: "optional type and remarks" },
+  {
+    name: "commit",
+    run: "Run ONE command, nothing before it: `aihub commit --type <feat|fix|docs|test|chore|refactor> --subject \"<what changed, in the team language>\"`; add `--push` only when the input asks to push, `--all-repos` in a worktree set or for 'in alle repos'. No questions. A hook or another error stops it: load the `code` skill.",
+    description: "Commit the working changes",
+    hint: "optional type and remarks",
+  },
   { name: "pr-update", skill: "pr-update", description: "Update the open pull request", hint: "optional remarks" },
   { name: "cherry-pick", skill: "branch-sync", description: "Cherry-pick a PR to other branches", hint: "PR id and target branches" },
   { name: "story", skill: "story-create", description: "Create a story", hint: "what the story is about" },
   { name: "fix", skill: "pipeline-fix", description: "Fix a failed build or Fabric run on your own branch", hint: "run link or id (empty: newest failed run of this branch)" },
-  { name: "standup", skill: "standup", description: "What I did since yesterday, in 3 to 5 lines", hint: "optional window, e.g. 2d" },
-  { name: "handoff", skill: "standup", description: "Hand over my open work as a short note", hint: "optional name of the colleague" },
+  {
+    name: "standup",
+    run: "Run `aihub standup` (add `--since <window>` when the input names one, e.g. `--since 2d` or `--since today`). Show its 3 to 5 lines as they are, in the team language; add nothing. It only reads; 0 questions.",
+    description: "What I did since yesterday, in 3 to 5 lines",
+    hint: "optional window, e.g. 2d",
+  },
+  {
+    name: "handoff",
+    run: "Run `aihub handoff` (with `--to <name>` when the input names a colleague) and show the note. `--clipboard`, or `--wiki` (the one write), only when the input asks for it. 0 questions.",
+    description: "Hand over my open work as a short note",
+    hint: "optional name of the colleague",
+  },
   { name: "refine", skill: "story-refine", description: "Refine a story", hint: "story id" },
   { name: "review", skill: "review-process", description: "Process review comments", hint: "optional PR id" },
   { name: "watch", skill: "pr-watch", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },
@@ -82,7 +109,7 @@ export function expectedPromptCommand(kind: "opencode" | "copilot", c: PromptCom
 }
 
 export function expectedCommand(kind: "opencode" | "copilot", c: CommandSpec): string {
-  const load = `Load the \`${c.skill}\` skill and follow it exactly.${c.extra ? `
+  const load = `${c.run ?? `Load the \`${c.skill}\` skill and follow it exactly.`}${c.extra ? `
 ${c.extra}` : ""}`;
   if (kind === "opencode") {
     return `---\ndescription: ${c.description}\n---\n${load}\nArguments: $ARGUMENTS\n`;
@@ -136,7 +163,7 @@ export function checkText(file: string, text: string, forbidden: string[], error
 export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] {
   const errors: string[] = [];
   const forbidden = opts.forbidden ?? DEFAULT_FORBIDDEN;
-  const max = opts.maxTokens ?? 500;
+  const max = opts.maxTokens ?? 800;
   const min = opts.minTokens ?? 200;
   const skillNames: string[] = [];
 
@@ -167,6 +194,16 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
       continue;
     }
     if (fm.data.name !== e.name) errors.push(`${file}: name "${fm.data.name}" must equal folder "${e.name}"`);
+    if (!SKILL_NAME.test(e.name)) errors.push(`${file}: name "${e.name}" must be 1-64 lower-case letters, digits and single hyphens`);
+    if (FORBIDDEN_SKILL_DIRS.includes(e.name)) errors.push(`${file}: "${e.name}" is a folder name many repositories ignore (.gitignore); pick another name`);
+    const description = fm.data.description ?? "";
+    if (description.length > MAX_DESCRIPTION_CHARS) errors.push(`${file}: description is ${description.length} characters, max ${MAX_DESCRIPTION_CHARS} (Agent Skills spec)`);
+    const refs = path.join(skillsDir, e.name, "references");
+    if (fs.existsSync(refs))
+      for (const r of fs.readdirSync(refs).filter((f) => f.endsWith(".md"))) {
+        const lines = fs.readFileSync(path.join(refs, r), "utf8").split(/\r?\n/);
+        if (lines.length > REFERENCE_TOC_LINES && !lines.slice(0, 20).some((l) => /^## Contents\b/.test(l))) errors.push(`${path.join(refs, r)}: ${lines.length} lines; start it with a "## Contents" list`);
+      }
     if (!/^Use when /.test(fm.data.description ?? "")) errors.push(`${file}: description must start with "Use when "`);
     const n = tokens(fm.body);
     if (n > max) errors.push(`${file}: body is ~${n} tokens, max ${max}`);
@@ -184,7 +221,7 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
   if (fs.existsSync(commandsDir)) {
     for (const kind of ["opencode", "copilot"] as const) {
       for (const c of COMMANDS) {
-        if (!skillNames.includes(c.skill)) {
+        if (!c.run && (!c.skill || !skillNames.includes(c.skill))) {
           errors.push(`command ${c.name}: skill "${c.skill}" does not exist`);
           continue;
         }

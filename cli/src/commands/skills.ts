@@ -3,7 +3,8 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { diffClient } from "../lib/skillsDiff.js";
-import { installClients, parseClients, uninstallClients, updateClients, type ClientReport } from "../lib/install.js";
+import { installClients, parseClients, removedOldSkills, uninstallClients, updateClients, type ClientReport } from "../lib/install.js";
+import { RETIRED_SKILLS } from "../lib/retiredSkills.js";
 import { LEGACY_FIX, legacyFootprint } from "../lib/legacy.js";
 
 const USAGE =
@@ -20,6 +21,8 @@ export function report(reports: ClientReport[], out: (l: string) => void): void 
     const count = (a: string) => r.results.filter((x) => x.action === a).length;
     out(`${r.client}: ${r.dir}`);
     out(`  created ${count("created")}, updated ${count("updated")}, unchanged ${count("unchanged")}, removed ${count("removed")}, skipped ${count("skipped")}`);
+    const old = removedOldSkills(r);
+    if (old.length) out(`  removed old skills: ${old.join(", ")} (now in ${[...new Set(old.map((n) => RETIRED_SKILLS[n]))].join(", ")})`);
     for (const s of r.results.filter((x) => x.action === "skipped")) out(`  skipped ${s.path} (${s.reason})`);
   }
 }
