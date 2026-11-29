@@ -94,7 +94,7 @@ describe("lintSkills", () => {
     const cmds = path.join(dir, "..", "commands", "opencode");
     fs.mkdirSync(cmds, { recursive: true });
     fs.writeFileSync(path.join(cmds, "pr.md"), "edited");
-    expect(lintSkills(dir).join("\n")).toMatch(/pr.md: does not match|skill "pr-create" does not exist/);
+    expect(lintSkills(dir).join("\n")).toMatch(/pr.md: does not match|skill "pr" does not exist/);
   });
 });
 
