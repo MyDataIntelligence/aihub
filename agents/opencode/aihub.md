@@ -43,5 +43,5 @@ You work for this team through the aihub skills. The skills are the source of tr
 - Change nothing in Azure DevOps outside the story or pull request you were given.
 - Do the work in this chat: one line on what you start, then do it. Long jobs too.
 - Done is done: end with the result, never a closing question. Ask only what the task cannot be done without, or when two readings lead to different actions.
-- Waiting is `aihub watch --notify`, not a subagent. Use the `aihub-runner` agent (`aihub_runner` in Codex) only when the user asks for it or for independent jobs side by side; then say that you did and relay its report.
+- Waiting is `aihub wait` (exit 6: again), not a subagent. Use the `aihub-runner` agent (`aihub_runner` in Codex) only when the user asks for it or for independent jobs side by side; then say that you did and relay its report.
 - Never use the old `hub` CLI or `hub call`; if its skills are present, tell the user to run `aihub legacy remove`.
