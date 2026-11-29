@@ -49,8 +49,19 @@ export interface Job {
   attempts: number;
 }
 
-/** A running job without an update for this long is shown as stale (its subagent may have stopped). */
+/** A running job without an update for this long is shown as stale (its subagent may have stopped): the default. */
 export const STALE_MS = 15 * 60_000;
+/** A job that only reads (research, review, PR text): it answers in minutes, so 5 minutes without a word is stale. */
+export const STALE_READ_MS = 5 * 60_000;
+/** A Fabric test job (key fabric:<workspace>): a run with notebooks and pipelines takes long; the CLI beats every minute while it waits. */
+export const STALE_FABRIC_MS = 30 * 60_000;
+
+/** How long a running job may go without an update before the board calls it stale: per kind of job. */
+export function staleMsFor(j: Pick<Job, "key" | "agent">): number {
+  if (j.key?.startsWith("fabric:")) return STALE_FABRIC_MS;
+  if (j.agent && LIGHT_AGENTS.includes(j.agent)) return STALE_READ_MS;
+  return STALE_MS;
+}
 /** After a model limit (429, quota) the board starts at most half as many jobs for this long. */
 export const THROTTLE_MS = 10 * 60_000;
 /** Below this much free memory no new job starts. */
@@ -113,6 +124,25 @@ export function readJobs(b: Board): Job[] {
 }
 
 const num = (id: string) => Number(/(\d+)$/.exec(id)?.[1] ?? 0);
+
+let lastBeat = 0;
+/**
+ * While a long command waits (fabric run --wait, a Livy statement, aihub wait), it keeps the job of the subagent that started it
+ * fresh on the board: at most once a minute it writes the progress line to the job in AIHUB_JOB on AIHUB_BOARD. Nothing without those
+ * two, and never an error: the board is a convenience for the orchestrator.
+ */
+export function heartbeat(ctx: Ctx, progress: string, now = Date.now()): void {
+  const job = ctx.env.AIHUB_JOB;
+  if (!job || !ctx.env.AIHUB_BOARD || now - lastBeat < 60_000) return;
+  lastBeat = now;
+  try {
+    setState(boardFor(ctx, {}), job, undefined, { last: progress }, now);
+  } catch {
+    /* no board, no job: nothing to keep fresh */
+  }
+}
+/** Tests: the next heartbeat writes at once. */
+export const resetHeartbeat = () => (lastBeat = 0);
 
 /** A new id T<n> that no other writer can take at the same time: the file is created exclusively. */
 function claimId(b: Board, wanted: string | undefined, job: Omit<Job, "id">): string {
@@ -185,7 +215,7 @@ export function whyNot(job: Job, all: Job[], m: Machine, throttle: Throttle | un
   return undefined;
 }
 
-export const isStale = (j: Job, now: number): boolean => j.state === "running" && now - Date.parse(j.updatedAt) > STALE_MS;
+export const isStale = (j: Job, now: number): boolean => j.state === "running" && now - Date.parse(j.updatedAt) > staleMsFor(j);
 
 export interface AddOpts {
   task: string;
@@ -329,7 +359,8 @@ export function boardText(v: BoardView): string {
   const hidden = total - rows.length;
   const todo = v.jobs.filter((j) => j.todo && j.state !== "done").map((j) => `${j.id} ${cut(j.todo, 50)}`);
   // a stale job has nobody working on it any more: say what to do, never leave it standing
-  const stale = v.jobs.filter((j) => j.shown === "stale").map((j) => j.id);
-  const staleLine = stale.length ? [`stale ${stale.join(", ")}: no update for ${STALE_MS / 60_000} min; start each again (aihub-retry) or aihub jobs done --job <job> --failed --reason "...", then go on`] : [];
+  const staleJobs = v.jobs.filter((j) => j.shown === "stale");
+  const stale = staleJobs.map((j) => `${j.id} (${staleMsFor(j) / 60_000} min)`);
+  const staleLine = stale.length ? [`stale ${stale.join(", ")}: no update for that long; start each again (aihub-retry) or aihub jobs done --job <job> --failed --reason "...", then go on`] : [];
   return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...staleLine, ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
 }
