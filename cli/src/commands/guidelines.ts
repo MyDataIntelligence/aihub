@@ -1,9 +1,9 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { guidelinesCheck, guidelinesShow } from "../lib/guidelines.js";
+import { guidelinesCheck, guidelinesLint, guidelinesShow } from "../lib/guidelines.js";
 
-export const USAGE = "usage: aihub guidelines show --paths <file>[,<file>...] [--json] | guidelines check [--base <branch>] [--json]";
+export const USAGE = "usage: aihub guidelines show --paths <file>[,<file>...] [--json] | guidelines check [--base <branch>] [--json] | guidelines lint [--json]";
 
 /** Exit code 1 after the findings were printed: the check found violations on the changed lines. */
 class Violations extends AihubError {
@@ -42,6 +42,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       }
     }
     if (r.code !== 0 && !p.values.json) throw new Violations("guideline violations on the changed lines: fix them, then run aihub guidelines check again");
+    return;
+  }
+  if (sub === "lint") {
+    const r = guidelinesLint(ctx, { json: p.values.json });
+    ctx.out(r.text);
+    if (r.code !== 0 && !p.values.json) throw new Violations("fix the guidance files so their rules reach the agent, then run aihub guidelines lint again");
     return;
   }
   throw new AihubError(USAGE);

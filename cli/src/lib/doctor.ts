@@ -19,6 +19,7 @@ import { resolveTemplate } from "./templates.js";
 import { routeLine, sqlRouteSetting } from "./fabric-sql-route.js";
 import { legacyFootprint, LEGACY_FIX } from "./legacy.js";
 import { aihubDir } from "./aihubDir.js";
+import { guidelineFilePaths, lintGuidelines } from "./guidelines.js";
 
 export interface Check {
   name: string;
@@ -126,7 +127,7 @@ export function runChecks(ctx: Ctx): Check[] {
     }
     // which route `aihub fabric sql` takes on this PC (lakehouse data through the SQL endpoint or Livy): only for a team with Fabric
     if ((team as { fabric?: unknown }).fabric || ctx.env.AIHUB_FABRIC_SQL_ROUTE) checks.push(ok("fabric-sql-route", routeLine(sqlRouteSetting(team, ctx.env), ctx.env, (ctx.now ?? Date.now)())));
-    const guidelines = (Array.isArray(team.guidelines) ? (team.guidelines as unknown[]) : Array.isArray((team.guidelines as { files?: unknown[] } | undefined)?.files) ? (team.guidelines as { files: unknown[] }).files : []).map(String); // a list, or { files, linters }
+    const guidelines = guidelineFilePaths(team); // a list, or { files: [path | { path, applyTo }], linters }
     if (guidelines.length) {
       const missing = guidelines.filter((g) => !existsSync(join(root, g)));
       checks.push(
@@ -135,6 +136,9 @@ export function runChecks(ctx: Ctx): Check[] {
           : ok("guidelines", `${guidelines.length} guideline file(s) found`),
       );
     }
+    // the repository's own guidance files: links that go nowhere, applyTo that fits no file, rules an agent cannot read
+    const lint = lintGuidelines(root, team);
+    if (lint.length) checks.push(fix("guidelines-lint", `${lint.length} problem(s) in the guidance files, e.g. ${lint[0].file}${lint[0].line ? `:${lint[0].line}` : ""}: ${lint[0].message}`, "see all: aihub guidelines lint"));
     const target = defaultTargetFor(team, repoName) || originDefaultBranch(root) || "main";
     const tpl = resolveTemplate(target, { readRef: (b, p) => showFile(root!, b, p), localRoot: root });
     checks.push(
