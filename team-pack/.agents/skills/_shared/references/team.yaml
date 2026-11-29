@@ -51,8 +51,10 @@ guidelines:                      # what the agent follows before and after it wr
     configureInEntrypoint: ""    # the call that configures logging, only in the entrypoint, e.g. "configure_logging(level)"
     debugFlagEnvVar: ""          # environment variable that turns debug on (=true), e.g. APP_DEBUG
     payloadsOnlyAtDebug: true    # large payloads (JSON, definitions) only at debug level
+    keepPrintStyleInPrintFiles: true   # a file that already prints everywhere keeps print; new files use the logger
   errors:                        # how an error message or an error log reads
     messageStyle: "what went wrong (with the value) and what to change (file, key or parameter, a valid example)"   # the rule shown to the agent
+    messageLanguage: followFile  # the language the file already uses; or nl, en
   reuse:                         # reuse before new files
     preferExistingFiles: true    # extend an existing file or function first; a new file only when nothing fits
 
