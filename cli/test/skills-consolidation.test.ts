@@ -21,6 +21,14 @@ export const MOVED: Record<string, string> = {
   "pr-update": "pr",
   "pr-watch": "pr",
   evidence: "pr",
+  "story-create": "story",
+  "story-refine": "story",
+  "story-start": "story",
+  "story-finish": "story",
+  "story-run": "story",
+  "voice-notes": "story",
+  "review-process": "review",
+  "pr-review": "review",
 };
 
 const skillsDir = path.join(root, "skills");
@@ -28,7 +36,7 @@ const current = fs.readdirSync(skillsDir, { withFileTypes: true }).filter((e) =>
 const description = (s: string) => parseFrontMatter(fs.readFileSync(path.join(skillsDir, s, "SKILL.md"), "utf8"))!.data.description;
 const target = (s: string) => MOVED[s] ?? s;
 // the quoted phrases of a description: 'waar was ik', '/standup', ...
-const phrases = (d: string) => [...d.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+const phrases = (d: string) => [...d.matchAll(/(?<=^|[\s(:])'([^']+)'(?=[,.;)\s]|$)/g)].map((m) => m[1]);
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
 
 describe("skills consolidation: nothing gets lost", () => {

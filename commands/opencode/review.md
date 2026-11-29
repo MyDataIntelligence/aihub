@@ -1,5 +1,5 @@
 ---
 description: Process review comments
 ---
-Load the `review-process` skill and follow it exactly.
+Load the `review` skill and follow it exactly.
 Arguments: $ARGUMENTS

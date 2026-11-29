@@ -84,7 +84,7 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   if (s.checks === "running") return { done, next: "wait for the pipeline: aihub pipeline follow" };
   if (s.checks === "red") return { done, next: "fix the failing pipeline: aihub pipeline follow shows the failed step (pipeline-fix)" };
   if (s.checks === "green") done.push("pipeline green");
-  if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s): aihub comments get (review-process)` };
+  if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s): aihub comments get (skill review)` };
   if (s.checks === "none") return { done, next: "no pipeline run found yet: check aihub pipeline status, or ask for review" };
   return { done, next: "green and no open threads: report to the user; completing the PR is story-finish and their call" };
 }
