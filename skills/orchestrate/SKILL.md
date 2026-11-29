@@ -30,4 +30,4 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 Job ids, the key check, the brakes: a job stays queued with the reason.
 
 ## If it fails
-Queued: start it again when another job is done, never on a timer. Stale (`aihub wait` says so): `aihub-retry` once, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. Failed: once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.
+Queued: start it again when another job is done, never on a timer. Stale (`aihub wait` says so): `aihub-retry` once, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. A subagent stopped for a hanging tool: start it once more, "write in smaller pieces (at most 5 files per patch)". Failed: once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.

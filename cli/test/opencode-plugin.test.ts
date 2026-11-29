@@ -107,6 +107,17 @@ describe("the opencode 2.0 plugin: the same run state from 2.0's events, only fo
     expect(run(dir, 7)).toMatchObject({ waiting: true, waitingFor: "input", waitingBy: "idle" });
   });
 
+  it("a question of the agent is a form in 2.0 (form.created / form.replied): the run waits for input, the answer clears it", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEvent };
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-6.json"), JSON.stringify({ schema: 1, id: 6, running: true, step: 1, total: 2, label: "x", steps: [] }));
+    const seen = new Set<string>();
+    m.onEvent(dir, seen, { type: "form.created", location: { directory: dir }, data: { form: { id: "frm_1", sessionID: "ses_q", fields: [{ key: "q0", description: "Which branch?" }] } } });
+    expect(run(dir, 6)).toMatchObject({ waiting: true, waitingFor: "input" });
+    m.onEvent(dir, seen, { type: "form.replied", data: { id: "frm_1", sessionID: "ses_q", answer: { q0: "main" } } });
+    expect(run(dir, 6).waiting).toBeUndefined();
+  });
+
   it("an event of another folder or of an unknown session (one 2.0 server serves every folder) changes nothing", async () => {
     const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEvent };
     const dir = tmp("aihub-set-");
@@ -232,5 +243,28 @@ describe("the opencode 2.0 plugin: a subagent's permission prompt shows on the b
     m.onEvent(dir, seen, { type: "permission.replied", location: { directory: dir }, data: { sessionID: "ses_k", requestID: "per_1", reply: "once" } });
     expect(JSON.parse(readFileSync(jf, "utf8"))).toMatchObject({ state: "running", rev: 5 });
     expect(JSON.parse(readFileSync(jf, "utf8")).question).toBeUndefined();
+  });
+});
+
+describe("the opencode 2.0 plugin: a subagent's tool call that hangs is interrupted", () => {
+  it("after 10 minutes the subagent's session is interrupted once; a finished call or a top-level session is left alone", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { toolWatch: (i: (s: string, n: string) => void, now: () => number, every: (fn: () => void, ms: number) => unknown) => { onEvent: (e: unknown) => void; tick: () => void; open: Map<string, unknown> }; HUNG_TOOL_MS: number };
+    let t = 0;
+    const stopped: string[] = [];
+    const w = m.toolWatch((s, n) => void stopped.push(`${s}:${n}`), () => t, () => ({ unref() {} }));
+    w.onEvent({ type: "session.created", data: { sessionID: "ses_kid", parentID: "ses_top" } });
+    w.onEvent({ type: "session.tool.input.started", data: { sessionID: "ses_kid", id: "c1", name: "patch" } });
+    w.onEvent({ type: "session.tool.called", data: { sessionID: "ses_kid", id: "c1" } });
+    w.onEvent({ type: "session.tool.called", data: { sessionID: "ses_kid", id: "c2" } });
+    w.onEvent({ type: "session.tool.success", data: { sessionID: "ses_kid", id: "c2" } });
+    w.onEvent({ type: "session.tool.called", data: { sessionID: "ses_top", id: "c3" } }); // the orchestrator itself: not watched
+    t = m.HUNG_TOOL_MS - 1;
+    w.tick();
+    expect(stopped).toEqual([]);
+    t = m.HUNG_TOOL_MS + 1;
+    w.tick();
+    w.tick();
+    expect(stopped).toEqual(["ses_kid:patch"]);
+    expect(w.open.size).toBe(0);
   });
 });

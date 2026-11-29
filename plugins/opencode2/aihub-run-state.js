@@ -278,6 +278,60 @@ function jobGoesOn(directory, data) {
   }
 }
 
+/** A tool call of a subagent that runs this long is stopped: the subagent comes back to its orchestrator, which starts it again. */
+export const HUNG_TOOL_MS = 10 * 60_000;
+
+/**
+ * Tool calls of subagents (sessions with a parent) that are still running. A call that never comes back (a patch of 14 new
+ * files hung in the core measurement) would hold the orchestrator forever: after HUNG_TOOL_MS its session is interrupted, once.
+ * A timer runs only while such a call is open.
+ */
+export function toolWatch(interrupt, now = () => Date.now(), every = (fn, ms) => setInterval(fn, ms)) {
+  const children = new Set();
+  const names = new Map();
+  const open = new Map();
+  let timer;
+  const stopTimer = () => {
+    if (timer && !open.size) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+  const tick = () => {
+    for (const [id, t] of open) {
+      if (t.stopped || now() - t.at < HUNG_TOOL_MS) continue;
+      t.stopped = true;
+      try {
+        void Promise.resolve(interrupt(t.sessionID, t.name)).catch(() => {});
+      } catch {
+        // a session that cannot be interrupted stays as it is
+      }
+      open.delete(id);
+    }
+    stopTimer();
+  };
+  return {
+    open,
+    tick,
+    onEvent(event) {
+      const type = event && event.type;
+      const data = (event && event.data) || {};
+      if (type === "session.created" && data.parentID && data.sessionID) children.add(data.sessionID);
+      if (!data.sessionID || !children.has(data.sessionID)) return;
+      if (type === "session.tool.input.started" && data.id) names.set(data.id, data.name);
+      else if (type === "session.tool.called" && data.id) {
+        open.set(data.id, { sessionID: data.sessionID, name: names.get(data.id) || "tool", at: now() });
+        if (!timer) timer = every(tick, 60_000);
+        if (timer && timer.unref) timer.unref();
+      } else if (/^session\.tool\.(success|failed|error|cancelled|aborted)$/.test(type) && data.id) {
+        open.delete(data.id);
+        names.delete(data.id);
+        stopTimer();
+      }
+    },
+  };
+}
+
 export const NUDGE_MAX = 3;
 export const RETRY_MS = [30_000, 120_000, 600_000];
 
@@ -390,7 +444,9 @@ function retry(directory, sessionID, reason, send, later, eventID) {
  */
 export function onEvent(directory, sessions, event, act) {
   const type = event && event.type;
-  const data = (event && event.data) || {};
+  const raw = (event && event.data) || {};
+  // a question of the agent is a form in opencode 2.0 (form.created carries its session inside data.form)
+  const data = raw.sessionID || !raw.form ? raw : { ...raw, sessionID: raw.form.sessionID };
   const where = event && event.location && event.location.directory;
   if (where !== undefined) {
     if (!same(where, directory)) return;
@@ -402,8 +458,8 @@ export function onEvent(directory, sessions, event, act) {
     jobWaits(directory, data);
   } else if (type === "permission.replied") jobGoesOn(directory, data);
 
-  else if (type === "question.asked") update(directory, wait("input", "opencode"));
-  if (type === "permission.replied" || type === "question.replied" || type === "question.rejected") update(directory, resume);
+  else if (type === "form.created" || type === "question.asked") update(directory, wait("input", "opencode"));
+  if (type === "permission.replied" || type === "form.replied" || type === "form.cancelled" || type === "question.replied" || type === "question.rejected") update(directory, resume);
   else if (type === "session.execution.failed") {
     update(directory, (run) => {
       run.error = reasonOf(data.error);
@@ -431,7 +487,12 @@ export default {
           send: (sessionID, text) => void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}),
           later: (ms, fn) => setTimeout(fn, ms).unref?.(),
         };
-        for await (const event of events) onEvent(directory, sessions, event, act);
+        // a subagent's tool call that hangs: its session is interrupted after HUNG_TOOL_MS (once), so the orchestrator goes on
+        const tools = toolWatch((sessionID) => ctx.session.interrupt({ sessionID }));
+        for await (const event of events) {
+          onEvent(directory, sessions, event, act);
+          tools.onEvent(event);
+        }
       } catch {
         // the event stream ended (the server stops): nothing to clean up
       }

@@ -42,6 +42,8 @@ export interface StateInput {
   /** is the branch linked to the story in Azure DevOps; undefined when not known */
   linked?: (story: number, repo: string, branch: string) => boolean | undefined;
   /** changes (git extension), ahead and behind the target for a worktree; undefined when not known */
+  /** the branch a folder is on now (its HEAD file, no process); the set file may remember an older one */
+  head?: (path: string) => string | undefined;
   status?: (path: string) => { changes?: number; ahead?: number; behindTarget?: number; target?: string } | undefined;
   /** the pull request of a branch of a repository (a memory of one earlier read) */
   pr?: (repo: string, branch: string) => BarPr | undefined;
@@ -84,6 +86,18 @@ export function checkoutsOf(scan: Scan, stories: Record<number, SeenStory>): Bar
   });
 }
 
+/**
+ * One repository of a set for its tooltip: the branch from the scan, and only what is already known (status of an earlier
+ * read, the remembered pull request); nothing is asked for it, so a hover costs no process. Unknown stays absent ("–").
+ */
+export function memberOf(r: { name: string; path: string; branch: string }, i: Pick<StateInput, "status" | "dirty" | "pr" | "head">): NonNullable<BarSet["members"]>[number] {
+  const st = i.status?.(r.path);
+  const changes = st?.changes ?? i.dirty?.(r.path);
+  const branch = i.head?.(r.path) || r.branch;
+  const pr = i.pr?.(r.name, branch);
+  return { name: r.name, branch, path: r.path, ...(changes !== undefined ? { changes } : {}), ...(st?.ahead !== undefined ? { ahead: st.ahead } : {}), ...(st?.behindTarget !== undefined ? { behind: st.behindTarget } : {}), ...(pr?.id ? { pr: pr.id } : {}) };
+}
+
 export function buildState(i: StateInput): BarState {
   const { open } = i;
   const lookIn = i.lookIn;
@@ -101,6 +115,8 @@ export function buildState(i: StateInput): BarState {
       ...(s.story ? { story: s.story } : {}),
       label: setLabel(s, i.stories),
       repos: s.repos.filter((r) => r.exists).length,
+      folder: s.folder,
+      members: s.repos.filter((r) => r.exists).map((r) => memberOf(r, i)),
       open: sameSet(s) && (!open.set || open.set.branch === s.branch),
       ...(done !== undefined ? { done } : {}),
       ...(clean !== undefined ? { clean } : {}),

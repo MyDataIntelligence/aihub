@@ -103,7 +103,10 @@ export function nextFreeName(name: string, existing: readonly string[]): string 
   return `${stem}-${Date.now()}`;
 }
 
-/** The bases a new branch can start from, in order: the team's integration branch first, then main, the current branch, any other. */
+/**
+ * The bases a new branch can start from, in order: the last one chosen for this repository, the branch team.yaml names as its
+ * target, staging when the remote has it, then main (or master), then the current branch. The first is the default.
+ */
 export function branchBases(o: { remote: readonly string[]; current?: string; teamTarget?: string; last?: string; derivedFromCurrent?: boolean }): string[] {
   const has = (b: string) => o.remote.some((r) => r.toLowerCase() === b.toLowerCase());
   const out: string[] = [];
