@@ -22,8 +22,8 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 ## Definition of done
 Done is done only when everything below is true. If something is not true, say so; do not make it look better.
 1. Acceptance criteria: every criterion is testable and has How tested and Proof.
-   - A vague criterion ("fast", "good")? Sharpen it first and show it to me. Do not build on.
-   - How tested or Proof missing, or no criteria: propose them with /story-criteria {{story.id}} and wait for my OK.
+   - A vague criterion ("fast", "good")? Sharpen it with the most literal reading and put that assumption in the PR; show it to me only when two readings lead to different work.
+   - How tested or Proof missing, or no criteria: propose them with /story-criteria {{story.id}} and build on that proposal (put it in the PR).
 2. A test per criterion: a unit or integration test{{#if fabric}}, a Fabric run in {{workspace}}{{/if}}, or a data check with a query and the
    expected outcome. No criterion without a test.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
 3. Run only the targeted tests (the files and models you touch), never the whole suite: `aihub test changed --run`.
@@ -61,9 +61,9 @@ Before you ask me something or wait for my approval, run
 `aihub story progress` call clears it.
 
 ## Stop rules
-- The same error three rounds in a row: stop, show the error and the state, ask how to go on.
+- The same error three rounds in a row: try one other approach; if that fails too, note the task as blocked (error and state) and go on with the rest. Ask only when nothing else is left.
 - A sign-in problem (`aihub doctor`) or a conflict you cannot resolve safely: stop and show the exact error.
-- In doubt about what the story asks: ask, do not guess.
+- In doubt about what the story asks: take the most literal reading and note the assumption; ask only when two readings lead to different work.
 
 ## Limits
 {{limits}}
