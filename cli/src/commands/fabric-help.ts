@@ -43,7 +43,7 @@ const COMMANDS: [string, string, string][] = [
   ["data", "sql", 'sql --workspace W --item X --query "select|create|insert|update|merge ..." [--query "..." ...]   (no deletes; several: one call, through Livy one session)'],
   ["data", "onelake", "onelake list|read|write|mkdir|delete|move --workspace W --lakehouse L --path P"],
   ["data", "dax", 'dax|kql|graphql --workspace W --item I --query "..."'],
-  ["data", "livy", "livy run --workspace W --lakehouse L --code text [--code text ...] [--kind sql|pyspark]   (several statements: one session)"],
+  ["data", "livy", "livy run --workspace W --lakehouse L --code-file F | --code text [--code text ...] [--kind sql|pyspark]   (code of more than one line: --code-file, never --code; several statements: one session)"],
   ["data", "udf", "udf invoke --workspace W --item U --function F [--args-file F]"],
   ["data", "dbt", "dbt detect|results|scaffold|run|upload|save-job|get-job"],
   ["admin", "auth", "auth status | auth sp add|list|remove|default|test"],

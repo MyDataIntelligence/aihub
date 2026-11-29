@@ -644,3 +644,35 @@ describe("workspace delete (the live Fabric check needed it)", () => {
     expect(a.calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 });
+
+describe("Fabric for a new colleague (persona round 3)", () => {
+  const items = { match: new RegExp(`/workspaces/${WS}/items$`), respond: () => ({ body: { value: ITEMS } }) } as Route;
+  it("a dry run of create_item names the real type, item and workspace, no {placeholders}", async () => {
+    const f = join(tmp(), "b.json");
+    writeFileSync(f, JSON.stringify({ displayName: "lh_orders", type: "Lakehouse" }));
+    const r = await go([items], ["api", "create_item", "--workspace", "DEV-test-project", "--body-file", f, "--dry-run"]);
+    expect(r.out).toContain("Create the Lakehouse 'lh_orders' in Fabric workspace 'DEV-test-project'");
+    expect(r.out).not.toMatch(/\{(itemType|displayName|ws)\}/);
+    expect(r.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+  it("a lakehouse name with a dash is refused before any call, with a name that works", async () => {
+    const a = await go([items], ["item", "create", "--workspace", "DEV-test-project", "--type", "Lakehouse", "--name", "lh-orders"]);
+    expect(a.errs.join(" ")).toContain("a lakehouse name may only contain letters, digits and underscores and must start with a letter (got 'lh-orders'); for example 'lh_orders'");
+    expect(a.calls.some((c) => c.method === "POST")).toBe(false);
+    const f = join(tmp(), "b.json");
+    writeFileSync(f, JSON.stringify({ displayName: "1-bad", type: "Lakehouse" }));
+    const b = await go([items], ["api", "create_item", "--workspace", "DEV-test-project", "--body-file", f]);
+    expect(b.errs.join(" ")).toContain("got '1-bad'");
+    expect(b.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+  it("a workspace without capacity: says so and how to assign one, instead of 403 'The feature is not available'", async () => {
+    const r = await go([items, { method: "POST", match: new RegExp(`/workspaces/${WS}/items$`), respond: () => ({ status: 403, body: { errorCode: "FeatureNotAvailable", message: "The feature is not available" } }) } as any], ["item", "create", "--workspace", "DEV-test-project", "--type", "Notebook", "--name", "nb_x"]);
+    expect(r.errs.join(" ")).toContain(`the workspace ${WS} has no capacity`);
+    expect(r.errs.join(" ")).toContain("aihub fabric workspace assign-capacity --workspace <workspace> --capacity <name|id>");
+  });
+  it("every Fabric error carries its reason from moreDetails", async () => {
+    const body = { errorCode: "InvalidInput", moreDetails: [{ errorCode: "InvalidParameter", message: "Artifact request failed due to invalid input. Error: DisplayName is Invalid for ArtifactType. DisplayName: <pi>x y</pi>" }], message: "The request has an invalid input" };
+    const r = await go([items, { method: "POST", match: new RegExp(`/workspaces/${WS}/items$`), respond: () => ({ status: 400, body }) } as any], ["item", "create", "--workspace", "DEV-test-project", "--type", "Notebook", "--name", "nb_x"]);
+    expect(r.errs.join(" ")).toContain("InvalidInput: The request has an invalid input (Artifact request failed due to invalid input. Error: DisplayName is Invalid for ArtifactType. DisplayName: x y)");
+  });
+});
