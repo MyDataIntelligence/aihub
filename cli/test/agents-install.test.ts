@@ -48,7 +48,7 @@ describe("aihub skills install: optional agents", () => {
     expect(text).toMatch(/\n---\n<!-- aihub \S+ -->\n/);
     // the manifest records every agent file with its checksum
     const man = JSON.parse(readFileSync(join(oc, ".aihub-manifest.json"), "utf8")) as { files: Record<string, string> };
-    expect(Object.keys(man.files).sort()).toEqual(["aihub-pipeline.md", "aihub-pr-text.md", "aihub-repo.md", "aihub-researcher.md", "aihub-retry.md", "aihub-review.md", "aihub-runner.md", "aihub-tests.md", "aihub.md"]);
+    expect(Object.keys(man.files).sort()).toEqual(["aihub-diagnose.md", "aihub-pipeline.md", "aihub-pr-text.md", "aihub-repo.md", "aihub-researcher.md", "aihub-retry.md", "aihub-review.md", "aihub-runner.md", "aihub-tests.md", "aihub.md"]);
     // without models set, a subagent has no model line: it uses the model of the chat that starts it
     expect(readFileSync(join(oc, "aihub-repo.md"), "utf8")).not.toMatch(/^model:/m);
   });
