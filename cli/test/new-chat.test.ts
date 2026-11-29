@@ -1,0 +1,191 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { folderKey, isNaturalPoint, newChatHint, passed, thresholds, DEFAULT_THRESHOLDS } from "../src/lib/newChat.js";
+import { main } from "../src/router.js";
+import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const plugin = join(repo, "plugins", "opencode2", "aihub-session-size.js");
+
+/** What the opencode 2.0 plugin writes for the chat in `dir`. */
+function size(configHome: string, dir: string, s: { sessionID?: string; contextTokens?: number; costUsd?: number; compactions?: number; updatedAt?: string }) {
+  const f = join(configHome, "sessions", `${folderKey(dir)}.json`);
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify({ schema: 1, directory: dir, sessionID: "ses_1", contextTokens: 0, costUsd: 0, compactions: 0, turns: 3, updatedAt: new Date().toISOString(), ...s }));
+}
+
+function storyRepo() {
+  const { dir } = makeRepo();
+  write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
+  sh(dir, ["add", "."]);
+  sh(dir, ["commit", "-m", "team"]);
+  sh(dir, ["checkout", "-b", "feature/4711-orderexport"]);
+  return dir;
+}
+
+describe("thresholds for suggesting a new chat", () => {
+  it("defaults to ~150K context tokens, €3 and the second compaction; settings.json overrides each, 0 switches one off", () => {
+    const home = tmp("aihub-config-");
+    expect(thresholds({ AIHUB_CONFIG_HOME: home })).toEqual(DEFAULT_THRESHOLDS);
+    writeFileSync(join(home, "settings.json"), JSON.stringify({ suggestNewChatAtContextTokens: 2000, suggestNewChatAtCostEuro: 0, suggestNewChatAfterCompactions: "x" }));
+    expect(thresholds({ AIHUB_CONFIG_HOME: home })).toEqual({ contextTokens: 2000, costEuro: 0, compactions: 2 });
+    const s = { directory: "x", sessionID: "s", contextTokens: 160_000, costUsd: 4, compactions: 2, turns: 1, updatedAt: "" };
+    expect(passed(s, DEFAULT_THRESHOLDS)).toEqual(["contextTokens", "costEuro", "compactions"]);
+    expect(passed({ ...s, contextTokens: 10, costUsd: 0, compactions: 1 }, DEFAULT_THRESHOLDS)).toEqual([]);
+  });
+
+  it("only a finished step is a natural point (not status, not a read, not --json)", () => {
+    expect(isNaturalPoint("commit", ["--type", "fix"])).toBe(true);
+    expect(isNaturalPoint("pr", ["create"])).toBe(true);
+    expect(isNaturalPoint("goal", ["done"])).toBe(true);
+    expect(isNaturalPoint("status", [])).toBe(false);
+    expect(isNaturalPoint("pr", ["show"])).toBe(false);
+    expect(isNaturalPoint("pr", ["create", "--json"])).toBe(false);
+  });
+});
+
+describe("aihub handoff --new-chat and aihub resume", () => {
+  it("writes a handoff with the agent's words and prints one paste line; resume in the new chat gives it back with the live state", async () => {
+    const dir = storyRepo();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]));
+    const notes = join(tmp(), "open.md");
+    writeFileSync(notes, "Open: moet de export ook CSV met BOM?\nBesloten: datumformaat ISO.\n");
+    expect(await main(["handoff", "--new-chat", "--text-file", notes], ctx)).toBe(0);
+    expect(lines[0]).toBe('Ga verder met story 4711: draai eerst "aihub resume --id 4711" en ga door met de volgende stap.');
+    const file = /^\((.*)\)$/.exec(lines[1])![1];
+    const text = readFileSync(file, "utf8");
+    expect(text).toMatch(/^# Overdracht story 4711/);
+    expect(text).toContain("Besloten: datumformaat ISO.");
+    expect(file).not.toContain(join(dir, "handoff")); // never in the work tree (no git status noise)
+
+    write(dir, "src/export.ts", "export {}\n");
+    lines.length = 0;
+    expect(await main(["resume", "--id", "4711"], ctx)).toBe(0);
+    const out = lines.join("\n");
+    expect(out).toContain("Open: moet de export ook CSV met BOM?");
+    expect(out).toMatch(/Nu:\n {2}.*\n {2}feature\/4711-orderexport \(story 4711\), uncommitted/);
+    expect(out.match(/Vorige keer:/g)).toHaveLength(1); // the live line, not the handoff's copy again
+    expect(out.length).toBeLessThan(1500); // few tokens for the first answer of the new chat
+  });
+
+  it("works without a repository (a loose task in a folder) and without a story (a branch)", async () => {
+    const folder = tmp("aihub-task-");
+    const { ctx, lines } = ctxFor(folder, fakeFetch([]));
+    expect(await main(["handoff", "--new-chat", "--text", "Next: compare the two CSV files"], ctx)).toBe(0);
+    expect(lines[0]).toMatch(/^Go on with folder aihub-task-\w+: first run "aihub resume"/);
+    lines.length = 0;
+    expect(await main(["resume"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("Next: compare the two CSV files");
+
+    const { dir } = makeRepo();
+    sh(dir, ["checkout", "-b", "chore/cleanup"]);
+    const b = ctxFor(dir, fakeFetch([]));
+    expect(await main(["handoff", "--new-chat"], b.ctx)).toBe(0);
+    expect(b.lines[0]).toBe('Go on with branch chore/cleanup: first run "aihub resume" and go on with the next step.');
+  });
+
+  it("resume without a handoff and without a repository says what to do instead", async () => {
+    const { ctx, errs } = ctxFor(tmp("aihub-empty-"), fakeFetch([]));
+    expect(await main(["resume"], ctx)).toBe(1);
+    expect(errs.join("\n")).toMatch(/no handoff and no repository here/);
+  });
+});
+
+describe("the suggestion at a natural point", () => {
+  it("a big chat gets one suggestion after a commit, in the team language, once per threshold", async () => {
+    const dir = storyRepo();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]));
+    const home = ctx.env.AIHUB_CONFIG_HOME!;
+    size(home, dir, { contextTokens: 162_000, costUsd: 3.5 });
+    const hint = newChatHint(ctx);
+    expect(hint[0]).toBe('Nieuw gesprek: dit gesprek is groot (162K tokens, ongeveer €3,15). Een nieuw gesprek scheelt kosten. Plak daar: Ga verder met story 4711: draai eerst "aihub resume --id 4711" en ga door met de volgende stap.');
+    expect(hint[2]).toMatch(/no stop/);
+    expect(newChatHint(ctx)).toEqual([]); // told once
+    size(home, dir, { contextTokens: 170_000, costUsd: 3.6, compactions: 2 });
+    expect(newChatHint(ctx)[0]).toMatch(/2 keer samengevat/); // a new threshold: once more
+    size(home, dir, { sessionID: "ses_2", contextTokens: 155_000 });
+    expect(newChatHint(ctx)).toHaveLength(3); // another chat: told again
+
+    // through the router: after a finished step, not after status
+    size(home, dir, { sessionID: "ses_3", contextTokens: 200_000 });
+    lines.length = 0;
+    await main(["status", "--resume"], ctx);
+    expect(lines.join("\n")).not.toMatch(/Nieuw gesprek/);
+    await main(["note", "add", "x"], ctx);
+    expect(lines.join("\n")).not.toMatch(/Nieuw gesprek/);
+    await main(["goal", "set", "--id", "4711", "--text", "PR open"], ctx);
+    expect(await main(["goal", "done", "--id", "4711"], ctx)).toBe(0);
+    expect(lines.filter((l) => l.startsWith("Nieuw gesprek:"))).toHaveLength(1);
+  });
+
+  it("a small chat, a stale size or no size at all (another client) says nothing", () => {
+    const dir = storyRepo();
+    const { ctx } = ctxFor(dir, fakeFetch([]));
+    expect(newChatHint(ctx)).toEqual([]);
+    size(ctx.env.AIHUB_CONFIG_HOME!, dir, { contextTokens: 20_000, costUsd: 0.4 });
+    expect(newChatHint(ctx)).toEqual([]);
+    size(ctx.env.AIHUB_CONFIG_HOME!, dir, { contextTokens: 900_000, updatedAt: new Date(Date.now() - 3 * 3600_000).toISOString() });
+    expect(newChatHint(ctx)).toEqual([]);
+  });
+
+  it("the size of the set folder counts for a repository inside it; with an active goal the run state carries the suggestion", async () => {
+    const set = tmp("aihub-set-");
+    const dir = join(set, "repo-a");
+    mkdirSync(dir);
+    sh(dir, ["init", "-b", "feature/101-orderexport"]);
+    writeFileSync(join(set, ".aihub-set.json"), JSON.stringify({ story: 101, branch: "feature/101-orderexport", repos: [{ name: "repo-a", source: "x", path: dir }] }));
+    writeFileSync(join(set, ".aihub-run-101.json"), JSON.stringify({ schema: 1, id: 101, running: true, step: 3, total: 8, label: "build", steps: [], goal: { text: "PR open", state: "active", setAt: "2026-11-29T08:00:00Z" } }));
+    const { ctx } = ctxFor(dir, fakeFetch([]));
+    size(ctx.env.AIHUB_CONFIG_HOME!, set, { contextTokens: 151_000 });
+    const hint = newChatHint(ctx);
+    expect(hint[0]).toMatch(/New chat: this chat is big \(151K tokens\)/);
+    expect(hint[2]).toMatch(/goal is active.*go on/);
+    const run = JSON.parse(readFileSync(join(set, ".aihub-run-101.json"), "utf8"));
+    expect(run.newChat).toMatchObject({ contextTokens: 151_000, line: 'Go on with story 101: first run "aihub resume --id 101" and go on with the next step.' });
+    expect(existsSync(join(set, ".aihub-handoff-101.md"))).toBe(true);
+    expect(run.goal.state).toBe("active"); // the goal goes on
+  });
+});
+
+describe("the opencode 2.0 plugin aihub-session-size", () => {
+  type Tracker = { onEvent: (e: unknown) => void; file: string };
+  const load = async () => (await import(pathToFileURL(plugin).href)) as { default: { id: string; setup: unknown }; tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number) => Tracker; folderKey: (d: string) => string };
+  const loc = (directory: string) => ({ location: { directory } });
+
+  it("uses the same folder key as the CLI", async () => {
+    const m = await load();
+    expect(m.default.id).toBe("aihub-session-size");
+    const d = tmp("aihub-key-");
+    expect(m.folderKey(d)).toBe(folderKey(d));
+    expect(m.folderKey(`${d}/`)).toBe(folderKey(d));
+  });
+
+  it("counts context tokens, cost and compactions of this folder's top-level chat; subagents and other folders are left out", async () => {
+    const m = await load();
+    const dir = tmp("aihub-set-");
+    const home = tmp("aihub-config-");
+    const t = m.tracker(dir, { AIHUB_CONFIG_HOME: home });
+    const read = () => JSON.parse(readFileSync(t.file, "utf8"));
+    t.onEvent({ type: "session.execution.started", ...loc(dir), data: { sessionID: "ses_a" } });
+    expect(read()).toMatchObject({ sessionID: "ses_a", contextTokens: 0 }); // a new chat starts at zero
+    t.onEvent({ type: "session.step.ended", ...loc(dir), data: { sessionID: "ses_a", cost: 0.1, tokens: { input: 1200, output: 300, reasoning: 0, cache: { read: 98_000, write: 800 } } } });
+    expect(read().contextTokens).toBe(100_000); // within a long turn: written when it passed another 10K
+    t.onEvent({ type: "session.usage.updated", data: { sessionID: "ses_a", cost: 2.4, tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } } });
+    // a subagent: created with a parent, its big steps do not count
+    t.onEvent({ type: "session.created", ...loc(dir), data: { sessionID: "ses_child", parentID: "ses_a" } });
+    t.onEvent({ type: "session.execution.started", ...loc(dir), data: { sessionID: "ses_child" } });
+    t.onEvent({ type: "session.step.ended", ...loc(dir), data: { sessionID: "ses_child", tokens: { input: 900_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } });
+    // another folder
+    t.onEvent({ type: "session.step.ended", ...loc(tmp("other-")), data: { sessionID: "ses_x", tokens: { input: 5, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } });
+    t.onEvent({ type: "session.compaction.ended", data: { sessionID: "ses_a", reason: "auto" } });
+    t.onEvent({ type: "session.execution.succeeded", data: { sessionID: "ses_a" } });
+    expect(read()).toMatchObject({ sessionID: "ses_a", contextTokens: 100_000, costUsd: 2.4, compactions: 1, turns: 1 });
+    // the next chat in the same folder starts at zero
+    t.onEvent({ type: "session.execution.started", ...loc(dir), data: { sessionID: "ses_b" } });
+    expect(read()).toMatchObject({ sessionID: "ses_b", contextTokens: 0, compactions: 0 });
+  });
+});
