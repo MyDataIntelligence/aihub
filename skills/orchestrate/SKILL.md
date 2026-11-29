@@ -23,7 +23,7 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Fabric items that read each other: one `aihub fabric run`.
 5. After every report: `aihub jobs list --id <story>`, show the table, start what may start now. Stale: `aihub-retry`, or mark it failed and go on.
-6. A red run, cause unclear: one `aihub-diagnose` per log source ([diagnose](../pipeline-fix/references/diagnose.md)).
+6. A red run, cause unclear: one `aihub-diagnose` per log source ([diagnose](../pipeline/references/diagnose.md)).
 7. Your turn ends when every job is done or waits for the user; then one line on what they do.
 
 ## What the CLI fills
