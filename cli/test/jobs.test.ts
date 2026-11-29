@@ -126,12 +126,15 @@ describe("aihub jobs", () => {
     expect(lines.at(-1)).toBe("T2 stays queued: repo:repo-a is busy with T1; start it again when that changes");
     expect(await go(["update", "--last", "tests green"])).toBe(0);
     expect(await go(["done", "--result", "pushed 2 commits"])).toBe(0);
-    expect(await go(["start", "--job", "T2"])).toBe(0);
+    expect(await go(["start", "--job", "T2", "--session", "ses_child_2"])).toBe(0);
     expect(lines.at(-1)).toBe("T2 running: repo-a: review");
     expect(await go(["list"])).toBe(0);
     expect(lines.at(-1)).toMatch(/^board demo: 1 of 2 done, 1 running\nrunning\s+T2/);
     expect(await go(["list", "--json"])).toBe(0);
-    expect(JSON.parse(lines.at(-1)!).jobs.map((j: { id: string; state: string }) => `${j.id}:${j.state}`)).toEqual(["T1:done", "T2:running"]);
+    const json = JSON.parse(lines.at(-1)!);
+    expect(json.jobs.map((j: { id: string; state: string }) => `${j.id}:${j.state}`)).toEqual(["T1:done", "T2:running"]);
+    expect(json.jobs[1].session).toBe("ses_child_2");
+    expect(json.counts).toEqual({ done: 1, running: 1 });
     expect(await go(["update", "--state", "done"])).toBe(1);
     expect(errs.at(-1)).toContain("aihub jobs done --job T1");
     expect(await go(["clear"])).toBe(0);

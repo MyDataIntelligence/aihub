@@ -40,6 +40,8 @@ export interface Job {
   /** what is still to do */
   todo?: string;
   link?: string;
+  /** where the work runs, so a click can open it: the opencode session id of the subagent, or a terminal name */
+  session?: string;
   createdAt: string;
   updatedAt: string;
   startedAt?: string;
@@ -189,6 +191,7 @@ export interface AddOpts {
   key?: string;
   after?: string[];
   todo?: string;
+  session?: string;
   start?: boolean;
 }
 
@@ -203,7 +206,7 @@ const iso = (now: number) => new Date(now).toISOString();
 
 export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachine()): Change {
   if (!o.task?.trim()) throw new AihubError('what is the job? --task "<one line>"');
-  const base: Omit<Job, "id"> = { schema: 1, task: o.task.trim(), agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0 };
+  const base: Omit<Job, "id"> = { schema: 1, task: o.task.trim(), agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0 };
   const id = claimId(b, o.job, base);
   const job = { ...base, id };
   return o.start ? setState(b, id, "running", {}, now, m) : { job };
@@ -215,6 +218,7 @@ export interface UpdateOpts {
   todo?: string;
   link?: string;
   agent?: string;
+  session?: string;
 }
 
 /**
@@ -229,6 +233,7 @@ export function setState(b: Board, id: string, state: JobState | undefined, o: U
   if (o.todo !== undefined) next.todo = o.todo || undefined;
   if (o.link !== undefined) next.link = o.link;
   if (o.agent !== undefined) next.agent = o.agent;
+  if (o.session !== undefined) next.session = o.session || undefined;
   if (o.reason !== undefined) next.reason = o.reason || undefined;
   let change: Change = { job: next };
   if (state === "running" && old.state !== "running") {
