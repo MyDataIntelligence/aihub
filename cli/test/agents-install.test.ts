@@ -48,7 +48,26 @@ describe("aihub skills install: optional agents", () => {
     expect(text).toMatch(/\n---\n<!-- aihub \S+ -->\n/);
     // the manifest records every agent file with its checksum
     const man = JSON.parse(readFileSync(join(oc, ".aihub-manifest.json"), "utf8")) as { files: Record<string, string> };
-    expect(Object.keys(man.files).sort()).toEqual(["aihub-researcher.md", "aihub-runner.md", "aihub.md"]);
+    expect(Object.keys(man.files).sort()).toEqual(["aihub-pipeline.md", "aihub-pr-text.md", "aihub-repo.md", "aihub-researcher.md", "aihub-retry.md", "aihub-review.md", "aihub-runner.md", "aihub-tests.md", "aihub.md"]);
+    // without models set, a subagent has no model line: it uses the model of the chat that starts it
+    expect(readFileSync(join(oc, "aihub-repo.md"), "utf8")).not.toMatch(/^model:/m);
+  });
+
+  it("the subagents get the cheap or the strong model from AIHUB_MODEL_* or settings.json (opencode 1.x and 2.x)", async () => {
+    const { h, env } = fakeHome();
+    const cfg = join(h, "aihub-config");
+    mkdirSync(cfg, { recursive: true });
+    writeFileSync(join(cfg, "settings.json"), JSON.stringify({ subagentModels: { cheap: "provider/cheap-model", strong: "provider/strong-model" } }));
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], { ...env, AIHUB_CONFIG_HOME: cfg })).code).toBe(0);
+    const oc = join(h, ".config", "opencode", "agent");
+    expect(readFileSync(join(oc, "aihub-repo.md"), "utf8")).toMatch(/^model: "provider\/cheap-model"$/m);
+    expect(readFileSync(join(oc, "aihub-pipeline.md"), "utf8")).toMatch(/^model: "provider\/strong-model"$/m);
+    expect(readFileSync(join(oc, "aihub-retry.md"), "utf8")).toMatch(/^model: "provider\/strong-model"$/m);
+    const v2 = { ...env, AIHUB_CONFIG_HOME: cfg, AIHUB_OPENCODE_VERSION: "2.0.0", AIHUB_MODEL_STRONG: "provider/env-strong" };
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], v2)).code).toBe(0);
+    const oc2 = join(h, ".config", "opencode", "agents");
+    expect(readFileSync(join(oc2, "aihub-pipeline.md"), "utf8")).toMatch(/^model: "provider\/env-strong"$/m);
+    expect(readFileSync(join(oc2, "aihub-tests.md"), "utf8")).toMatch(/^model: "provider\/cheap-model"$/m);
   });
 
   it("accepts --client copilot as an alias for github-copilot", async () => {

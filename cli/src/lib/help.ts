@@ -220,6 +220,7 @@ export const USAGES: Record<string, Load> = {
   learn: async () => (await import("../commands/learn.js")).LEARN_USAGE,
   standup: async () => "aihub standup [--since yesterday|today|<duration>] [--json]   (3-5 lines of what I did, read-only)",
   handoff: async () => "aihub handoff [--to <name>] [--clipboard] [--wiki [--wiki-page <path>]] [--json]   (my open work as a short note)",
+  jobs: async () => (await import("../commands/jobs.js")).JOBS_USAGE,
 };
 
 /** One example per command: the call an agent most often needs. */
@@ -252,6 +253,7 @@ export const EXAMPLES: Record<string, string> = {
   crossrepo: "aihub crossrepo status --story 123",
   guidelines: "aihub guidelines show --paths src/orders/export.py",
   note: 'aihub note add "ask about the date format"',
+  jobs: 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start',
   status: "aihub status",
   bar: "aihub bar --json",
   token: "aihub token refresh --resource <r> --cache <f>",

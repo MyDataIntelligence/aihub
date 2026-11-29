@@ -100,6 +100,7 @@ export const commands: Record<string, CommandFn> = {
   learn: lazy(() => import("./commands/learn.js")),
   standup: lazy(() => import("./commands/standup.js")),
   handoff: lazy(() => import("./commands/handoff.js")),
+  jobs: lazy(() => import("./commands/jobs.js")),
 };
 
 export const VERSION = cliVersion();
