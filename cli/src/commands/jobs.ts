@@ -4,7 +4,7 @@ import { AihubError } from "../lib/errors.js";
 import { addJob, boardFor, boardText, clearDone, JOB_STATES, setState, view, type Change, type JobState } from "../lib/jobs.js";
 
 export const JOBS_USAGE =
-  'aihub jobs add --id <story>|--board <name> --task "<one line>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>] [--after T1,T2] [--todo "..."] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] | done --job T1 [--result "<one line>"] [--link url] [--failed] | list [--json] | clear\n' +
+  'aihub jobs add --id <story>|--board <name> --task "<short unique title, max 40>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>] [--after T1,T2] [--todo "..."] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] | done --job T1 [--result "<one line>"] [--link url] [--failed] | list [--json] | clear\n' +
   "    The jobs board of the orchestrator and its subagents: one file per job, safe when they write at the same time. A job with --key holds it while it runs. start (or --state running) keeps a job queued with the reason when its key is busy, a job in --after is not done, memory is low, the cores are busy, or a model limit (429) was hit in the last 10 minutes. waiting = it waits for the user. --job defaults to AIHUB_JOB, the board to AIHUB_BOARD.";
 
 const list = (v: unknown): string[] | undefined => (typeof v === "string" && v.trim() ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
