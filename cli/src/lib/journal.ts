@@ -58,7 +58,7 @@ export function nextHint(name: string, args: string[], ok: boolean, result: stri
     case "pr update":
       return "aihub pipeline follow";
     case "pipeline follow":
-      return /green/.test(result) ? "aihub comments get (open review threads?), then report" : /failed|red/.test(result) ? "pipeline-fix: aihub pipeline logs --failed" : "aihub pipeline follow again";
+      return /green/.test(result) ? "aihub comments get (open review threads?), then report" : /failed|red/.test(result) ? "skill pipeline: aihub pipeline logs --failed" : "aihub pipeline follow again";
     case "comments reply":
       return "aihub pipeline follow";
     case "cherry-pick":

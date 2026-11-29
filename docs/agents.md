@@ -11,7 +11,7 @@
 | `aihub-review` | subagent (cheap) | The open threads of one pull request |
 | `aihub-pr-text` | subagent (cheap) | The PR text and impact into a file while the tests run; never creates the PR |
 | `aihub-retry` | subagent (strong) | A job that failed once, again on the stronger model (without asking) |
-| `aihub-runner` | subagent | One long job on request (story-run, pipeline-fix, pr-watch, review-process), reported in at most 5 lines |
+| `aihub-runner` | subagent | One long job on request (a story run, a red pipeline, a PR watch, review threads), reported in at most 5 lines |
 | `aihub-researcher` | subagent | One research angle of a feasibility question (docs, community or live probes); read-only; reports with sources |
 | `aihub-diagnose` | subagent (cheap) | One log source of a red run (pipeline, Robot, Fabric, the changes since green); changes nothing; answers in 5 lines: cause, a literal evidence line, certainty, the notes file (`aihub jobs done --details-file`) |
 

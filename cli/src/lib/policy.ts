@@ -67,7 +67,7 @@ export async function evaluations(client: AdoClient, prId: number): Promise<Poli
 }
 
 const HINT: Record<PolicyView["kind"], (id: number) => string> = {
-  build: (id) => `follow it with 'aihub pipeline follow --pr ${id}', fix it (pipeline-fix) or re-run it with 'aihub pr requeue --pr ${id} --policy build'`,
+  build: (id) => `follow it with 'aihub pipeline follow --pr ${id}', fix it (skill pipeline) or re-run it with 'aihub pr requeue --pr ${id} --policy build'`,
   reviewers: () => "needs approvals: ask the reviewers; never bypass",
   comments: (id) => `resolve the open threads: 'aihub comments get --pr ${id}' (skill review)`,
   workitems: () => "link a work item to the PR: 'aihub story link --id N'",

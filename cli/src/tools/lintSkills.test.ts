@@ -37,8 +37,8 @@ describe("skills discovery (npx skills add) sees every skill of the pack", () =>
     }
     expect(found.length).toBe(dirs.length);
     expect(new Set(found).size).toBe(found.length);
-    // the 26/27 skills the tool lists are all of them: nothing is hidden by a missing or odd front matter
-    expect(found.length).toBeGreaterThanOrEqual(26);
+    // every folder is a listed skill (above): nothing is hidden by a missing or odd front matter; 14 since the consolidation
+    expect(found.length).toBeGreaterThanOrEqual(14);
   });
 
   it("flags a link into _shared", () => {

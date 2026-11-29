@@ -48,9 +48,9 @@ export const COMMANDS: CommandSpec[] = [
     hint: "optional type and remarks",
   },
   { name: "pr-update", skill: "pr", description: "Update the open pull request", hint: "optional remarks" },
-  { name: "cherry-pick", skill: "branch-sync", description: "Cherry-pick a PR to other branches", hint: "PR id and target branches" },
+  { name: "cherry-pick", skill: "repos", description: "Cherry-pick a PR to other branches", hint: "PR id and target branches" },
   { name: "story", skill: "story", description: "Create a story", hint: "what the story is about" },
-  { name: "fix", skill: "pipeline-fix", description: "Fix a failed build or Fabric run on your own branch", hint: "run link or id (empty: newest failed run of this branch)" },
+  { name: "fix", skill: "pipeline", description: "Fix a failed build or Fabric run on your own branch", hint: "run link or id (empty: newest failed run of this branch)" },
   {
     name: "standup",
     run: "Run `aihub standup` (add `--since <window>` when the input names one, e.g. `--since 2d` or `--since today`). Show its 3 to 5 lines as they are, in the team language; add nothing. It only reads; 0 questions.",
@@ -66,8 +66,8 @@ export const COMMANDS: CommandSpec[] = [
   { name: "refine", skill: "story", description: "Refine a story", hint: "story id" },
   { name: "review", skill: "review", description: "Process review comments", hint: "optional PR id" },
   { name: "watch", skill: "pr", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },
-  { name: "preflight", skill: "preflight", description: "Run the team's deploy job steps on this PC before a push", hint: "optional --plan or --apply, or a step name" },
-  { name: "test", skill: "test-run", description: "Run the Fabric or Robot tests for this branch", hint: "fabric or robot, optional item or suite" },
+  { name: "preflight", skill: "test", description: "Run the team's deploy job steps on this PC before a push", hint: "optional --plan or --apply, or a step name" },
+  { name: "test", skill: "test", description: "Run the Fabric or Robot tests for this branch", hint: "fabric or robot, optional item or suite" },
   {
     name: "start",
     run: "Run `aihub story start --id <story id>` (add `--repos a,b` when the input names repositories). Report branch, base and story state in one line, then: \"Bouwen is een aparte vraag: zeg 'bouw story <id>'.\" and STOP: no reading, coding, commit, push or PR in this turn. An error: report it in one line (`aihub doctor` when not signed in).",
@@ -81,12 +81,17 @@ export const COMMANDS: CommandSpec[] = [
     hint: "story id",
   },
   { name: "review-pr", skill: "review", description: "Review someone else's pull request", hint: "PR id or link" },
-  { name: "explain", skill: "pr-explain", description: "Explain a pull request", hint: "PR id or link" },
-  { name: "release", skill: "release", description: "Release stories or PRs to target branches", hint: "stories or PRs and target branches" },
-  { name: "kan-dit", skill: "feasibility", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
-  { name: "can-it", skill: "feasibility", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
-  { name: "leer", skill: "learn", description: "Explain a change or the repository with pictures", hint: "PR id, branch or repository" },
-  { name: "wiki", skill: "wiki", description: "Write or update a wiki page", hint: "page and subject" },
+  {
+    name: "explain",
+    run: "Run `aihub pr explain --pr <id or link>` and explain it in plain language, at most 8 lines: why (the story), what changed (files grouped by purpose), the state of the pipelines and open threads, what is still needed to merge. Never guess a fact the CLI does not give. Read only: no comment, vote or complete.",
+    description: "Explain a pull request",
+    hint: "PR id or link",
+  },
+  { name: "release", skill: "repos", description: "Release stories or PRs to target branches", hint: "stories or PRs and target branches" },
+  { name: "kan-dit", skill: "research", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
+  { name: "can-it", skill: "research", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
+  { name: "leer", skill: "explain", description: "Explain a change or the repository with pictures", hint: "PR id, branch or repository" },
+  { name: "wiki", skill: "explain", description: "Write or update a wiki page", hint: "page and subject" },
 ];
 
 /** The slash commands of the team prompts (prompts/<action>.md): each renders its prompt for a story and hands it to the agent. */
