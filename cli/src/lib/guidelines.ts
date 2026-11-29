@@ -60,6 +60,10 @@ export interface CodeRules {
   };
   /** large payloads (JSON, definitions) only at debug level */
   payloadsOnlyAtDebug: boolean;
+  /** a file that already prints everywhere (and does not use the team logger) keeps its print style */
+  keepPrintStyleInPrintFiles: boolean;
+  /** the language of error messages: "followFile" (the language the file already uses) or a language such as nl or en */
+  messageLanguage: string;
   /** what each log level is for */
   levels: Record<string, string>;
   /** globs where print() is fine (scripts that talk to a terminal, tests) */
@@ -155,6 +159,8 @@ export function codeRulesSettings(team: TeamConfig): CodeRules {
       debugFlagEnvVar: opt("debugFlagEnvVar"),
     },
     payloadsOnlyAtDebug: logging.payloadsOnlyAtDebug !== false,
+    keepPrintStyleInPrintFiles: logging.keepPrintStyleInPrintFiles !== false,
+    messageLanguage: text(errors.messageLanguage) || "followFile",
     levels,
     printAllowedIn: asList(logging.printAllowedIn).length ? asList(logging.printAllowedIn) : DEFAULT_PRINT_ALLOWED,
     messageStyle: text(errors.messageStyle) || DEFAULT_MESSAGE_STYLE,
@@ -250,6 +256,8 @@ export function codeRulesFor(root: string, paths: string[], team: TeamConfig): C
   return r;
 }
 
+const LANGUAGE: Record<string, string> = { followfile: "in the language of the file", nl: "in Dutch", en: "in English" };
+
 /** The code rules as a few lines for `guidelines show` (and so for every contract and subagent briefing built from it). */
 export function formatCodeRules(r: CodeRules, paths: string[]): string[] {
   const from = r.logger.from === "team.yaml" ? "team.yaml" : r.logger.from === "repository" ? "found in the repository" : "";
@@ -258,11 +266,11 @@ export function formatCodeRules(r: CodeRules, paths: string[]): string[] {
     if (r.logger.module || r.logger.importLine) {
       const how = r.logger.importLine ? `\`${r.logger.importLine}\`` : `the module ${r.logger.module}`;
       const offers = r.logger.functions?.length ? `, offers ${r.logger.functions.join(", ")}` : "";
-      out.push(`- Log through the team logger: ${how}${r.logger.module && r.logger.importLine ? ` (${r.logger.module}${offers}, ${from})` : ` (${from}${offers})`}; no print(), no own basicConfig or handlers.`);
+      out.push(`- Log through the team logger: ${how}${r.logger.module && r.logger.importLine ? ` (${r.logger.module}${offers}, ${from})` : ` (${from}${offers})`}; no print(), no own basicConfig or handlers${r.keepPrintStyleInPrintFiles ? " (a file that already prints everywhere keeps its print style)" : ""}.`);
       const payloadFn = r.logger.functions?.find((f) => /payload/i.test(f));
       const setup = [
-        r.logger.getLoggerCall ? `\`${r.logger.getLoggerCall}\` per module` : "",
-        r.logger.configureInEntrypoint ? `\`${r.logger.configureInEntrypoint}\` only in the entrypoint` : "",
+        r.logger.getLoggerCall ? `\`${r.logger.getLoggerCall}\` per module (a logging.getLogger line you change becomes this)` : "",
+        r.logger.configureInEntrypoint ? `\`${r.logger.configureInEntrypoint}\` only in main() or if __name__ == "__main__", never at module level` : "",
         r.logger.debugFlagEnvVar ? `debug on with ${r.logger.debugFlagEnvVar}=true, never a fixed level` : "",
         r.payloadsOnlyAtDebug ? `big payloads only at debug${payloadFn ? ` (${payloadFn})` : ""}` : "",
       ].filter(Boolean);
@@ -271,7 +279,7 @@ export function formatCodeRules(r: CodeRules, paths: string[]): string[] {
   } else out.push("- Log through the logger the repository already uses; no print/console.log for what the user must read.");
   out.push(`- Log levels: ${Object.entries(r.levels).map(([k, v]) => `${k} = ${v}`).join("; ")}.`);
   out.push(
-    `- Error messages and error logs: ${r.messageStyle}. E.g. "pipeline_name '_orders' starts with '_': set file_name_prefix to a name starting with a letter". Never a bare raise.`,
+    `- Error messages and error logs: ${r.messageStyle}, ${LANGUAGE[r.messageLanguage.toLowerCase()] ?? `in ${r.messageLanguage}`}. E.g. "pipeline_name '_orders' starts with '_': set file_name_prefix to a name starting with a letter". Never a bare raise.`,
   );
   if (r.preferExistingFiles) out.push("- Reuse first: search for an existing file or function and extend it; a new file only when nothing fits, or for a rename.");
   return out;
@@ -515,7 +523,10 @@ export function codeNotes(root: string, o: { files: string[]; added: Map<string,
     const changed = isNew ? lines.map((_, i) => i + 1) : [...(o.added.get(f) ?? [])].sort((a, b) => a - b);
     const isLoggerModule = f === rules.logger.module;
     const importsTeamLogger = stem ? new RegExp(`\\b${stem}\\b`).test(body) : false;
-    const printOk = rules.printAllowedIn.some((g) => globMatches(g, f)) || isTestFile(f);
+    // a file that already prints everywhere and does not use the team logger keeps its style (the team's choice)
+    const changedSet = new Set(changed);
+    const printFile = !isNew && rules.keepPrintStyleInPrintFiles && !importsTeamLogger && lines.some((l, i) => !changedSet.has(i + 1) && /(^|[^\w.])print\s*\(/.test(l));
+    const printOk = rules.printAllowedIn.some((g) => globMatches(g, f)) || isTestFile(f) || printFile;
     const isEntrypoint = /__name__\s*==\s*["']__main__["']/.test(body);
     const configureFn = /^([A-Za-z_][\w.]*)\s*\(/.exec(rules.logger.configureInEntrypoint ?? "")?.[1]?.split(".").pop();
     for (const n of changed) {
@@ -525,10 +536,10 @@ export function codeNotes(root: string, o: { files: string[]; added: Map<string,
         notes.push({ source: "logging", file: f, line: n, message: `print() on a changed line: log through ${loggerName} (info for what the user should see)` });
       if (!isLoggerModule && /logging\.basicConfig\s*\(|logging\.(StreamHandler|FileHandler)\s*\(|\.addHandler\s*\(/.test(l))
         notes.push({ source: "logging", file: f, line: n, message: `own logging setup: the team logger ${loggerName} does that; use it` });
-      if (!isLoggerModule && rules.logger.offersLoggerFunction && !importsTeamLogger && /logging\.getLogger\s*\(/.test(l))
+      if (!isLoggerModule && rules.logger.offersLoggerFunction && /logging\.getLogger\s*\(/.test(l))
         notes.push({ source: "logging", file: f, line: n, message: `logging.getLogger beside the team logger: use ${loggerName}` });
-      if (!isLoggerModule && !isEntrypoint && configureFn && new RegExp(`(^|[^\\w.])${configureFn}\\s*\\(`).test(l) && !/^\s*def\s/.test(l))
-        notes.push({ source: "logging", file: f, line: n, message: `${configureFn}() outside the entrypoint: configure logging once, in the script's if __name__ == "__main__" part; a module only gets its logger` });
+      if (!isLoggerModule && configureFn && (!isEntrypoint || /^\S/.test(l)) && new RegExp(`(^|[^\\w.])${configureFn}\\s*\\(`).test(l) && !/^\s*def\s/.test(l))
+        notes.push({ source: "logging", file: f, line: n, message: `${configureFn}() ${isEntrypoint ? "at module level" : "outside the entrypoint"}: call it once, in main() or under if __name__ == "__main__"; a module only gets its logger` });
       if (/^\s*raise\s+[\w.]+\s*(\(\s*\))?\s*(#.*)?$/.test(l))
         notes.push({ source: "errors", file: f, line: n, message: `raise without a message: say ${rules.messageStyle}` });
       const msg = messageAt(lines, n - 1);
