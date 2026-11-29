@@ -41,7 +41,19 @@ pipelines:                       # pipelines `aihub pipeline` and `aihub pr watc
     name: test-project-ci        # pipeline name or id
     required: true               # true: a red run blocks the pull request
 
-guidelines:                      # repository files the agent reads before writing code or text
-  - .github/guidelines/aihub.md  # example hook: your own rules, see the file itself
+guidelines:                      # what the agent follows before and after it writes code (aihub guidelines show / check)
+  files:                         # repository files with your own rules
+    - .github/guidelines/aihub.md  # example hook: your own rules, see the file itself
+  logging:                       # the team's shared logger; left empty, aihub finds the repository's own *log*.py module
+    sharedLoggerModule: ""       # repo path of the logger module, e.g. common/logger.py
+    sharedLoggerImport: ""       # the import line code uses, e.g. "from common.logger import get_logger"
+    getLoggerCall: ""            # the line that gives a module its logger, e.g. "LOGGER = get_logger(__name__)"
+    configureInEntrypoint: ""    # the call that configures logging, only in the entrypoint, e.g. "configure_logging(level)"
+    debugFlagEnvVar: ""          # environment variable that turns debug on (=true), e.g. APP_DEBUG
+    payloadsOnlyAtDebug: true    # large payloads (JSON, definitions) only at debug level
+  errors:                        # how an error message or an error log reads
+    messageStyle: "what went wrong (with the value) and what to change (file, key or parameter, a valid example)"   # the rule shown to the agent
+  reuse:                         # reuse before new files
+    preferExistingFiles: true    # extend an existing file or function first; a new file only when nothing fits
 
 # Optional sections (see docs/team-yaml.md in the aihub repository): fabric: (workspaces) and robot: (integration tests).

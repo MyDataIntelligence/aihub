@@ -182,3 +182,20 @@ describe("aihub wait on a board: a job that hangs is reported, not waited for fo
     expect(c.lines.join("\n")).toMatch(/job T1 \(repo c\) stale: no update for 20 min; start it again with aihub-retry/);
   });
 });
+
+describe("aihub wait on a board: a job that waits with a question comes back to the orchestrator", () => {
+  it("the question and its choices, with the way out", async () => {
+    const { tmp, ctxFor: cf, fakeFetch: ff } = await import("./helpers.js");
+    const { boardFor, addJob, setState } = await import("../src/lib/jobs.js");
+    const c = cf(tmp(), ff([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: tmp("aihub-cfg-") };
+    const big = { cores: 64, freeBytes: 64 * 1024 ** 3 };
+    const b = boardFor(c.ctx, { board: "g3" });
+    addJob(b, { task: "repo b", agent: "aihub-repo" }, Date.now(), big);
+    setState(b, "T1", "running", {}, Date.now(), big);
+    setState(b, "T1", "waiting", { question: { text: "Which module names?", choices: [{ label: "send the spec" }, { label: "use the conventions" }], kind: "question" } }, Date.now(), big);
+    c.ctx.sleep = async () => {};
+    expect(await main(["wait", "--board", "g3"], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toContain("job T1 (repo b) waits: Which module names?");
+  });
+});

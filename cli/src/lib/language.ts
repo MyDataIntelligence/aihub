@@ -43,5 +43,5 @@ export function approachHint(cwd: string): string | undefined {
 function approachFor(cwd: string): string | undefined {
   const lang = String(teamLanguage(loadTeamAt(cwd)) ?? "").toLowerCase();
   if (!lang.startsWith("nl")) return undefined;
-  return "first line (team language nl): `Aanpak: alleen - <waarom>` or `Aanpak: N subagents (<delen>) - <waarom>`; changed: `Aanpak gewijzigd: <oud> -> <nieuw> - <waarom>`";
+  return "first line (team language nl), with the real reason, then go on: e.g. `Aanpak: alleen - 1 repo, 2 bestanden` or `Aanpak: 3 subagents (orders, service, fabric) - elk 8+ bestanden`; changed: `Aanpak gewijzigd: alleen -> 1 subagent (PR-tekst) - de Fabric-run duurt 6 min`";
 }

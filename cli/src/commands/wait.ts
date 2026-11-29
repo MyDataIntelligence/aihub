@@ -191,6 +191,8 @@ async function waitOne(ctx: Ctx, t: Thing, o: { maxMs: number; intervalMs: numbe
       const j = readJob(t.board, t.id);
       if (!j) return { what, reason: "done", message: `${what}: removed from the board`, failed: false };
       if (j.state === "done" || j.state === "failed") return { what, reason: j.state, message: `${what} ${j.state}${j.last ? `: ${j.last}` : ""}`, failed: j.state === "failed" };
+      // a job that waits with a question: back to the orchestrator, which answers it (it has the user's request) or marks it failed
+      if (j.state === "waiting") return { what, reason: "done", message: `${what} waits: ${j.question?.text ?? j.reason ?? "for an answer"}${j.question?.choices?.length ? ` (choices: ${j.question.choices.map((c) => c.label).join(" | ")})` : ""}; answer it in its session, or mark it failed`, failed: false };
       // a running job without an update for its stale time: its subagent hangs or stopped; the orchestrator acts (aihub-retry)
       if (isStale(j, now())) return { what, reason: "failed", message: `${what} stale: no update for ${Math.round((now() - Date.parse(j.updatedAt)) / 60000)} min; start it again with aihub-retry or mark it failed`, failed: true };
       if (now() - start >= o.maxMs) return { what, reason: "timeout", message: what, failed: false };

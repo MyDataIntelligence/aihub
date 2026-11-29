@@ -1,6 +1,6 @@
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { cpus, freemem } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { stateFile } from "./e2e/state.js";
@@ -45,6 +45,8 @@ export interface Job {
   agent?: string;
   /** a resource only one running job may hold: repo:<name>, pr:<id>, workitem:<id> */
   key?: string;
+  /** the folder the job works in (checked to exist when the job is added); `jobs start` prints it, so a subagent never types the path */
+  folder?: string;
   /** jobs that must be done first */
   after?: string[];
   state: JobState;
@@ -262,6 +264,7 @@ export const isStale = (j: Job, now: number): boolean => j.state === "running" &
 
 export interface AddOpts {
   task: string;
+  folder?: string;
   job?: string;
   agent?: string;
   key?: string;
@@ -286,7 +289,10 @@ export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachi
   if (task.length > TASK_MAX) throw new AihubError(`--task is a title of at most ${TASK_MAX} characters, what tells it apart first ("test-project: orders module"); this one has ${task.length}. Put the details in the subagent's prompt or in --todo.`);
   const same = readJobs(b).find((j) => j.state !== "done" && j.task.toLowerCase() === task.toLowerCase());
   if (same) throw new AihubError(`--task "${task}" is already the title of ${same.id}; start each title with what is different (the repository or the part)`);
-  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
+  // the folder is checked here, once: a subagent then gets it from `jobs start` and never types a long path (a garbled one hung)
+  const folder = o.folder ? resolve(o.folder) : undefined;
+  if (folder && !existsSync(folder)) throw new AihubError(`--folder ${o.folder} does not exist; give the repository folder of the set (aihub status lists them)`);
+  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, ...(folder ? { folder } : {}), after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
   const id = claimId(b, o.job, base);
   const job: Job = { ...base, id, rev: 1 };
   // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it

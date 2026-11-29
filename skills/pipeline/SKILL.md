@@ -28,6 +28,8 @@ New pipelines, authorizing resources, expanding templates: [author](references/a
 ## What the CLI fills
 Run context, log tail, queue result; pipeline lookup by file, repository, branch and the team's required templates. Never ask the user for ids.
 
+Starting a pipeline is no push of yours, whatever its YAML runs; ACC/PRD stages stay refused.
+
 ## If it fails
 After a timeout or stopped watcher, check run status and resume. `validate` prints the server's line and column: fix that line, validate again.
 

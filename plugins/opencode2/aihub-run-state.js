@@ -16,7 +16,7 @@
 import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
-const RUN_FILE = /^\.aihub-run-\d+\.json$/;
+const RUN_FILE = /^\.aihub-run-(\d+|task-[a-z0-9-]+)\.json$/; // a story run or a free task (task-<slug>)
 
 export const LOCK_STALE_MS = 10_000;
 const LOCK_WAIT_MS = 1_000;
@@ -202,6 +202,136 @@ function reasonOf(error) {
 
 const same = (a, b) => typeof a === "string" && typeof b === "string" && a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 
+/** The jobs of the boards in this folder (`.aihub-jobs-<id>/`, one JSON file per job). */
+function boardJobs(directory) {
+  const out = [];
+  let boards = [];
+  try {
+    boards = readdirSync(directory).filter((f) => /^\.aihub-jobs-/.test(f));
+  } catch {
+    return out;
+  }
+  for (const b of boards) {
+    const dir = join(directory, b);
+    let files = [];
+    try {
+      files = readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith("_"));
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      try {
+        out.push({ file: join(dir, f), job: JSON.parse(readFileSync(join(dir, f), "utf8")) });
+      } catch {
+        // a job file that cannot be read is left alone
+      }
+    }
+  }
+  return out;
+}
+
+const norm = (p) => String(p || "").replace(/\\/g, "/").replace(/\*+$/, "").replace(/\/+$/, "").toLowerCase();
+
+function writeJob(file, job) {
+  job.rev = (job.rev || 0) + 1;
+  job.updatedAt = new Date().toISOString();
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(job) + "\n", "utf8");
+  renameSync(tmp, file);
+}
+
+/** A permission prompt for a path inside a running job's folder: that job waits, with the prompt as its question. */
+function jobWaits(directory, data) {
+  const paths = (data.resources || []).map(norm).filter(Boolean);
+  if (!paths.length) return;
+  for (const { file, job } of boardJobs(directory)) {
+    if (job.state !== "running" || !job.folder) continue;
+    const folder = norm(job.folder);
+    if (!paths.some((p) => p === folder || p.startsWith(folder + "/"))) continue;
+    job.state = "waiting";
+    job.permission = data.id;
+    // the session that asks: `aihub jobs answer` replies to it (once, or reject)
+    if (data.sessionID) job.session = data.sessionID;
+    job.question = { text: `approval: ${data.action || "permission"} ${String((data.resources || [])[0] || "").slice(0, 160)}`, kind: "permission" };
+    job.reason = "waits for a permission (opencode)";
+    try {
+      writeJob(file, job);
+    } catch {
+      // the board is a convenience here: the run goes on without it
+    }
+  }
+}
+
+/** The permission was answered: the job that waited for it runs again. */
+function jobGoesOn(directory, data) {
+  for (const { file, job } of boardJobs(directory)) {
+    if (job.state !== "waiting" || !job.permission || job.permission !== data.requestID) continue;
+    job.state = "running";
+    delete job.permission;
+    delete job.question;
+    delete job.reason;
+    try {
+      writeJob(file, job);
+    } catch {
+      // as above
+    }
+  }
+}
+
+/** A tool call of a subagent that runs this long is stopped: the subagent comes back to its orchestrator, which starts it again. */
+export const HUNG_TOOL_MS = 10 * 60_000;
+
+/**
+ * Tool calls of subagents (sessions with a parent) that are still running. A call that never comes back (a patch of 14 new
+ * files hung in the core measurement) would hold the orchestrator forever: after HUNG_TOOL_MS its session is interrupted, once.
+ * A timer runs only while such a call is open.
+ */
+export function toolWatch(interrupt, now = () => Date.now(), every = (fn, ms) => setInterval(fn, ms)) {
+  const children = new Set();
+  const names = new Map();
+  const open = new Map();
+  let timer;
+  const stopTimer = () => {
+    if (timer && !open.size) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+  const tick = () => {
+    for (const [id, t] of open) {
+      if (t.stopped || now() - t.at < HUNG_TOOL_MS) continue;
+      t.stopped = true;
+      try {
+        void Promise.resolve(interrupt(t.sessionID, t.name)).catch(() => {});
+      } catch {
+        // a session that cannot be interrupted stays as it is
+      }
+      open.delete(id);
+    }
+    stopTimer();
+  };
+  return {
+    open,
+    tick,
+    onEvent(event) {
+      const type = event && event.type;
+      const data = (event && event.data) || {};
+      if (type === "session.created" && data.parentID && data.sessionID) children.add(data.sessionID);
+      if (!data.sessionID || !children.has(data.sessionID)) return;
+      if (type === "session.tool.input.started" && data.id) names.set(data.id, data.name);
+      else if (type === "session.tool.called" && data.id) {
+        open.set(data.id, { sessionID: data.sessionID, name: names.get(data.id) || "tool", at: now() });
+        if (!timer) timer = every(tick, 60_000);
+        if (timer && timer.unref) timer.unref();
+      } else if (/^session\.tool\.(success|failed|error|cancelled|aborted)$/.test(type) && data.id) {
+        open.delete(data.id);
+        names.delete(data.id);
+        stopTimer();
+      }
+    },
+  };
+}
+
 export const NUDGE_MAX = 3;
 export const RETRY_MS = [30_000, 120_000, 600_000];
 
@@ -314,15 +444,22 @@ function retry(directory, sessionID, reason, send, later, eventID) {
  */
 export function onEvent(directory, sessions, event, act) {
   const type = event && event.type;
-  const data = (event && event.data) || {};
+  const raw = (event && event.data) || {};
+  // a question of the agent is a form in opencode 2.0 (form.created carries its session inside data.form)
+  const data = raw.sessionID || !raw.form ? raw : { ...raw, sessionID: raw.form.sessionID };
   const where = event && event.location && event.location.directory;
   if (where !== undefined) {
     if (!same(where, directory)) return;
     if (data.sessionID) sessions.add(data.sessionID);
   } else if (!data.sessionID || !sessions.has(data.sessionID)) return;
-  if (type === "permission.asked") update(directory, wait("approval", "opencode"));
-  else if (type === "question.asked") update(directory, wait("input", "opencode"));
-  else if (type === "permission.replied" || type === "question.replied" || type === "question.rejected") update(directory, resume);
+  if (type === "permission.asked") {
+    update(directory, wait("approval", "opencode"));
+    // a subagent's permission prompt is not seen by its orchestrator: the job that works in that folder shows it on the board
+    jobWaits(directory, data);
+  } else if (type === "permission.replied") jobGoesOn(directory, data);
+
+  else if (type === "form.created" || type === "question.asked") update(directory, wait("input", "opencode"));
+  if (type === "permission.replied" || type === "form.replied" || type === "form.cancelled" || type === "question.replied" || type === "question.rejected") update(directory, resume);
   else if (type === "session.execution.failed") {
     update(directory, (run) => {
       run.error = reasonOf(data.error);
@@ -350,7 +487,12 @@ export default {
           send: (sessionID, text) => void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}),
           later: (ms, fn) => setTimeout(fn, ms).unref?.(),
         };
-        for await (const event of events) onEvent(directory, sessions, event, act);
+        // a subagent's tool call that hangs: its session is interrupted after HUNG_TOOL_MS (once), so the orchestrator goes on
+        const tools = toolWatch((sessionID) => ctx.session.interrupt({ sessionID }));
+        for await (const event of events) {
+          onEvent(directory, sessions, event, act);
+          tools.onEvent(event);
+        }
       } catch {
         // the event stream ended (the server stops): nothing to clean up
       }
