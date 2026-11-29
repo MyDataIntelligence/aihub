@@ -24,7 +24,7 @@ import { withUndo } from "./undoUi";
 import { addable, branchChoices, singleToSetArgs, validBranchName, type RepoPick } from "./singleToSet";
 import { branchBases, freeTaskRows, newBranchRows, notOnThisPc, openReposArgOf, prefilledBranch, preTicked, setSummary, taskBranchName, type NewSetRepo, type PerRepoBranch, slugOf } from "./newSet";
 import { configHome } from "../../../cli/src/lib/configHome";
-import { defaultTargetFor, loadTeam } from "../../../cli/src/lib/team";
+import { TEAM_YAML, teamTargetOf as targetInTeamYaml } from "./repoStatus";
 import { BAR_COMMANDS } from "./types";
 import { targetInfo } from "./repoStatus";
 import { branchesOf, copyName, gitRun, openOwn, ownWindowItems, worktreesOf } from "./ownWindow";
@@ -878,7 +878,8 @@ function rememberBase(clone: string, base: string): void {
 /** The branch team.yaml names as the target of this repository (repositories[].defaultTarget), read when the picker opens. */
 function teamTargetOf(dir: string, repo: string): string | undefined {
   try {
-    return defaultTargetFor(loadTeam(dir), repo);
+    // a line reader for this one key (no yaml package in the extension): the team.yaml of this repository
+    return targetInTeamYaml(readFileSync(join(dir, TEAM_YAML), "utf8"), repo);
   } catch {
     return undefined;
   }
