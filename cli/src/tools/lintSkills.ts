@@ -17,6 +17,15 @@ export interface LintOptions {
 
 export const DEFAULT_FORBIDDEN = ["iqbs", "mydataintelligence", "ferronhooi", "ferron hooi"];
 
+/** Agent Skills spec: 1-64 lower-case letters, digits and single hyphens, not at either end. */
+export const SKILL_NAME = /^(?=.{1,64}$)[a-z0-9]+(-[a-z0-9]+)*$/;
+/** Agent Skills spec: a description is 1-1024 characters. */
+export const MAX_DESCRIPTION_CHARS = 1024;
+/** Folder names many repositories ignore (.gitignore): a skill installed into such a repository could not be committed. */
+export const FORBIDDEN_SKILL_DIRS = ["build", "dist", "out", "bin", "obj", "target", "node_modules", "coverage", "tmp", "temp", "vendor", "log", "logs"];
+/** A reference longer than this many lines starts with a table of contents (Anthropic skill authoring best practices). */
+export const REFERENCE_TOC_LINES = 100;
+
 export interface CommandSpec {
   name: string;
   /** The skill the command loads. */
@@ -180,6 +189,16 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
       continue;
     }
     if (fm.data.name !== e.name) errors.push(`${file}: name "${fm.data.name}" must equal folder "${e.name}"`);
+    if (!SKILL_NAME.test(e.name)) errors.push(`${file}: name "${e.name}" must be 1-64 lower-case letters, digits and single hyphens`);
+    if (FORBIDDEN_SKILL_DIRS.includes(e.name)) errors.push(`${file}: "${e.name}" is a folder name many repositories ignore (.gitignore); pick another name`);
+    const description = fm.data.description ?? "";
+    if (description.length > MAX_DESCRIPTION_CHARS) errors.push(`${file}: description is ${description.length} characters, max ${MAX_DESCRIPTION_CHARS} (Agent Skills spec)`);
+    const refs = path.join(skillsDir, e.name, "references");
+    if (fs.existsSync(refs))
+      for (const r of fs.readdirSync(refs).filter((f) => f.endsWith(".md"))) {
+        const lines = fs.readFileSync(path.join(refs, r), "utf8").split(/\r?\n/);
+        if (lines.length > REFERENCE_TOC_LINES && !lines.slice(0, 20).some((l) => /^## Contents\b/.test(l))) errors.push(`${path.join(refs, r)}: ${lines.length} lines; start it with a "## Contents" list`);
+      }
     if (!/^Use when /.test(fm.data.description ?? "")) errors.push(`${file}: description must start with "Use when "`);
     const n = tokens(fm.body);
     if (n > max) errors.push(`${file}: body is ~${n} tokens, max ${max}`);

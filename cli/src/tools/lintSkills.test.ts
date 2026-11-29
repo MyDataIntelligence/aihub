@@ -61,6 +61,18 @@ describe("lintSkills", () => {
   it("checks the token budget", () => {
     expect(lint(pack("demo", good("x".repeat(4000)))).join()).toMatch(/max 800/);
   });
+  it("follows the Agent Skills spec: name format, description length; refuses a folder name repositories ignore; a long reference has contents", () => {
+    expect(lint(pack("pr--create", good().replace("name: demo", "name: pr--create"))).join()).toMatch(/lower-case letters, digits and single hyphens/);
+    expect(lint(pack("build", good().replace("name: demo", "name: build"))).join()).toMatch(/folder name many repositories ignore/);
+    const long = good().replace('description: "Use when testing"', `description: "Use when ${"x".repeat(1100)}"`);
+    expect(lint(pack("demo", long)).join()).toMatch(/description is \d+ characters, max 1024/);
+    const dir = pack("demo", good());
+    fs.mkdirSync(path.join(dir, "demo", "references"));
+    fs.writeFileSync(path.join(dir, "demo", "references", "big.md"), "# Big\n" + "line\n".repeat(120));
+    expect(lint(dir).join()).toMatch(/big\.md: \d+ lines; start it with a "## Contents" list/);
+    fs.writeFileSync(path.join(dir, "demo", "references", "big.md"), "# Big\n\n## Contents\n- a\n" + "line\n".repeat(120));
+    expect(lint(dir)).toEqual([]);
+  });
   it("flags broken links, absolute paths and forbidden names", () => {
     const e = lint(pack("demo", good("[a](nope.md) C:\\Users\\x IQBS"))).join("\n");
     expect(e).toMatch(/link does not resolve/);
