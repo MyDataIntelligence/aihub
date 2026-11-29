@@ -112,4 +112,8 @@ export interface RunState {
   waitingBy?: string;
   /** the agent's session stopped on an error (a TLS or network error of the model, ...): a short reason */
   error?: string;
+  /** the opencode session of the run, so the bar can answer in it (`aihub story answer`) */
+  session?: string;
+  /** what the agent asks while it waits for input: the bar shows it and answers with `aihub story answer` */
+  question?: { text: string; choices?: { label: string; description?: string }[]; kind: "question" | "permission" | "chat" };
 }
