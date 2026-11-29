@@ -14,7 +14,7 @@ import type { StoryHooks } from "./storyUi";
 import { BAR_COMMANDS } from "./types";
 import { withUndo } from "./undoUi";
 import { openPath, windowChoice } from "./window";
-import { cliNameOf, cloneOf, openArgs, parseOpenRepos, remoteKey, resultOf, placeOwn, type OpenReposArg, type OpenReposError, type OpenReposResult, type OpenReposRow, type SetRepoArg } from "./openReposAsSet";
+import { cliNameOf, cloneOf, offerOwnWindow, openArgs, parseOpenRepos, remoteKey, resultOf, placeOwn, type OpenReposArg, type OpenReposError, type OpenReposResult, type OpenReposRow, type SetRepoArg } from "./openReposAsSet";
 
 const fail = (kind: OpenReposError["error"]["kind"], message: string): OpenReposError => ({ error: { kind, message } });
 
@@ -112,7 +112,7 @@ export function registerOpenReposAsSet(h: Pick<StoryHooks, "engine" | "log" | "c
         "",
         async () => {
           const first = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Opening ${present.map((p) => p.name).join(", ")}...` }, () => cli(args, cwd));
-          const out = await answerExisting(first, (extra) => cli([...args, ...extra], cwd), { ownWindow: true });
+          const out = await answerExisting(first, (extra) => cli([...args, ...extra], cwd), { ownWindow: offerOwnWindow(present.length) });
           if (out === undefined) return undefined;
           const json = JSON.parse(out.slice(out.indexOf("{"))) as OpenResultJson;
           forgetScan(process.env);
@@ -123,11 +123,11 @@ export function registerOpenReposAsSet(h: Pick<StoryHooks, "engine" | "log" | "c
         },
         { sources: present.map((p) => p.path), created: (r) => r?.json.folder, message: (r) => (r?.opened ? `The set is open${failed.length ? `; ${failed.length} repositor${failed.length === 1 ? "y" : "ies"} could not be added` : ""}` : "") },
       );
-      if (!res) return fail("cancelled", "the question about the existing worktree was closed; nothing was changed");
+      if (!res) return fail("cancelled", `no set was made: the question about the folder that already has the branch was closed, or that folder was opened on its own; nothing was changed (${present.map((p) => p.name).join(", ")} are not in a new set)`);
       return resultOf(res.json, { opened: res.opened, cloned, failed });
     } catch (e) {
       const err = browseErrorOf(e).error;
-      if (/Unknown option .--(from-for|new-set)/i.test(err.message)) return fail("cliTooOld", "This needs a newer aihub CLI (worktree open --from-for). Update it with: npm i -g @ferronhooi/aihub@next");
+      if (/Unknown option .--(from-for|new-set|title|instructions-file)/i.test(err.message)) return fail("cliTooOld", "This needs a newer aihub CLI (worktree open --from-for). Update it with: npm i -g @ferronhooi/aihub@next");
       return fail(err.kind === "cliMissing" || err.kind === "cliTooOld" ? err.kind : "failed", err.message);
     }
   });

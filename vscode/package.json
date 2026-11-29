@@ -1012,6 +1012,11 @@
         "category": "AI Context Hub"
       },
       {
+        "command": "aihub.bar.renameSet",
+        "title": "Rename Set...",
+        "category": "AI Context Hub"
+      },
+      {
         "command": "aihub.bar.removeRepository",
         "title": "Remove Repository from the Set...",
         "category": "AI Context Hub"
@@ -2037,6 +2042,10 @@
         },
         {
           "command": "aihub.bar.addRepository",
+          "when": "false"
+        },
+        {
+          "command": "aihub.bar.renameSet",
           "when": "false"
         },
         {

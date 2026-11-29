@@ -6,8 +6,9 @@ import { cli, jsonOf } from "./runner";
 import { BrowseMemo, type BrowseError } from "./browse";
 import { storyErrorOf } from "./storiesUi";
 import { STOP_ELSEWHERE } from "./e2e";
-import { checkStoryAction, e2eArgs, idOf, needsFreshSession, needsStart, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STOP_ACTION, takePending, writePending, type RunChoices } from "./e2e";
+import { checkStoryAction, e2eArgs, freeTaskOf, idOf, TASK_COMMAND, needsFreshSession, needsStart, promptSaveCall, removeDir, runStateOf, setOf, slashCommand, STOP_ACTION, takePending, writePending, type RunChoices } from "./e2e";
 import { BAR_COMMANDS } from "./types";
+import { readSetFile } from "../../../cli/src/lib/setFile";
 import { agentConfigText } from "./change";
 
 /**
@@ -130,6 +131,14 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
         return e instanceof Error && /id is needed/.test(e.message) ? bad(e) : storyErrorOf(e);
       }
     }
+    // a free task (no story): its set is this window; the agent gets /task (title, instructions, board from aihub task show)
+    const here = windowSetFolder();
+    const task = here ? freeTaskOf(a, readSetFile(here.folder)?.top) : undefined;
+    if (task && here) {
+      ensureSetAgent(here.folder);
+      const started = await toOpencode(TASK_COMMAND, true);
+      return { task: task.id, action: "task", command: TASK_COMMAND, folder: here.folder, window: "this", started };
+    }
     try {
       id = idOf(a);
       action = checkStoryAction(a?.action);
@@ -183,6 +192,14 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
       return storyErrorOf(e);
     }
   });
+}
+
+/** The set folder of this window (the workspace file's folder, else the first folder or its parent), when it has a set file. */
+function windowSetFolder(): { folder: string } | undefined {
+  const ws = vscode.workspace.workspaceFile?.scheme === "file" ? vscode.workspace.workspaceFile.fsPath : undefined;
+  const first = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  for (const f of [ws ? dirname(ws) : undefined, first, first ? dirname(first) : undefined]) if (f && readSetFile(f)) return { folder: f };
+  return undefined;
 }
 
 /** A window that opened for a set with a pending action starts that action in opencode, once. */

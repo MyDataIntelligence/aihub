@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { newBranchRow, notOnThisPc, openReposArgOf, preTicked } from "../src/bar/newSet";
+import { branchBases, freeTaskRows, newBranchRow, newBranchRows, nextFreeName, notOnThisPc, openReposArgOf, prefilledBranch, preTicked, setSummary, slugOf, taskBranchName } from "../src/bar/newSet";
 import { validBranchName } from "../src/bar/singleToSet";
 import { parseOpenRepos } from "../src/bar/openReposAsSet";
 import { BAR_COMMANDS } from "../src/bar/types";
@@ -35,7 +35,7 @@ describe("New Set… / Open as Set…: the questions; the work is aihub.bar.open
     expect(newBranchRow("feature/bench-1a2b3c-new", known, "staging", validBranchName)).toEqual({ label: "$(add) New Branch feature/bench-1a2b3c-new", description: "from staging", newBranch: "feature/bench-1a2b3c-new" });
     for (const v of ["Feature/Old", "staging", "feature/", "a..b", " "]) expect(newBranchRow(v, known, "staging", validBranchName)).toBeUndefined();
     const ui = readFileSync(join(__dirname, "../src/bar/storyUi.ts"), "utf8");
-    expect(ui).toContain("b = await pickBranchOrNew(names, current, known.local, await defaultTarget(c.repo.path), c.repo.name);");
+    expect(ui).toContain("b = await pickBranchOrNew(names, current, known.local, await defaultTarget(c.repo.path), c.repo.name, {");
   });
 
   it("Clone from Azure DevOps… offers only the repositories that are not on this PC", () => {
@@ -56,5 +56,83 @@ describe("New Set… / Open as Set…: the questions; the work is aihub.bar.open
     expect(flow).not.toMatch(/"worktree", "open"|newSetArgs|withUndo\(/);
     expect(flow).toContain('title: "Link to a story?"');
     expect(ui).toContain('h.reg("aihub.bar.newSet", (arg?: unknown) => newSet(h, arg));');
+  });
+
+  it("free task: Start a free task for words that are no story, always Free task…; its branch from the title", () => {
+    expect(freeTaskRows("orders export header", ["#4711 Orderexport"]).map((r) => r.label)).toEqual(["$(add) Start a free task: 'orders export header'", "$(edit) Free task… (no story)"]);
+    expect(freeTaskRows("orderexport", ["#4711 Orderexport"]).map((r) => r.task)).toEqual([""]);
+    expect(freeTaskRows("4711", []).map((r) => r.task)).toEqual([""]);
+    expect(freeTaskRows("", []).length).toBe(1);
+    expect(slugOf("Implementeer de Export (één bestand)!")).toBe("implementeer-de-export-een-bestand");
+    expect(taskBranchName("Orders export")).toBe("feature/orders-export");
+  });
+
+  it("a new branch: the field starts with the current branch (or the prefix on main/staging); an existing name proposes -2", () => {
+    expect(prefilledBranch("feature/integration_test")).toBe("feature/integration_test");
+    expect(prefilledBranch("staging")).toBe("feature/");
+    expect(prefilledBranch("main")).toBe("feature/");
+    expect(nextFreeName("feature/x", ["feature/x", "feature/X-2"])).toBe("feature/x-3");
+    expect(nextFreeName("feature/x-2", ["feature/x", "feature/x-2"])).toBe("feature/x-3");
+    const rows = newBranchRows("feature/x", ["feature/x"], ["staging", "main"], validBranchName);
+    expect(rows).toEqual([{ label: "$(warning) feature/x exists already", description: "New Branch feature/x-2 instead?", newBranch: "feature/x-2", from: "staging", exists: "feature/x" }]);
+  });
+
+  it("the base of a new branch: the team's integration branch (staging) first, then main, the current one and other…; the last choice first", () => {
+    const remote = ["main", "staging", "feature/integration_test"];
+    expect(branchBases({ remote, current: "feature/integration_test", teamTarget: "staging" })).toEqual(["staging", "main", "feature/integration_test"]);
+    expect(branchBases({ remote: ["main"], current: "main", teamTarget: "main" })).toEqual(["main"]);
+    expect(branchBases({ remote, current: "feature/integration_test", teamTarget: "staging", last: "main" })).toEqual(["main", "staging", "feature/integration_test"]);
+    // a name made from the current branch: from the current branch first
+    expect(branchBases({ remote, current: "feature/integration_test", teamTarget: "staging", derivedFromCurrent: true })[0]).toBe("feature/integration_test");
+    const rows = newBranchRows("feature/integration_test-2", remote, ["staging", "main", "feature/integration_test"], validBranchName);
+    expect(rows.map((r) => r.description)).toEqual(["from staging (default)", "from main", "from feature/integration_test", "from other branch…"]);
+    expect(rows.every((r) => r.newBranch === "feature/integration_test-2")).toBe(true);
+  });
+
+  it("after the set is made: Set: n repos with each branch, and every ticked repository that is not in it with its reason", () => {
+    const res = { repos: [{ repo: "cdp_developers", ok: true, branch: "feature/integration_test" }, { repo: "cdp_orchestration", ok: true, branch: "staging" }, { repo: "cdp_central_repo", ok: false, branch: "feature/integratie-test", error: "the branch is checked out in C:/x" }] };
+    const s = setSummary(["cdp_developers", "cdp_orchestration", "cdp_central_repo", "repo-gone"], res);
+    expect(s.text).toBe("Set: 2 repos — cdp_developers (feature/integration_test), cdp_orchestration (staging)");
+    expect(s.missing).toEqual([{ repo: "cdp_central_repo", why: "the branch is checked out in C:/x" }, { repo: "repo-gone", why: "aihub gave no answer for it, so it is not in the set" }]);
+  });
+});
+
+describe("the question about a branch that already has a folder (repo not in the set, no word)", () => {
+  it("offers 'Open in Its Own Window' only for a set of one repository", async () => {
+    const { offerOwnWindow } = await import("../src/bar/openReposAsSet");
+    const { existingOptions } = await import("../src/repoSetModel");
+    const q = { needsChoice: true, question: "", existing: [{ repo: "demo_dev", branch: "feature/integration_test", path: "/w/staging/demo_dev", clean: true }], choices: [{ choice: "move" }, { choice: "reuse" }, { choice: "recreate" }] } as never;
+    expect(existingOptions(q, offerOwnWindow(2)).map((o) => o.key)).toEqual(["move", "reuse", "recreate"]);
+    expect(existingOptions(q, offerOwnWindow(1)).map((o) => o.key)).toContain("own");
+  });
+});
+
+describe("a free task goes to aihub as --title and --instructions-file", () => {
+  it("passes both to worktree open and refuses instructions without a title", async () => {
+    const { openArgs } = await import("../src/bar/openReposAsSet");
+    const arg = parseOpenRepos({ repos: [{ name: "demo_dev", newBranch: "feature/orders-export" }], title: "orders export", instructionsFile: "/tmp/t.md" });
+    if ("problem" in arg) throw new Error(arg.problem);
+    const args = openArgs(arg, [{ name: "demo_dev", cliName: "demo_dev", path: "/src/demo_dev" }]);
+    expect(args.slice(args.indexOf("--title"), args.indexOf("--title") + 4)).toEqual(["--title", "orders export", "--instructions-file", "/tmp/t.md"]);
+    expect(parseOpenRepos({ repos: [{ name: "demo_dev", branch: "main" }], instructionsFile: "/tmp/t.md" })).toHaveProperty("problem");
+  });
+});
+
+describe("the name of a set and Agent on a free task", () => {
+  it("the user's own name wins, then the story, then the name aihub worked out, then the branch", async () => {
+    const { setLabel } = await import("../src/bar/state");
+    const stories = { 12: { title: "Orders export" } } as never;
+    expect(setLabel({ story: 0, branch: "feature/integration_test", label: "integration_test", labelSource: "branch" }, stories)).toBe("integration_test");
+    expect(setLabel({ story: 12, branch: "feature/12-x", label: "#12", labelSource: "story" }, stories)).toBe("#12 Orders export");
+    expect(setLabel({ story: 12, branch: "feature/12-x", label: "Export work", labelSource: "custom" }, stories)).toBe("Export work");
+    expect(setLabel({ story: 0, branch: "staging" }, stories)).toBe("staging");
+  });
+  it("runs /task only for a set without a story that names a task", async () => {
+    const { freeTaskOf } = await import("../src/bar/e2e");
+    const task = { id: "task-orders-export", title: "orders export" };
+    expect(freeTaskOf({}, { story: 0, task })).toEqual(task);
+    expect(freeTaskOf({ id: 12 }, { story: 0, task })).toBeUndefined();
+    expect(freeTaskOf({}, { story: 12 })).toBeUndefined();
+    expect(freeTaskOf({}, { story: 0 })).toBeUndefined();
   });
 });
