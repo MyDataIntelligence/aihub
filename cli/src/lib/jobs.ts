@@ -47,6 +47,8 @@ export interface Job {
   startedAt?: string;
   /** how many times it ran (a failed job may run once more on a stronger model) */
   attempts: number;
+  /** after this long without an update a running job is stale (per kind of job, staleMsFor): the bar reads it from the file */
+  staleAfterMs?: number;
 }
 
 /** A running job without an update for this long is shown as stale (its subagent may have stopped): the default. */
@@ -243,7 +245,7 @@ export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachi
   if (task.length > TASK_MAX) throw new AihubError(`--task is a title of at most ${TASK_MAX} characters, what tells it apart first ("test-project: orders module"); this one has ${task.length}. Put the details in the subagent's prompt or in --todo.`);
   const same = readJobs(b).find((j) => j.state !== "done" && j.task.toLowerCase() === task.toLowerCase());
   if (same) throw new AihubError(`--task "${task}" is already the title of ${same.id}; start each title with what is different (the repository or the part)`);
-  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0 };
+  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
   const id = claimId(b, o.job, base);
   const job = { ...base, id };
   // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it
@@ -274,6 +276,7 @@ export function setState(b: Board, id: string, state: JobState | undefined, o: U
   if (o.todo !== undefined) next.todo = o.todo || undefined;
   if (o.link !== undefined) next.link = o.link;
   if (o.agent !== undefined) next.agent = o.agent;
+  next.staleAfterMs = staleMsFor(next);
   if (o.session !== undefined) next.session = o.session || undefined;
   if (o.reason !== undefined) next.reason = o.reason || undefined;
   let change: Change = { job: next };
