@@ -41,7 +41,7 @@ export function windowIsSet(set: { folder: string; workspace?: string }): boolea
  * Registers the Run End to End commands. `toOpencode` starts (or finds) the opencode tab of this window and sends the
  * slash command with Enter. Nothing runs at activation except one read of the pending-action file (see runPending).
  */
-export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknown) => void, toOpencode: (text: string, submit?: boolean, onlyOpen?: boolean) => Promise<boolean>): void {
+export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknown) => void, toOpencode: (text: string, submit?: boolean, fresh?: boolean) => Promise<boolean>): void {
   const memo = new BrowseMemo();
   const json = async (args: string[]) => jsonOf<unknown>(await cli(args, cwdOf()));
   const read = <A>(build: (a: A) => string[]) => async (a: A) => {
@@ -146,10 +146,9 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
       await json(e2eArgs.options(id, action, a ?? {}));
       if (a?.setActive === true) await json(e2eArgs.activate(id, { org: a.org, project: a.project }));
       if (windowIsSet(set)) {
-        // only an opencode tab that is already open gets /new (a tab that opens now starts with a new session)
-        const fresh = needsFreshSession(before) && (await toOpencode("/new", true, true));
-        if (fresh) await new Promise((r) => setTimeout(r, 800));
-        const started = await toOpencode(command);
+        // after a stopped or ended run: a new opencode tab, so a new session (the old one holds the earlier plan)
+        const fresh = needsFreshSession(before);
+        const started = await toOpencode(command, true, fresh);
         return { id, action, command, folder: set.folder, window: "this", started, ...(fresh ? { newSession: true } : {}) };
       }
       // another window: it starts the command itself when it opens (one small file, at most 2 minutes old)

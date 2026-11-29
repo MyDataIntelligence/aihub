@@ -413,10 +413,12 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   /** Run End to End: the slash command goes to opencode (never Copilot) and is sent with Enter; the user chose Start. */
-  async sendToOpencode(text: string, submit = true, onlyOpen = false): Promise<boolean> {
-    // a key without Enter (Stop sends Escape) never starts opencode; onlyOpen (/new before a restart) neither
-    const open = vscode.window.terminals.find((t) => isOpencodeTerminalName(t.name));
-    if (!open && onlyOpen) return false;
+  async sendToOpencode(text: string, submit = true, fresh = false): Promise<boolean> {
+    // fresh (a start after a stopped or ended run): the old opencode tab closes and a new one opens, so the run gets a new
+    // session; typing /new into the old tab was not enough, the command after it got lost while the TUI switched
+    if (fresh && submit) for (const t of vscode.window.terminals.filter((x) => isOpencodeTerminalName(x.name))) t.dispose();
+    // a key without Enter (Stop sends Escape) never starts opencode
+    const open = fresh && submit ? undefined : vscode.window.terminals.find((t) => isOpencodeTerminalName(t.name));
     const term = open ?? (submit ? await this.openOpencodeTerminal() : undefined);
     this.log.appendLine(`${new Date().toISOString()} opencode: ${submit ? text : "(key)"}`);
     if (!term) {
@@ -565,7 +567,7 @@ function activateRest(ctx: vscode.ExtensionContext, bar: Bar, phase: (name: stri
   // the groups come from the CLI: ask again once the first status read is behind us
   trackedTimeout("worktreeSets.firstRefresh", () => refreshSets(), 4000);
   phase("bar commands");
-  const handle = registerBar(ctx, { log: (l) => bar.logLine(l), extraPlaces: () => recents.get().sets.map((s) => s.id), toChat: (t) => bar.sendText(t), toOpencode: (t, submit, onlyOpen) => bar.sendToOpencode(t, submit, onlyOpen) });
+  const handle = registerBar(ctx, { log: (l) => bar.logLine(l), extraPlaces: () => recents.get().sets.map((s) => s.id), toChat: (t) => bar.sendText(t), toOpencode: (t, submit, fresh) => bar.sendToOpencode(t, submit, fresh) });
   // a window that opened for a story's set with a pending agent action starts it (one small file read, a few seconds after start)
   trackedTimeout("e2e.pending", () => void runPending((t) => bar.sendToOpencode(t), (l) => bar.logLine(l)), 3000);
   // a window with one repository: the review comments follow the pull request the status bar read (no read while it has no open thread)
