@@ -14,7 +14,7 @@ First `aihub prompt render story-run --id 123` (the team's goal prompt and limit
 3. Per criterion a test and its outcome: `aihub criteria record --id 123 --criterion 2 --result pass --evidence <link>`.
 4. Skill `pr`, then wait for the checks: `aihub pr create`, `aihub wait --id <story>` (all its PRs at once; exit 6: nothing yet,
    run it again).
-5. Red pipeline: skill `pipeline-fix`, push, wait. Same error three rounds: one other approach, then note it as blocked and go on.
+5. Red pipeline: skill `pipeline`, push, wait. Same error three rounds: one other approach, then note it as blocked and go on.
 6. Open threads: skill `review`, then wait again.
 7. Green, no open threads: report the PR link, the story state and what was not done. Never complete the PR (finishing is the
    user's call).

@@ -285,11 +285,12 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 |---|---|
 | Triggers: "waarom is de pipeline rood", "waarom faalt de build", "/fix <run url>", "pipeline is rood", "fix the build", "de build faalt", "tests falen in CI", "waar zag ik deze fout eerder", a failed PR check | desc:pipeline, /fix |
 | A red Fabric run after a deployment: `aihub fabric failures --workspace W --since-green` first | pipeline |
-| `aihub pipeline logs --failed --run 123`; seen before: `aihub search all "<error>" --kinds logs`; follow a wrapper to its child; an explanation: report error and location, stop | pipeline |
+| `aihub pipeline logs --failed --run 123` (Robot: `aihub robot logs --run 123`); seen before: `aihub search all "<error>" --kinds logs`; follow a wrapper to its child; an explanation: report error and location, stop | pipeline |
+| Cause unclear: the diagnose steps (all log sources at once; added on staging by #441) | pipeline/diagnose |
 | Repair: an existing working implementation, the smallest check, match input/runtime/identity, reproduce, rerun, meaningful tests, a topic branch for protected branches | pipeline |
 | `aihub commit --type fix ...`, `--push`; check whether the push started the run; `aihub pipeline run-again --run 123 --plan` before an expensive run; record checked-out revisions; broaden validation | pipeline |
 | `run-again --commit latest|same`; retry transient infrastructure once | pipeline |
-| Monitor: `aihub pipeline follow --run 124`; report state, evidence, uncertainty; resume after side requests | pipeline |
+| Monitor: `aihub pipeline follow --run 124`; report state, evidence, uncertainty ("resume after side requests" was removed on staging by #441) | pipeline |
 | CLI fills run context; after a timeout check the status and resume | pipeline |
 
 ### pipeline-author -> pipeline

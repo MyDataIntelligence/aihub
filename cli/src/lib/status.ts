@@ -82,7 +82,7 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   done.push(`PR !${s.pr.id} open${s.pr.draft ? " (draft)" : ""}`);
   if (s.unpushed > 0) return { done, next: "push the new commits (git push), then watch the pipeline (aihub pipeline follow)" };
   if (s.checks === "running") return { done, next: "wait for the pipeline: aihub pipeline follow" };
-  if (s.checks === "red") return { done, next: "fix the failing pipeline: aihub pipeline follow shows the failed step (pipeline-fix)" };
+  if (s.checks === "red") return { done, next: "fix the failing pipeline: aihub pipeline follow shows the failed step (skill pipeline)" };
   if (s.checks === "green") done.push("pipeline green");
   if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s): aihub comments get (skill review)` };
   if (s.checks === "none") return { done, next: "no pipeline run found yet: check aihub pipeline status, or ask for review" };

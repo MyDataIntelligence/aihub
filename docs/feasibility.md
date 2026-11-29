@@ -1,6 +1,6 @@
 # Feasibility mode: "can this be done?"
 
-`/kan-dit <question>` (or `/can-it`) loads the `feasibility` skill. The agent restates the question, researches it, and answers with one fixed report. It never answers from memory.
+`/kan-dit <question>` (or `/can-it`) loads the `research` skill. The agent restates the question, researches it, and answers with one fixed report. It never answers from memory.
 
 ## What it does
 

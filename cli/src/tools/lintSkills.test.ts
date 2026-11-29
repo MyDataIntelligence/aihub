@@ -37,8 +37,8 @@ describe("skills discovery (npx skills add) sees every skill of the pack", () =>
     }
     expect(found.length).toBe(dirs.length);
     expect(new Set(found).size).toBe(found.length);
-    // the 26/27 skills the tool lists are all of them: nothing is hidden by a missing or odd front matter
-    expect(found.length).toBeGreaterThanOrEqual(26);
+    // every folder is a listed skill (above): nothing is hidden by a missing or odd front matter; 14 since the consolidation
+    expect(found.length).toBeGreaterThanOrEqual(14);
   });
 
   it("flags a link into _shared", () => {
@@ -72,6 +72,14 @@ describe("lintSkills", () => {
     expect(lint(dir).join()).toMatch(/big\.md: \d+ lines; start it with a "## Contents" list/);
     fs.writeFileSync(path.join(dir, "demo", "references", "big.md"), "# Big\n\n## Contents\n- a\n" + "line\n".repeat(120));
     expect(lint(dir)).toEqual([]);
+  });
+  it("references stay one level deep: a reference that links another file is flagged", () => {
+    const dir = pack("demo", good());
+    fs.mkdirSync(path.join(dir, "demo", "references"));
+    fs.writeFileSync(path.join(dir, "demo", "references", "b.md"), "# B\n");
+    fs.writeFileSync(path.join(dir, "demo", "references", "a.md"), "# A\nSee [b](b.md) and [docs](https://example.com/x.md).\n");
+    expect(lint(dir).join("\n")).toMatch(/a\.md: links b\.md; link it from SKILL\.md instead/);
+    expect(lint(dir).join("\n")).not.toMatch(/example\.com/);
   });
   it("flags broken links, absolute paths and forbidden names", () => {
     const e = lint(pack("demo", good("[a](nope.md) C:\\Users\\x IQBS"))).join("\n");
