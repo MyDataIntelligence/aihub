@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
@@ -21,7 +21,8 @@ import { nextStoryBranch, openStoryArgs, rowDescription, storyNumberOf, storyPic
 import { windowChoice, openPath } from "./window";
 import { withUndo } from "./undoUi";
 import { addable, branchChoices, singleToSetArgs, validBranchName, type RepoPick } from "./singleToSet";
-import { newBranchRow, notOnThisPc, openReposArgOf, preTicked, type NewSetRepo, type PerRepoBranch } from "./newSet";
+import { branchBases, freeTaskRows, newBranchRows, notOnThisPc, openReposArgOf, prefilledBranch, preTicked, setSummary, taskBranchName, type NewSetRepo, type PerRepoBranch } from "./newSet";
+import { configHome } from "../../../cli/src/lib/configHome";
 import { BAR_COMMANDS } from "./types";
 import { targetInfo } from "./repoStatus";
 import { branchesOf, copyName, gitRun, openOwn, ownWindowItems, worktreesOf } from "./ownWindow";
@@ -68,14 +69,16 @@ function cliCwd(engine: BarEngine): string | undefined {
 
 interface Picked {
   story: StoryRef;
+  /** "Free task…" or "Start a free task: '<text>'": a set without a story (the text is its title; empty: asked next) */
+  task?: string;
   /** the branches of the story when the fresh list already had them */
   rows?: StoryJson["branches"];
 }
 
 /** Seen stories at once, your active stories when Azure DevOps answers; typing a number offers that story. */
-function pickStory(engine: BarEngine, cwd: string | undefined): Promise<Picked | undefined> {
+function pickStory(engine: BarEngine, cwd: string | undefined, allowTask = false): Promise<Picked | undefined> {
   return new Promise((resolve) => {
-    const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { story?: StoryRef }>();
+    const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { story?: StoryRef; task?: string }>();
     let fresh: StoryJson[] | undefined;
     let done = false;
     const finish = (p: Picked | undefined) => {
@@ -88,8 +91,10 @@ function pickStory(engine: BarEngine, cwd: string | undefined): Promise<Picked |
     const rowsFor = () => {
       const base = storyPickRows(Object.values(readSeenStories(process.env)), fresh?.map((s) => ({ id: s.id, title: s.title, state: s.state })));
       const typed = storyNumberOf(qp.value);
-      const items: (vscode.QuickPickItem & { story?: StoryRef })[] = base.map((s) => ({ label: `#${s.id} ${s.title}`, description: s.state, story: s }));
+      const items: (vscode.QuickPickItem & { story?: StoryRef; task?: string })[] = base.map((s) => ({ label: `#${s.id} ${s.title}`, description: s.state, story: s }));
       if (typed && !base.some((s) => s.id === typed)) items.unshift({ label: `$(search) Open story #${typed}`, description: "by number", story: { id: typed, title: "" } });
+      // a set without a story: on top, always there while typing (the quick pick would hide it otherwise)
+      if (allowTask) items.unshift(...freeTaskRows(qp.value, items.map((i) => i.label)).map((r) => ({ ...r, alwaysShow: true })));
       return items;
     };
     Object.assign(qp, { title: "Open Story", placeholder: "Story number or words", matchOnDescription: true, ignoreFocusOut: true, busy: !!cwd });
@@ -100,6 +105,7 @@ function pickStory(engine: BarEngine, cwd: string | undefined): Promise<Picked |
     qp.onDidChangeValue(refill);
     qp.onDidAccept(() => {
       const it = qp.selectedItems[0] ?? qp.activeItems[0];
+      if (it?.task !== undefined) return finish({ story: { id: 0, title: "" }, task: it.task });
       if (!it?.story) return;
       const row = fresh?.find((s) => s.id === it.story!.id);
       finish({ story: it.story, rows: row?.branches });
@@ -162,8 +168,9 @@ async function pickRepos(story: StoryRef, rows: StoryRepoRow[], notOnThisPc: str
 async function openStory(h: StoryHooks, arg: unknown): Promise<void> {
   const cwd = cliCwd(h.engine);
   const given = idArg(arg);
-  const picked: Picked | undefined = given ? { story: { id: given, title: readSeenStories(process.env)[given]?.title ?? "" } } : await pickStory(h.engine, cwd);
+  const picked: Picked | undefined = given ? { story: { id: given, title: readSeenStories(process.env)[given]?.title ?? "" } } : await pickStory(h.engine, cwd, true);
   if (!picked) return;
+  if (picked.task !== undefined) return freeTask(h, picked.task);
   let story = picked.story;
   // the story of this window: nothing to open, one quiet line
   const here = openFacts(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath).set;
@@ -619,7 +626,14 @@ async function remoteForNewSet(h: StoryHooks): Promise<NewSetRepo[]> {
  * aihub.bar.openReposAsSet: it clones what is not on this PC, opens the set of a story that has one, else makes the set and
  * opens it in a new window, with Undo.
  */
-async function newSet(h: StoryHooks, arg: unknown): Promise<void> {
+/** A free task (Open Story without a story): its title, then the questions of New Set… with the title's branch proposed. */
+async function freeTask(h: StoryHooks, typed: string): Promise<void> {
+  const title = typed.trim() || (await vscode.window.showInputBox({ title: "Free task", prompt: "What is the task? It becomes the name of the set", placeHolder: "e.g. Implement the export of the orders file" }))?.trim();
+  if (!title) return;
+  return newSet(h, undefined, { title });
+}
+
+async function newSet(h: StoryHooks, arg: unknown, task?: { title: string }): Promise<void> {
   const ticked = preTicked(arg);
   const key = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
   const remote: NewSetRepo[] = [];
@@ -628,7 +642,7 @@ async function newSet(h: StoryHooks, arg: unknown): Promise<void> {
   for (;;) {
     const repos = await h.engine.repositories();
     const qp = vscode.window.createQuickPick<Row>();
-    qp.title = "New Set";
+    qp.title = task ? `Free task: ${task.title}` : "New Set";
     qp.placeholder = "Tick the repositories of the set (type to search)";
     qp.canSelectMany = true;
     qp.matchOnDetail = true;
@@ -665,7 +679,9 @@ async function newSet(h: StoryHooks, arg: unknown): Promise<void> {
   if (!how) return;
   let choice: { all: string } | { branches: Record<string, PerRepoBranch> };
   if (how.all) {
-    const name = (await vscode.window.showInputBox({ title: "New feature branch for all repositories", value: "feature/", valueSelection: [8, 8], validateInput: (v) => (validBranchName(v) && v.trim() !== "feature/" ? undefined : "Not a valid branch name") }))?.trim();
+    // a free task proposes the branch of its title; the cursor at the end, nothing selected (what is typed is used as it is)
+    const start = task ? taskBranchName(task.title) : "feature/";
+    const name = (await vscode.window.showInputBox({ title: "New feature branch for all repositories", value: start, valueSelection: [start.length, start.length], validateInput: (v) => (validBranchName(v) && v.trim() !== "feature/" ? undefined : "Not a valid branch name") }))?.trim();
     if (!name) return;
     choice = { all: name };
   } else {
@@ -676,7 +692,7 @@ async function newSet(h: StoryHooks, arg: unknown): Promise<void> {
         const known = await branchesOf(gitRun, c.repo.path).catch(() => ({ all: [] as string[], local: new Set<string>(), remote: new Set<string>() }));
         const current = c.repo.branch ?? "";
         const names = [current, ...known.all.filter((x) => x !== current)].filter(Boolean);
-        b = await pickBranchOrNew(names, current, known.local, await defaultTarget(c.repo.path), c.repo.name);
+        b = await pickBranchOrNew(names, current, known.local, await defaultTarget(c.repo.path), c.repo.name, { remote: [...known.remote], path: c.repo.path, proposed: task ? taskBranchName(task.title) : undefined });
       } else {
         // not on this PC yet: the branch is typed (it is checked out after the clone)
         b = (await vscode.window.showInputBox({ title: `Branch for ${c.repo.name}`, prompt: "An existing branch on Azure DevOps", value: "main", validateInput: (v) => (validBranchName(v) ? undefined : "Not a valid branch name") }))?.trim();
@@ -686,7 +702,24 @@ async function newSet(h: StoryHooks, arg: unknown): Promise<void> {
     }
     choice = { branches };
   }
-  const linkQ = await vscode.window.showQuickPick([{ label: "No story", description: "a set of repositories without a story", story: false }, { label: "Link to a Story…", description: "search by number or words", story: true }], { title: "Link to a story?", placeHolder: "The set can belong to a story" });
+  // a free task: optional instructions (files or text), kept in the set folder; it has no story (Link to Story… later)
+  let instructions: string | undefined;
+  if (task) {
+    const how2 = await vscode.window.showQuickPick(
+      [
+        { label: "No Instructions", description: "the title is the task", k: "none" },
+        { label: "Choose Files…", description: "one or more files with the instructions", k: "files" },
+        { label: "Type or Paste Text…", description: "the instructions as text", k: "text" },
+      ],
+      { title: `Free task: ${task.title}`, placeHolder: "Instructions for the agent (optional)" },
+    );
+    if (!how2) return;
+    if (how2.k === "files") {
+      const files = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFiles: true, canSelectFolders: false, openLabel: "Use as Instructions" });
+      if (files?.length) instructions = files.map((f) => `## ${f.fsPath.split(/[\\/]/).pop()}\n\n${readFileSync(f.fsPath, "utf8")}`).join("\n\n");
+    } else if (how2.k === "text") instructions = (await vscode.window.showInputBox({ title: `Instructions for: ${task.title}`, prompt: "What should be done (one line; for more, choose files)", ignoreFocusOut: true }))?.trim() || undefined;
+  }
+  const linkQ = task ? { story: false } : await vscode.window.showQuickPick([{ label: "No story", description: "a set of repositories without a story", story: false }, { label: "Link to a Story…", description: "search by number or words", story: true }], { title: "Link to a story?", placeHolder: "The set can belong to a story" });
   if (!linkQ) return;
   let story: number | undefined;
   if (linkQ.story) {
@@ -694,41 +727,112 @@ async function newSet(h: StoryHooks, arg: unknown): Promise<void> {
     if (!pickedStory) return;
     story = pickedStory.story.id;
   }
-  const arg2 = openReposArgOf(chosen.map((c) => c.repo), choice, story);
+  const arg2 = { ...openReposArgOf(chosen.map((c) => c.repo), choice, story), ...(task ? { title: task.title } : {}) };
   h.log(`new set: ${arg2.repos.map((r) => r.name).join(", ")}${story ? ` for story #${story}` : ""} -> aihub.bar.openReposAsSet`);
   // one engine for every "repositories as a set": clone, one story one set, the set in a new window, Undo
-  const res = (await vscode.commands.executeCommand(BAR_COMMANDS.openReposAsSet, arg2)) as { error?: { kind: string; message: string } } | undefined;
-  if (res?.error && res.error.kind !== "cancelled") void vscode.window.showWarningMessage(`AI Context Hub: no set was made: ${res.error.message}`);
+  const res = (await vscode.commands.executeCommand(BAR_COMMANDS.openReposAsSet, arg2)) as ({ error?: { kind: string; message: string } } & Partial<import("./openReposAsSet").OpenReposResult>) | undefined;
+  if (res?.error) {
+    if (res.error.kind !== "cancelled") void vscode.window.showWarningMessage(`AI Context Hub: no set was made: ${res.error.message}`);
+    return;
+  }
+  if (!res?.repos) return;
+  // every repository that was ticked is in the set, or is named with its reason: never skipped without a word
+  const sum = setSummary(chosen.map((c) => c.repo.name), { repos: res.repos });
+  h.log(`new set: ${sum.text}${sum.missing.length ? ` · not in it: ${sum.missing.map((m) => `${m.repo} (${m.why})`).join("; ")}` : ""}`);
+  if (sum.missing.length) void vscode.window.showWarningMessage(`AI Context Hub: ${sum.text}. Not in the set: ${sum.missing.map((m) => `${m.repo}: ${m.why}`).join("; ")}. Add it with "Add Repository…" in the set's menu.`);
+  else void vscode.window.setStatusBarMessage(`AI Context Hub: ${sum.text}`, 10000);
+  // a free task: its title and instructions in the set folder (never in a repository's working folder)
+  if (task && res.folder) {
+    try {
+      writeFileSync(join(res.folder, ".aihub-task.md"), `# ${task.title}\n\n${instructions ?? task.title}\n`, "utf8");
+    } catch (e) {
+      h.log(`free task: the instructions could not be written in ${res.folder}: ${(e as Error).message}`);
+    }
+  }
 }
 
 /**
  * The branch of one repository of New Set…: an existing branch, or a name typed that does not exist yet ("New Branch <name>, from
  * <target>" on top, active, so Enter makes that branch from the target). Undefined when closed.
  */
-async function pickBranchOrNew(names: string[], current: string, local: Set<string>, target: string, repo: string): Promise<PerRepoBranch | undefined> {
-  type Item = vscode.QuickPickItem & { name: string; isNew?: boolean };
+async function pickBranchOrNew(names: string[], current: string, local: Set<string>, target: string, repo: string, o: { remote?: string[]; path?: string; proposed?: string } = {}): Promise<PerRepoBranch | undefined> {
+  type Item = vscode.QuickPickItem & { name: string; isNew?: boolean; from?: string; other?: boolean };
   const qp = vscode.window.createQuickPick<Item>();
+  const remote = (o.remote?.length ? o.remote : names).map((b) => b.replace(/^origin\//, ""));
   qp.title = `Branch for ${repo}`;
-  qp.placeholder = "An existing branch, or type a new branch name";
+  qp.placeholder = `An existing branch, or type a new branch name (now on ${current || "no branch"})`;
   const listed: Item[] = names.map((n) => ({ label: n, name: n, description: n === current ? "where its clone is now (used as it is)" : local.has(n) ? "local" : "on the remote" }));
   qp.items = listed;
-  qp.onDidChangeValue((v) => {
-    const row = newBranchRow(v, names, target, validBranchName);
-    qp.items = row ? [{ label: row.label, description: row.description, name: row.newBranch, isNew: true, alwaysShow: true }, ...listed] : listed;
-    if (row) qp.activeItems = [qp.items[0]];
-  });
+  const last = o.path ? lastBase(o.path) : undefined;
+  const rows = (v: string) => {
+    const typed = v.trim();
+    // a name made from the current branch ("feature/x-2"): "from <current>" first
+    const derived = !!current && typed.toLowerCase().startsWith(current.toLowerCase()) && typed.length > current.length;
+    const bases = branchBases({ remote, current, teamTarget: target, last, derivedFromCurrent: derived });
+    return newBranchRows(typed, names, bases, validBranchName).map((r) => ({ label: r.label, description: r.description, name: r.newBranch ?? typed, isNew: true, from: r.from, other: r.other, alwaysShow: true }));
+  };
+  const refill = (v: string) => {
+    const extra = rows(v);
+    qp.items = [...extra, ...listed];
+    if (extra.length) qp.activeItems = [qp.items[0]];
+  };
+  qp.onDidChangeValue(refill);
+  // the field starts with the proposed name (a free task) or the current branch, the cursor at the end: "-2" is all there is to type
+  qp.value = o.proposed ?? prefilledBranch(current);
+  refill(qp.value);
+  let asking = false;
   return new Promise((resolve) => {
-    qp.onDidAccept(() => {
+    qp.onDidAccept(async () => {
       const s = qp.selectedItems[0] ?? qp.activeItems[0];
-      resolve(s ? (s.isNew ? { newBranch: s.name, from: target } : s.name) : undefined);
+      if (!s) return;
+      if (!s.isNew) {
+        resolve(s.name);
+        qp.hide();
+        return;
+      }
+      let from = s.from;
+      if (s.other) {
+        asking = true;
+        qp.hide();
+        from = (await vscode.window.showQuickPick(remote, { title: `New Branch ${s.name} from…`, placeHolder: `A branch of ${repo} (on the remote)` }))?.trim();
+        if (!from) return resolve(undefined);
+      }
+      if (o.path && from) rememberBase(o.path, from);
+      resolve({ newBranch: s.name, from: from ?? target });
       qp.hide();
     });
     qp.onDidHide(() => {
-      resolve(undefined);
+      // "from other branch…" asks next: the answer comes from there
+      if (!asking) resolve(undefined);
       qp.dispose();
     });
     qp.show();
   });
+}
+
+/** The base the last new branch of a repository started from (per clone; the next new branch proposes it first). */
+const BASES_FILE = () => join(configHome(process.env), "branch-bases.json");
+function lastBase(clone: string): string | undefined {
+  try {
+    return (JSON.parse(readFileSync(BASES_FILE(), "utf8")) as Record<string, string>)[pathKey(clone)];
+  } catch {
+    return undefined;
+  }
+}
+function rememberBase(clone: string, base: string): void {
+  try {
+    let all: Record<string, string> = {};
+    try {
+      all = JSON.parse(readFileSync(BASES_FILE(), "utf8")) as Record<string, string>;
+    } catch {
+      /* the first one */
+    }
+    all[pathKey(clone)] = base;
+    mkdirSync(configHome(process.env), { recursive: true });
+    writeFileSync(BASES_FILE(), JSON.stringify(all, null, 2), "utf8");
+  } catch {
+    /* only a preference */
+  }
 }
 
 async function defaultTarget(dir: string): Promise<string> {
