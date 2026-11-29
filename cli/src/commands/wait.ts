@@ -29,7 +29,7 @@ interface Result {
 }
 
 const USAGE =
-  "usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> (each may repeat) [--first | --all] [--until done|comment|vote] [--max 4m]";
+  "usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name> (each may repeat) [--first | --all] [--until done|comment|vote] [--max 4m]";
 
 /**
  * aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr N | --branch B | --id <story> (each may repeat)
@@ -48,6 +48,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     pr: { type: "string", multiple: true },
     branch: { type: "string", multiple: true },
     id: { type: "string" },
+    board: { type: "string" },
     first: { type: "boolean" },
     all: { type: "boolean" },
     until: { type: "string" },
@@ -57,7 +58,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }).values;
   const list = (x: unknown) => (Array.isArray(x) ? (x as string[]) : typeof x === "string" ? [x] : []);
   const runs = list(v.run), robots = list(v.robot), fabric = list(v["fabric-job"]), prs = list(v.pr), branches = list(v.branch);
-  if (!runs.length && !robots.length && !fabric.length && !prs.length && !branches.length && !v.id) throw new AihubError(USAGE);
+  if (!runs.length && !robots.length && !fabric.length && !prs.length && !branches.length && !v.id && !v.board) throw new AihubError(USAGE);
   if (v.first && v.all) throw new AihubError("--first or --all, not both");
   if (v.until && !prs.length && !branches.length && !v.id) throw new AihubError("--until is for --pr and --branch; a run waits until it ends");
   const until = (v.until ?? "done") as "done" | "comment" | "vote";
@@ -79,6 +80,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ...branches.map((b): Thing => ({ kind: "branch", branch: b })),
   ];
   if (v.id) things.push(...(await storyThings(ctx, v.id)));
+  // a named board (a task without a story): the open jobs on it; a file on this PC, no repository needed
+  if (v.board) {
+    const { boardFor, readJobs } = await import("../lib/jobs.js");
+    const board = boardFor(ctx, { board: v.board });
+    things.push(...readJobs(board).filter((j) => j.state === "queued" || j.state === "running" || j.state === "waiting").map((j): Thing => ({ kind: "job", board, id: j.id, task: j.task })));
+  }
   // the same pull request named twice (by --pr and by --id) is followed once
   const seen = new Set<string>();
   const todo = things.filter((t) => {
@@ -87,7 +94,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     seen.add(k);
     return true;
   });
-  if (!todo.length) return void ctx.out(v.json ? JSON.stringify({ done: true, what: `story ${v.id}`, failed: false, outcome: "nothing open" }) : `story ${v.id}: no open pull request or job to wait for`);
+  const label = v.id ? `story ${v.id}` : `board ${v.board}`;
+  if (!todo.length) return void ctx.out(v.json ? JSON.stringify({ done: true, what: label, failed: false, outcome: "nothing open" }) : `${label}: no open pull request or job to wait for`);
 
   // ---- one thing: the answer exactly as before --------------------------------------------------------------------------
   if (todo.length === 1) {
@@ -171,6 +179,26 @@ async function storyThings(ctx: Ctx, ref: string): Promise<Thing[]> {
 /** Follows one thing until its outcome, --max, or (with several things and --first) another answer. */
 async function waitOne(ctx: Ctx, t: Thing, o: { maxMs: number; intervalMs: number; until: "done" | "comment" | "vote"; stop?: () => boolean }): Promise<Result> {
   const watch = await import("../lib/watch.js");
+  // a job on a board first: a file on this PC, no repository needed
+  if (t.kind === "job") {
+    const { isStale, readJob } = await import("../lib/jobs.js");
+    const what = `job ${t.id} (${t.task})`;
+    const now = ctx.now ?? Date.now;
+    const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const start = now();
+    for (;;) {
+      // a file on this PC: no REST call
+      const j = readJob(t.board, t.id);
+      if (!j) return { what, reason: "done", message: `${what}: removed from the board`, failed: false };
+      if (j.state === "done" || j.state === "failed") return { what, reason: j.state, message: `${what} ${j.state}${j.last ? `: ${j.last}` : ""}`, failed: j.state === "failed" };
+      // a running job without an update for its stale time: its subagent hangs or stopped; the orchestrator acts (aihub-retry)
+      if (isStale(j, now())) return { what, reason: "failed", message: `${what} stale: no update for ${Math.round((now() - Date.parse(j.updatedAt)) / 60000)} min; start it again with aihub-retry or mark it failed`, failed: true };
+      if (now() - start >= o.maxMs) return { what, reason: "timeout", message: what, failed: false };
+      await sleep(o.intervalMs);
+      if (o.stop?.()) return { what, reason: "stopped", message: what, failed: false };
+    }
+  }
+
   const { repoClient } = await import("../lib/context.js");
   const { root, client: own } = repoClient(ctx);
   const base = { id: "wait", notify: false, timeoutMs: o.maxMs, intervalMs: o.intervalMs, started: (ctx.now ?? Date.now)(), repo: root };
@@ -183,22 +211,7 @@ async function waitOne(ctx: Ctx, t: Thing, o: { maxMs: number; intervalMs: numbe
     return { what, reason: r.reason === "failed" ? "failed" : "done", message: r.outcome ?? what, failed: r.reason === "failed" };
   }
 
-  if (t.kind === "job") {
-    const { readJob } = await import("../lib/jobs.js");
-    const what = `job ${t.id} (${t.task})`;
-    const now = ctx.now ?? Date.now;
-    const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    const start = now();
-    for (;;) {
-      // a file on this PC: no REST call
-      const j = readJob(t.board, t.id);
-      if (!j) return { what, reason: "done", message: `${what}: removed from the board`, failed: false };
-      if (j.state === "done" || j.state === "failed") return { what, reason: j.state, message: `${what} ${j.state}${j.last ? `: ${j.last}` : ""}`, failed: j.state === "failed" };
-      if (now() - start >= o.maxMs) return { what, reason: "timeout", message: what, failed: false };
-      await sleep(o.intervalMs);
-      if (o.stop?.()) return { what, reason: "stopped", message: what, failed: false };
-    }
-  }
+
 
   const pr = t.kind === "pr" ? t.pr : undefined;
   const branch = t.kind === "branch" ? t.branch : undefined;

@@ -5,12 +5,12 @@ description: "Use when one request has two or more parts that can go on at the s
 # Orchestrate: subagents and the board
 
 ## When
-The agent chose subagents (its rule: 2+ independent parts of 3+ min each, or a long wait while other work is left). Phases, contract, scaling: [reference](references/phases.md).
+The agent chose subagents (its rule, or the user asked). "With subagents" on a small fix: one `aihub-repo`, local tests, no story or pipeline id needed. Phases, contract, scaling: [reference](references/phases.md).
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
 2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`, `fabric:<ws>`); needs another: `--after T1`.
-3. Start the subagents yourself, all in the same message: board, job id, folder or PR, the contract path. Session ids: `aihub jobs update --job <job> --session <id>`. Reports come on their own: never `aihub watch` or poll.
+3. Start the subagents yourself, all in the same message: board, job id, folder or PR, the contract path. While jobs run, wait with `aihub wait --id <story>` (or `--board <name>`): never `aihub watch`, never end your turn.
 
 | Subagent | For |
 |---|---|
