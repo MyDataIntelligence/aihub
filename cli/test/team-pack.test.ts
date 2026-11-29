@@ -33,7 +33,8 @@ describe("team-pack", () => {
     const schema = readFileSync(join(root, "skills/_shared/references/team.schema.yaml"), "utf8");
     expect(validateTeam(team, requiredPaths(schema))).toEqual([]);
     expect(team.azureDevOps).toEqual({ organization: "ferron-test", project: "test-project" });
-    expect(team.guidelines).toEqual([".github/guidelines/aihub.md"]);
+    expect(team.guidelines.files).toEqual([".github/guidelines/aihub.md"]);
+    expect(team.guidelines.reuse).toEqual({ preferExistingFiles: true });
   });
 
   it("every key of team.yaml is explained on its own line", () => {

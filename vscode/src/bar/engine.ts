@@ -262,6 +262,7 @@ export class BarEngine {
       lookIn: folders,
       stories,
       exists: existsSync,
+      head: (p) => headBranchOf(p) || undefined,
       dirty: (p) => status.get(p)?.changes ?? dirty.get(p),
       status: (p) => status.get(p),
       pr: this.deps.prOf,

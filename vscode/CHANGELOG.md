@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.13.0
+
+- Every set in the bar state says what is in it, for the tooltip in the bar: `folder` and `members` (per repository its name, the branch from its HEAD file without a process, its folder, and only what is already known: changed files, ahead/behind from an earlier status read, the remembered pull request).
+
 ## 3.12.0
 
 - Answer a waiting agent from the bar (`aihub.bar.jobAnswer` / story answer, with the question on the board).

@@ -92,7 +92,15 @@ pipelines:                                                      # pipelines to f
 | `branches` | Feature branch pattern and protected branches. |
 | `cherryPick.groups` | Named sets of target branches for `aihub cherry-pick --to <group>`. |
 | `pipelines` | Pipelines to follow per repository. |
-| `guidelines` | Optional list of repository files (for example `docs/CONTRIBUTING.md`) the generic skills tell the agent to read first; `aihub doctor` checks they exist. |
+| `guidelines` | Optional list of repository files (for example `docs/CONTRIBUTING.md`) the generic skills tell the agent to read first; `aihub doctor` checks they exist. As a map: `files`, `linters`, and the error handling, logging and reuse standard below. |
+| `guidelines.logging` | The team's shared logger: `sharedLoggerModule` (repo path), `sharedLoggerImport` (the import line), `getLoggerCall` (the line that gives a module its logger), `configureInEntrypoint` (the configure call, only under `if __name__ == "__main__"`), `debugFlagEnvVar` (the variable that turns debug on), `payloadsOnlyAtDebug`, `levels` (what debug, info, warning and error are for), `printAllowedIn` (globs where `print()` is fine). Left empty, aihub finds the repository's own `*log*.py` module, the import and logger lines the other files use, its configure function and its debug variable. |
+| `guidelines.errors.messageStyle` | How an error message or error log reads. Default: what went wrong (with the value) and what to change (file, key or parameter, a valid example). |
+| `guidelines.reuse.preferExistingFiles` | Default `true`: extend an existing file or function first; a new file only when nothing fits, or for a rename. |
+
+`aihub guidelines show` always adds these rules (the defaults where team.yaml is silent), so every agent and every subagent
+contract gets them without the user asking. `aihub guidelines check` lists deviations on the changed lines as notes, never as
+a failure: `print()` or an own logging setup beside the team logger, a `raise` or error log that says what broke but not what
+to do, and a new file next to a file with a similar name in the same folder.
 
 Check the file with `aihub doctor`. Change it through a pull request (see [onboarding](onboarding.md)).
 

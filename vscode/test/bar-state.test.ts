@@ -61,7 +61,18 @@ describe("BarState in the three modes", () => {
     expect(st.repos).toEqual([]);
     expect(st.story).toBeUndefined();
     expect(st.repositories.map((r) => [r.name, r.branch])).toEqual([["repo-a", "main"], ["repo-b", "develop"]]);
-    expect(st.sets).toEqual([{ id: s7.workspace, story: 7, label: "#7", repos: 2, open: false }]);
+    expect(st.sets).toEqual([
+      {
+        id: s7.workspace,
+        story: 7,
+        label: "#7",
+        repos: 2,
+        open: false,
+        folder: s7.where,
+        // what is in it (the tooltip): name, branch, folder; nothing else is known before a status read
+        members: ["repo-a", "repo-b"].map((name) => ({ name, branch: "feature/7-x", path: join(s7.where, name) })),
+      },
+    ]);
     // a recent item whose folder is gone is not offered
     expect(st.recents.map((r) => r.label)).toEqual(["#7 Export"]);
     expect(st.lookIn).toEqual([join(root, "code")]);
@@ -97,7 +108,22 @@ describe("BarState in the three modes", () => {
     expect(st.repos.map((r) => [r.name, r.branch, r.dirty, r.linked])).toEqual([["repo-a", "feature/7-x", 0, true], ["repo-b", "feature/7-y", 2, false]]);
     expect(st.repos[0].storyBranches).toEqual([{ name: "feature/7-x", status: "current" }]);
     expect(st.repos[1].storyBranches).toBeUndefined();
-    expect(st.sets).toEqual([{ id: s7.workspace, story: 7, label: "#7 Export", repos: 2, open: true, done: false }]);
+    expect(st.sets).toEqual([
+      {
+        id: s7.workspace,
+        story: 7,
+        label: "#7 Export",
+        repos: 2,
+        open: true,
+        done: false,
+        folder: s7.where,
+        // the branch each repository is on now (its HEAD) and the changed files that were read
+        members: [
+          { name: "repo-a", branch: "feature/7-x", path: join(s7.where, "repo-a"), changes: 0 },
+          { name: "repo-b", branch: "feature/7-y", path: join(s7.where, "repo-b"), changes: 2 },
+        ],
+      },
+    ]);
   });
 
   it("a story this PC never read from Azure DevOps is still named, from the title the repositories remember", async () => {
