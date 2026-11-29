@@ -1,6 +1,6 @@
 ---
 name: pipeline
-description: "Use when a build or pipeline failed: 'waarom is de pipeline rood', 'waarom faalt de build', '/fix <run url>', 'pipeline is rood', 'fix the build', 'de build faalt', 'tests falen in CI', 'waar zag ik deze fout eerder', a failed check on a pull request. Also when a pipeline must be written, changed, checked or understood: 'schrijf een pipeline', 'pas de YAML aan', 'waarom draait deze pipeline niet', 'valideer de pipeline', 'welke triggers heeft deze build'."
+description: "Diagnoses and fixes red pipeline runs and writes or checks pipeline YAML. Use when a build or pipeline failed: 'waarom is de pipeline rood', 'waarom faalt de build', '/fix <run url>', 'pipeline is rood', 'fix the build', 'de build faalt', 'tests falen in CI', 'waar zag ik deze fout eerder', a failed check on a pull request. Also when a pipeline must be written, changed, checked or understood: 'schrijf een pipeline', 'pas de YAML aan', 'waarom draait deze pipeline niet', 'valideer de pipeline', 'welke triggers heeft deze build'."
 ---
 # Pipeline: diagnose and fix a red run, write YAML
 

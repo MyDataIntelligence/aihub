@@ -1,6 +1,6 @@
 ---
 name: start-here
-description: "Use when the user starts an Azure DevOps team task and it is unclear which workflow applies, or sends a dev.azure.com link, a slash command, or says 'where do I start', 'waar begin ik', 'wat kan aihub', 'help met mijn story/PR'. Also where they left off: 'waar was ik', 'waar was ik gebleven', 'wat was de vorige keer', 'ga verder', 'continue', a new chat, after a compaction, 'welke story was dat', 'zoek de story over ...'; and a standup or handover: '/standup', 'wat heb ik gisteren gedaan', 'what did I do', 'standup', '/handoff', 'draag mijn werk over', 'handoff note for <name>'."
+description: "Routes an Azure DevOps team task, resumes earlier work, gives a standup or a handover. Use when the user starts an Azure DevOps team task and it is unclear which workflow applies, or sends a dev.azure.com link, a slash command, or says 'where do I start', 'waar begin ik', 'wat kan aihub', 'help met mijn story/PR'. Also where they left off: 'waar was ik', 'waar was ik gebleven', 'wat was de vorige keer', 'ga verder', 'continue', a new chat, after a compaction, 'welke story was dat', 'zoek de story over ...'; and a standup or handover: '/standup', 'wat heb ik gisteren gedaan', 'what did I do', 'standup', '/handoff', 'draag mijn werk over', 'handoff note for <name>'."
 ---
 # Start here
 

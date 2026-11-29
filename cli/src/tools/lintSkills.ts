@@ -13,7 +13,14 @@ export interface LintOptions {
   commandsDir?: string;
   maxTokens?: number;
   minTokens?: number;
+  /** At most this many skills (docs/skills-consolidation.md: 14, so a new one is a choice, not a drift). */
+  maxSkills?: number;
+  /** All descriptions together: they go into every session and every subagent. */
+  maxDescriptionTokens?: number;
 }
+
+export const MAX_SKILLS = 15;
+export const MAX_DESCRIPTION_TOKENS = 2400;
 
 export const DEFAULT_FORBIDDEN = ["iqbs", "mydataintelligence", "ferronhooi", "ferron hooi"];
 
@@ -181,6 +188,7 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
   const max = opts.maxTokens ?? 800;
   const min = opts.minTokens ?? 200;
   const skillNames: string[] = [];
+  let descriptionTokens = 0;
 
   for (const e of fs.readdirSync(skillsDir, { withFileTypes: true })) {
     if (!e.isDirectory() || e.name.startsWith("_")) continue;
@@ -222,7 +230,9 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
         for (const m of lines.join("\n").matchAll(/\]\(([^)\s#]+\.(?:md|json))(#[^)]*)?\)/g))
           if (!/^[a-z]+:/i.test(m[1])) errors.push(`${path.join(refs, r)}: links ${m[1]}; link it from SKILL.md instead (references stay one level deep)`);
       }
-    if (!/^Use when /.test(fm.data.description ?? "")) errors.push(`${file}: description must start with "Use when "`);
+    // what the skill does (third person), then "Use when" with the trigger words (Agent Skills spec, Anthropic best practices)
+    if (!/(^|\. )Use when /.test(fm.data.description ?? "")) errors.push(`${file}: description must say what the skill does and then "Use when ..." with its triggers`);
+    descriptionTokens += tokens(fm.data.description ?? "");
     const n = tokens(fm.body);
     if (n > max) errors.push(`${file}: body is ~${n} tokens, max ${max}`);
     if (n < min) errors.push(`${file}: body is ~${n} tokens, min ${min}`);
@@ -230,6 +240,11 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
       if (!fm.body.includes(h)) errors.push(`${file}: section "${h}" missing`);
     }
   }
+
+  const maxSkills = opts.maxSkills ?? MAX_SKILLS;
+  if (skillNames.length > maxSkills) errors.push(`${skillsDir}: ${skillNames.length} skills, max ${maxSkills}: add to an existing skill (a section or a reference) instead`);
+  const maxDesc = opts.maxDescriptionTokens ?? MAX_DESCRIPTION_TOKENS;
+  if (descriptionTokens > maxDesc) errors.push(`${skillsDir}: the descriptions are ~${descriptionTokens} tokens together, max ${maxDesc} (they are in every session)`);
 
   for (const file of walk(skillsDir)) {
     if (/\.(md|txt|ya?ml)$/.test(file)) checkText(file, fs.readFileSync(file, "utf8"), forbidden, errors);

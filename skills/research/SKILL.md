@@ -1,6 +1,6 @@
 ---
 name: research
-description: "Use when the user asks whether something is possible or how it could work in Fabric, Azure DevOps, dbt or CI/CD, even without the word 'kan-dit': 'kan ik in Fabric ...', 'kan een pipeline een notebook starten', 'is het mogelijk om', 'werkt X samen met Y', 'zoek uit of', 'hoe zou dat kunnen', 'can I ... from a pipeline', 'is it possible to', '/kan-dit', '/can-it'. Research with aihub probes and keep a report; never answer from memory. Also when the question is about Terraform or infrastructure code: 'where is this defined in Terraform', 'what does this change touch', 'waar staat de state', 'moet er een plan komen'."
+description: "Researches with live probes whether something is possible, and finds infrastructure in Terraform. Use when the user asks whether something is possible or how it could work in Fabric, Azure DevOps, dbt or CI/CD, even without the word 'kan-dit': 'kan ik in Fabric ...', 'kan een pipeline een notebook starten', 'is het mogelijk om', 'werkt X samen met Y', 'zoek uit of', 'hoe zou dat kunnen', 'can I ... from a pipeline', 'is it possible to', '/kan-dit', '/can-it'. Research with aihub probes and keep a report; never answer from memory. Also when the question is about Terraform or infrastructure code: 'where is this defined in Terraform', 'what does this change touch', 'waar staat de state', 'moet er een plan komen'."
 ---
 # Research: is this possible? Where is it in Terraform?
 

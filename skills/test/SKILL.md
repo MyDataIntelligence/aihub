@@ -1,6 +1,6 @@
 ---
 name: test
-description: "Use when the change must be tested in Fabric or with Robot: 'test dit in Fabric', 'run it in Fabric', 'draai de Robot-tests', 'run the Robot tests', 'moeten de integratietests draaien', before reporting tests in a PR. Also when a change to job or DDL YAML must be checked against the team's deploy job before a push, or put in the feature workspace without waiting for the CD: 'test mijn YAML-wijziging voor ik push', 'draai de CD lokaal', 'zet dit in mijn feature-workspace zonder te wachten op de CD', 'preflight', 'run the deploy job locally', 'check before I push'."
+description: "Runs Fabric, Robot and local tests, and the team's deploy job on this PC. Use when the change must be tested in Fabric or with Robot: 'test dit in Fabric', 'run it in Fabric', 'draai de Robot-tests', 'run the Robot tests', 'moeten de integratietests draaien', before reporting tests in a PR. Also when a change to job or DDL YAML must be checked against the team's deploy job before a push, or put in the feature workspace without waiting for the CD: 'test mijn YAML-wijziging voor ik push', 'draai de CD lokaal', 'zet dit in mijn feature-workspace zonder te wachten op de CD', 'preflight', 'run the deploy job locally', 'check before I push'."
 ---
 # Test: Fabric, Robot, local, and the deploy job on this PC
 
