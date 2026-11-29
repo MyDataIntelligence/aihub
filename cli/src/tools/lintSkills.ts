@@ -87,6 +87,12 @@ export const COMMANDS: CommandSpec[] = [
   { name: "can-it", skill: "feasibility", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
   { name: "leer", skill: "learn", description: "Explain a change or the repository with pictures", hint: "PR id, branch or repository" },
   { name: "wiki", skill: "wiki", description: "Write or update a wiki page", hint: "page and subject" },
+  {
+    name: "task",
+    run: "Run `aihub task show` in the set folder and carry out the task it prints as your own, to the end (the Approach line first; a failing test is fixed, never switched off). No story is needed. An error: show it and stop.",
+    description: "Carry out the free task of this set",
+    hint: "optional remarks",
+  },
 ];
 
 /** The slash commands of the team prompts (prompts/<action>.md): each renders its prompt for a story and hands it to the agent. */

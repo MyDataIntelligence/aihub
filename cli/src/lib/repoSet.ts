@@ -14,7 +14,7 @@ import { defaultTargetFor, loadTeam, type TeamConfig } from "./team.js";
 import { findSet } from "./setInfo.js";
 import { linkBranch, currentOf, readStoryWorktrees, storyFolderFor, storyIdFromBranch, storyWorktreesFileFor, updateStoryWorktrees, variantOf, worktreePathFor } from "./storyWorktrees.js";
 import { defaultSetsRoot, removeWorktreeSafely, slugOfBranch } from "./worktree.js";
-import { readSetFile, repoBranch, saveSetMeta, writeSetFile, type SetKind, type SetMeta } from "./setFile.js";
+import { readSetFile, repoBranch, saveSetMeta, TASK_FILE, taskIdOf, writeSetFile, type SetKind, type SetMeta } from "./setFile.js";
 import { removeWorktreeSafely as removeSafely } from "./safeWorktree.js";
 
 /**
@@ -27,6 +27,9 @@ export type OpenWindow = "new" | "this" | "none";
 
 export interface OpenSetOpts {
   group?: string;
+  /** a free task (a set without a story): its title, and optionally a file with its instructions */
+  title?: string;
+  instructionsFile?: string;
   repos?: string[];
   branch: string;
   /** per repository another branch than `branch` (`aihub story open`: the star of each repository) */
@@ -77,6 +80,8 @@ export interface OpenSetResult {
   opened: boolean;
   /** run inside a set for some of its repositories: what changed in the open window (no new window) */
   stays?: string;
+  /** a free task: its id, title and the instructions file in the set folder */
+  task?: { id: string; title: string; instructionsFile: string };
 }
 
 export const slug = slugOfBranch;
@@ -266,7 +271,9 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
   const branchOf = (name: string) => o.branches?.[name] ?? branch;
   // a story's worktrees go to <root>/<id>-<slug>/<repo>[--variant]; other branches keep one folder per branch
   const storyFolders = storyId && existsSync(setsRoot) ? readdirSync(setsRoot) : [];
-  const folder = storyId ? storyFolderFor({ root: setsRoot, storyId, branch, storyFolders }) : join(setsRoot, slug(branch));
+  // a free task (a set without a story): its own folder task-<slug>, its instructions in the set folder
+  const task = !storyId && o.title?.trim() ? { id: taskIdOf(o.title), title: o.title.trim() } : undefined;
+  const folder = storyId ? storyFolderFor({ root: setsRoot, storyId, branch, storyFolders }) : join(setsRoot, task ? task.id : slug(branch));
   const pathFor = storyId ? (d: RepoDir) => worktreePathFor({ root: setsRoot, storyId, repo: d.name, branch: branchOf(d.name), storyFolders: [basename(folder), ...storyFolders], exists: existsSync }) : undefined;
   // a branch with a worktree elsewhere: the question comes before anything is created
   const again = o.again ?? againOf(["worktree", "open", ...(o.group ? ["--group", o.group] : ["--repos", dirs.map((d) => d.name).join(",")]), "--branch", branch, ...(o.from ? ["--from", o.from] : [])]);
@@ -284,15 +291,22 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
     workspace = join(folder, `${name}.code-workspace`);
     writeFileSync(workspace, workspaceJson(folder, repos, { story: storyId, group: o.group, branch, mode }), "utf8");
     if (mode === "worktree") {
-      const meta: SetMeta = { story: storyId ?? 0, branch, group: o.group, workspace, repos: okRepos.map((r) => ({ name: r.repo, source: dirs.find((d) => d.name === r.repo)!.dir, path: r.path!, ...(r.branch !== branch ? { branch: r.branch } : {}) })) };
+      const meta: SetMeta = { story: storyId ?? 0, branch, group: o.group, ...(task ? { task } : {}), workspace, repos: okRepos.map((r) => ({ name: r.repo, source: dirs.find((d) => d.name === r.repo)!.dir, path: r.path!, ...(r.branch !== branch ? { branch: r.branch } : {}) })) };
       saveSetMeta(folder, meta);
     }
+    if (task) writeFileSync(join(folder, TASK_FILE), taskText(task.title, o.instructionsFile), "utf8");
     // a story branch opened here belongs to the story: linked locally, and the star when the story has none yet
     if (storyId) for (const r of okRepos) linkLocally(r.path!, storyId, r.branch, mode === "worktree" ? r.path : undefined);
   }
   const win = o.window ?? "new";
   const opened = !!workspace && win !== "none" && launcher(workspace, win, ctx.env);
-  return { story: storyId, group: o.group, branch, mode, folder, workspace, repos, opened };
+  return { story: storyId, group: o.group, branch, mode, folder, workspace, repos, opened, ...(task && okRepos.length ? { task: { ...task, instructionsFile: join(folder, TASK_FILE) } } : {}) };
+}
+
+/** The instructions of a free task: the title as heading and the given file (or only the title). */
+function taskText(title: string, file: string | undefined): string {
+  const body = file ? readFileSync(file, "utf8").replace(/^\uFEFF/, "").trim() : "";
+  return `# ${title}\n${body ? `\n${body}\n` : ""}`;
 }
 
 /** Links a branch to a story in the repository's story-worktrees.json; never fails the caller. */

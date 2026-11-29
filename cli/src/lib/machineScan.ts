@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { configHome } from "./configHome.js";
 import { pathKey } from "./recentUse.js";
-import { readSetFile, repoBranch, type SetMeta } from "./setFile.js";
+import { readSetFile, repoBranch, setLabel, type SetLabelSource, type SetMeta } from "./setFile.js";
 
 /**
  * Every repository clone and every worktree set on this PC, whichever folder is open. Lazy and cheap: only called when
@@ -31,6 +31,11 @@ export interface ScanSet {
   group?: string;
   branch: string;
   repos: { name: string; path: string; branch: string; exists: boolean }[];
+  /** the set's name and where it comes from (custom, story, task, branch, base); follows the branches the repositories are on now */
+  label: string;
+  labelSource: SetLabelSource;
+  /** a free task's id and title */
+  task?: { id: string; title: string };
 }
 
 /** A place where a branch is checked out now: a clone (its main folder) or a linked worktree of it. */
@@ -266,7 +271,16 @@ function setsOf(folder: string): ScanSet[] {
     branch: m.branch,
     // a repository of a set only counts when it is a working folder: it has a .git and is not inside a .git folder
     repos: m.repos.map((r) => ({ name: r.name, path: r.path, branch: repoBranch(m, r), exists: isWorkFolder(r.path) })),
+    ...(m.task ? { task: m.task } : {}),
+    // the name follows the branch each repository is on now (its HEAD file: no process), not the one the set file remembers
+    ...labelOf(m),
   }));
+}
+
+function labelOf(m: SetMeta): { label: string; labelSource: SetLabelSource } {
+  const now = m.repos.map((r) => headBranchOf(r.path) || repoBranch(m, r));
+  const l = setLabel(m, now);
+  return { label: l.label, labelSource: l.source };
 }
 
 const skipped = (name: string) => name.startsWith(".") || SKIP.has(name.toLowerCase());

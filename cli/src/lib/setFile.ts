@@ -27,6 +27,10 @@ export interface SetMeta {
   storyTitle?: string;
   /** repo group name when `aihub worktree open` made the set (story is 0 then) */
   group?: string;
+  /** a set without a story ("a free task"): its id (task-<slug of the title>) and title; its instructions are `.aihub-task.md` */
+  task?: { id: string; title: string };
+  /** the name the user gave the set (`aihub worktree rename`); without it the name follows the story, task or branches */
+  name?: string;
   /** the .code-workspace file of the set; removed with the set */
   workspace?: string;
   branch: string;
@@ -302,4 +306,41 @@ export function stampStoryTitle(folder: string, story: number, title: string): v
   } catch {
     /* a broken set file is reported elsewhere */
   }
+}
+
+
+/** The instructions of a free task, in the set folder (never in a repository's working folder). */
+export const TASK_FILE = ".aihub-task.md";
+
+/** The id of a free task: `task-` and the slug of its title (letters, digits and dashes, at most 40). */
+export function taskIdOf(title: string): string {
+  const slug = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/g, "");
+  return `task-${slug || "untitled"}`;
+}
+
+const BASE_BRANCHES = new Set(["main", "master", "staging", "develop", "development", "dev"]);
+
+export type SetLabelSource = "custom" | "story" | "task" | "branch" | "base";
+
+/**
+ * The name of a set (the bar, Recent, the title bar): the user's own name; else "#<story> <title>"; else the task's title; else
+ * the first feature, release or other non-base branch of its repositories without its prefix ("feature/integration_test" ->
+ * "integration_test"); "staging" or "main" only when every repository is on that branch. `branches` are the branches the
+ * repositories are on now (they move; the name moves with them).
+ */
+export function setLabel(m: Pick<SetMeta, "story" | "storyTitle" | "task" | "name" | "branch">, branches: string[]): { label: string; source: SetLabelSource } {
+  if (m.name?.trim()) return { label: m.name.trim(), source: "custom" };
+  if (m.story) return { label: `#${m.story}${m.storyTitle ? ` ${m.storyTitle}` : ""}`, source: "story" };
+  if (m.task?.title) return { label: m.task.title, source: "task" };
+  const all = branches.filter(Boolean).length ? branches.filter(Boolean) : [m.branch];
+  const own = all.find((b) => !BASE_BRANCHES.has(b.toLowerCase()));
+  if (own) return { label: own.includes("/") ? own.slice(own.lastIndexOf("/") + 1) : own, source: "branch" };
+  return { label: all.every((b) => b === all[0]) ? all[0] : all.join(" + "), source: "base" };
 }
