@@ -93,6 +93,18 @@ describe("jobs board: add, start, update, done", () => {
   });
 });
 
+describe("jobs board: titles", () => {
+  it("a title is at most 40 characters and differs from the other open jobs; a done job's title may come back", () => {
+    const b = board();
+    expect(() => addJob(b, { task: "Implement ordermodule, pytest-tests, run tests, commit and push" }, NOW, BIG)).toThrow(/at most 40 characters.*this one has 63/);
+    addJob(b, { task: "test-project: orders module" }, NOW, BIG);
+    expect(() => addJob(b, { task: "Test-Project:  orders module" }, NOW, BIG)).toThrow(/already the title of T1; start each title with what is different/);
+    expect(addJob(b, { task: "test-consumer: orders module" }, NOW, BIG).job.id).toBe("T2");
+    setState(b, "T1", "done", {}, NOW, BIG);
+    expect(addJob(b, { task: "test-project: orders module" }, NOW, BIG).job.id).toBe("T3");
+  });
+});
+
 describe("jobs board: writers at the same time", () => {
   it("8 processes that each add 5 jobs at once get 40 different ids, and every job is on the board", async () => {
     const b = board();
