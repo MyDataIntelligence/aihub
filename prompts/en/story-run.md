@@ -36,7 +36,7 @@ Done is done only when everything below is true. If something is not true, say s
    draft (`--draft`) and say what is missing.
 7. The PR's pipeline is green. Follow it with `aihub watch --pr <n> --notify`; red: read the log, fix, push, again.
 8. Review threads are handled: answer every thread or change the code, and resolve it.
-9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why.
+9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why. Goal reached: `aihub goal done --id {{story.id}}`.
 
 {{#if planFirst}}
 ## Plan first

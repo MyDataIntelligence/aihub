@@ -36,7 +36,7 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
    alleen als concept (`--draft`) en zeg je wat ontbreekt.
 7. De pipeline van de PR is groen. Volg hem met `aihub watch --pr <n> --notify`; rood: lees het log, fix, push, opnieuw.
 8. Reviewthreads zijn verwerkt: beantwoord elke thread of pas de code aan, en zet hem op opgelost.
-9. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom.
+9. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom. Doel bereikt: `aihub goal done --id {{story.id}}`.
 
 {{#if planFirst}}
 ## Plan first
