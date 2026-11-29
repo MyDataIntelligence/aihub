@@ -226,6 +226,89 @@ describe("definitions (long-running operations)", () => {
     expect(b.errs[0]).toContain("no definition");
   });
 
+  it("--part prints one part as text (a notebook cell), and names the parts when it does not exist", async () => {
+    const a = await go(lro(), ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load", "--part", "notebook-content.py"]);
+    expect(a.code).toBe(0);
+    expect(a.out).toBe("notebook-content.py of Notebook nb_load:\n# cell\nprint(1)\n");
+    const b = await go(lro(), ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load", "--part", "pipeline-content.json"]);
+    expect(b.errs[0]).toContain("has no part 'pipeline-content.json'; its parts: notebook-content.py, .platform");
+  });
+
+  it("variables: default value and the value per value set, the active set marked; read-only", async () => {
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
+    const parts = [
+      { path: "variables.json", payload: b64({ variables: [{ name: "source_path", type: "String", value: "Files/landing" }, { name: "batch_size", type: "Integer", value: 100 }] }) },
+      { path: "valueSets/test.json", payload: b64({ name: "test", variableOverrides: [{ name: "batch_size", value: 10 }] }) },
+      { path: "settings.json", payload: b64({ valueSetsOrder: ["test"] }) },
+    ];
+    const a = await go(
+      [itemsRoute, post(/\/items\/vl-1\/getDefinition$/, { definition: { parts } }), get(/\/variableLibraries\/vl-1$/, { properties: { activeValueSetName: "test" } })],
+      ["variables", "--workspace", "DEV-test-project", "--item", "vl_settings"],
+    );
+    expect(a.code).toBe(0);
+    expect(a.out).toContain("2 variable(s) in vl_settings");
+    expect(a.out).toContain("active value set: test");
+    expect(a.out).toMatch(/batch_size \| Integer \| 100 \| 10/);
+    expect(a.out).toMatch(/source_path \| String \| Files\/landing \| -/);
+    expect(a.calls.every((c) => c.method === "GET" || /getDefinition$/.test(c.url))).toBe(true);
+  });
+
+  it("lakehouse columns: the schema from the newest Delta commit with metaData; a missing table says how to list them", async () => {
+    const schema = JSON.stringify({ type: "struct", fields: [{ name: "order_id", type: "string", nullable: false }, { name: "amount", type: "decimal(10,2)", nullable: true }] });
+    const dfs: Route = {
+      match: /onelake\.dfs\.fabric\.microsoft\.com/,
+      respond: (c) => {
+        if (c.url.includes("resource=filesystem")) {
+          if (c.url.includes("missing")) return { status: 404, body: { error: { code: "PathNotFound" } } };
+          return { body: { paths: [{ name: "lh-1/Tables/orders/_delta_log/00000000000000000000.json" }, { name: "lh-1/Tables/orders/_delta_log/00000000000000000001.json" }, { name: "lh-1/Tables/orders/_delta_log/_last_checkpoint" }] } };
+        }
+        if (c.url.endsWith("00000000000000000001.json")) return { text: '{"commitInfo":{}}\n{"add":{}}' };
+        return { text: `{"protocol":{}}\n${JSON.stringify({ metaData: { schemaString: schema } })}` };
+      },
+    };
+    const a = await go([itemsRoute, dfs], ["lakehouse", "columns", "--workspace", "DEV-test-project", "--lakehouse", "lh_test", "--table", "orders,missing"]);
+    expect(a.code).toBe(0);
+    expect(a.out).toContain("orders (2 column(s), Delta version 0)");
+    expect(a.out).toContain("  order_id string not null");
+    expect(a.out).toContain("  amount decimal(10,2)");
+    expect(a.out).toContain("missing: no table 'missing' (Tables/missing not found); list them with: aihub fabric lakehouse tables");
+  });
+
+  it("lakehouse history: the newest Delta commits with operation and rows written", async () => {
+    const dfs: Route = {
+      match: /onelake\.dfs\.fabric\.microsoft\.com/,
+      respond: (c) => {
+        if (c.url.includes("resource=filesystem")) return { body: { paths: [{ name: "lh-1/Tables/orders/_delta_log/00000000000000000000.json" }, { name: "lh-1/Tables/orders/_delta_log/00000000000000000001.json" }] } };
+        const v = c.url.endsWith("01.json") ? 1 : 0;
+        return { text: JSON.stringify({ commitInfo: { timestamp: Date.parse(`2026-11-2${v}T10:00:00Z`), operation: v ? "WRITE" : "CREATE TABLE", operationMetrics: v ? { numOutputRows: "2", numFiles: "1" } : {} } }) };
+      },
+    };
+    const a = await go([itemsRoute, dfs], ["lakehouse", "history", "--workspace", "DEV-test-project", "--lakehouse", "lh_test", "--table", "orders"]);
+    expect(a.code).toBe(0);
+    expect(a.out).toContain("newest 2 commit(s) of orders");
+    expect(a.out).toMatch(/1 \| 2026-11-21T10:00:00.000Z \| WRITE \| 2 \| 1/);
+    expect(a.out).toMatch(/0 \| 2026-11-20T10:00:00.000Z \| CREATE TABLE \| - \| -/);
+  });
+
+  it("udf show: functions with parameters and types, connections and libraries, how to read the code and test one", async () => {
+    const b64 = (t: string) => Buffer.from(t).toString("base64");
+    const code = 'import fabric.functions as fn\nudf = fn.UserDataFunctions()\n\n@udf.connection(argName="lh", alias="lh_orders")\n@udf.function()\ndef order_total(lh: fn.FabricLakehouseClient, order_id: str, discount: float = 0.0) -> float:\n    return 1.0\n\ndef helper(x):\n    return x\n';
+    const parts = [
+      { path: "function_app.py", payload: b64(code) },
+      { path: "definition.json", payload: b64(JSON.stringify({ connectedDataSources: [{ alias: "lh_orders", artifactId: "lh-1", sourceType: "Lakehouse" }], libraries: { public: [{ name: "pandas", version: "2.2.0" }] } })) },
+    ];
+    const items = get(new RegExp(`/workspaces/${WS}/items$`), { value: [...ITEMS, { id: "udf-1", displayName: "udf_orders", type: "UserDataFunction" }] });
+    const a = await go([items, post(/\/items\/udf-1\/getDefinition$/, { definition: { parts } }), get(/\/userDataFunctions\/udf-1$/, { properties: { publishState: "Published" } })], ["udf", "show", "--workspace", "DEV-test-project", "--item", "udf_orders"]);
+    expect(a.code).toBe(0);
+    expect(a.out).toContain("udf_orders (DEV-test-project (dev)): 1 function(s)");
+    expect(a.out).toContain("  order_total(lh: fn.FabricLakehouseClient, order_id: str, discount: float) -> float");
+    expect(a.out).toContain("connections: lh_orders -> Lakehouse lh-1");
+    expect(a.out).toContain("libraries: pandas==2.2.0");
+    expect(a.out).toContain("state: publishState=Published");
+    expect(a.out).toContain("--part function_app.py");
+    expect(a.calls.every((c) => c.method === "GET" || /getDefinition$/.test(c.url))).toBe(true);
+  });
+
   it("reports a failed operation", async () => {
     const a = await go(
       [itemsRoute, post(/getDefinition$/, {}, { status: 202, headers: { "x-ms-operation-id": "opX" } }), get(/operations\/opX$/, { status: "Failed", error: { errorCode: "BadDef", message: "nope" } })],

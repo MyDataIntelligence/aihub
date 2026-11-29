@@ -898,7 +898,7 @@ export async function connectionWriteCmd(s: Setup, sub: string | undefined): Pro
 // ---- user data functions, notebook smoke test ------------------------------------------------------------------------------------
 
 export async function udfCmd(s: Setup, sub: string | undefined): Promise<void> {
-  if (sub !== "invoke") throw new AihubError("usage: aihub fabric udf invoke --workspace W --item UDF --function F [--args-file params.json]");
+  if (sub !== "invoke") throw new AihubError("usage: aihub fabric udf show|invoke --workspace W --item UDF [--function F --args-file params.json]");
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, true);
   const it = await client.resolveItem(t.id, need(s.v, "item", "name|id"), "UserDataFunction");
