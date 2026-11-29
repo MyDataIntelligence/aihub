@@ -2,6 +2,9 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- A subagent's shell commands use the short folder: `aihub jobs start` also prints `shell: no workdir; start each command with cd <folder from the set> &&`, and `aihub-repo` follows it (in the core measurement Luna later typed the long path again and garbled it). A permission prompt for a path outside every job folder is put on the board too: the plugin learns a subagent session's job from its own `aihub jobs … --job` calls.
 ## 1.17.2
 
 - A subagent's tool call that hangs no longer holds the orchestrator forever: the opencode 2.0 plugin interrupts the subagent's session after 10 minutes on one call (once; a timer runs only while such a call is open), and the orchestrator starts the subagent once more with "write in smaller pieces". `aihub-repo` and `aihub-tests` write at most about 5 files or 5K characters per patch (in the core measurement both remaining hangs were one patch of 14 new files, ~12K characters).
