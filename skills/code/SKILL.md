@@ -1,6 +1,6 @@
 ---
 name: code
-description: "Use when the user wants changes committed: 'commit', 'commit mijn wijzigingen', 'commit en push', 'commit and push', '/commit'. The whole task is one command: aihub commit --type <feat|fix|docs|test|chore|refactor> --subject \"<what changed>\" [--push]. Also when a story must be built ('implement story 123', 'implementeer deze story', 'werk story 123 uit', 'start met de story') and for the code rules before and after a change, before a commit, push or pull request ('follow the code rules', 'volg de richtlijnen', 'check the guidelines', 'controleer de codestijl')."
+description: "Builds a story, applies the code guidelines and commits with aihub. Use when the user wants changes committed: 'commit', 'commit mijn wijzigingen', 'commit en push', 'commit and push', '/commit'. The whole task is one command: aihub commit --type <feat|fix|docs|test|chore|refactor> --subject \"<what changed>\" [--push]. Also when a story must be built ('implement story 123', 'implementeer deze story', 'werk story 123 uit', 'start met de story') and for the code rules before and after a change, before a commit, push or pull request ('follow the code rules', 'volg de richtlijnen', 'check the guidelines', 'controleer de codestijl')."
 ---
 # Code: build, guidelines, commit
 

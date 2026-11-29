@@ -1,10 +1,10 @@
-# Skills: from 39 to 14 (coverage map)
+# Skills: from 39 to 15 (coverage map)
 
 The pack had 39 skills. Many were one command, and many referred to each other (`commit` was named in 14 skills), so one task
-loaded three skills: three turns, each with the whole context. Now there are 14:
+loaded three skills: three turns, each with the whole context. Now there are 15:
 
 `start-here`, `story`, `code`, `pr`, `review`, `pipeline`, `test`, `fabric`, `dbt`, `repos`, `orchestrate`, `admin`,
-`explain`, `research`.
+`explain`, `research`, `worktrees`.
 
 **Rule: nothing gets lost.** Every section, rule and trigger of an old skill has a place below:
 
@@ -35,7 +35,8 @@ old trigger phrase is in a description) and `npm run lint:skills` (at most 15 sk
 | test | preflight, test-run |
 | fabric | fabric (unchanged) |
 | dbt | dbt (unchanged) |
-| repos | worktrees, cross-repo, remote-repos, devops-repos, branch-sync, release |
+| repos | cross-repo, remote-repos, devops-repos, branch-sync, release |
+| worktrees | worktrees (unchanged: with its triggers in `repos` that description would pass the 1024 characters of the Agent Skills spec) |
 | orchestrate | orchestrate (unchanged) |
 | admin | devops-boards, devops-admin, team-settings |
 | explain | pr-explain, learn, wiki |
@@ -85,7 +86,7 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 | Rule | Place |
 |---|---|
 | Any team request: route at once; a direct command needs no routing (PR create, PR update with a section) | start-here |
-| Intent table (one row per old skill) | start-here: the same intents, pointing to the 14 skills or a direct command |
+| Intent table (one row per old skill) | start-here: the same intents, pointing to the 15 skills or a direct command |
 | New chat: `aihub status` | start-here |
 | The CLI applies team.yaml; never read it or ask for templates, target, links | start-here |
 | `missing team setting`: ask that one question, run its `aihub team set`, repeat | start-here |
@@ -167,8 +168,8 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 | Triggers: "run story 123", "pak story 123 helemaal op", "maak het af tot een groene PR", "story-run" | desc:story |
 | Ask nothing except a genuinely ambiguous choice | story |
 | Resuming: `aihub status`; only the id: `aihub story recall --id N` | story |
-| `aihub prompt render story-run --id 123` first, then the chain: start (several repos, each 3+ min: `orchestrate`), code with guidelines, changed tests only, `aihub commit ... --push`, criteria record, `pr create`, `aihub wait --pr <n>` (exit 6: again), red: pipeline, same error three rounds: one other approach then blocked, threads: review, green: report; never complete the PR | story |
-| `--all-repos` in a worktree set for commit, pr create, pipeline follow, status | story |
+| `aihub prompt render story-run --id 123` first, then the chain: start (several repos, each 3+ min: `orchestrate`), code with guidelines, changed tests only, `aihub commit ... --push`, criteria record, `pr create`, `aihub wait --pr <n>` (exit 6: again), red: pipeline, same error three rounds: one other approach then blocked, threads: review, green: report; never complete the PR | story (short), story/run |
+| `--all-repos` in a worktree set for commit, pr create, pipeline follow, status | story/run |
 | No questions, destructive git, merges or pipeline changes; report in at most 5 lines; never end with a question | story |
 | What the CLI fills; fails: sign-in or unresolvable conflict: stop with the exact error and the state | story/details |
 
@@ -328,15 +329,15 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 ### fabric, dbt, orchestrate
 Unchanged (also their references), except that a name of an old skill in their text becomes the new name.
 
-### worktrees -> repos
+### worktrees -> worktrees (unchanged)
 | Rule | Place |
 |---|---|
-| Triggers: all phrases of the old description (worktree set for a story, open group on a branch, switch/add/drop a repo in the set, list sets, "open story 123", remove the set, "worktree already exists", "deze is mijn nieuwste") | desc:repos |
-| `aihub worktree create --story 123 --repos ...`; `worktree open --group ... --branch ...` (`--repos`, `--branch-for`, `worktree groups`) | repos |
-| Inside a set: `branch switch`, `worktree add|drop|repair`, never `worktree open`; uncommitted: offer commit, stash or `--mode worktree` | repos/worktrees |
-| `worktree list` (`--all`, `look-in add`), `aihub recent`; `--all-repos`; `worktree remove --story|--branch` | repos/worktrees |
-| Story branches: `aihub story branches` (★, link, mark, unlink, remove, place), `aihub story open` | repos/worktrees |
-| What the CLI fills; `already exists` (exit 3): one question with three choices, the phrases for move/reuse/recreate, `worktree when-exists move`; never remove folders by hand; only that one question | repos/worktrees |
+| Triggers: all phrases of the old description (worktree set for a story, open group on a branch, switch/add/drop a repo in the set, list sets, "open story 123", remove the set, "worktree already exists", "deze is mijn nieuwste") | desc:worktrees |
+| `aihub worktree create --story 123 --repos ...`; `worktree open --group ... --branch ...` (`--repos`, `--branch-for`, `worktree groups`) | worktrees |
+| Inside a set: `branch switch`, `worktree add|drop|repair`, never `worktree open`; uncommitted: offer commit, stash or `--mode worktree` | worktrees |
+| `worktree list` (`--all`, `look-in add`), `aihub recent`; `--all-repos`; `worktree remove --story|--branch` | worktrees |
+| Story branches: `aihub story branches` (★, link, mark, unlink, remove, place), `aihub story open` | worktrees |
+| What the CLI fills; `already exists` (exit 3): one question with three choices, the phrases for move/reuse/recreate, `worktree when-exists move`; never remove folders by hand; only that one question | worktrees |
 | "waar was ik gebleven" in this description | desc:start-here (resume) |
 
 ### cross-repo -> repos
@@ -462,9 +463,13 @@ Unchanged (also their references), except that a name of an old skill in their t
 | 3 (5c) | `pr` (pr-create, pr-update, pr-watch, evidence) | B01, B05, B06 |
 | 4 (5d) | `story` (with story-start, story-finish; /start and /finish run the CLI), `review` | L01, S01, S02, L02, R01 |
 | 5 (5e) | `pipeline`, `test`, `repos` (with devops-repos), `admin`, `explain` (with pr-explain; /explain runs the CLI), `research` | P01, F01-F05, B04, K01, E01 |
-| 6 (5f) | lint: at most 15 skills, the description budget; the whole benchmark once, also `-Team en` | all |
+| 6 (5f) | descriptions start with what the skill does; lint: at most 15 skills, at most 2400 tokens for all descriptions together; B01-L02 once (team nl) | B01-B06, L01, L02 |
 
 Each old skill moves in the pull request of its new skill, so no rule needs an interim place.
 
 `code` was planned as `build`; it is `code` because many repositories ignore every `build/` folder (`.gitignore`), and a
 skill installed into a repository (`aihub skills install --into-repo`) must be committable there.
+
+The descriptions are about 2.4K tokens together (2.5K before): every trigger phrase of the 39 old descriptions is kept, and each
+description now starts with what the skill does (Agent Skills spec, Anthropic best practices), so they cannot shrink to the
+1.6K first planned. The lint allows 2400, so they do not grow back.
