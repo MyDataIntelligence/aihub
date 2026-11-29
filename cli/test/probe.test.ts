@@ -106,9 +106,9 @@ describe("the feasibility skill keeps the mandatory section", () => {
   it("the report template, the skill reference and the command all name Waar hoort het: Fabric, DevOps/CI-CD of beide?", () => {
     const H = "Waar hoort het: Fabric, DevOps/CI-CD of beide?";
     expect(REPORT_TEMPLATE).toContain(`## ${H}`);
-    expect(readFileSync(join(__dirname, "../../skills/feasibility/references/where.md"), "utf8")).toContain(H);
+    expect(readFileSync(join(__dirname, "../../skills/research/references/where.md"), "utf8")).toContain(H);
     expect(readFileSync(join(__dirname, "../../commands/opencode/kan-dit.md"), "utf8")).toContain(H);
-    expect(readFileSync(join(__dirname, "../../skills/feasibility/SKILL.md"), "utf8")).toContain("Waar hoort het");
+    expect(readFileSync(join(__dirname, "../../skills/research/SKILL.md"), "utf8")).toContain("Waar hoort het");
   });
 });
 

@@ -25,6 +25,22 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "check") {
     const r = await guidelinesCheck(ctx, { base: p.values.base, json: p.values.json });
     ctx.out(r.text);
+    // a test switched off to get green: one fact line next to the findings (it does not change the exit code)
+    if (!p.values.json) {
+      try {
+        const { repoRoot, originDefaultBranch } = await import("../lib/git.js");
+        const root = repoRoot(ctx.cwd);
+        const { switchedOffIn, switchedOffNote } = await import("../lib/testGuard.js");
+        // against the merge base, so the newer commits of the target do not count as this change
+        const { tryGit } = await import("../lib/gitx.js");
+        const target = p.values.base ?? `origin/${originDefaultBranch(root)}`;
+        const base = tryGit(root, ["merge-base", "HEAD", target]).out.trim();
+        const note = base ? switchedOffNote(switchedOffIn(root, { base })) : undefined;
+        if (note) ctx.out(note);
+      } catch {
+        // no repository or no base: nothing to compare
+      }
+    }
     if (r.code !== 0 && !p.values.json) throw new Violations("guideline violations on the changed lines: fix them, then run aihub guidelines check again");
     return;
   }

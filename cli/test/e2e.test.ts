@@ -319,7 +319,7 @@ describe("the options of Run End to End and bugs", () => {
     const t = "a\n{{#if x}}\nX line\n{{/if}}\nb{{#if y}} and y{{/if}}.\n";
     expect(conditionals(t, { x: true, y: false })).toBe("a\nX line\nb.\n");
     expect(conditionals(t, { x: false, y: true })).toBe("a\nb and y.\n");
-    expect(runOptions({}, true)).toEqual({ planFirst: true, fabric: true, setActive: false, draft: false, anyway: false });
+    expect(runOptions({}, true)).toEqual({ planFirst: false, fabric: true, setActive: false, draft: false, anyway: false });
     expect(runOptions({ planFirst: "false", fabric: "true" }, false)).toMatchObject({ planFirst: false, fabric: true });
   });
 
@@ -327,7 +327,11 @@ describe("the options of Run End to End and bugs", () => {
     const t = world();
     const s = t.s();
     s.teamCfg = { language: "nl", fabric: { workspaces: [{ name: "ws-feature-101", environment: "feature", branches: ["feature/101-*"] }] } } as never;
-    const all = await renderPrompt(t.ctx, s, "story-run", 101);
+    // from the chat (no dialog choice) the plan never waits; the dialog's "plan first" makes it wait
+    const chat = await renderPrompt(t.ctx, s, "story-run", 101);
+    expect(chat.options.planFirst).toBe(false);
+    expect(chat.text).not.toContain("## Plan first");
+    const all = await renderPrompt(t.ctx, s, "story-run", 101, { planFirst: true });
     expect(all.workspace).toBe("ws-feature-101");
     expect(all.fabricWorkspace).toBe("ws-feature-101");
     expect(all.options).toEqual({ planFirst: true, fabric: true, setActive: false, draft: false, anyway: false });
@@ -447,7 +451,7 @@ describe("the agent waits for the user", () => {
     const t = world();
     const s = t.s();
     s.teamCfg = { language: "nl" } as never;
-    const r = await renderPrompt(t.ctx, s, "story-run", 101);
+    const r = await renderPrompt(t.ctx, s, "story-run", 101, { planFirst: true }); // the dialog chose "plan first"
     expect(r.text).toContain("aihub story plan-file --id 101");
     expect(r.text).toContain("aihub story progress --id 101 --waiting plan --plan-file");
     expect(r.text).toContain("--waiting input");

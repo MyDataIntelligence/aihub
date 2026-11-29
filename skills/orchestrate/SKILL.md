@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: "Use when one request has two or more parts that can go on at the same time: several repositories of a story, tests next to the PR text, a red pipeline while other work goes on. Hands them to subagents and keeps the board in the chat."
+description: "Splits one request over subagents and keeps the job board. Use when one request has two or more parts that can go on at the same time: several repositories of a story, tests next to the PR text, a red pipeline while other work goes on. Hands them to subagents and keeps the board in the chat."
 ---
 # Orchestrate: subagents and the board
 
@@ -23,11 +23,11 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Fabric items that read each other: one `aihub fabric run`.
 5. After every report: `aihub jobs list --id <story>`, show the table, start what may start now. Stale: `aihub-retry`, or mark it failed and go on.
-6. A red run, cause unclear: one `aihub-diagnose` per log source ([diagnose](../pipeline-fix/references/diagnose.md)).
+6. A red run, cause unclear: one `aihub-diagnose` per log source ([diagnose](../pipeline/references/diagnose.md)).
 7. Your turn ends when every job is done or waits for the user; then one line on what they do.
 
 ## What the CLI fills
 Job ids, the key check, the brakes: a job stays queued with the reason.
 
 ## If it fails
-Queued: start it again when another job is done, never on a timer. Failed: once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.
+Queued: start it again when another job is done, never on a timer. Stale (`aihub wait` says so): `aihub-retry` once, else mark it failed. Failed: once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.

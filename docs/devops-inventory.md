@@ -30,7 +30,7 @@ Column **Old Hub** names the legacy tool (`-` = the old Hub did not have it). Co
 | Commit statuses (post and read; the PR checks of a custom CI) | git_post_commit_status | `commits/{id}/statuses` | `aihub repo status post|list` | built |
 | Code search across repositories | ado_code_search | `almsearch.dev.azure.com/.../codesearchresults` | `aihub search code` | built |
 | Forks: list, create | - | `forks/{repoId}`, `repositories` (POST parentRepository) | `aihub repo forks list|create` | built (unit only: forks create leaves a repository the CLI cannot delete) |
-| Create / delete / rename a repository, import | - | `git/repositories` | - | out: repository lifecycle belongs to project admins and Terraform (skill `terraform`) |
+| Create / delete / rename a repository, import | - | `git/repositories` | - | out: repository lifecycle belongs to project admins and Terraform (skill `research`) |
 | Repository permissions and policies of a repo | - | `accesscontrolentries`, `policy/configurations` | `aihub devops permissions`, `aihub policy` | built |
 | Add repository files to a context pack | ado_repo_add_to_context | - | - | out: the agent reads files with its own tools |
 | Push a commit through REST | - | `pushes` (POST) | - | out: local `git push` does it |
@@ -100,7 +100,7 @@ Column **Old Hub** names the legacy tool (`-` = the old Hub did not have it). Co
 | Secure files: list (metadata only, never content) | pipeline_list_secure_files | `distributedtask/securefiles` | `aihub pipeline securefiles list` | exists (live with a synthetic secure file) |
 | Service connections: list and show (metadata only, no credentials) | pipeline_list_service_connections | `serviceendpoint/endpoints` | `aihub pipeline connections list|show` | exists (live with a synthetic generic connection; no credential in the answer) |
 | Agent pools and agents: read | - | `distributedtask/pools`, `pools/{id}/agents` | `aihub devops pools` | built |
-| Pipeline fix plan / prepare repair / apply | pipeline_fix_plan, pipeline_fix_apply, pipeline_prepare_repair | - | skill `pipeline-fix` (the agent edits and commits) | out: agent behaviour, not a REST tool |
+| Pipeline fix plan / prepare repair / apply | pipeline_fix_plan, pipeline_fix_apply, pipeline_prepare_repair | - | skill `pipeline` (the agent edits and commits) | out: agent behaviour, not a REST tool |
 | Pipeline evidence runs for the PR | pipeline_evidence_runs | `build/builds` | `aihub evidence add` + `pipeline runs` | exists |
 | Run timeline: stages, jobs, failing tasks with errors, durations, retry attempts | pipeline_get_failure (failing step only) | `build/builds/{id}/timeline` | `aihub pipeline timeline --run N [--failed|--tasks]` | built |
 | Failed tests of a run with message, stack head and a flaky marker over earlier runs | - | `test/runs`, `test/runs/{id}/results` | `aihub pipeline tests --run N [--history n]` | built |
@@ -112,7 +112,7 @@ Column **Old Hub** names the legacy tool (`-` = the old Hub did not have it). Co
 | Schedules (YAML cron and classic) | - | the YAML, `build/definitions` | `aihub pipeline schedule list` | exists (live in ferron-test on a synthetic YAML pipeline with a cron schedule) |
 | Authorize a pipeline for an environment, variable group, service connection, secure file | - | `pipelines/pipelinePermissions/{type}/{id}` | `aihub pipeline authorize --pipeline P --resource environment:dev` | built |
 | Team conventions for pipelines (names, branches they validate, required templates) | - | team.yaml `pipelines:` | `aihub pipeline validate` (reports a missing required template) | built |
-| Pipeline knowledge for the agent | - | skill `pipeline-author` + `references/azure-pipelines.md`, `pipeline-fix` reads timeline and tests first | skills | built |
+| Pipeline knowledge for the agent | - | skill `pipeline` + `references/azure-pipelines.md`, it reads timeline and tests first | skills | built |
 | Release pipelines (classic, `vsrm.dev.azure.com`) | - | `release/definitions`, `release/releases` | - | out: classic release pipelines are retired in favour of YAML environments; read them in the portal |
 | Queue-time variables, run parameters | pipeline_run | `pipelines/{id}/runs` templateParameters | `aihub pipeline run --params-file` | exists |
 
@@ -153,7 +153,7 @@ Column **Old Hub** names the legacy tool (`-` = the old Hub did not have it). Co
 | Teams and team members | - | `core/teams`, `members` | `aihub devops teams` | built |
 | Backlog levels (epics, features, stories) | - | `work/backlogs` | `aihub boards backlog` | built |
 | Delivery plans, analytics views, OData reports | - | `work/plans`, `analytics.dev.azure.com` | - | out: portal reporting; the WIQL tool answers the same questions in text |
-| Import an agent answer as stories | workitem_import_answer, story_import_answer, story_write_proposal | - | skill `story-create` (the agent writes the file) | out: Hub chat flow |
+| Import an agent answer as stories | workitem_import_answer, story_import_answer, story_write_proposal | - | skill `story` (the agent writes the file) | out: Hub chat flow |
 | Move to ready, refine lane | workitem_move_to_ready, story_refine_lane | PATCH | `aihub story refine`, `workitem state` | exists |
 
 ## Wiki

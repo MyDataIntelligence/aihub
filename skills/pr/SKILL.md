@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Use when a pull request must be created, updated or followed, or proof must go into it: 'maak een PR', 'create a PR', 'open a pull request', '/pr' (one command: aihub pr create --summary-text \"<1-2 sentences>\"); 'update de PR', 'werk de PR bij', 'voeg onder <sectie> toe', a dev.azure.com pullrequest link, '/pr-update'; 'watch the PR', 'volg de build', 'is de pipeline groen', '/watch', 'laat me weten als iets mijn reactie nodig heeft'; 'zet dit screenshot in de PR', 'voeg bewijs toe', 'attach the screenshot to PR 42'."
+description: "Creates, updates and follows pull requests and adds proof to them. Use when a pull request must be created, updated or followed, or proof must go into it: 'maak een PR', 'create a PR', 'open a pull request', '/pr' (one command: aihub pr create --summary-text \"<1-2 sentences>\"); 'update de PR', 'werk de PR bij', 'voeg onder <sectie> toe', a dev.azure.com pullrequest link, '/pr-update'; 'watch the PR', 'volg de build', 'is de pipeline groen', '/watch', 'laat me weten als iets mijn reactie nodig heeft'; 'zet dit screenshot in de PR', 'voeg bewijs toe', 'attach the screenshot to PR 42'."
 ---
 # Pull request: create, update, watch, evidence
 
@@ -29,7 +29,7 @@ aihub pr update --pr 42 --section "Tests" --append-text "<short addition>"
 Long: `--append-file`; a rewritten section (in a file, its other entries kept): `--replace-file s.md`. Evidence against criteria, feedback or linked results: first `aihub pr explain --pr 42` and the source. Keep numbering, headings, manual prose and evidence links. Only the PR's (or template's) headings: others are left out with a warning. A test section: only functional tests really done, with their outcome, or "Not run yet."; never unit-test counts, environment problems, runs without an outcome or coordination (refused). Tests, details, user actions, data: [results](references/results.md).
 
 ### Watch (a PR link, "volg de build", /watch)
-`aihub pipeline follow` (a link: `--pr 42`) until the checks finish; state, failed stage, threads: `aihub work` (all my PRs), `aihub comments get`. Green, no threads: say so. Red: skill `pipeline-fix`. New comments: skill `review`. "Laat het me weten", "hou het in de gaten": a background watch, [watch](references/watch.md). Never poll by hand; final state: one line per check.
+`aihub pipeline follow` (a link: `--pr 42`) until the checks finish; state, failed stage, threads: `aihub work` (all my PRs), `aihub comments get`. Green, no threads: say so. Red: skill `pipeline`. New comments: skill `review`. "Laat het me weten", "hou het in de gaten": a background watch, [watch](references/watch.md). Never poll by hand; final state: one line per check.
 
 ### Evidence ("zet dit screenshot in de PR")
 Ask for the image only without a path (the user or your screenshot tool captures it). Per image:

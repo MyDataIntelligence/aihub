@@ -29,6 +29,23 @@ export const MOVED: Record<string, string> = {
   "voice-notes": "story",
   "review-process": "review",
   "pr-review": "review",
+  "pipeline-fix": "pipeline",
+  "pipeline-author": "pipeline",
+  "preflight": "test",
+  "test-run": "test",
+  "cross-repo": "repos",
+  "remote-repos": "repos",
+  "devops-repos": "repos",
+  "branch-sync": "repos",
+  "release": "repos",
+  "devops-boards": "admin",
+  "devops-admin": "admin",
+  "team-settings": "admin",
+  "pr-explain": "explain",
+  "learn": "explain",
+  "wiki": "explain",
+  "feasibility": "research",
+  "terraform": "research",
 };
 
 const skillsDir = path.join(root, "skills");
@@ -78,7 +95,8 @@ describe("skills consolidation: nothing gets lost", () => {
     for (const f of files) {
       const t = fs.readFileSync(f, "utf8");
       for (const g of gone) {
-        const re = new RegExp(`(skills? \`?${g}\\b|skills/${g}/|\\| ${g} \\|)`, "i");
+        // skill names are lower case; a table label such as "Wiki" is not one
+        const re = new RegExp(`([Ss]kills? \`?${g}\\b|skills/${g}/|\\| ${g} \\|)`);
         if (re.test(t)) hits.push(`${path.relative(root, f)}: ${g}`);
       }
     }
