@@ -4,7 +4,7 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { loadTeam } from "../lib/team.js";
-import { parseRunRef, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
+import { parseRunRef, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRunMany, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
 import { ensureProtocol } from "../lib/open.js";
 import { startWatch } from "../lib/watch.js";
 import { pipelineList, pipelineLog, pipelinePoll, pipelineRunAgain, pipelineShow } from "../lib/pipelineView.js";
@@ -17,7 +17,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     branch: { type: "string" },
     run: { type: "string" },
     definition: { type: "string" },
-    name: { type: "string" },
+    name: { type: "string", multiple: true },
     top: { type: "string" },
     timeout: { type: "string" },
     step: { type: "string" },
@@ -61,7 +61,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!sel.run) throw new AihubError("aihub pipeline logs needs --run <id> (see 'aihub pipeline runs')");
     return void ctx.out(await pipelineLogs(ctx, { run: sel.run, step: v.step, search: v.search, tail: num(v.tail, "--tail"), json: v.json }));
   }
-  if (sub === "run") return void ctx.out(await pipelineRun(ctx, { name: v.name, branch: v.branch, paramsFile: v["params-file"], json: v.json }));
+  if (sub === "run" && (v.name?.length ?? 0) > 1) return void ctx.out(await pipelineRunMany(ctx, { names: v.name!, branch: v.branch, paramsFile: v["params-file"], json: v.json }));
+  if (sub === "run") return void ctx.out(await pipelineRun(ctx, { name: v.name?.[0], branch: v.branch, paramsFile: v["params-file"], json: v.json }));
   // after a pushed fix: the new run of the failed pipeline (started by the push, or queued now), followed in the background
   if (sub === "rerun") {
     const r = await pipelineRerun(ctx, { run: v.run });

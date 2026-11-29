@@ -130,7 +130,12 @@ export function readResult(dir: string, since: number): RobotResult | undefined 
   const outputs = walkResults(dir).filter((f) => statSync(f).mtimeMs >= since);
   const output = outputs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
   if (!output) return undefined;
-  const xml = readFileSync(output, "utf8");
+  const near = (n: string) => (existsSync(join(dirname(output), n)) ? join(dirname(output), n) : undefined);
+  return { ...parseOutputXml(readFileSync(output, "utf8")), output, log: near("log.html"), report: near("report.html") };
+}
+
+/** The counts and the failing tests of a Robot output.xml (a local one, or one out of a pipeline artifact). */
+export function parseOutputXml(xml: string): Omit<RobotResult, "output" | "log" | "report"> {
   const total = /<total>\s*<stat\s+pass="(\d+)"\s+fail="(\d+)"(?:\s+skip="(\d+)")?[^>]*>/.exec(xml);
   const failed: RobotResult["failed"] = [];
   for (const m of xml.matchAll(/<test\b[^>]*\bname="([^"]*)"[^>]*>([\s\S]*?)<\/test>/g)) {
@@ -140,8 +145,7 @@ export function readResult(dir: string, since: number): RobotResult | undefined 
   }
   const pass = Number(total?.[1] ?? 0);
   const fail = Number(total?.[2] ?? failed.length);
-  const near = (n: string) => (existsSync(join(dirname(output), n)) ? join(dirname(output), n) : undefined);
-  return { status: fail ? "FAIL" : "PASS", pass, fail, skip: Number(total?.[3] ?? 0), failed, output, log: near("log.html"), report: near("report.html") };
+  return { status: fail ? "FAIL" : "PASS", pass, fail, skip: Number(total?.[3] ?? 0), failed };
 }
 
 function walkResults(dir: string, depth = 7, out: string[] = []): string[] {

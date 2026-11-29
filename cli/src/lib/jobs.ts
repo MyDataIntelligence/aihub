@@ -56,7 +56,12 @@ export interface Job {
   startedAt?: string;
   /** how many times it ran (a failed job may run once more on a stronger model) */
   attempts: number;
+  /** the subagent's notes (the full diagnosis, the log lines it read), kept beside the job: `jobs done --details-file` */
+  details?: string;
 }
+
+/** The notes of a job are kept up to this size; a longer file is cut with a line that says so. */
+export const DETAILS_MAX = 256 * 1024;
 
 /** A running job without an update for this long is shown as stale (its subagent may have stopped). */
 export const STALE_MS = 15 * 60_000;
@@ -68,7 +73,7 @@ export const MIN_FREE_BYTES = 1.5 * 1024 ** 3;
 export const TASK_MAX = 40;
 
 /** Jobs that only read or write text count half against the cores. */
-export const LIGHT_AGENTS = ["aihub-researcher", "aihub-pr-text", "aihub-review"];
+export const LIGHT_AGENTS = ["aihub-researcher", "aihub-diagnose", "aihub-pr-text", "aihub-review"];
 
 export interface Board {
   dir: string;
@@ -91,6 +96,22 @@ export function boardFor(ctx: Ctx, o: { id?: string; board?: string }): Board {
 }
 
 const jobFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.json`);
+const detailsFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.details.md`);
+
+/** Copies the notes of a job beside its file (at most DETAILS_MAX) and returns where they are. */
+function keepDetails(b: Board, id: string, from: string): string {
+  let text: string;
+  try {
+    text = readFileSync(from, "utf8");
+  } catch (e) {
+    throw new AihubError(`--details-file ${from}: ${(e as Error).message}`);
+  }
+  if (text.length > DETAILS_MAX) text = `${text.slice(0, DETAILS_MAX)}\n\n(cut at ${DETAILS_MAX / 1024} KB; the rest is in ${from})\n`;
+  const to = detailsFile(b, id);
+  mkdirSync(dirname(to), { recursive: true });
+  writeFileSync(to, text, "utf8");
+  return to;
+}
 
 function writeAtomic(file: string, data: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
@@ -240,6 +261,8 @@ export interface UpdateOpts {
   agent?: string;
   session?: string;
   question?: JobQuestion;
+  /** a file with the subagent's notes: copied beside the job file (the subagent's own copy may be temporary) */
+  detailsFile?: string;
 }
 
 /**
@@ -257,6 +280,7 @@ export function setState(b: Board, id: string, state: JobState | undefined, o: U
   if (o.session !== undefined) next.session = o.session || undefined;
   if (o.question !== undefined) next.question = o.question;
   if (o.reason !== undefined) next.reason = o.reason || undefined;
+  if (o.detailsFile !== undefined) next.details = keepDetails(b, id, o.detailsFile);
   let change: Change = { job: next };
   if (state === "running" && old.state !== "running") {
     const why = whyNot(next, readJobs(b), m, readThrottle(b, now), now);
@@ -291,6 +315,7 @@ export function clearDone(b: Board): number {
     if (j.state !== "done") continue;
     try {
       unlinkSync(jobFile(b, j.id));
+      if (j.details && existsSync(j.details)) unlinkSync(j.details);
       n++;
     } catch {
       /* gone already */
