@@ -10,7 +10,7 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
 2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`, `fabric:<ws>`); needs another: `--after T1`.
-3. Start the subagents yourself, all in the same message: board, job id, folder or PR, the contract path. While jobs run, wait with `aihub wait --id <story>` (or `--board <name>`): never `aihub watch`, never end your turn.
+3. Start the subagents yourself, all in the same message: board, job id, folder or PR, and the whole spec (the user's words, or `contract-<id>.md` you wrote first): never "as the user asked". While jobs run, wait with `aihub wait --id <story>` (or `--board <name>`): never `aihub watch`, never end your turn.
 
 | Subagent | For |
 |---|---|
@@ -30,4 +30,4 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 Job ids, the key check, the brakes: a job stays queued with the reason.
 
 ## If it fails
-Queued: start it again when another job is done, never on a timer. Stale (`aihub wait` says so): `aihub-retry` once, else mark it failed. Failed: once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.
+Queued: start it again when another job is done, never on a timer. Stale (`aihub wait` says so): `aihub-retry` once, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. Failed: once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.
