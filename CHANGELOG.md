@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- The agent looks Fabric up itself and never asks the user to: new read-only `aihub fabric lakehouse columns` (name, type, nullable per column, from the Delta log), `lakehouse history` (the newest Delta commits: when, operation, rows written), `udf show` (functions with parameters and types, connections, libraries, state), `variables` (a variable library per value set, the active one marked) and `item definition --part P` (one part as text: a notebook cell, a pipeline's JSON); `fabric help look` lists every look-up. The `fabric` and `test` skills and the aihub agent say: never ask the user to look up what aihub can read; report only a look-up that fails, with its error line.
 - The team's logging choices as the default: a file that already prints everywhere keeps its print style (no note there; new files and files with the team logger still get one), a `logging.getLogger` line you change becomes `get_logger(__name__)`, `configure_logging` only in `main()` or under `if __name__ == "__main__"` (a module-level call is a note, also in a script), and error messages follow the language of the file. New team.yaml keys `guidelines.logging.keepPrintStyleInPrintFiles` and `guidelines.errors.messageLanguage`.
 
 ## 1.17.2
