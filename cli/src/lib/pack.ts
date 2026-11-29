@@ -62,7 +62,8 @@ export const readPackFile = (path: string): string => readFileSync(path, "utf8")
  */
 export function stamp(rel: string, content: string, version: string): string {
   const isMd = rel.endsWith(".md");
-  const mark = isMd ? `<!-- aihub ${version} -->` : `# aihub ${version}`;
+  const isJs = /\.(m?js|ts)$/.test(rel);
+  const mark = isMd ? `<!-- aihub ${version} -->` : isJs ? `// aihub ${version}` : `# aihub ${version}`;
   const fm = /^---\n[\s\S]*?\n---\n/.exec(content);
   if (isMd && fm) return `${fm[0]}${mark}\n${content.slice(fm[0].length)}`;
   return `${mark}\n${content}`;
