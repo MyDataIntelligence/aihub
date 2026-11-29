@@ -24,7 +24,7 @@ describe("jobs board: add, start, update, done", () => {
     const j = readJob(b, "T1")!;
     expect(j).toMatchObject({ state: "running", last: "3 of 5 tests green", todo: "push", attempts: 1 });
     const text = boardText(view(b, NOW + 4000));
-    expect(text.split("\n")[0]).toBe("board test: 1 of 2 done, 1 running");
+    expect(text.split("\n")[0]).toBe("board test: 1 of 2 done, 1 running (3s, at most 1 at once)");
     expect(text).toMatch(/running\s+T1\s+aihub-repo\s+repo-a: build and test\s+3 of 5 tests green/);
     expect(text).toContain("still to do: T1 push");
   });
@@ -123,6 +123,24 @@ describe("jobs board: who starts a job", () => {
   });
 });
 
+describe("jobs board: the measurement", () => {
+  it("seconds per job, first start to last end, and how many ran at once (list --json and the totals line)", () => {
+    const b = board();
+    addJob(b, { task: "test-project: orders" }, NOW, BIG);
+    addJob(b, { task: "test-consumer: orders" }, NOW, BIG);
+    addJob(b, { task: "pr text" }, NOW, BIG);
+    setState(b, "T1", "running", {}, NOW, BIG);
+    setState(b, "T2", "running", {}, NOW + 2_000, BIG);
+    setState(b, "T1", "done", {}, NOW + 96_000, BIG);
+    setState(b, "T2", "done", {}, NOW + 115_000, BIG);
+    setState(b, "T3", "running", {}, NOW + 120_000, BIG);
+    const v = view(b, NOW + 130_000);
+    expect(v.jobs.map((j) => j.seconds)).toEqual([96, 113, 10]);
+    expect(v.timing).toEqual({ wallSeconds: 130, mostAtOnce: 2, busySeconds: 219 });
+    expect(boardText(v).split("\n")[0]).toBe("board test: 2 of 3 done, 1 running (130s, at most 2 at once)");
+  });
+});
+
 describe("jobs board: writers at the same time", () => {
   it("8 processes that each add 5 jobs at once get 40 different ids, and every job is on the board", async () => {
     const b = board();
@@ -161,7 +179,7 @@ describe("aihub jobs", () => {
     expect(await go(["start", "--job", "T2", "--session", "ses_child_2"])).toBe(0);
     expect(lines.at(-1)).toBe("T2 running: repo-a: review");
     expect(await go(["list"])).toBe(0);
-    expect(lines.at(-1)).toMatch(/^board demo: 1 of 2 done, 1 running\nrunning\s+T2/);
+    expect(lines.at(-1)).toMatch(/^board demo: 1 of 2 done, 1 running \(\d+s, at most \d at once\)\nrunning\s+T2/);
     expect(await go(["list", "--json"])).toBe(0);
     const json = JSON.parse(lines.at(-1)!);
     expect(json.jobs.map((j: { id: string; state: string }) => `${j.id}:${j.state}`)).toEqual(["T1:done", "T2:running"]);
