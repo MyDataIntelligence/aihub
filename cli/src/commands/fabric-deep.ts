@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { AihubError } from "../lib/errors.js";
 import { FabricHttpError, guardEnv, inferEnv, type FabricClient, type FabricItem, type JobInstance } from "../lib/fabric.js";
 import { MISSING_SETTING_EXIT } from "../lib/team-guide.js";
+import { heartbeat } from "../lib/jobs.js";
 import { refreshAfterCopy, refreshIfCopiedSince } from "../lib/fabric-sql-refresh.js";
 import { DEFAULT_MAX_PARALLEL_QUERIES, inParallel } from "../lib/dataDiff.js";
 import { isEndpointUnreachable, plannedRoute, rememberEndpointUnreachable, splitStatements, sqlRouteSetting, toSparkSql } from "../lib/fabric-sql-route.js";
@@ -305,6 +306,7 @@ export async function openLivySession(s: Setup, client: FabricClient, workspaceI
     let st = await read();
     while (!final.includes(st) && Date.now() < deadline) {
       if (progress.at(-1) !== st) progress.push(st);
+      heartbeat(s.ctx, `livy: ${st}`);
       if (poll > 0) await new Promise((r) => setTimeout(r, poll));
       st = await read();
     }

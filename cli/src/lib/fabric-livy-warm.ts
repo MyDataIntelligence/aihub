@@ -77,3 +77,21 @@ export const processAlive = (pid: number | undefined): boolean => {
     return false;
   }
 };
+
+/**
+ * Closes this PC's warm Livy sessions in a workspace and forgets them: before `fabric run` starts notebooks there. On a small capacity
+ * (a trial runs one Spark session at a time) a warm session kept for the next query holds the only slot, and every notebook start
+ * answers 430 until the reaper closes it (live: a 4-item run took 5 min instead of 2). Returns the lakehouse ids it closed.
+ */
+export async function releaseWarmSessions(env: NodeJS.ProcessEnv, workspaceId: string, close: (lakehouseId: string, sessionId: string) => Promise<unknown>): Promise<string[]> {
+  const all = readAll(env);
+  const closed: string[] = [];
+  for (const [key, e] of Object.entries(all)) {
+    const [ws, lh] = key.split("/");
+    if (ws !== workspaceId.toLowerCase() || !lh) continue;
+    await close(lh, e.sessionId).catch(() => undefined);
+    setWarm(env, key, undefined);
+    closed.push(lh);
+  }
+  return closed;
+}

@@ -9,7 +9,7 @@ The agent chose subagents (its rule: 2+ independent parts of 3+ min each, or a l
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
-2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`); needs another: `--after T1`.
+2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`, `fabric:<ws>`); needs another: `--after T1`.
 3. Start the subagents yourself, all in the same message: board, job id, folder or PR, the contract path. Session ids: `aihub jobs update --job <job> --session <id>`. Reports come on their own: never `aihub watch` or poll.
 
 | Subagent | For |
