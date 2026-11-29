@@ -33,7 +33,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (!runs && !v.pr && !v.branch) throw new AihubError("usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until done|comment|vote] [--max 9m]");
   if (runs && v.until) throw new AihubError("--until is for --pr and --branch; a run waits until it ends");
   const maxMs = parseDuration(v.max ?? "9m", 9 * 60_000, { flag: "--max", unitRequired: true });
-  const intervalMs = parseDuration(v.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true });
+  // at most one REST call per 10 s (the speed rules): a shorter --interval is raised to 10 s
+  const intervalMs = Math.max(10_000, parseDuration(v.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true }));
   const { repoClient } = await import("../lib/context.js");
   const { root } = repoClient(ctx);
   const watch = await import("../lib/watch.js");
