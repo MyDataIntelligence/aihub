@@ -2,13 +2,14 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentTeamFile, proposeTeamChange } from "./teamPropose.js";
 import { loadTeam } from "./team.js";
+import { guidelineFilePaths } from "./guidelines.js";
 
 /** The fallback file for team rules when team.yaml lists no guidelines. */
 export const TEAM_KNOWLEDGE = ".agents/skills/_shared/references/team-knowledge.md";
 
 /** The guideline file the rule goes to: the first one team.yaml lists under `guidelines:`, else the team-knowledge file. */
 export function knowledgeFile(team: ReturnType<typeof loadTeam>): string {
-  const g = (Array.isArray(team.guidelines) ? (team.guidelines as unknown[]) : Array.isArray((team.guidelines as { files?: unknown[] } | undefined)?.files) ? (team.guidelines as { files: unknown[] }).files : []).map(String).filter(Boolean); // a list, or { files, linters }
+  const g = guidelineFilePaths(team); // a list, or { files: [path | { path, applyTo }], linters }
   return g[0] ?? TEAM_KNOWLEDGE;
 }
 

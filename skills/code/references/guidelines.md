@@ -19,6 +19,9 @@ through the team logger (never `print()` in new code), every error message says 
 extend an existing file or function before you add a new file. `guidelines check` lists deviations as notes: fix each one, or
 name it in your report with the reason.
 
+`aihub guidelines lint`: the guidance files themselves (dead links, an `applyTo` that fits nothing, rules over several
+lines); run it when the user changes them.
+
 ## What the CLI fills
 Which rule files apply to which file, the changed lines of the branch, the target branch and the team's linters. Do not look
 for them yourself.

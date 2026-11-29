@@ -147,6 +147,7 @@ crossRepo:                         # cross-repo settings for `aihub port` and `a
 guidelines:                       # optional. A list of repo files the agent reads before writing code or text, or this map:
   files:                           #   the same list (aihub guidelines show adds their rules to AGENTS.md, CLAUDE.md, copilot instructions)
     - docs/guidelines.md
+    - { path: docs/sql-style.md, applyTo: "**/*.sql" }   # a file only for the files its applyTo globs fit (comma separated, as in .instructions.md) (optional)
   linters:                         #   run by `aihub guidelines check` on the changed files only; findings on changed lines fail it
     - ruff                         #   a known one: ruff (*.py) or sqlfluff (*.sql)
     - name: yamllint               #   or your own: a name, a command ({files} = the changed files) and the files it lints
