@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { itemNames, maxParallelSpark, startable, type RunRow } from "../src/commands/fabric-run-many.js";
 import { main } from "../src/router.js";
-import { ctxFor, fakeFetch, makeRepo, sh, write, type Route } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
+import { getWarm, setWarm, warmKey } from "../src/lib/fabric-livy-warm.js";
 
 const WS = "22222222-2222-2222-2222-222222222222";
 const team = (extra = "") => `version: 1
@@ -63,11 +64,11 @@ function fabric(opts: { polls?: number; fail?: string[]; full?: string[] } = {})
   return { st, routes };
 }
 
-async function run(teamText: string, args: string[], f: ReturnType<typeof fabric>) {
+async function run(teamText: string, args: string[], f: ReturnType<typeof fabric>, home = tmp()) {
   const dir = repo(teamText);
   const { fn, calls } = fakeFetch(f.routes);
   const { ctx, lines, errs } = ctxFor(dir, fn);
-  ctx.env = { AIHUB_FABRIC_TOKEN: "synthetic-token", AIHUB_POLL_MS: "0" };
+  ctx.env = { AIHUB_FABRIC_TOKEN: "synthetic-token", AIHUB_POLL_MS: "0", AIHUB_CONFIG_HOME: home };
   const code = await main(["fabric", "run", "--workspace", "DEV-test-project", ...args], ctx);
   return { code, out: lines.join("\n"), errs, calls };
 }
@@ -125,6 +126,24 @@ describe("aihub fabric run with several items", () => {
     const r = await run(team(), ["--item", "nb_a", "--wait"], f);
     expect(r.code).toBe(0);
     expect(r.out).toContain("job job-nb-a: Completed (nb_a)");
+  });
+});
+
+describe("warm Livy sessions and notebook runs", () => {
+  it("a warm Livy session of this PC in the workspace is closed before the notebooks start (it would hold the capacity)", async () => {
+    const home = tmp();
+    const env = { AIHUB_CONFIG_HOME: home } as NodeJS.ProcessEnv;
+    setWarm(env, warmKey(WS, "lh-1"), { sessionId: "S9", lastUsed: Date.now(), started: Date.now() });
+    setWarm(env, warmKey("99999999-9999-9999-9999-999999999999", "lh-2"), { sessionId: "S8", lastUsed: Date.now(), started: Date.now() });
+    const f = fabric();
+    let closed = "";
+    f.routes.push({ method: "DELETE", match: /livyapi\/versions\/2023-12-01\/sessions\/S9$/, respond: (c: any) => ((closed = c.url), { body: {} }) } as any);
+    const r = await run(team(), ["--item", "nb_a", "--item", "pl_x", "--wait"], f, home);
+    expect(r.code).toBe(0);
+    expect(closed).toContain(`/workspaces/${WS}/lakehouses/lh-1/livyapi/versions/2023-12-01/sessions/S9`);
+    expect(r.out).toContain("closed 1 warm Livy session(s) of this PC");
+    expect(getWarm(env, warmKey(WS, "lh-1"))).toBeUndefined();
+    expect(getWarm(env, warmKey("99999999-9999-9999-9999-999999999999", "lh-2"))?.sessionId).toBe("S8");
   });
 });
 
