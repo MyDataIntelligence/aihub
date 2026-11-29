@@ -65,7 +65,13 @@ export interface StateInput {
 
 export const storyLabel = (id: number, stories: Record<number, SeenStory>): string => (stories[id]?.title ? `#${id} ${stories[id].title}` : `#${id}`);
 
-export const setLabel = (s: { story: number; group?: string; branch: string }, stories: Record<number, SeenStory>): string => (s.story ? storyLabel(s.story, stories) : s.group || s.branch);
+/**
+ * The name of a set: the name the user gave it (Rename Set…), else the story ("#nr title"), else the name aihub worked out
+ * (the free task's title, the feature branch without its prefix, "staging"/"main" only when every repository is on it), else
+ * the group or the branch (a scan from an older CLI).
+ */
+export const setLabel = (s: { story: number; group?: string; branch: string; label?: string; labelSource?: string }, stories: Record<number, SeenStory>): string =>
+  s.label && s.labelSource === "custom" ? s.label : s.story ? storyLabel(s.story, stories) : s.label || s.group || s.branch;
 
 /** Every place where a branch is checked out (BarState.checkouts): in a set, in its own worktree, or the main folder of a clone. */
 export function checkoutsOf(scan: Scan, stories: Record<number, SeenStory>): BarCheckout[] {

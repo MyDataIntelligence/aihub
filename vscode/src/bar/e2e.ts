@@ -192,3 +192,15 @@ export function runStateOf(answer: unknown): { id: number; running: boolean; sto
     ...(j.error ? { error: j.error } : {}),
   };
 }
+
+/**
+ * A free task (a set without a story): Agent / Run End to End on it runs `/task` (aihub task show gives the agent its title,
+ * instructions and board). Only when no story id is given and the set file of the window names a task.
+ */
+export function freeTaskOf(a: { id?: unknown } | undefined, meta: { story?: number; task?: { id: string; title: string } } | undefined): { id: string; title: string } | undefined {
+  const id = typeof a?.id === "string" ? Number(a.id) : a?.id;
+  if (typeof id === "number" && Number.isInteger(id) && id > 0) return undefined;
+  return meta && !meta.story && meta.task?.id ? meta.task : undefined;
+}
+
+export const TASK_COMMAND = "/task";

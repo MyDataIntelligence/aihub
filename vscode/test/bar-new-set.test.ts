@@ -117,3 +117,22 @@ describe("a free task goes to aihub as --title and --instructions-file", () => {
     expect(parseOpenRepos({ repos: [{ name: "demo_dev", branch: "main" }], instructionsFile: "/tmp/t.md" })).toHaveProperty("problem");
   });
 });
+
+describe("the name of a set and Agent on a free task", () => {
+  it("the user's own name wins, then the story, then the name aihub worked out, then the branch", async () => {
+    const { setLabel } = await import("../src/bar/state");
+    const stories = { 12: { title: "Orders export" } } as never;
+    expect(setLabel({ story: 0, branch: "feature/integration_test", label: "integration_test", labelSource: "branch" }, stories)).toBe("integration_test");
+    expect(setLabel({ story: 12, branch: "feature/12-x", label: "#12", labelSource: "story" }, stories)).toBe("#12 Orders export");
+    expect(setLabel({ story: 12, branch: "feature/12-x", label: "Export work", labelSource: "custom" }, stories)).toBe("Export work");
+    expect(setLabel({ story: 0, branch: "staging" }, stories)).toBe("staging");
+  });
+  it("runs /task only for a set without a story that names a task", async () => {
+    const { freeTaskOf } = await import("../src/bar/e2e");
+    const task = { id: "task-orders-export", title: "orders export" };
+    expect(freeTaskOf({}, { story: 0, task })).toEqual(task);
+    expect(freeTaskOf({ id: 12 }, { story: 0, task })).toBeUndefined();
+    expect(freeTaskOf({}, { story: 12 })).toBeUndefined();
+    expect(freeTaskOf({}, { story: 0 })).toBeUndefined();
+  });
+});

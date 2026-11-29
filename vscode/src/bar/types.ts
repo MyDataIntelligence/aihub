@@ -208,6 +208,8 @@ export const BAR_COMMANDS = {
   otherBranch: "aihub.bar.otherBranch",
   linkBranch: "aihub.bar.linkBranch",
   addRepository: "aihub.bar.addRepository",
+  /** Rename Set…: `{ id }` or the set folder, else the set of this window; an input box, then aihub worktree rename */
+  renameSet: "aihub.bar.renameSet",
   removeRepository: "aihub.bar.removeRepository",
   lookIn: "aihub.bar.lookIn",
   reopenLast: "aihub.bar.reopenLast",

@@ -482,6 +482,33 @@ export function registerStoryCommands(h: StoryHooks): void {
 
   h.reg("aihub.bar.newSet", (arg?: unknown) => newSet(h, arg));
 
+  // Rename Set… (the set menu): the set's own name everywhere (bar, Recent, Story Sets, the window); empty = the automatic name
+  h.reg(BAR_COMMANDS.renameSet, async (arg?: unknown) => {
+    const given = typeof arg === "string" ? arg : arg && typeof arg === "object" && "id" in arg ? String((arg as { id: unknown }).id) : undefined;
+    const known = given ? h.engine.scan().sets.find((s) => pathKey(s.id) === pathKey(given) || pathKey(s.folder) === pathKey(given)) : undefined;
+    const folder = known?.folder ?? given ?? setContext()?.folder;
+    if (!folder) return void vscode.window.showInformationMessage("AI Context Hub: Rename Set… renames the set of this window; open a set first, or choose it under Story Sets.");
+    const now = known ?? h.engine.scan().sets.find((s) => pathKey(s.folder) === pathKey(folder));
+    const name = await vscode.window.showInputBox({
+      title: "Rename Set",
+      value: now?.labelSource === "custom" ? now.label : (now?.label ?? ""),
+      valueSelection: [0, (now?.label ?? "").length],
+      prompt: "The name of the set in the bar, Recent and Story Sets. Empty gives back the automatic name (story, task title or branch).",
+      ignoreFocusOut: true,
+    });
+    if (name === undefined) return;
+    try {
+      const out = await cli(["worktree", "rename", "--folder", folder, "--name", name.trim(), "--json"], folder);
+      const res = JSON.parse(out.slice(out.indexOf("{"))) as { label?: string; labelSource?: string };
+      forgetScan(process.env);
+      h.changed();
+      void vscode.window.setStatusBarMessage(`AI Context Hub: the set is now called ${res.label ?? name.trim()}${res.labelSource && res.labelSource !== "custom" ? " (automatic name)" : ""}`, 8000);
+    } catch (e) {
+      const msg = (e as Error).message;
+      void vscode.window.showWarningMessage(/Unknown (option|command|subcommand).*rename|usage: aihub worktree/i.test(msg) ? "AI Context Hub: Rename Set… needs a newer aihub CLI (worktree rename). Update it with: npm i -g @ferronhooi/aihub@next" : `AI Context Hub: the set was not renamed: ${msg.split(String.fromCharCode(10))[0]}`);
+    }
+  });
+
   h.reg("aihub.bar.addRepository", async (arg?: unknown) => {
     const set = setContext();
     // the window of a single repository: it becomes a set with the added repositories
@@ -732,10 +759,7 @@ async function newSet(h: StoryHooks, arg: unknown, task?: { title: string }): Pr
   let instructionsFile: string | undefined;
   if (task && instructions) {
     instructionsFile = join(tmpdir(), `aihub-task-${slugOf(task.title) || "task"}-${Date.now()}.md`);
-    writeFileSync(instructionsFile, `# ${task.title}
-
-${instructions}
-`, "utf8");
+    writeFileSync(instructionsFile, [`# ${task.title}`, "", instructions, ""].join("\n"), "utf8");
   }
   const arg2 = { ...openReposArgOf(chosen.map((c) => c.repo), choice, story), ...(task ? { title: task.title } : {}), ...(instructionsFile ? { instructionsFile } : {}) };
   h.log(`new set: ${arg2.repos.map((r) => r.name).join(", ")}${story ? ` for story #${story}` : ""} -> aihub.bar.openReposAsSet`);
