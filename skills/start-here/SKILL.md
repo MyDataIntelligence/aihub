@@ -19,7 +19,8 @@ A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-t
 | "build is rood", pipeline YAML | pipeline |
 | Fabric or Robot tests, "draai de CD lokaal" | test |
 | anything in a Fabric workspace / a dbt project | fabric / dbt |
-| cherry-pick, "update branch", release, other or not-cloned repos, worktree sets | repos |
+| cherry-pick, "update branch", release, other or not-cloned repos | repos |
+| worktree set, "repo X on branch Y" | worktrees |
 | several parts at once | orchestrate |
 | policies, groups, PR admin, boards, test plans, team.yaml, a template | admin |
 | "leg de PR/wijziging uit", wiki | explain |

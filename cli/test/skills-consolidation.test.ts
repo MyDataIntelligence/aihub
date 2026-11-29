@@ -33,7 +33,6 @@ export const MOVED: Record<string, string> = {
   "pipeline-author": "pipeline",
   "preflight": "test",
   "test-run": "test",
-  "worktrees": "repos",
   "cross-repo": "repos",
   "remote-repos": "repos",
   "devops-repos": "repos",

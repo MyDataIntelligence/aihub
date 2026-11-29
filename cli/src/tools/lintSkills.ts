@@ -218,6 +218,9 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
       for (const r of fs.readdirSync(refs).filter((f) => f.endsWith(".md"))) {
         const lines = fs.readFileSync(path.join(refs, r), "utf8").split(/\r?\n/);
         if (lines.length > REFERENCE_TOC_LINES && !lines.slice(0, 20).some((l) => /^## Contents\b/.test(l))) errors.push(`${path.join(refs, r)}: ${lines.length} lines; start it with a "## Contents" list`);
+        // references stay one level deep from SKILL.md: a reference does not send the agent on to another file
+        for (const m of lines.join("\n").matchAll(/\]\(([^)\s#]+\.(?:md|json))(#[^)]*)?\)/g))
+          if (!/^[a-z]+:/i.test(m[1])) errors.push(`${path.join(refs, r)}: links ${m[1]}; link it from SKILL.md instead (references stay one level deep)`);
       }
     if (!/^Use when /.test(fm.data.description ?? "")) errors.push(`${file}: description must start with "Use when "`);
     const n = tokens(fm.body);

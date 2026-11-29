@@ -11,7 +11,7 @@ The user wants to understand what a branch, a PR or the repository does and why,
 ### A change or the repository ("leg deze wijziging uit", /leer)
 1. One call for the facts: `aihub learn change --json` (add `--pr 42` or `--range a..b`; the base branch is found for you), or `aihub learn repo --json`. No `git diff`, `git log` or `team.yaml` first.
 2. Answer in the chat from those facts, in the team language: what changed, why (story, commits), who is affected (callers, tests), one Mermaid before/after picture when it helps. Read a file only when the facts point at something unclear. Never invent a file, function or number; say `niet geverifieerd`. Then stop: one call in total. Example: "leg uit wat deze branch doet" is `aihub learn change --json`, then the answer.
-3. Only when the user wants to KEEP the lesson ("bewaar", "sla op", "maak er een les van"): [save a lesson](references/learn-save.md). More pictures on request: `aihub learn diagram|flow|glossary|week|onboarding|item` ([more](references/more.md)).
+3. Only when the user wants to KEEP the lesson ("bewaar", "sla op", "maak er een les van"): [save a lesson](references/learn-save.md), [schema](references/schema.md). More pictures on request: `aihub learn diagram|flow|glossary|week|onboarding|item` ([more](references/more.md)).
 
 ### A pull request (/explain)
 `aihub pr explain --pr 42` (a link `.../pullrequest/42` too). Explain in plain language, at most 8 lines: why (the story), what changed (files grouped by purpose), the state of the pipelines and open threads, what is still needed to merge. One file in detail: `aihub review show --pr 42 --max-files 3`. Read only: never comment, vote or complete.

@@ -73,6 +73,14 @@ describe("lintSkills", () => {
     fs.writeFileSync(path.join(dir, "demo", "references", "big.md"), "# Big\n\n## Contents\n- a\n" + "line\n".repeat(120));
     expect(lint(dir)).toEqual([]);
   });
+  it("references stay one level deep: a reference that links another file is flagged", () => {
+    const dir = pack("demo", good());
+    fs.mkdirSync(path.join(dir, "demo", "references"));
+    fs.writeFileSync(path.join(dir, "demo", "references", "b.md"), "# B\n");
+    fs.writeFileSync(path.join(dir, "demo", "references", "a.md"), "# A\nSee [b](b.md) and [docs](https://example.com/x.md).\n");
+    expect(lint(dir).join("\n")).toMatch(/a\.md: links b\.md; link it from SKILL\.md instead/);
+    expect(lint(dir).join("\n")).not.toMatch(/example\.com/);
+  });
   it("flags broken links, absolute paths and forbidden names", () => {
     const e = lint(pack("demo", good("[a](nope.md) C:\\Users\\x IQBS"))).join("\n");
     expect(e).toMatch(/link does not resolve/);

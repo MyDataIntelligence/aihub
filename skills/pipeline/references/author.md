@@ -4,7 +4,7 @@ A YAML pipeline, template, trigger, schedule, environment or variable group is c
 
 1. Look first: `aihub pipeline def show --pipeline <name>` and `aihub pipeline trigger show --pipeline <name>` (triggers,
    schedules, resources, parameters). Team conventions are under `pipelines:` in team.yaml (`validates`, `requiredTemplates`).
-2. Edit the YAML in the repository. Patterns, conditions, templates and common errors: [azure-pipelines.md](azure-pipelines.md).
+2. Edit the YAML in the repository. Patterns, conditions, templates and common errors: `azure-pipelines.md` (the other reference of this skill).
 3. Check it before pushing, with Azure DevOps itself:
 
 ```sh

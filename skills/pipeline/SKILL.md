@@ -23,7 +23,7 @@ Look first: `aihub pipeline def show --pipeline <name>`, `aihub pipeline trigger
 aihub pipeline validate --file ci/ci.yml
 ```
 
-New pipelines, authorizing resources, expanding templates, patterns: [author](references/author.md).
+New pipelines, authorizing resources, expanding templates: [author](references/author.md); patterns and common errors: [azure-pipelines](references/azure-pipelines.md).
 
 ## What the CLI fills
 Run context, log tail, queue result; pipeline lookup by file, repository, branch and the team's required templates. Never ask the user for ids.
