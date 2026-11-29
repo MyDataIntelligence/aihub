@@ -129,3 +129,87 @@ describe("the opencode 2.0 plugin: the same run state from 2.0's events, only fo
     expect(existsSync(join(h, ".config", "opencode", "agents", "aihub.md"))).toBe(true);
   });
 });
+
+describe("the opencode 2.0 plugin with a goal: the agent goes on until the goal is reached", () => {
+  type Act = { send: (sessionID: string, text: string) => void; later: (ms: number, fn: () => void) => void };
+  type OnEventAct = (directory: string, sessions: Set<string>, event: unknown, act?: Act) => void;
+  const setup = (over: Record<string, unknown> = {}) => {
+    const dir = tmp("aihub-set-");
+    writeFileSync(join(dir, ".aihub-run-9.json"), JSON.stringify({ schema: 1, id: 9, running: true, step: 2, total: 6, label: "Bouwen", steps: [], goal: { text: "PR with every criterion proven", state: "active" }, autopilot: true, ...over }));
+    const sent: string[] = [];
+    const timers: number[] = [];
+    const act: Act = { send: (_s, t) => void sent.push(t), later: (ms, fn) => (timers.push(ms), fn()) };
+    return { dir, sent, timers, act, seen: new Set<string>(["ses_1"]) };
+  };
+  const load = async () => (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEventAct };
+  const ended = { type: "session.execution.succeeded", data: { sessionID: "ses_1" } };
+
+  it("a turn that ends before the goal: a follow-up in the same session, not 'waits for input'", async () => {
+    const m = await load();
+    const t = setup();
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toContain("The goal is not reached yet: PR with every criterion proven. Go on with the next task");
+    expect(run(t.dir, 9).waiting).toBeUndefined();
+  });
+
+  it("no progress: a different approach on the second follow-up, blocked after three, never a question", async () => {
+    const m = await load();
+    const t = setup();
+    for (let i = 0; i < 4; i++) m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(t.sent).toHaveLength(3);
+    expect(t.sent[1]).toContain("Take a different approach");
+    expect(run(t.dir, 9).blocked).toBe("no progress after 3 follow-ups");
+    // progress (a new step) counts again from one
+    const f = join(t.dir, ".aihub-run-9.json");
+    writeFileSync(f, JSON.stringify({ ...run(t.dir, 9), blocked: undefined, step: 3 }));
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(run(t.dir, 9).nudge.count).toBe(1);
+  });
+
+  it("one event, one follow-up: the same event twice (the plugin loaded twice) sends once and is not 'waits for input'", async () => {
+    const m = await load();
+    const t = setup();
+    const e = { id: "evt_1", ...ended };
+    m.onEvent(t.dir, t.seen, e, t.act);
+    m.onEvent(t.dir, t.seen, e, t.act);
+    expect(t.sent).toHaveLength(1);
+    expect(run(t.dir, 9).waiting).toBeUndefined();
+  });
+
+  it("a commit in a repository of the set counts as progress (the agent did not update its steps)", async () => {
+    const m = await load();
+    const t = setup();
+    const repo = join(t.dir, "repo-a");
+    const { execFileSync } = await import("node:child_process");
+    const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@x", ...a], { stdio: "ignore" });
+    execFileSync("git", ["init", "-q", repo]);
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(run(t.dir, 9).nudge.count).toBe(2);
+    await new Promise((r) => setTimeout(r, 30));
+    git("commit", "-q", "--allow-empty", "-m", "two");
+    m.onEvent(t.dir, t.seen, ended, t.act);
+    expect(run(t.dir, 9).nudge.count).toBe(1);
+  });
+
+  it("nothing is sent when the goal is done or paused, the run was stopped, or the user must answer", async () => {
+    const m = await load();
+    for (const over of [{ goal: { text: "x", state: "done" } }, { goal: { text: "x", state: "paused" } }, { stopped: true }, { waiting: true, waitingFor: "plan", planFile: "p.md" }, { waiting: true, waitingFor: "approval", waitingBy: "opencode" }]) {
+      const t = setup(over);
+      m.onEvent(t.dir, t.seen, ended, t.act);
+      expect(t.sent, JSON.stringify(over)).toEqual([]);
+    }
+  });
+
+  it("a model error: tried again after 30 s, 2 min and 10 min, then the error stays", async () => {
+    const m = await load();
+    const t = setup();
+    const failed = { type: "session.execution.failed", data: { sessionID: "ses_1", error: { message: "EPROTO: TLS handshake failed" } } };
+    for (let i = 0; i < 4; i++) m.onEvent(t.dir, t.seen, failed, t.act);
+    expect(t.timers).toEqual([30_000, 120_000, 600_000]);
+    expect(t.sent[0]).toBe("The last attempt stopped on an error (EPROTO: TLS handshake failed). Go on where you were.");
+    expect(run(t.dir, 9).error).toBe("EPROTO: TLS handshake failed");
+  });
+});
