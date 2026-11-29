@@ -22,8 +22,8 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 ## Definition of done
 Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak het niet mooier.
 1. Acceptatiecriteria: elk criterium is toetsbaar en heeft Hoe getest en Bewijs.
-   - Is een criterium vaag ("snel", "goed")? Scherp het eerst aan en leg het mij voor. Bouw niet door.
-   - Ontbreekt Hoe getest of Bewijs, of zijn er geen criteria: stel ze voor met /story-criteria {{story.id}} en wacht op mijn OK.
+   - Is een criterium vaag ("snel", "goed")? Scherp het aan met de meest letterlijke lezing en zet die aanname in de PR; leg het alleen voor als twee lezingen tot ander werk leiden.
+   - Ontbreekt Hoe getest of Bewijs, of zijn er geen criteria: stel ze voor met /story-criteria {{story.id}} en bouw verder op dat voorstel (zet het in de PR).
 2. Per criterium een eigen test: een unit- of integratietest{{#if fabric}}, een Fabric-run in {{workspace}}{{/if}}, of een data-check met query
    en verwachte uitkomst. Geen criterium zonder test.{{#if fabric}} Test op Fabric alleen in {{workspace}}.{{/if}}{{#if noFabric}} Draai niets op Fabric.{{/if}}
 3. Draai alleen de gerichte tests (de bestanden en modellen die je raakt), niet de hele suite: `aihub test changed --run`.
@@ -36,7 +36,7 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
    alleen als concept (`--draft`) en zeg je wat ontbreekt.
 7. De pipeline van de PR is groen. Wacht erop met `aihub wait --pr <n>` (komt terug met de uitkomst; exit 6: nog niets, opnieuw); rood: lees het log, fix, push, opnieuw.
 8. Reviewthreads zijn verwerkt: beantwoord elke thread of pas de code aan, en zet hem op opgelost.
-9. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom.
+9. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom. Doel bereikt: `aihub goal done --id {{story.id}}`.
 
 {{#if planFirst}}
 ## Plan first
@@ -61,9 +61,9 @@ Stel je mij een vraag of wacht je op mijn goedkeuring, zet dan eerst
 `aihub story progress`-aanroep dat vanzelf.
 
 ## Stopregels
-- Dezelfde fout drie rondes achter elkaar: stop, toon de fout en de stand, vraag hoe verder.
+- Dezelfde fout drie rondes achter elkaar: probeer één andere aanpak; lukt dat niet, noteer de taak als geblokkeerd (fout en stand) en ga door met de rest. Vraag pas als er niets anders meer te doen is.
 - Een aanmeldprobleem (`aihub doctor`) of een conflict dat je niet veilig kunt oplossen: stop en toon de exacte fout.
-- Twijfel over wat de story vraagt: vraag het, gok niet.
+- Twijfel over wat de story vraagt: kies de meest letterlijke lezing en noteer de aanname; vraag alleen als twee lezingen tot ander werk leiden.
 
 ## Grenzen
 {{limits}}
