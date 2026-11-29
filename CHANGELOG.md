@@ -2,7 +2,7 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
-## Unreleased
+## 1.15.0
 
 - Fabric for a new colleague: a dry run of `fabric api create_item` shows the real type, name and workspace instead of {placeholders}; a workspace without capacity says so and how to assign one (instead of "403 The feature is not available"); a lakehouse name is checked before the call (letters, digits, underscores, starting with a letter) and every Fabric error now carries its reason from `moreDetails`; help and the fabric skill send multi-line Livy code through `--code-file`.
 - PR descriptions say what really happened: the block of a branch template keeps its own lines ("- Release: ") until the author fills them; `aihub test changed --run [--criterion <n>]` keeps its outcome (counts, command, time, commit) and `pr create` / `pr update` put it in the test table and prove that criterion, labelled as a local run; a PR made with `--anyway` says it is not a draft at the user's request.
