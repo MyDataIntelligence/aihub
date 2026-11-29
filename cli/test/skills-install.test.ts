@@ -27,9 +27,9 @@ describe("aihub skills install --global", () => {
     expect(existsSync(join(h, ".config", "opencode", "command", "pr.md"))).toBe(true);
     expect(existsSync(join(h, ".codex", "skills", "start-here", "SKILL.md"))).toBe(true);
     expect(existsSync(join(h, ".codex", "prompts", "pr.md"))).toBe(true);
-    expect(existsSync(join(h, ".copilot", "skills", "pr-create", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(h, ".copilot", "skills", "pr", "SKILL.md"))).toBe(true);
     // marker after the front matter, which stays first
-    const skill = readFileSync(join(h, ".copilot", "skills", "pr-create", "SKILL.md"), "utf8");
+    const skill = readFileSync(join(h, ".copilot", "skills", "pr", "SKILL.md"), "utf8");
     expect(skill.startsWith("---\n")).toBe(true);
     expect(skill).toMatch(/\n---\n<!-- aihub \S+ -->\n/);
   });
@@ -67,7 +67,7 @@ describe("aihub skills install --global", () => {
   it("is idempotent and never overwrites a file the user changed", async () => {
     const { h, env } = fakeHome();
     await run(["skills", "install", "--global", "--client", "opencode"], env);
-    const file = join(h, ".config", "opencode", "skills", "pr-create", "SKILL.md");
+    const file = join(h, ".config", "opencode", "skills", "pr", "SKILL.md");
     const second = await run(["skills", "install", "--global", "--client", "opencode"], env);
     expect(second.lines.join("\n")).toMatch(/created 0, updated 0/);
     writeFileSync(file, readFileSync(file, "utf8") + "\nMy team rule.\n", "utf8");
@@ -92,7 +92,7 @@ describe("aihub skills install --global", () => {
   it("uninstall removes only our unchanged files", async () => {
     const { h, env } = fakeHome();
     await run(["skills", "install", "--global"], env);
-    const edited = join(h, ".codex", "skills", "pr-create", "SKILL.md");
+    const edited = join(h, ".codex", "skills", "pr", "SKILL.md");
     writeFileSync(edited, "changed\n", "utf8");
     writeFileSync(join(h, ".codex", "skills", "my-own.md"), "keep\n", "utf8");
     const r = await run(["skills", "uninstall", "--global"], env);
@@ -116,8 +116,8 @@ describe("aihub skills install --global", () => {
   it("update rewrites old copies of installed clients only and keeps edited files", async () => {
     const { h, env } = fakeHome();
     await run(["skills", "install", "--global", "--client", "codex"], env);
-    const old = join(h, ".codex", "skills", "pr-create", "SKILL.md");
-    const edited = join(h, ".codex", "skills", "pr-update", "SKILL.md");
+    const old = join(h, ".codex", "skills", "pr", "SKILL.md");
+    const edited = join(h, ".codex", "skills", "code", "SKILL.md");
     // simulate a copy written by an older aihub: same content, older marker, still unchanged since install
     const fs = await import("node:fs");
     const man = join(h, ".codex", "skills", ".aihub-manifest.json");
@@ -125,7 +125,7 @@ describe("aihub skills install --global", () => {
     const oldText = readFileSync(old, "utf8").replace(/aihub \S+ -->/, "aihub 0.0.1 -->");
     writeFileSync(old, oldText, "utf8");
     const m = JSON.parse(readFileSync(man, "utf8"));
-    m.files["pr-create/SKILL.md"] = createHash("sha256").update(oldText, "utf8").digest("hex");
+    m.files["pr/SKILL.md"] = createHash("sha256").update(oldText, "utf8").digest("hex");
     writeFileSync(man, JSON.stringify(m), "utf8");
     writeFileSync(edited, readFileSync(edited, "utf8") + "\nMy rule.\n", "utf8");
     const r = await run(["skills", "update", "--global"], env);

@@ -5,17 +5,22 @@ import { configHome } from "../configHome.js";
 import { withRealPath } from "../opencodePermission.js";
 import { subagentModels } from "../install.js";
 import type { Ctx } from "../context.js";
-import { readState, setFolderOf, stateFile, writeState, type RunState } from "./state.js";
+import { readState, setFolderOf, stateFile, withStateLock, writeState, type RunState } from "./state.js";
 
 /** The progress of a run, written by the agent (`aihub story progress`) and read by the bar for its badge. */
 export const WAITING_FOR = ["plan", "input", "approval"] as const;
 
 export function progress(ctx: Ctx, o: { id: number; step?: number; total?: number; label?: string; steps?: string[]; done?: boolean; action?: string; options?: Record<string, boolean>; stop?: boolean; waiting?: string; planFile?: string; resume?: boolean; question?: RunState["question"]; session?: string }): RunState & { stateFile: string } {
   const file = stateFile(ctx, o.id, "run");
-  const now = new Date((ctx.now ?? Date.now)()).toISOString();
-  const cur = readState<RunState>(file, { schema: 1, id: o.id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" });
+  const empty: RunState = { schema: 1, id: o.id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" };
   const writing = o.step !== undefined || o.total !== undefined || o.label !== undefined || o.steps !== undefined || o.done || o.action !== undefined || o.options !== undefined || o.stop || o.waiting !== undefined || o.resume || o.session !== undefined;
-  if (!writing) return { ...cur, stateFile: file };
+  if (!writing) return { ...readState<RunState>(file, empty), stateFile: file };
+  // read and write as one step: the plugin and another agent write the same file
+  return withStateLock(file, () => progressLocked(ctx, o, file, readState<RunState>(file, empty)));
+}
+
+function progressLocked(ctx: Ctx, o: Parameters<typeof progress>[1], file: string, cur: RunState): RunState & { stateFile: string } {
+  const now = new Date((ctx.now ?? Date.now)()).toISOString();
   const next: RunState = { ...cur, id: o.id, updatedAt: now };
   // the run goes on (a step, done, stop, resume, a new action): the agent no longer waits for the user
   delete next.waiting;
@@ -70,7 +75,7 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
     const g = (next as { goal?: { state: string } }).goal;
     if (g && g.state === "active") Object.assign(next, { goal: { ...g, state: "paused" }, autopilot: undefined });
   }
-  writeState(file, next);
+  next.rev = writeState(file, next);
   return { ...next, stateFile: file };
 }
 

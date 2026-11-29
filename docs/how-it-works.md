@@ -56,8 +56,8 @@ It is never a stop: who goes on, goes on. With an active goal (`aihub goal`) the
 - **The size** comes from the opencode 2.0 plugin `aihub-session-size` (installed by `aihub skills install`): it reads opencode's
   own events (`session.step.ended` tokens, `session.usage.updated` cost, `session.compaction.ended`) of the top-level chat of its
   folder (subagents do not count) and writes one small file `<config home>/sessions/<folder key>.json` when a turn ends (and within a long
-  turn each time the context passed another 10K tokens); never in a work folder. Other clients (GitHub Copilot, Codex, Claude Code, opencode 1.x) have no size: there the aihub agent offers the line
-  of `aihub handoff --new-chat` once after the chat was summarised twice.
+  turn each time the context passed another 10K tokens); never in a work folder. Other clients (GitHub Copilot, Codex, Claude Code, opencode 1.x) have no size: there `start-here` gives the line
+  of `aihub handoff --new-chat` when the user says "nieuw gesprek" or after the chat was summarised twice (not measured).
 - **The handoff**: `aihub handoff --new-chat [--id <story>] [--text "open questions, decisions" | --text-file f]` writes it (goal,
   last step, plan done and left, next step, branch state, PR, open jobs of the board, the agent's own words) next to the story's run
   state (`<set folder>/.aihub-handoff-<id>.md` or `<git common dir>/aihub/handoff-<id>.md`), else per branch, else per folder in the

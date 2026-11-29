@@ -25,7 +25,7 @@ Example: "commit mijn wijzigingen en push ze" -> `aihub commit --type feat --sub
 3. Before the first edit: `aihub guidelines show --paths src/a.py,src/a.sql`: the rules for those files with their source (AGENTS.md nearest first, CLAUDE.md, copilot instructions, `.instructions.md`, team `guidelines:`). Write by them; do not open those files yourself. Minimal change. Test only what changed: `aihub test changed --run`, never the whole suite. dbt project: skill `dbt`. YAML under `preflight.watch`: `aihub preflight` first.
 4. After editing: `aihub guidelines check` (changed lines incl. uncommitted and new files, the team's linters, the rules). Exit 1: do what each finding asks, again. Never reword or hide code only to silence a linter. Exit 0: check the changed lines against the listed rules yourself. A rule overrides the task: follow it, say so. Rules contradict: the nearest AGENTS.md wins.
 5. One logical change per commit. With `commits.format` in `team.yaml`: the command above. Without: plain git with the commit template of `team.yaml` (else `<type>: <summary> (#<story id>)`), story id in the message.
-6. Push (`--push`, or git). `aihub commit` prints the hooks and their time: tell the user when slow. In a set (`Set:` in `aihub status`): `--all-repos`. Then skill `pr-create`.
+6. Push (`--push`, or git). `aihub commit` prints the hooks and their time: tell the user when slow. In a set (`Set:` in `aihub status`): `--all-repos`. Then skill `pr`.
 
 ### Only the guidelines ("volg de richtlijnen")
 Steps 3 and 4, again until exit 0. Example: [guidelines](references/guidelines.md).

@@ -17,3 +17,15 @@ describe("without team.yaml the language comes from the team's template", () => 
     expect(out.description).toContain("| Test | Wat gecontroleerd | Verwacht | Werkelijk | Bewijs |");
   });
 });
+
+describe("the first line in the team's language: status and story context name it", () => {
+  it("a Dutch team gets the Aanpak line; an English team or none needs no hint", async () => {
+    const { makeRepo, write } = await import("./helpers.js");
+    const { approachHint } = await import("../src/lib/language.js");
+    const { dir } = makeRepo();
+    expect(approachHint(dir)).toBeUndefined();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
+    expect(approachHint(dir)).toContain("`Aanpak: alleen - <waarom>`");
+    expect(approachHint(dir)).toContain("`Aanpak gewijzigd: <oud> -> <nieuw> - <waarom>`");
+  });
+});

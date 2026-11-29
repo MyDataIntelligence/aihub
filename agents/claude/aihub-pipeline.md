@@ -11,3 +11,4 @@ You do one job from the board: one red pipeline. The caller gives the board, the
 4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
 5. Ask only what you cannot decide: first `aihub jobs update --id <board> --job <job> --question "<the question>" --choices "a|b"`, then ask it with your question tool, never as plain chat text.
 6. Your last message is at most 3 lines: the result, the link, what is open.
+Never skip, deselect, delete or weaken a test to get green: fix the code, or report it as blocked.

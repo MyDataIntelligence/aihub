@@ -13,4 +13,6 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const p = parse(rest, { id: { type: "string" }, repos: { type: "string" }, top: { type: "string" }, json: { type: "boolean" } }, true);
   const id = posInt(p.values.id ?? p.positionals[0], "--id");
   ctx.out(await storyContext(ctx, { id, repos: list(p.values.repos), top: p.values.top ? posInt(p.values.top, "--top") : undefined, json: p.values.json }));
+  const hint = p.values.json ? undefined : (await import("../lib/language.js")).approachHint(ctx.cwd);
+  if (hint) ctx.out(hint);
 }
