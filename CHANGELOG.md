@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- YOLO's limits (no push to main/staging, no force push, no `git merge`, no PR completion, …) now hold for the aihub agent on opencode 2.0 too: the agent's own `shell "*": allow` won over the deny rules of the set's opencode.json, so `git merge` and `git push origin HEAD:main --dry-run` ran. The set's opencode.json now puts the limits into the `aihub` and `aihub-runner` agents as well (live: with the aihub agent `git merge` is denied, `git status` still runs).
 - opencode 2.0 (preview `opencode2 v0.0.0-beta-…`) is recognised by its name, not only by a version 2: `aihub skills install` then installs the 2.0 agents (`agents/`) and a 2.0 run-state plugin (2.0 loads only a default definition with `id` and `setup`; the 1.x plugin did not load at all). The 2.0 plugin reads 2.0's events (`permission.asked`/`replied`, `session.execution.failed`/`succeeded`/`started`) and only for the sessions of its own folder, because one 2.0 server serves every folder. A story set's opencode.json names the chat's agent (`default_agent`, written by the bar when the set has none), so the set's chat runs as the aihub agent without `--agent`; YOLO keeps that agent and puts the agent-only file back when it goes off.
 
 ## 1.15.0
