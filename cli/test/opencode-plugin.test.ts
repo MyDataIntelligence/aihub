@@ -213,3 +213,24 @@ describe("the opencode 2.0 plugin with a goal: the agent goes on until the goal 
     expect(run(t.dir, 9).error).toBe("EPROTO: TLS handshake failed");
   });
 });
+
+describe("the opencode 2.0 plugin: a subagent's permission prompt shows on the board", () => {
+  it("the running job whose folder holds the path waits with the prompt; the answer lets it run again", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: (d: string, s: Set<string>, e: unknown) => void };
+    const { mkdirSync } = await import("node:fs");
+    const dir = tmp("aihub-set-");
+    const repo = join(dir, "test-developers");
+    mkdirSync(join(dir, ".aihub-jobs-4079"), { recursive: true });
+    mkdirSync(repo, { recursive: true });
+    const jf = join(dir, ".aihub-jobs-4079", "T2.json");
+    writeFileSync(jf, JSON.stringify({ schema: 1, id: "T2", rev: 3, task: "test-developers", agent: "aihub-repo", folder: repo, state: "running", updatedAt: "" }));
+    const seen = new Set<string>();
+    m.onEvent(dir, seen, { type: "permission.asked", location: { directory: dir }, data: { id: "per_1", sessionID: "ses_k", action: "edit", resources: [`${repo.replace(/\\/g, "/")}/bench/x.py`] } });
+    const w = JSON.parse(readFileSync(jf, "utf8"));
+    expect(w).toMatchObject({ state: "waiting", permission: "per_1", session: "ses_k", rev: 4, question: { kind: "permission" } });
+    expect(w.question.text).toMatch(/^approval: edit .*bench\/x\.py$/);
+    m.onEvent(dir, seen, { type: "permission.replied", location: { directory: dir }, data: { sessionID: "ses_k", requestID: "per_1", reply: "once" } });
+    expect(JSON.parse(readFileSync(jf, "utf8"))).toMatchObject({ state: "running", rev: 5 });
+    expect(JSON.parse(readFileSync(jf, "utf8")).question).toBeUndefined();
+  });
+});
