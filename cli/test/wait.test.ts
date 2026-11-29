@@ -74,5 +74,25 @@ describe("aihub wait: the agent waits in the foreground for an outcome", () => {
     expect(await main(["wait", "--run", "1", "--pr", "2"], s.ctx)).toBe(1);
     expect(await main(["wait", "--run", "1", "--until", "vote"], s.ctx)).toBe(1);
     expect(s.errs.join("\n")).toContain("--until is for --pr and --branch");
+    expect(await main(["wait", "--run", "1", "--run", "2", "--pr", "3"], s.ctx)).toBe(1);
+    expect(s.errs.join("\n")).toContain("several runs: only --run and --robot together");
+  });
+
+  it("several runs: one look at all of them per interval, the answer when the first ends, with the ones still running", async () => {
+    let looks = 0;
+    const b = (id: number, status: string, result?: string) => ({ ...build(status, result), id, definition: { name: id === 78 ? "tests-b" : "ci" } });
+    const s = setup([
+      { match: /build\/builds\/77\?/, respond: () => ({ body: b(77, "inProgress") }) },
+      { match: /build\/builds\/78\?/, respond: () => ({ body: looks++ < 1 ? b(78, "inProgress") : b(78, "completed", "failed") }) },
+    ]);
+    expect(await main(["wait", "--run", "77", "--run", "78", "--json"], s.ctx)).toBe(0);
+    expect(JSON.parse(s.lines[0])).toEqual({ done: true, ended: [{ what: "run 78", failed: true, outcome: "run 78 (tests-b) failed on feature/12-export" }], running: ["run 77"] });
+    expect(looks).toBe(2);
+  });
+
+  it("several runs and none ends before --max: exit 6", async () => {
+    const s = setup([{ match: /build\/builds\/7[78]\?/, respond: () => ({ body: build("inProgress") }) }], 20_000);
+    expect(await main(["wait", "--run", "77", "--run", "78", "--max", "1m"], s.ctx)).toBe(6);
+    expect(s.errs.join("\n")).toContain("still waiting: none of run 77, run 78 ended after 1 min");
   });
 });

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
@@ -177,5 +177,25 @@ describe("aihub jobs", () => {
     const { ctx, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
     expect(await main(["jobs", "list"], ctx)).toBe(1);
     expect(errs.at(-1)).toContain("which board? --id <story> or --board <name>");
+  });
+});
+
+describe("jobs board: the notes of a job", () => {
+  it("done --details-file keeps the notes beside the job; the result stays one line; clear removes both", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const notes = join(dir, "notes.md");
+    writeFileSync(notes, "pipeline run 374, step Tests, line 88: ModuleNotFoundError: No module named 'context_fixture_a'\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "diag", "--task", "diagnose pipeline log", "--agent", "aihub-diagnose", "--start"], ctx)).toBe(0);
+    expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--result", "missing module context_fixture_a (zeker)", "--details-file", notes], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "list", "--board", "diag", "--json"], ctx)).toBe(0);
+    const j = JSON.parse(lines.join("")).jobs[0];
+    expect(j).toMatchObject({ state: "done", last: "missing module context_fixture_a (zeker)" });
+    expect(readFileSync(j.details, "utf8")).toContain("line 88: ModuleNotFoundError");
+    expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--details-file", join(dir, "nope.md")], ctx)).not.toBe(0);
+    expect(await main(["jobs", "clear", "--board", "diag"], ctx)).toBe(0);
+    expect(existsSync(j.details)).toBe(false);
   });
 });
