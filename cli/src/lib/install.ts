@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { trace } from "./trace.js";
+import { configHome } from "./configHome.js";
 import { dirname, join } from "node:path";
 import { ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
 import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, type AgentSource, type Client } from "./clients.js";
@@ -143,11 +144,33 @@ export function pluginEntries(version = cliVersion(), source: "opencode" | "open
 /** opencode loads `{plugin,plugins}/*.{ts,js}` from its config folder (the folder above `skills`). */
 const opencodePluginDir = (skillsDir: string) => join(dirname(skillsDir), "plugin");
 
+/**
+ * The models of the subagents: cheap (most subagents) and strong (a red pipeline, a second try). AIHUB_MODEL_CHEAP and
+ * AIHUB_MODEL_STRONG, else `subagentModels: { cheap, strong }` in <config home>/settings.json. Not set: the subagent uses the
+ * model of the chat that starts it (opencode's own default), so a colleague with another provider needs no setting.
+ */
+export function subagentModels(env: NodeJS.ProcessEnv): { cheap?: string; strong?: string } {
+  let file: { cheap?: unknown; strong?: unknown } = {};
+  try {
+    file = (JSON.parse(readFileSync(join(configHome(env), "settings.json"), "utf8")) as { subagentModels?: typeof file }).subagentModels ?? {};
+  } catch {
+    /* no settings file */
+  }
+  const pick = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  return { cheap: pick(env.AIHUB_MODEL_CHEAP) ?? pick(file.cheap), strong: pick(env.AIHUB_MODEL_STRONG) ?? pick(file.strong) };
+}
+
+/** An agent file's `model: "{{aihub.model.cheap|strong}}"` line: the configured model, or no line at all. */
+export function withModels(content: string, models: { cheap?: string; strong?: string }): string {
+  return content.replace(/^model: "\{\{aihub\.model\.(cheap|strong)\}\}"\r?\n/m, (_m, tier: "cheap" | "strong") => (models[tier] ? `model: ${JSON.stringify(models[tier])}\n` : ""));
+}
+
 /** The optional aihub agents of one client (agents/<source> in the pack). */
-export function agentEntries(source: AgentSource, version = cliVersion()): Entry[] {
+export function agentEntries(source: AgentSource, version = cliVersion(), env: NodeJS.ProcessEnv = {}): Entry[] {
   const src = join(packRoot(), "agents", source);
   if (!existsSync(src)) return [];
-  return listFiles(src).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
+  const models = subagentModels(env);
+  return listFiles(src).map((rel) => ({ rel, content: stamp(rel, withModels(readPackFile(join(src, rel)), models), version) }));
 }
 
 export interface ClientReport {
@@ -179,7 +202,7 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
     if (d.commands) out.push({ client: c, dir: d.commands.dir, results: installEntries(d.commands.dir, commandEntries(d.commands.source, version), version) });
     const wantAgents = opts.agents === "installed" ? clientHasAgents(env, c) : opts.agents !== false;
     if (d.agents && wantAgents) {
-      out.push({ client: c, dir: d.agents.dir, results: installEntries(d.agents.dir, agentEntries(d.agents.source, version), version) });
+      out.push({ client: c, dir: d.agents.dir, results: installEntries(d.agents.dir, agentEntries(d.agents.source, version, env), version) });
       // opencode changed from 1.x to 2.x (or back): take our unmodified files out of the folder of the other format
       if (d.agents.other && Object.keys(readManifest(d.agents.other).files).length) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
     }
