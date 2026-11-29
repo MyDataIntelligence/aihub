@@ -130,6 +130,16 @@ export function commandEntries(source: "opencode" | "copilot", version = cliVers
   return listFiles(src).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
 }
 
+/** The opencode plugins (plugins/opencode in the pack): the run state of a story says when opencode waits for the user. */
+export function pluginEntries(version = cliVersion()): Entry[] {
+  const src = join(packRoot(), "plugins", "opencode");
+  if (!existsSync(src)) return [];
+  return listFiles(src).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
+}
+
+/** opencode loads `{plugin,plugins}/*.{ts,js}` from its config folder (the folder above `skills`). */
+const opencodePluginDir = (skillsDir: string) => join(dirname(skillsDir), "plugin");
+
 /** The optional aihub agents of one client (agents/<source> in the pack). */
 export function agentEntries(source: AgentSource, version = cliVersion()): Entry[] {
   const src = join(packRoot(), "agents", source);
@@ -171,6 +181,7 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
       if (d.agents.other && Object.keys(readManifest(d.agents.other).files).length) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
     }
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [ensureSkillsPermission(env)] });
+    if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: installEntries(opencodePluginDir(d.skills), pluginEntries(version), version) });
   }
   return out;
 }
@@ -184,6 +195,7 @@ export function uninstallClients(clients: Client[], env: NodeJS.ProcessEnv, opts
     if (d.agents) out.push({ client: c, dir: d.agents.dir, results: uninstallDir(d.agents.dir) });
     if (d.agents?.other && existsSync(join(d.agents.other, MANIFEST))) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [removeSkillsPermission(env)] });
+    if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: uninstallDir(opencodePluginDir(d.skills)) });
   }
   return out;
 }
