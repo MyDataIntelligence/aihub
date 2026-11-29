@@ -27,11 +27,12 @@ A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-t
 | "kan dit?", Terraform | research |
 
 ## Where was I (new chat, compaction, "ga verder")
-One call: `aihub status` (story, PR, its pipeline, threads, working tree, `Last time:` = the last aihub step on THIS branch, private note, `Next step:`). Not also `status --resume` or `pipeline status`; no files or `team.yaml` first. Answer in two or three lines: where it stands, the next step. Then stop; do it only when asked to continue.
+One call: `aihub status` (story, PR, pipeline, threads, working tree, `Last time:` = the last aihub step on THIS branch, private note, `Next step:`). Not also `status --resume` or `pipeline status`; no files or `team.yaml` first. Answer in 2-3 lines: where it stands, the next step. Then stop, unless asked to continue.
+- Pasted `aihub resume --id N`: run that. "Nieuw gesprek", or summarised twice: `aihub handoff --new-chat`, give its line.
 - Offline or not signed in: `aihub status --resume` (local journal). A worktree set: `aihub status --all-repos`.
 - Only the story id: `aihub story recall --id 123`; only words: `aihub story search "<words>"`, then recall the fitting one.
 - Park a decision: `aihub note add "<why>"`; the next status shows it.
-The journal (`<git dir>/aihub/journal.md`) is the CLI's: never read or edit it. Nothing recorded yet: the live state is the answer. Never invent what was done before.
+Never read or edit the journal (`<git dir>/aihub/journal.md`). Nothing recorded yet: the live state is the answer. Never invent what was done before.
 
 ## Standup and handoff
 `aihub standup` (since yesterday, on a Monday since Friday; `--since today`, `--since 3d`): show its 3 to 5 lines as they are, add nothing. `aihub handoff --to <name>` (open PRs with votes, threads, builds, stories, unpushed branches, watches, failing runs); `--clipboard`, `--wiki` (`--wiki-page <path>`) only on request, the one write. A part the CLI cannot read is left out; Fabric runs are not in it.

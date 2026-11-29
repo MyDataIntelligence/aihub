@@ -36,6 +36,13 @@ The same fields plus:
 
 `pr` is `null` or `{id, title, status, draft, url, reviewers:[{name, vote, voteName, required}]}` (other fields as before: `repo, branch, story, pipeline, checks, openThreads, dirty, unpushed, notes, done, next, warnings`).
 
+## `aihub resume [--id <story>] --json` and `aihub handoff --new-chat --json`
+
+`resume`: `{handoffFile, handoff, now}`: the handoff of the previous chat (markdown, or `null` when there is none from the last 7 days) and
+the live lines of `status --resume` (`null` outside a repository). `handoff --new-chat`: `{file, line, text}`: where the handoff was written,
+the line to paste into the new chat and the handoff itself. A story's run state (`.aihub-run-<id>.json`) gets
+`newChat: {at, contextTokens, costEuro, compactions, line, handoff}` when aihub suggested a new chat while its goal was active.
+
 ## `aihub watch events [--limit N] [--since <30s|5m|2h>] [--json]`
 
 The events that `aihub watch --pr` and `aihub watch --mine` recorded (store `$AIHUB_HOME/events`, default `~/.aihub/events`), newest first, default limit 20. `--since` needs a unit. Array of:
