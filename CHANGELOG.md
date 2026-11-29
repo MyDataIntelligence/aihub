@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- The repository's own guidelines reach the agent: `aihub guidelines show` follows the links of a matching `.github/instructions/*.instructions.md` one level deep (as Copilot does; an `AGENTS.md` link only into `.github/guidelines/`) and gives only the `## Rules` section of a linked guideline, an indented continuation line as part of its rule, about 1500 tokens at most (each source keeps its first rules and names how many more it has). Globs work as in VS Code (`scripts/**/*.py` also fits `scripts/x.py`, `{a,b}`). team.yaml `guidelines.files` takes `{ path, applyTo }`. A rule may carry `<!-- check: forbid|require "regex" in glob [except glob] -->`, which `guidelines check` notes on the changed lines. New `aihub guidelines lint` (also in `aihub doctor`): an `applyTo` that fits no file, dead links, no `## Rules`, rules over several lines or in a table, guidelines over about 600 words.
 - The team's logging choices as the default: a file that already prints everywhere keeps its print style (no note there; new files and files with the team logger still get one), a `logging.getLogger` line you change becomes `get_logger(__name__)`, `configure_logging` only in `main()` or under `if __name__ == "__main__"` (a module-level call is a note, also in a script), and error messages follow the language of the file. New team.yaml keys `guidelines.logging.keepPrintStyleInPrintFiles` and `guidelines.errors.messageLanguage`.
 
 ## 1.17.2

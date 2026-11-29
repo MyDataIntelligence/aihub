@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { commands, main } from "../src/router.js";
-import { addedLines, applyToOf, codeRulesSettings, collectGuidelines, formatGuidelines, guidelinesSettings, parseLinterOutput, rulesOf } from "../src/lib/guidelines.js";
+import { addedLines, applyToOf, codeRulesSettings, collectGuidelines, formatGuidelines, globMatches, guidelinesSettings, lintGuidelines, parseLinterOutput, RULES_BUDGET_CHARS, rulesOf } from "../src/lib/guidelines.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -90,7 +90,8 @@ describe("aihub guidelines show: the rules for the files you are about to change
     expect(applyToOf("- no front matter")).toEqual([]);
     expect(rulesOf("# t\n\n* one\n2) two\nplain\n", "x.md").map((r) => r.text)).toEqual(["one", "two"]);
     expect(rulesOf("# t\nonly prose here\n", "x.md")).toEqual([{ text: "only prose here", source: "x.md:2" }]);
-    expect(guidelinesSettings({ guidelines: ["a.md"] } as never)).toEqual({ files: ["a.md"], linters: [] });
+    expect(guidelinesSettings({ guidelines: ["a.md"] } as never)).toEqual({ files: [{ path: "a.md", applyTo: [] }], linters: [] });
+    expect(guidelinesSettings({ guidelines: { files: [{ path: "py.md", applyTo: "**/*.py, scripts/**" }] } } as never).files).toEqual([{ path: "py.md", applyTo: ["**/*.py", "scripts/**"] }]);
     const s = guidelinesSettings({ guidelines: { files: ["a.md"], linters: ["ruff", { name: "stub", command: "node s.js {files}", files: ["**/*.txt"] }] } } as never);
     expect(s.linters.map((l) => l.name)).toEqual(["ruff", "stub"]);
     expect(s.linters[0].files).toEqual(["**/*.py"]);
@@ -321,5 +322,128 @@ describe("error handling, logging and reuse: in guidelines show, and as notes in
     expect(d).toMatchObject({ logger: { from: "none" }, preferExistingFiles: true });
     expect(Object.keys(d.levels)).toEqual(["debug", "info", "warning", "error"]);
     expect(codeRulesSettings({ guidelines: ["docs/x.md"] } as never).messageStyle).toBe(d.messageStyle);
+  });
+});
+
+describe("repository guidelines reach the agent: links followed, globs as in VS Code, only the rules, lint", () => {
+  /** an .instructions.md that only links to a guideline file, the way Copilot reads them */
+  function linkWorld() {
+    const { dir } = makeRepo();
+    for (const [k, v] of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"]]) sh(dir, ["config", k, v]);
+    write(dir, ".github/instructions/python.instructions.md", '---\napplyTo: "scripts/**/*.py"\n---\n- For Python code, read and follow [Python guidelines](../guidelines/python.md).\n');
+    write(
+      dir,
+      ".github/guidelines/python.md",
+      [
+        "# Python",
+        "",
+        "Why we write it this way, with an example:",
+        "",
+        "- an example item that is no rule",
+        "",
+        "## Rules",
+        "",
+        "- Reuse a helper before you write a new one.",
+        "- Nothing runs at import time: no network, no environment reads",
+        "  outside main().",
+        '- Never write ##vso lines yourself; use the ado helper. <!-- check: forbid "##vso\\[" in scripts/**/*.py except scripts/ado.py -->',
+        "",
+        "## Examples",
+        "",
+        "- also not a rule",
+      ].join("\n"),
+    );
+    write(dir, "AGENTS.md", "# Repo\n\n- Keep changes small.\n- Pipelines: [pipeline rules](.github/guidelines/pipelines.md) and [the readme](README.md).\n");
+    write(dir, ".github/guidelines/pipelines.md", "## Rules\n\n- Pin task versions.\n");
+    write(dir, "scripts/x.py", "def main():\n    return 1\n");
+    write(dir, "scripts/ado.py", "def log(m):\n    print('##vso[task.logissue]' + m)\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-q", "-m", "guidance"]);
+    sh(dir, ["push", "-q", "origin", "main"]);
+    sh(dir, ["fetch", "-q", "origin"]);
+    return dir;
+  }
+
+  it("globs: ** spans zero or more folders and {a,b} works, like VS Code", () => {
+    expect(globMatches("scripts/**/*.py", "scripts/x.py")).toBe(true);
+    expect(globMatches("scripts/**/*.py", "scripts/a/b/x.py")).toBe(true);
+    expect(globMatches("scripts/**/*.py", "other/x.py")).toBe(false);
+    expect(globMatches("**/*.py", "x.py")).toBe(true);
+    expect(globMatches("scripts/*.py", "scripts/a/x.py")).toBe(false);
+    expect(globMatches("**/*.{yml,yaml}", "cicd/a.yaml")).toBe(true);
+    expect(globMatches("{src,lib}/**", "lib/a/b.ts")).toBe(true);
+    expect(globMatches("tests/**", "tests/a.py")).toBe(true);
+  });
+
+  it("show follows the link of a matching .instructions.md (and an AGENTS.md link into .github/guidelines), only the ## Rules section, a rule over two lines as one", () => {
+    const dir = linkWorld();
+    const r = collectGuidelines(dir, ["scripts/x.py"], {});
+    const text = formatGuidelines(r);
+    expect(text).toContain("[.github/guidelines/python.md] (via .github/instructions/python.instructions.md)");
+    expect(text).toContain("- Reuse a helper before you write a new one. (9)");
+    expect(text).toContain("- Nothing runs at import time: no network, no environment reads outside main(). (10)");
+    expect(text).toContain("- Never write ##vso lines yourself; use the ado helper. (12)");
+    expect(text).not.toContain("an example item");
+    expect(text).not.toContain("also not a rule");
+    expect(text).toContain("[.github/guidelines/pipelines.md] (via AGENTS.md)");
+    expect(text).not.toContain("README.md]");
+    expect(r.rules.find((x) => x.text.startsWith("Never write"))!.check).toEqual({ mode: "forbid", pattern: "##vso\\[", in: ["scripts/**/*.py"], except: ["scripts/ado.py"] });
+    // a file the instructions do not apply to does not get the Python guideline
+    expect(formatGuidelines(collectGuidelines(dir, ["docs/a.md"], {}))).not.toContain("python.md");
+  });
+
+  it("the budget: every source keeps its first rules and names how many more are in the file", () => {
+    const dir = linkWorld();
+    write(dir, ".github/guidelines/python.md", `## Rules\n\n${Array.from({ length: 200 }, (_, i) => `- Rule number ${i} says something long enough to count against the budget of the call.`).join("\n")}\n`);
+    const r = collectGuidelines(dir, ["scripts/x.py"], {});
+    const text = formatGuidelines(r).split("[error handling")[0];
+    expect(text.length).toBeLessThan(RULES_BUDGET_CHARS + 1500);
+    expect(r.more[0].path).toBe(".github/guidelines/python.md");
+    expect(text).toMatch(/- … \d+ more rule\(s\) in \.github\/guidelines\/python\.md: read them there/);
+  });
+
+  it("team.yaml files with applyTo count only for their files", () => {
+    const dir = linkWorld();
+    write(dir, "docs/sql.md", "- Uppercase SQL keywords.\n");
+    const team = { guidelines: { files: [{ path: "docs/sql.md", applyTo: "**/*.sql" }] } };
+    expect(formatGuidelines(collectGuidelines(dir, ["models/a.sql"], team as never))).toContain("Uppercase SQL keywords");
+    expect(formatGuidelines(collectGuidelines(dir, ["scripts/x.py"], team as never))).not.toContain("Uppercase SQL keywords");
+  });
+
+  it("check: a guideline's forbid marker notes the changed lines (the except file stays out); the same rules as show", async () => {
+    const dir = linkWorld();
+    sh(dir, ["switch", "-q", "-c", "feature/4740-vso"]);
+    write(dir, "scripts/x.py", "def main():\n    print('##vso[task.setvariable variable=a]1')\n    return 1\n");
+    write(dir, "scripts/ado.py", "def log(m):\n    print('##vso[task.logissue]' + m)\n    print('##vso[task.complete]')\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx, commands)).toBe(0);
+    const j = JSON.parse(lines[0]);
+    const g = j.notes.filter((n: { source: string }) => n.source === "guideline");
+    expect(g).toEqual([{ source: "guideline", file: "scripts/x.py", line: 2, message: "Never write ##vso lines yourself; use the ado helper. (.github/guidelines/python.md:12)" }]);
+    expect(j.rules.map((r: { text: string }) => r.text)).toContain("Reuse a helper before you write a new one.");
+  });
+
+  it("lint: applyTo that fits no file, a dead link, no ## Rules, a rule over several lines, rules in a table, too many words", async () => {
+    const dir = linkWorld();
+    write(dir, ".github/instructions/sql.instructions.md", '---\napplyTo: "models/**/*.sql"\n---\n- Read [SQL](../guidelines/sql.md) and [gone](../guidelines/gone.md).\n');
+    write(dir, ".github/guidelines/sql.md", `# SQL\n\n| rule | why |\n|---|---|\n| upper case | readable |\n\n${"word ".repeat(650)}\n`);
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-q", "-m", "more guidance"]);
+    const found = lintGuidelines(dir, {}).map((f) => `${f.file}${f.line ? `:${f.line}` : ""} ${f.message}`);
+    expect(found).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^\.github\/instructions\/sql\.instructions\.md applyTo models\/\*\*\/\*\.sql fits no file/),
+        expect.stringMatching(/^\.github\/instructions\/sql\.instructions\.md the link to \.github\/guidelines\/gone\.md goes nowhere/),
+        expect.stringMatching(/^\.github\/guidelines\/sql\.md no ## Rules section/),
+        expect.stringMatching(/^\.github\/guidelines\/sql\.md \d+ words/),
+        expect.stringMatching(/^\.github\/guidelines\/python\.md:11 a rule over several lines/),
+      ]),
+    );
+    write(dir, ".github/guidelines/pipelines.md", "## Rules\n\n| rule |\n|---|\n| Pin task versions. |\n");
+    expect(lintGuidelines(dir, {}).some((f) => f.file === ".github/guidelines/pipelines.md" && /in a table/.test(f.message))).toBe(true);
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "lint"], ctx, commands)).toBe(1);
+    expect(lines.join("\n")).toMatch(/^\d+ problem\(s\) in the guidance files:/);
+    expect(errs.join("\n")).toContain("run aihub guidelines lint again");
   });
 });
