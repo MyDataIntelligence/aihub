@@ -30,7 +30,53 @@ export interface GuidelinesResult {
   paths: string[];
   sources: GuidelineSource[];
   rules: GuidelineRule[];
+  /** error handling, logging and reuse: from team.yaml, else the defaults; always given */
+  codeRules: CodeRules;
 }
+
+/**
+ * The team's standard for error handling, logging and reuse (team.yaml `guidelines.logging`, `guidelines.errors`,
+ * `guidelines.reuse`). Every key is optional: the defaults are a generic good standard, and without a logger in team.yaml
+ * the repository's own shared logger module is looked up.
+ */
+export interface CodeRules {
+  logger: {
+    /** repository path of the shared logger module, when known */
+    module?: string;
+    /** the import line code uses for it, when known */
+    importLine?: string;
+    /** where it came from */
+    from: "team.yaml" | "repository" | "none";
+    /** the module offers a logger function (get_logger and the like): then a plain logging.getLogger beside it is a note */
+    offersLoggerFunction: boolean;
+    /** its public functions (at most 4), so the agent knows what to call */
+    functions?: string[];
+    /** the line that gives a module its logger, e.g. LOGGER = get_logger(__name__) */
+    getLoggerCall?: string;
+    /** the call that configures logging, made once in the entrypoint only, e.g. configure_logging(level) */
+    configureInEntrypoint?: string;
+    /** the environment variable that turns debug logging on, e.g. APP_DEBUG */
+    debugFlagEnvVar?: string;
+  };
+  /** large payloads (JSON, definitions) only at debug level */
+  payloadsOnlyAtDebug: boolean;
+  /** what each log level is for */
+  levels: Record<string, string>;
+  /** globs where print() is fine (scripts that talk to a terminal, tests) */
+  printAllowedIn: string[];
+  /** how an error message reads */
+  messageStyle: string;
+  preferExistingFiles: boolean;
+}
+
+export const DEFAULT_LOG_LEVELS: Record<string, string> = {
+  debug: "details to find a fault (payloads, ids)",
+  info: "one line per step the user sees (start, done, counts)",
+  warning: "unusual, the run goes on; say what to check",
+  error: "failed; what went wrong and what to change",
+};
+export const DEFAULT_MESSAGE_STYLE = "what went wrong (with the value) and what to change (file, key or parameter, a valid example)";
+const DEFAULT_PRINT_ALLOWED = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"];
 
 export interface GuidelinesSettings {
   files: string[];
@@ -80,6 +126,156 @@ export function guidelinesSettings(team: TeamConfig): GuidelinesSettings {
 }
 
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
+
+const objectAt = (o: unknown, key: string): Record<string, unknown> => {
+  const v = o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>)[key] : undefined;
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+};
+const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+/** `guidelines.logging`, `guidelines.errors` and `guidelines.reuse` of team.yaml over the defaults (the logger is looked up later). */
+export function codeRulesSettings(team: TeamConfig): CodeRules {
+  const g = (team as Record<string, unknown>).guidelines;
+  const logging = objectAt(g, "logging");
+  const errors = objectAt(g, "errors");
+  const reuse = objectAt(g, "reuse");
+  const levels = { ...DEFAULT_LOG_LEVELS };
+  for (const [k, v] of Object.entries(objectAt(logging, "levels"))) if (text(v)) levels[k] = text(v);
+  const module = text(logging.sharedLoggerModule) ? norm(text(logging.sharedLoggerModule)) : undefined;
+  const importLine = text(logging.sharedLoggerImport) || undefined;
+  const opt = (k: string) => text(logging[k]) || undefined;
+  return {
+    logger: {
+      module,
+      importLine,
+      from: module || importLine ? "team.yaml" : "none",
+      offersLoggerFunction: Boolean(importLine && /\b(get|make|create|setup|build)_?logger\b/i.test(importLine)),
+      getLoggerCall: opt("getLoggerCall"),
+      configureInEntrypoint: opt("configureInEntrypoint"),
+      debugFlagEnvVar: opt("debugFlagEnvVar"),
+    },
+    payloadsOnlyAtDebug: logging.payloadsOnlyAtDebug !== false,
+    levels,
+    printAllowedIn: asList(logging.printAllowedIn).length ? asList(logging.printAllowedIn) : DEFAULT_PRINT_ALLOWED,
+    messageStyle: text(errors.messageStyle) || DEFAULT_MESSAGE_STYLE,
+    preferExistingFiles: reuse.preferExistingFiles !== false,
+  };
+}
+
+const isTestFile = (p: string) => /(^|\/)(tests?|testing)\//i.test(p) || /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.py$/i.test(p);
+/** a module that sets up logging for others: a word of its name is log, logs, logger or logging (not "catalog"), and it creates loggers or handlers */
+const LOGGER_NAME = /(^|\/)(?:[^/]*[_-])?(log|logs|logger|loggers|logging)(?:[_-][^/]*)?\.py$/i;
+const LOGGER_BODY = /logging\.(getLogger|config|Formatter|StreamHandler|basicConfig)|def\s+\w*(logger|logging)\w*\s*\(/i;
+const LOGGER_FUNCTION = /^def\s+((?:get|make|create|setup|build)_?logger)\s*\(/im;
+
+/** The public top-level functions of a Python module, at most 4. */
+const publicFunctions = (body: string): string[] => [...body.matchAll(/^def\s+([A-Za-z]\w*)\s*\(/gm)].map((m) => m[1]).slice(0, 4);
+
+/** The number of leading path segments two repository paths share. */
+const sharedDepth = (a: string, b: string): number => {
+  const x = a.split("/").slice(0, -1);
+  const y = b.split("/").slice(0, -1);
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  return i;
+};
+
+/**
+ * The repository's shared logger module for `paths`: a tracked Python file named *log*.py (not a test) that creates
+ * loggers or handlers, the one nearest to the files; and the import line the other files already use for it (the most
+ * common one). Two git calls, only when a Python file is involved.
+ */
+export function findSharedLogger(root: string, paths: string[]): CodeRules["logger"] | undefined {
+  const py = paths.filter((p) => p.endsWith(".py"));
+  if (!py.length) return undefined;
+  const tracked = git(root, ["ls-files", "-z", "--", "*.py"], { allowFail: true }).split("\0").filter(Boolean);
+  const candidates = tracked
+    .filter((p) => LOGGER_NAME.test(p) && !isTestFile(p))
+    .map((p) => ({ p, body: read(join(root, p)) ?? "" }))
+    .filter((c) => LOGGER_BODY.test(c.body));
+  if (!candidates.length) return undefined;
+  const score = (p: string) => Math.max(...py.map((f) => sharedDepth(p, f)));
+  candidates.sort((a, b) => score(b.p) - score(a.p) || a.p.split("/").length - b.p.split("/").length || a.p.localeCompare(b.p));
+  const best = candidates[0];
+  const stem = best.p.split("/").pop()!.replace(/\.py$/, "");
+  const uses = git(root, ["grep", "-h", "-E", `^\\s*(from\\s+[A-Za-z0-9_.]*\\b${stem}\\s+import\\s+.+|import\\s+[A-Za-z0-9_.]*\\b${stem}\\b.*)$`, "--", "*.py"], { allowFail: true })
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const count = new Map<string, number>();
+  for (const u of uses) count.set(u, (count.get(u) ?? 0) + 1);
+  // a module imports the logger function; the entrypoint also imports the configure call: the import with the logger function first
+  const getter = LOGGER_FUNCTION.exec(best.body)?.[1];
+  const hasGetter = (line: string) => (getter && new RegExp(`\\b${getter}\\b`).test(line) ? 1 : 0);
+  const importLine = [...count.entries()].sort((a, b) => hasGetter(b[0]) - hasGetter(a[0]) || b[1] - a[1] || a[0].length - b[0].length)[0]?.[0];
+  return { module: best.p, importLine, from: "repository", offersLoggerFunction: LOGGER_FUNCTION.test(best.body), functions: publicFunctions(best.body) };
+}
+
+/** What the logger module itself tells: the logger line the files use, its configure function and its debug variable. */
+function fillFromModule(root: string, l: CodeRules["logger"], body: string): void {
+  const fns = [...body.matchAll(/^def\s+([A-Za-z]\w*)\s*\(/gm)].map((m) => m[1]);
+  const getter = fns.find((f) => /^(get|make|create|build)_?logger$/i.test(f));
+  if (!l.getLoggerCall && getter) {
+    const uses = git(root, ["grep", "-h", "-E", `^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*${getter}\\(`, "--", "*.py"], { allowFail: true })
+      .split("\n")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const count = new Map<string, number>();
+    for (const u of uses) count.set(u, (count.get(u) ?? 0) + 1);
+    l.getLoggerCall = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? `LOGGER = ${getter}(__name__)`;
+  }
+  const configure = fns.find((f) => /^(configure|setup|set_up|init|initialize)_?(logging|logger|logs)$/i.test(f));
+  if (!l.configureInEntrypoint && configure) l.configureInEntrypoint = `${configure}(...)`;
+  const debugVar = /["']([A-Z][A-Z0-9_]*DEBUG[A-Z0-9_]*)["']/.exec(body)?.[1];
+  if (!l.debugFlagEnvVar && debugVar) l.debugFlagEnvVar = debugVar;
+}
+
+/** The code rules for `paths`: team.yaml first; no logger there, then the repository's own. */
+export function codeRulesFor(root: string, paths: string[], team: TeamConfig): CodeRules {
+  const r = codeRulesSettings(team);
+  if (r.logger.from === "none") {
+    const found = findSharedLogger(root, paths);
+    if (found) {
+      r.logger = { ...found, getLoggerCall: r.logger.getLoggerCall, configureInEntrypoint: r.logger.configureInEntrypoint, debugFlagEnvVar: r.logger.debugFlagEnvVar };
+      fillFromModule(root, r.logger, read(join(root, found.module!)) ?? "");
+    }
+  } else if (r.logger.module) {
+    const body = read(join(root, r.logger.module)) ?? "";
+    r.logger.offersLoggerFunction ||= LOGGER_FUNCTION.test(body);
+    if (body) {
+      r.logger.functions = publicFunctions(body);
+      fillFromModule(root, r.logger, body);
+    }
+  }
+  return r;
+}
+
+/** The code rules as a few lines for `guidelines show` (and so for every contract and subagent briefing built from it). */
+export function formatCodeRules(r: CodeRules, paths: string[]): string[] {
+  const from = r.logger.from === "team.yaml" ? "team.yaml" : r.logger.from === "repository" ? "found in the repository" : "";
+  const out = ["[error handling, logging and reuse] (team.yaml guidelines.logging/errors/reuse or the default)"];
+  if (paths.some((p) => p.endsWith(".py"))) {
+    if (r.logger.module || r.logger.importLine) {
+      const how = r.logger.importLine ? `\`${r.logger.importLine}\`` : `the module ${r.logger.module}`;
+      const offers = r.logger.functions?.length ? `, offers ${r.logger.functions.join(", ")}` : "";
+      out.push(`- Log through the team logger: ${how}${r.logger.module && r.logger.importLine ? ` (${r.logger.module}${offers}, ${from})` : ` (${from}${offers})`}; no print(), no own basicConfig or handlers.`);
+      const payloadFn = r.logger.functions?.find((f) => /payload/i.test(f));
+      const setup = [
+        r.logger.getLoggerCall ? `\`${r.logger.getLoggerCall}\` per module` : "",
+        r.logger.configureInEntrypoint ? `\`${r.logger.configureInEntrypoint}\` only in the entrypoint` : "",
+        r.logger.debugFlagEnvVar ? `debug on with ${r.logger.debugFlagEnvVar}=true, never a fixed level` : "",
+        r.payloadsOnlyAtDebug ? `big payloads only at debug${payloadFn ? ` (${payloadFn})` : ""}` : "",
+      ].filter(Boolean);
+      if (setup.length) out.push(`- Logger setup: ${setup.join("; ")}.`);
+    } else out.push("- No shared logger module found: log the way the nearby files do (logging.getLogger(__name__)); no print() outside scripts and tests.");
+  } else out.push("- Log through the logger the repository already uses; no print/console.log for what the user must read.");
+  out.push(`- Log levels: ${Object.entries(r.levels).map(([k, v]) => `${k} = ${v}`).join("; ")}.`);
+  out.push(
+    `- Error messages and error logs: ${r.messageStyle}. E.g. "pipeline_name '_orders' starts with '_': set file_name_prefix to a name starting with a letter". Never a bare raise.`,
+  );
+  if (r.preferExistingFiles) out.push("- Reuse first: search for an existing file or function and extend it; a new file only when nothing fits, or for a rename.");
+  return out;
+}
 
 /** A repository path matches a glob; "**\/x" also matches "x" at the root. */
 export function globMatches(glob: string, path: string): boolean {
@@ -208,12 +404,13 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
       rules.push(r);
     }
   }
-  return { paths, sources: [...sources.values()], rules };
+  return { paths, sources: [...sources.values()], rules, codeRules: codeRulesFor(root, paths, team) };
 }
 
-/** The compact text: per source the files it applies to (when not all) and its rules. */
+/** The compact text: per source the files it applies to (when not all) and its rules; then error handling, logging and reuse. */
 export function formatGuidelines(r: GuidelinesResult): string {
-  if (!r.sources.length) return `No guidelines found for ${r.paths.join(", ")}.`;
+  const code = formatCodeRules(r.codeRules, r.paths);
+  if (!r.sources.length) return [`No guideline files found for ${r.paths.join(", ")}.`, ...code].join("\n");
   const lines = [`Guidelines for ${r.paths.length} file(s); on a conflict the nearest AGENTS.md wins.`];
   for (const s of r.sources) {
     const own = r.rules.filter((x) => x.source.startsWith(`${s.path}:`));
@@ -222,7 +419,7 @@ export function formatGuidelines(r: GuidelinesResult): string {
     lines.push(`[${s.path}]${scope}`);
     for (const x of own) lines.push(`- ${x.text} (${x.source.slice(s.path.length + 1)})`);
   }
-  return lines.join("\n");
+  return [...lines, ...code].join("\n");
 }
 
 export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean }): string {
@@ -288,6 +485,74 @@ export function parseLinterOutput(name: string, out: string, root: string): Find
   });
 }
 
+/** Words that tell the reader what to do; a message without one (and without a "; ..." second part) only says what broke. */
+const ACTION_WORDS =
+  // "must" or "should" alone only repeat the rule; the reader needs the action
+  /\b(set|fill|use|add|change|check|pass|give|provide|supply|enter|update|fix|configure|ensure|run|rename|remove|choose|create|install|zet|vul|gebruik|voeg|pas|controleer|kies|geef|maak|draai|wijzig|hernoem)\b/i;
+/** The message of a raise or an error log on this line (the next lines when the call opens there), or "" without a message. */
+function messageAt(lines: string[], i: number): string | undefined {
+  const call = lines.slice(i, i + 4).join(" ");
+  const m = /^\s*(?:raise\s+[\w.]+\s*\(|[\w.]*(?:log|logger|LOGGER)\w*\.(?:error|exception|critical)\s*\()\s*(?:[rbuf]{0,2})(["'])((?:\\.|(?!\1).)*)\1/i.exec(call);
+  return m ? m[2] : undefined;
+}
+const guides = (msg: string) => ACTION_WORDS.test(msg) || /;\s*\S|\s[-–]\s\S|:\s+\S.*\b(to|naar|met|in)\b/.test(msg);
+
+/**
+ * Facts about error handling, logging and reuse on the changed lines (never a failure): print() and an own logging setup
+ * beside the team logger, a raise or an error log that says what broke but not what to do, and a new file next to a file
+ * that already fits. Python only, except the new-file check.
+ */
+export function codeNotes(root: string, o: { files: string[]; added: Map<string, Set<number>>; newFiles: Set<string>; base: string; rules: CodeRules }): Finding[] {
+  const notes: Finding[] = [];
+  const { rules } = o;
+  const loggerName = rules.logger.importLine ? `\`${rules.logger.importLine}\`` : rules.logger.module ? rules.logger.module : "the repository's logger";
+  const stem = rules.logger.module?.split("/").pop()?.replace(/\.py$/, "");
+  for (const f of o.files.filter((x) => x.endsWith(".py"))) {
+    const body = read(join(root, f));
+    if (body === undefined) continue;
+    const lines = body.replace(/\r\n/g, "\n").split("\n");
+    const isNew = o.newFiles.has(f);
+    const changed = isNew ? lines.map((_, i) => i + 1) : [...(o.added.get(f) ?? [])].sort((a, b) => a - b);
+    const isLoggerModule = f === rules.logger.module;
+    const importsTeamLogger = stem ? new RegExp(`\\b${stem}\\b`).test(body) : false;
+    const printOk = rules.printAllowedIn.some((g) => globMatches(g, f)) || isTestFile(f);
+    const isEntrypoint = /__name__\s*==\s*["']__main__["']/.test(body);
+    const configureFn = /^([A-Za-z_][\w.]*)\s*\(/.exec(rules.logger.configureInEntrypoint ?? "")?.[1]?.split(".").pop();
+    for (const n of changed) {
+      const l = lines[n - 1] ?? "";
+      if (/^\s*#/.test(l)) continue;
+      if (/(^|[^\w.])print\s*\(/.test(l) && !printOk)
+        notes.push({ source: "logging", file: f, line: n, message: `print() on a changed line: log through ${loggerName} (info for what the user should see)` });
+      if (!isLoggerModule && /logging\.basicConfig\s*\(|logging\.(StreamHandler|FileHandler)\s*\(|\.addHandler\s*\(/.test(l))
+        notes.push({ source: "logging", file: f, line: n, message: `own logging setup: the team logger ${loggerName} does that; use it` });
+      if (!isLoggerModule && rules.logger.offersLoggerFunction && !importsTeamLogger && /logging\.getLogger\s*\(/.test(l))
+        notes.push({ source: "logging", file: f, line: n, message: `logging.getLogger beside the team logger: use ${loggerName}` });
+      if (!isLoggerModule && !isEntrypoint && configureFn && new RegExp(`(^|[^\\w.])${configureFn}\\s*\\(`).test(l) && !/^\s*def\s/.test(l))
+        notes.push({ source: "logging", file: f, line: n, message: `${configureFn}() outside the entrypoint: configure logging once, in the script's if __name__ == "__main__" part; a module only gets its logger` });
+      if (/^\s*raise\s+[\w.]+\s*(\(\s*\))?\s*(#.*)?$/.test(l))
+        notes.push({ source: "errors", file: f, line: n, message: `raise without a message: say ${rules.messageStyle}` });
+      const msg = messageAt(lines, n - 1);
+      if (msg !== undefined && !guides(msg))
+        notes.push({ source: "errors", file: f, line: n, message: `the message "${short(msg).slice(0, 80)}" says what broke, not what to do: add ${rules.messageStyle}` });
+    }
+  }
+  if (rules.preferExistingFiles) {
+    const tokens = (p: string) => (p.split("/").pop() ?? "").replace(/\.[^.]+$/, "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 4);
+    const dirs = new Map<string, string[]>();
+    for (const f of [...o.newFiles].filter((x) => !isTestFile(x)).sort()) {
+      const dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
+      if (!dirs.has(dir)) dirs.set(dir, git(root, ["ls-tree", "--name-only", o.base, dir ? `${dir}/` : "."], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean));
+      const ext = f.slice(f.lastIndexOf("."));
+      const mine = tokens(f);
+      const fits = dirs.get(dir)!.filter((e) => e !== f && e.endsWith(ext) && !isTestFile(e) && tokens(e).some((t) => mine.some((m) => m.startsWith(t.slice(0, 5)) || t.startsWith(m.slice(0, 5)))));
+      const logger = ext === ".py" && rules.logger.module && rules.logger.module !== f && LOGGER_NAME.test(f) ? rules.logger.module : undefined;
+      if (fits.length || logger)
+        notes.push({ source: "reuse", file: f, message: `new file while ${logger ?? fits.slice(0, 2).join(", ")} already exists: extend that unless it does not fit, and say why in the report` });
+    }
+  }
+  return notes;
+}
+
 const quote = (s: string) => (/^[\w./:@-]+$/.test(s) ? s : `"${s.replace(/"/g, '\\"')}"`);
 
 export interface CheckResult {
@@ -298,6 +563,9 @@ export interface CheckResult {
   /** linters that could not run (not installed, failed to start) */
   skipped: { name: string; why: string }[];
   rules: GuidelineRule[];
+  /** facts about error handling, logging and reuse on the changed lines; they never fail the check */
+  notes: Finding[];
+  codeRules: CodeRules;
 }
 
 export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boolean }): Promise<{ text: string; code: number }> {
@@ -336,8 +604,12 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
     }
     findings.push(...parseLinterOutput(l.name, out, root).filter((f) => mine.includes(f.file)).filter(onChanged));
   }
-  const rules = files.length ? collectGuidelines(root, files, team).rules : [];
-  const res: CheckResult = { base: target, baseReason: reason, files, findings, skipped, rules };
+  const collected = files.length ? collectGuidelines(root, files, team) : undefined;
+  const rules = collected?.rules ?? [];
+  const codeRules = collected?.codeRules ?? codeRulesSettings(team);
+  const added = git(root, ["diff", "--name-only", "--diff-filter=A", mb], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean);
+  const notes = codeNotes(root, { files: files.filter((f) => existsSync(join(root, f))), added: lines, newFiles: new Set([...added, ...untracked]), base: mb, rules: codeRules });
+  const res: CheckResult = { base: target, baseReason: reason, files, findings, skipped, rules, notes, codeRules };
   const code = findings.length ? 1 : 0;
   if (o.json) return { text: JSON.stringify(res), code };
   const out: string[] = [`${files.length} changed file(s) against ${target} (${reason}).`];
@@ -346,6 +618,10 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
     for (const f of findings) out.push(`- ${f.source}: ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`);
   } else out.push("No linter violations on the changed lines.");
   for (const s of skipped) out.push(`skipped ${s.name}: ${s.why}`);
+  if (notes.length) {
+    out.push(`${notes.length} note(s) on error handling, logging and reuse: the team rules for code you wrote. Fix each one now (its text says how), or name it in your report with the reason; they do not fail the check:`);
+    for (const n of notes) out.push(`- ${n.source}: ${n.file}${n.line ? `:${n.line}` : ""}: ${n.message}`);
+  }
   if (rules.length) {
     out.push("Check the changed lines against these rules yourself:");
     for (const r of rules) out.push(`- ${r.text} (${r.source})`);

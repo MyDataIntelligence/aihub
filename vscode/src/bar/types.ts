@@ -78,6 +78,10 @@ export interface BarSet {
   story?: number;
   label: string;
   repos: number;
+  /** the set's folder (for the tooltip) */
+  folder?: string;
+  /** what is in it, from the scan (no git process): per repository its name, the branch it is on and its folder; the bar adds ahead/behind and changes it knows */
+  members?: { name: string; branch: string; path: string; changes?: number; ahead?: number; behind?: number; pr?: number }[];
   /** this window shows it */
   open: boolean;
   /** the story is closed (as last seen); the menu offers Remove */

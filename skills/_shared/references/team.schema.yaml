@@ -152,6 +152,23 @@ guidelines:                       # optional. A list of repo files the agent rea
     - name: yamllint               #   or your own: a name, a command ({files} = the changed files) and the files it lints
       command: yamllint -f parsable {files}
       files: ["**/*.yml", "**/*.yaml"]
+  logging:                         #   how code logs; `aihub guidelines show` passes it to every agent, `check` notes deviations (optional)
+    sharedLoggerModule: common/logger.py   # repo path of the team's shared logger module; empty: aihub looks for a *log*.py module itself (optional)
+    sharedLoggerImport: "from common.logger import get_logger"   # the import line code uses for that logger (optional)
+    getLoggerCall: "LOGGER = get_logger(__name__)"   # the line that gives each module its logger; empty: the most common one in the repository (optional)
+    configureInEntrypoint: "configure_logging(level_from_env())"   # the call that configures logging, only in the script's if __name__ == "__main__" part (optional)
+    debugFlagEnvVar: APP_DEBUG     # environment variable that turns debug logging on (=true); empty: read from the logger module (optional)
+    payloadsOnlyAtDebug: true      # boolean, large payloads (JSON, definitions) only at debug level (optional)
+    levels:                        #   what each log level is for; a level left out keeps the default (optional)
+      debug: "details to find a fault (payloads, ids)"   # (optional)
+      info: "one line per step the user sees (start, done, counts)"   # (optional)
+      warning: "unusual, the run goes on; say what to check"   # (optional)
+      error: "failed; what went wrong and what to change"   # (optional)
+    printAllowedIn: ["tests/**", "scripts/cli/**"]   # list, globs where print() is fine; default: test files (optional)
+  errors:                          #   how error messages and error logs read (optional)
+    messageStyle: "what went wrong (with the value) and what to change (file, key or parameter, a valid example)"   # the rule shown to the agent (optional)
+  reuse:                           #   reuse before new files (optional)
+    preferExistingFiles: true      # boolean, extend an existing file or function first; a new file only when nothing fits; check notes a new file next to a similar one (optional)
 
 tests:                             # optional: used by `aihub test changed` (the tests that belong to the changed files)
   command: "pytest {tests}"        # command template; {tests} becomes the test files to run (default: pytest for .py, npx vitest run for JS/TS)

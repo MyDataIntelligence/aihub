@@ -13,6 +13,12 @@ aihub guidelines show --paths src/orders/export.py,src/orders/export.sql
 aihub guidelines check
 ```
 
+## Error handling, logging and reuse
+`guidelines show` always ends with the team's rules for these. Follow them also when the task does not mention them: log
+through the team logger (never `print()` in new code), every error message says what went wrong and what to change, and
+extend an existing file or function before you add a new file. `guidelines check` lists deviations as notes: fix each one, or
+name it in your report with the reason.
+
 ## What the CLI fills
 Which rule files apply to which file, the changed lines of the branch, the target branch and the team's linters. Do not look
 for them yourself.
