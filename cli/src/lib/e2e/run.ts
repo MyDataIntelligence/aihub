@@ -103,9 +103,25 @@ export const LIMIT_DENY = [
   "az pipelines release*",
 ];
 
-export function yoloConfig(storiesDir?: string): Record<string, unknown> {
+/**
+ * The set folder's own opencode.json that only names the chat's agent (opencode 2.0 has no `--agent` on its chat: `default_agent`
+ * chooses it). The bar writes it; YOLO keeps its agent and puts it back when YOLO goes off.
+ */
+export function agentOnlyOf(text: string): string | undefined {
+  try {
+    const j = JSON.parse(text) as Record<string, unknown>;
+    const keys = Object.keys(j).filter((k) => k !== "$schema");
+    return keys.length === 1 && keys[0] === "default_agent" && typeof j.default_agent === "string" ? j.default_agent : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const agentOnlyText = (agent: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: agent }, null, 2) + "\n";
+
+export function yoloConfig(storiesDir?: string, agent?: string): Record<string, unknown> {
   return {
     $schema: "https://opencode.ai/config.json",
+    ...(agent ? { default_agent: agent } : {}),
     permission: {
       edit: "allow",
       webfetch: "allow",
@@ -123,19 +139,26 @@ export function yolo(ctx: Ctx, o: { on: boolean; folder?: string }): { yolo: boo
   if (!folder) throw new BrowseError("badInput", "YOLO works in the folder of a story set; open the set first (or pass --folder)");
   const file = join(folder, "opencode.json");
   const mark = join(folder, MARK);
-  const text = JSON.stringify(yoloConfig(join(configHome(ctx.env), "stories")), null, 2) + "\n";
+  const stories = join(configHome(ctx.env), "stories");
+  const current = existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  // the agent the folder's chat starts with: from the agent-only file, or from YOLO's own file (the mark keeps it)
+  const markInfo = existsSync(mark) ? (JSON.parse(readFileSync(mark, "utf8")) as { agent?: string }) : {};
+  const agent = (current !== undefined ? agentOnlyOf(current) : undefined) ?? markInfo.agent;
+  const text = JSON.stringify(yoloConfig(stories, agent), null, 2) + "\n";
   if (o.on) {
-    if (existsSync(file) && !existsSync(mark) && readFileSync(file, "utf8") !== text) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
+    if (current !== undefined && !existsSync(mark) && current !== text && !agentOnlyOf(current)) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
     writeFileSync(file, text, "utf8");
-    writeFileSync(mark, JSON.stringify({ schema: 1, on: new Date((ctx.now ?? Date.now)()).toISOString() }) + "\n", "utf8");
+    writeFileSync(mark, JSON.stringify({ schema: 1, on: new Date((ctx.now ?? Date.now)()).toISOString(), ...(agent ? { agent } : {}) }) + "\n", "utf8");
     return { yolo: true, folder, file };
   }
-  if (!existsSync(file)) {
+  if (current === undefined || agentOnlyOf(current)) {
     rmSync(mark, { force: true });
     return { yolo: false, folder, file };
   }
-  if (readFileSync(file, "utf8") === text) {
-    rmSync(file, { force: true });
+  if (current === text) {
+    // YOLO off: the agent-only file comes back when there was one, else the file goes
+    if (agent) writeFileSync(file, agentOnlyText(agent), "utf8");
+    else rmSync(file, { force: true });
     rmSync(mark, { force: true });
     return { yolo: false, folder, file };
   }
