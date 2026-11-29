@@ -221,10 +221,12 @@ export async function storyShow(ctx: Ctx, o: { id: number; json?: boolean; refre
   return `${head}${text}\n\n${renderSections(sections.map((x) => ({ heading: x.heading, body: x.body || "(empty)" })))}`.trimEnd();
 }
 
-export async function storyCreate(ctx: Ctx, o: { title?: string; bodyFile?: string; parent?: number; type?: string; json?: boolean; refreshTemplate?: boolean }): Promise<string> {
+export async function storyCreate(ctx: Ctx, o: { title?: string; bodyFile?: string; parent?: number; type?: string; json?: boolean; refreshTemplate?: boolean; project?: string }): Promise<string> {
   if (!o.title) throw new AihubError("aihub story create needs --title");
   if (!o.bodyFile) throw new AihubError("aihub story create needs --body-file <file.md>");
-  const { root, client } = repoClient(ctx);
+  const { root, client: here } = repoClient(ctx);
+  // the team's stories may live in another project of the organisation than the repository (--project, team.yaml workItems.project)
+  const client = o.project && o.project.toLowerCase() !== here.remote.project.toLowerCase() ? here.forProject(o.project) : here;
   const team = loadTeam(root);
   const found = await findStoryTemplate(root, client, team, o.refreshTemplate);
   const composed = compose({ template: found.text, body: readUtf8(o.bodyFile), code: {}, emptyText: emptyOf(team) });
@@ -233,8 +235,10 @@ export async function storyCreate(ctx: Ctx, o: { title?: string; bodyFile?: stri
   const wi = team.workItems ?? {};
   const ops: unknown[] = [{ op: "add", path: "/fields/System.Title", value: o.title }];
   for (const [f, v] of Object.entries(fields)) ops.push({ op: "add", path: `/fields/${f}`, value: v });
-  if (wi.areaPath) ops.push({ op: "add", path: "/fields/System.AreaPath", value: wi.areaPath });
-  if (wi.iterationPath) ops.push({ op: "add", path: "/fields/System.IterationPath", value: wi.iterationPath });
+  // an area or iteration path starts with its project: one of another project is left out (the project's default applies)
+  const inProject = (path: string) => path.split("\\")[0].toLowerCase() === client.remote.project.toLowerCase();
+  if (wi.areaPath && inProject(wi.areaPath)) ops.push({ op: "add", path: "/fields/System.AreaPath", value: wi.areaPath });
+  if (wi.iterationPath && inProject(wi.iterationPath)) ops.push({ op: "add", path: "/fields/System.IterationPath", value: wi.iterationPath });
   if (wi.tags?.length) ops.push({ op: "add", path: "/fields/System.Tags", value: wi.tags.join("; ") });
   if (o.parent) {
     ops.push({

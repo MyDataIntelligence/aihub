@@ -1,3 +1,6 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { renderSections, parseSections, headingsMatch } from "./templates.js";
@@ -38,8 +41,10 @@ export async function noRepoStories(ctx: Ctx, o: NoRepoOpts, id?: number) {
 
 const labelOf = (story: string, type: string) => (!type || type.toLowerCase() === story.toLowerCase() ? "Story" : type);
 
-export async function storyShowNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; json?: boolean }): Promise<string> {
+export async function storyShowNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; json?: boolean; askedProject?: string }): Promise<string> {
   const s = await noRepoStories(ctx, o, o.id);
+  // an id is unique in the organisation: the item is shown from its own project; say so when --project named another
+  if (o.askedProject && o.askedProject.toLowerCase() !== s.project.toLowerCase()) ctx.err(`note: work item ${o.id} is in project ${s.project}, not ${o.askedProject}; shown from ${s.project}`);
   const { readItem } = await import("./stories/read.js");
   const core = await import("./stories/core.js");
   const item = await readItem(s, o.id, await core.me(s));
@@ -76,6 +81,14 @@ export async function storyCreateNoRepo(ctx: Ctx, o: NoRepoOpts & { title: strin
   const { storyNew } = await import("./stories/write.js");
   const r = await storyNew(s, { type: o.type, title: o.title, sections: o.body, parent: o.parent });
   return o.json ? JSON.stringify({ id: r.id, url: r.url, type: r.type, template: r.template }) : `Story ${r.id} created: ${r.url}; template: ${r.template}`;
+}
+
+/** Where a story draft (or a refinement) is written: aihub's own stories folder, never the repository's working folder. */
+export function draftFile(ctx: Ctx, name: string): string {
+  const base = (name || "story.md").replace(/[\\/:*?"<>|]+/g, "-");
+  const dir = join(configHome(ctx.env), "stories", "drafts");
+  mkdirSync(dir, { recursive: true });
+  return join(dir, base);
 }
 
 export async function storyTemplateNoRepo(ctx: Ctx, o: NoRepoOpts & { json?: boolean }): Promise<string> {

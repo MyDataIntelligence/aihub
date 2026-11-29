@@ -50,6 +50,30 @@ describe("story create", () => {
   });
 });
 
+describe("story create in the project where the team's stories live", () => {
+  it("team.yaml workItems.project: the team template of the repo, the story in that project, an area path of another project left out", async () => {
+    const dir = setup();
+    write(dir, ".agents/skills/_shared/references/team.yaml", `${TEAM}  project: test-project-agile\n`);
+    write(dir, "body.md", "## Description\nAls gebruiker wil ik CSV.\n");
+    const f = fakeFetch([{ method: "POST", match: /test-project-agile\/_apis\/wit\/workitems\/\$User%20Story\?/, respond: () => ({ body: { id: 502 } }) }]);
+    const { ctx, lines } = ctxFor(dir, f.fn);
+    expect(await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`], ctx, commands)).toBe(0);
+    expect(lines[0]).toContain("Story 502 created: https://dev.azure.com/ferron-org/test-project-agile/_workitems/edit/502");
+    const ops = f.calls.find((c) => c.method === "POST")!.body as { path: string; value: any }[];
+    expect(ops.find((o) => o.path === "/fields/System.AreaPath")).toBeUndefined();
+    expect(ops.find((o) => o.path === "/fields/System.Tags")?.value).toBe("aihub");
+  });
+
+  it("--project wins over team.yaml", async () => {
+    const dir = setup();
+    write(dir, "body.md", "## Description\nx\n");
+    const f = fakeFetch([{ method: "POST", match: /other-project\/_apis\/wit\/workitems\//, respond: () => ({ body: { id: 503 } }) }]);
+    const { ctx, lines } = ctxFor(dir, f.fn);
+    expect(await main(["story", "create", "--title", "x", "--body-file", `${dir}/body.md`, "--project", "other-project"], ctx, commands)).toBe(0);
+    expect(lines[0]).toContain("/other-project/_workitems/edit/503");
+  });
+});
+
 const WI = {
   id: 55,
   fields: {

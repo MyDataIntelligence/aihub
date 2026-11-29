@@ -19,6 +19,8 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
   delete next.waiting;
   delete next.waitingFor;
   delete next.planFile;
+  delete next.waitingBy;
+  delete next.error;
   if (o.waiting !== undefined) {
     if (!(WAITING_FOR as readonly string[]).includes(o.waiting)) throw new BrowseError("badInput", `--waiting is ${WAITING_FOR.join(", ")}`);
     if (o.waiting === "plan" && !o.planFile) throw new BrowseError("badInput", "--waiting plan needs --plan-file (aihub story plan-file --id N names it)");

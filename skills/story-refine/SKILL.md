@@ -9,12 +9,12 @@ A work item exists but sections are vague, empty or missing.
 
 ## Steps
 1. Read it: `aihub story show --id 123`. It prints the template headings and, under "Current text (not in template form)", any text written outside them: those are the facts to keep. You need nothing else: no `--help`, no `team.yaml`, no template file.
-2. Write `refined.md` with one `## ` section per template heading shown, using only facts from the story, the repo and what the user said. Mark guesses as open points.
+2. Write the file `aihub story draft-file --name refined.md` names (outside the repository, never in the working folder) with one `## ` section per template heading shown, using only facts from the story, the repo and what the user said. Mark guesses as open points.
 3. The user said "zet het er meteen in", "direct" or similar: apply at once. Otherwise show the proposal per section and wait for one yes.
 4. Apply:
 
 ```sh
-aihub story refine --id 123 --body-file refined.md
+aihub story refine --id 123 --body-file <that file>
 ```
 
 5. Report the story link and the changed sections in one line and stop.
