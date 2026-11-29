@@ -268,3 +268,18 @@ describe("the opencode 2.0 plugin: a subagent's tool call that hangs is interrup
     expect(w.open.size).toBe(0);
   });
 });
+
+describe("the opencode 2.0 plugin: a permission outside every job folder (a garbled path) is matched by the session's job", () => {
+  it("the session ran aihub jobs start --job T3: its permission prompt puts T3 on waiting", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: (d: string, s: Set<string>, e: unknown) => void };
+    const { mkdirSync } = await import("node:fs");
+    const dir = tmp("aihub-set-");
+    mkdirSync(join(dir, ".aihub-jobs-9"), { recursive: true });
+    const jf = join(dir, ".aihub-jobs-9", "T3.json");
+    writeFileSync(jf, JSON.stringify({ schema: 1, id: "T3", rev: 1, task: "consumer", agent: "aihub-repo", folder: join(dir, "test-consumer"), state: "running", updatedAt: "" }));
+    const seen = new Set<string>();
+    m.onEvent(dir, seen, { type: "session.tool.called", location: { directory: dir }, data: { sessionID: "ses_c", id: "t1", input: { command: "aihub jobs start --id 9 --job T3" } } });
+    m.onEvent(dir, seen, { type: "permission.asked", location: { directory: dir }, data: { id: "per_9", sessionID: "ses_c", action: "external_directory", resources: ["C:/x/build/aihub-bench-f178c4-g3/test-consumer/*"] } });
+    expect(JSON.parse(readFileSync(jf, "utf8"))).toMatchObject({ state: "waiting", permission: "per_9", question: { kind: "permission" } });
+  });
+});
