@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import * as vscode from "vscode";
@@ -22,6 +22,17 @@ function ensureSetAgent(folder: string): void {
     if (!existsSync(file)) writeFileSync(file, agentConfigText(agent), "utf8");
   } catch {
     // a set folder that cannot be written: opencode starts with its own default agent
+  }
+}
+
+/** An opencode.json that only names the chat's agent ($schema and default_agent): aihub's own, safe to replace. */
+function isAgentOnly(file: string): boolean {
+  try {
+    const j = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const keys = Object.keys(j).filter((k) => k !== "$schema");
+    return keys.length === 1 && keys[0] === "default_agent";
+  } catch {
+    return false;
   }
 }
 
@@ -137,7 +148,18 @@ export function registerE2eCommands(reg: (id: string, f: (...a: any[]) => unknow
       }
       if (!set) return { error: { kind: "failed", message: `no set was made for ${id}` } };
       ensureSetAgent(set.folder);
-      if (a?.yolo !== undefined) await json(e2eArgs.yolo(set.folder, a.yolo === true));
+      if (a?.yolo !== undefined) {
+        try {
+          await json(e2eArgs.yolo(set.folder, a.yolo === true));
+        } catch (e) {
+          // an aihub CLI older than the agent-only opencode.json (before 1.16) refuses it as "not from aihub": take our own file
+          // away and let YOLO write its file (the chat then starts with its default agent until the CLI is updated)
+          const file = join(set.folder, "opencode.json");
+          if (!/not from aihub/.test(String((e as Error).message)) || !isAgentOnly(file)) throw e;
+          rmSync(file, { force: true });
+          await json(e2eArgs.yolo(set.folder, a.yolo === true));
+        }
+      }
       // the run before this one (read before the options reset it): stopped or ended means a new opencode session
       const before = await json(e2eArgs.runState({ id }))
         .then(runStateOf)
