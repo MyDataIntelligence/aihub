@@ -33,7 +33,7 @@ import { clampLines, digestJob, formatDigest, WINDOW_BYTES, writeFullLog } from 
 import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, factsLine, failuresCmd, formatChain, runFacts, resolveBranchWorkspace, livyCmd, notebookTestCmd, rootCause, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
 import { apiCmd, onelakeCmd, queryCmd } from "./fabric-api.js";
 import { itemNames, runItems } from "./fabric-run-many.js";
-import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseColumns, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, variablesCmd, workspaceCmd } from "./fabric-extra.js";
+import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseColumns, lakehouseHistory, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, udfShow, variablesCmd, workspaceCmd } from "./fabric-extra.js";
 import { fabricHelp, unknownCommand, usageOf } from "./fabric-help.js";
 import { durationText, filterLines, formatSections, oneLine, parseSince, parseUtc, readDefinitionDir, toTable, writeDefinitionParts } from "../lib/fabric-ops.js";
 import { git, repoRoot } from "../lib/git.js";
@@ -284,9 +284,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       if (pos[0] === "tables") return lakehouseTables(s);
       if (pos[0] === "files") return lakehouseFiles(s);
       if (pos[0] === "columns") return lakehouseColumns(s);
+      if (pos[0] === "history") return lakehouseHistory(s);
       if (pos[0] === "load") return lakehouseLoad(s);
       if (pos[0] === "maintenance") return lakehouseMaintenance(s);
-      throw new AihubError("usage: aihub fabric lakehouse tables|columns|files|load|maintenance --workspace W --lakehouse L [--table T]");
+      throw new AihubError("usage: aihub fabric lakehouse tables|columns|history|files|load|maintenance --workspace W --lakehouse L [--table T]");
     case "shortcuts":
       return shortcutsCmd(s);
     case "variables":
@@ -320,7 +321,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     case "connection":
       return connectionWriteCmd(s, pos[0]);
     case "udf":
-      return udfCmd(s, pos[0]);
+      return pos[0] === "show" ? udfShow(s) : udfCmd(s, pos[0]);
     case "notebook-test":
       return notebookTestCmd(s, pos[0]);
     case "dbt":
