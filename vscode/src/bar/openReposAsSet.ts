@@ -32,6 +32,10 @@ export interface OpenReposArg {
   noSet?: boolean;
   /** noSet only: false = make the working copy but open no window (Change with Agent opens it itself, or a terminal) */
   openWindow?: boolean;
+  /** a free task (no story): its title; the set is task-<slug> and its name is the title (aihub worktree open --title) */
+  title?: string;
+  /** a free task: the file with its instructions; aihub copies it to <set>/.aihub-task.md */
+  instructionsFile?: string;
 }
 
 export type OpenReposErrorKind = "badInput" | "cancelled" | "failed" | "cliMissing" | "cliTooOld";
@@ -72,6 +76,14 @@ const posInt = (v: unknown): number | undefined => {
   return typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined;
 };
 
+/**
+ * "Open in Its Own Window" in the question about a branch that already has a folder: only when the set has that one
+ * repository. With more, it opened that folder alone and the other repositories were left out without a word.
+ */
+export function offerOwnWindow(repoCount: number): boolean {
+  return repoCount === 1;
+}
+
 /** The argument checked and trimmed; a sentence for what is missing. */
 export function parseOpenRepos(a: unknown): OpenReposArg | { problem: string } {
   const o = (a ?? {}) as Record<string, unknown>;
@@ -93,7 +105,10 @@ export function parseOpenRepos(a: unknown): OpenReposArg | { problem: string } {
   const window = o.window === "this" ? "this" : o.window === "new" ? "new" : undefined;
   const noSet = o.noSet === true;
   if (noSet && repos.length !== 1) return { problem: "noSet opens exactly one repository" };
-  return { repos, story: posInt(o.story), window, newBranch, from: str(o.from), ...(noSet ? { noSet } : {}), ...(noSet && o.openWindow === false ? { openWindow: false } : {}) };
+  const title = str(o.title);
+  const instructionsFile = str(o.instructionsFile);
+  if (instructionsFile && !title) return { problem: "instructionsFile belongs to a free task: give its title too" };
+  return { repos, story: posInt(o.story), window, newBranch, from: str(o.from), ...(noSet ? { noSet } : {}), ...(noSet && o.openWindow === false ? { openWindow: false } : {}), ...(title ? { title } : {}), ...(instructionsFile ? { instructionsFile } : {}) };
 }
 
 /** `org/project/repo` of an Azure DevOps url (https, user@, visualstudio.com, ssh), lower case; else the url without user and .git. */
@@ -165,6 +180,8 @@ export function openArgs(arg: OpenReposArg, present: { name: string; cliName: st
     mine.map((p) => `${nameOf(p.name)}=${p.branch}`).join(","),
     ...(froms.length ? ["--from-for", froms.map((p) => `${nameOf(p.name)}=${p.from}`).join(",")] : []),
     ...(arg.story ? ["--story", String(arg.story)] : []),
+    ...(arg.title ? ["--title", arg.title] : []),
+    ...(arg.instructionsFile ? ["--instructions-file", arg.instructionsFile] : []),
     "--new-set",
     "--window",
     "none",

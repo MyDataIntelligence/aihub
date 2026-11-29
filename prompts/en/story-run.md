@@ -18,6 +18,8 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 - Acceptance criteria from Azure DevOps, each with how tested and proof:
 {{criteria}}
 - Tasks: {{tasks}}
+- First line: `Approach: alone - <why>` or `Approach: N subagents (<parts>) - <why>`. Count again after each step; changed: `Approach changed: <old> -> <new> - <why>`. The user's word wins ("with subagents", "alone").
+- The story touches several repositories with 3+ minutes of work each (or long tests or Fabric runs): follow the skill `orchestrate` (one `aihub-repo` per repository, you read no code or logs yourself). Small changes, also over several repositories: do it yourself, tool calls side by side.
 
 ## Definition of done
 Done is done only when everything below is true. If something is not true, say so; do not make it look better.
@@ -34,7 +36,7 @@ Done is done only when everything below is true. If something is not true, say s
 6. A pull request to {{target}} by the team template, in {{language}}, without technical noise: `aihub pr create`.
    aihub writes the section Acceptance criteria from the criteria and their status. Not all proven: create it only as a
    draft (`--draft`) and say what is missing.
-7. The PR's pipeline is green. Wait for it with `aihub wait --pr <n>` (returns with the outcome; exit 6: nothing yet, again); red: read the log, fix, push, again.
+7. The PR's pipeline is green. Wait for it with `aihub wait --pr <n>`, with several repositories once `aihub wait --id <story>` for all PRs together (returns with one line per outcome; exit 6: nothing yet, again); red: read the log, fix, push, again.
 8. Review threads are handled: answer every thread or change the code, and resolve it.
 9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why. Goal reached: `aihub goal done --id {{story.id}}`.
 

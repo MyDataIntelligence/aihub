@@ -39,6 +39,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     mode: { type: "string" },
     window: { type: "string" },
     "new-set": { type: "boolean" },
+    title: { type: "string" },
+    "instructions-file": { type: "string" },
+    name: { type: "string" },
+    id: { type: "string" },
     existing: { type: "string" },
     "discard-local-work": { type: "boolean" },
     json: { type: "boolean" },
@@ -61,13 +65,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ctx.out(v.all ? listEverything(ctx, { json, refresh: !!v.refresh }) : listSets(ctx, { root, json }));
   } else if (sub === "remove") {
     ctx.out(removeSet(ctx, { story: optInt(v.story, "--story"), branch: v.branch as string | undefined, root, folder: v.folder as string | undefined, json, discardLocalWork: ex.discardLocalWork }));
+  } else if (sub === "rename" || sub === "link-story") {
+    const { renameSet, linkSetToStory } = await import("../lib/setName.js");
+    const folder = (v.folder as string | undefined) ?? ctx.cwd;
+    ctx.out(sub === "rename" ? renameSet(ctx, { folder, name: v.name as string | undefined, json }) : linkSetToStory(ctx, { folder, story: posInt(v.id ?? v.story, "--id"), json }));
   } else if (sub === "open") {
     // no --mode: worktree for a new set; inside a set, naming some of its repositories switches them in place
     const mode = v.mode as string | undefined;
     const window = (v.window as string | undefined) ?? "new";
     if (mode !== undefined && mode !== "worktree" && mode !== "switch") throw new AihubError("--mode must be worktree or switch");
     if (window !== "new" && window !== "this" && window !== "none") throw new AihubError("--window must be new, this or none");
-    const r = orChoice(json, ctx.out, () => openSet(ctx, { group: v.group as string | undefined, repos: list(v.repos), branch: String(v.branch ?? ""), from: (v.from ?? v.base) as string | undefined, mode: mode as OpenMode | undefined, window: window as OpenWindow, root, storyId: optInt(v.story, "--story"), newSet: !!v["new-set"], branches: branchFor(v["branch-for"]), froms: branchFor(v["from-for"]), ...ex }));
+    const r = orChoice(json, ctx.out, () => openSet(ctx, { group: v.group as string | undefined, repos: list(v.repos), branch: String(v.branch ?? ""), from: (v.from ?? v.base) as string | undefined, mode: mode as OpenMode | undefined, window: window as OpenWindow, root, storyId: optInt(v.story, "--story"), newSet: !!v["new-set"], branches: branchFor(v["branch-for"]), froms: branchFor(v["from-for"]), title: v.title as string | undefined, instructionsFile: v["instructions-file"] as string | undefined, ...ex }));
     if (!r) return;
     ctx.out(json ? JSON.stringify(r) : formatOpenSet(r));
     const bad = r.repos.filter((x) => !x.ok).length;

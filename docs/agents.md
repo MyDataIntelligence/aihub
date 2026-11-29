@@ -11,8 +11,9 @@
 | `aihub-review` | subagent (cheap) | The open threads of one pull request |
 | `aihub-pr-text` | subagent (cheap) | The PR text and impact into a file while the tests run; never creates the PR |
 | `aihub-retry` | subagent (strong) | A job that failed once, again on the stronger model (without asking) |
-| `aihub-runner` | subagent | One long job on request (story-run, pipeline-fix, pr-watch, review-process), reported in at most 5 lines |
+| `aihub-runner` | subagent | One long job on request (a story run, a red pipeline, a PR watch, review threads), reported in at most 5 lines |
 | `aihub-researcher` | subagent | One research angle of a feasibility question (docs, community or live probes); read-only; reports with sources |
+| `aihub-diagnose` | subagent (cheap) | One log source of a red run (pipeline, Robot, Fabric, the changes since green); changes nothing; answers in 5 lines: cause, a literal evidence line, certainty, the notes file (`aihub jobs done --details-file`) |
 
 Every board subagent starts with `aihub jobs start`, writes one progress line per step (`aihub jobs update`), ends with `aihub jobs done` and answers its caller in at most 3 lines. Models: `AIHUB_MODEL_CHEAP` and `AIHUB_MODEL_STRONG`, or `"subagentModels": { "cheap": "<provider/model>", "strong": "<provider/model>" }` in `<config home>/settings.json`, then `aihub skills install` again. Without them a subagent uses the model of the chat that starts it. opencode 2.0 runs subagents in the background always; opencode 1.x only with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true`.
 

@@ -10,7 +10,7 @@ import { F, type Stories } from "../stories/core.js";
 import { partOf, templateOf } from "../stories/template.js";
 import { storyEdit, type Conflict, type Saved } from "../stories/write.js";
 import { criterionKey, parseCriteria, renderCriteria, vagueness, type Criterion, type Lang } from "./criteria.js";
-import { readState, stateFile, writeState, type CriteriaState, type Result } from "./state.js";
+import { readState, stateFile, withStateLock, writeState, type CriteriaState, type Result } from "./state.js";
 
 export const isBug = (type: string) => /^bug$/i.test(type.trim());
 
@@ -167,8 +167,10 @@ export async function criteriaRecord(ctx: Ctx, s: Stories, o: { id: number; crit
   const c = cur.criteria[o.criterion - 1];
   if (!c) throw new BrowseError("badInput", `story ${o.id} has ${cur.criteria.length} criteria; there is no criterion ${o.criterion}`);
   const file = stateFile(ctx, o.id, "criteria");
-  const st = readState<CriteriaState>(file, { schema: 1, id: o.id, records: {} });
-  st.records[criterionKey(c.text)] = { n: c.n, text: c.text, result: o.result, ...(o.evidence ? { evidence: o.evidence.trim() } : {}), ...(o.reason ? { reason: o.reason.trim() } : {}), at: new Date((ctx.now ?? Date.now)()).toISOString() };
-  writeState(file, st);
+  withStateLock(file, () => {
+    const st = readState<CriteriaState>(file, { schema: 1, id: o.id, records: {} });
+    st.records[criterionKey(c.text)] = { n: c.n, text: c.text, result: o.result, ...(o.evidence ? { evidence: o.evidence.trim() } : {}), ...(o.reason ? { reason: o.reason.trim() } : {}), at: new Date((ctx.now ?? Date.now)()).toISOString() };
+    writeState(file, st);
+  });
   return statusOf(file, o.id, cur.criteria);
 }

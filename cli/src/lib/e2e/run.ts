@@ -3,18 +3,24 @@ import { join } from "node:path";
 import { BrowseError } from "../browse/core.js";
 import { configHome } from "../configHome.js";
 import { withRealPath } from "../opencodePermission.js";
+import { subagentModels } from "../install.js";
 import type { Ctx } from "../context.js";
-import { readState, setFolderOf, stateFile, writeState, type RunState } from "./state.js";
+import { readState, setFolderOf, stateFile, withStateLock, writeState, type RunState } from "./state.js";
 
 /** The progress of a run, written by the agent (`aihub story progress`) and read by the bar for its badge. */
 export const WAITING_FOR = ["plan", "input", "approval"] as const;
 
-export function progress(ctx: Ctx, o: { id: number; step?: number; total?: number; label?: string; steps?: string[]; done?: boolean; action?: string; options?: Record<string, boolean>; stop?: boolean; waiting?: string; planFile?: string; resume?: boolean }): RunState & { stateFile: string } {
+export function progress(ctx: Ctx, o: { id: number; step?: number; total?: number; label?: string; steps?: string[]; done?: boolean; action?: string; options?: Record<string, boolean>; stop?: boolean; waiting?: string; planFile?: string; resume?: boolean; question?: RunState["question"]; session?: string }): RunState & { stateFile: string } {
   const file = stateFile(ctx, o.id, "run");
+  const empty: RunState = { schema: 1, id: o.id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" };
+  const writing = o.step !== undefined || o.total !== undefined || o.label !== undefined || o.steps !== undefined || o.done || o.action !== undefined || o.options !== undefined || o.stop || o.waiting !== undefined || o.resume || o.session !== undefined;
+  if (!writing) return { ...readState<RunState>(file, empty), stateFile: file };
+  // read and write as one step: the plugin and another agent write the same file
+  return withStateLock(file, () => progressLocked(ctx, o, file, readState<RunState>(file, empty)));
+}
+
+function progressLocked(ctx: Ctx, o: Parameters<typeof progress>[1], file: string, cur: RunState): RunState & { stateFile: string } {
   const now = new Date((ctx.now ?? Date.now)()).toISOString();
-  const cur = readState<RunState>(file, { schema: 1, id: o.id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" });
-  const writing = o.step !== undefined || o.total !== undefined || o.label !== undefined || o.steps !== undefined || o.done || o.action !== undefined || o.options !== undefined || o.stop || o.waiting !== undefined || o.resume;
-  if (!writing) return { ...cur, stateFile: file };
   const next: RunState = { ...cur, id: o.id, updatedAt: now };
   // the run goes on (a step, done, stop, resume, a new action): the agent no longer waits for the user
   delete next.waiting;
@@ -22,12 +28,15 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
   delete next.planFile;
   delete next.waitingBy;
   delete next.error;
+  delete next.question;
+  if (o.session) next.session = o.session;
   if (o.waiting !== undefined) {
     if (!(WAITING_FOR as readonly string[]).includes(o.waiting)) throw new BrowseError("badInput", `--waiting is ${WAITING_FOR.join(", ")}`);
     if (o.waiting === "plan" && !o.planFile) throw new BrowseError("badInput", "--waiting plan needs --plan-file (aihub story plan-file --id N names it)");
     next.waiting = true;
     next.waitingFor = o.waiting as RunState["waitingFor"];
     if (o.planFile) next.planFile = o.planFile;
+    if (o.question) next.question = o.question;
     next.running = true;
   }
   if (o.action !== undefined) {
@@ -66,7 +75,7 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
     const g = (next as { goal?: { state: string } }).goal;
     if (g && g.state === "active") Object.assign(next, { goal: { ...g, state: "paused" }, autopilot: undefined });
   }
-  writeState(file, next);
+  next.rev = writeState(file, next);
   return { ...next, stateFile: file };
 }
 
@@ -111,18 +120,36 @@ export const LIMIT_DENY = [
 export function agentOnlyOf(text: string): string | undefined {
   try {
     const j = JSON.parse(text) as Record<string, unknown>;
-    const keys = Object.keys(j).filter((k) => k !== "$schema");
+    const keys = Object.keys(j).filter((k) => k !== "$schema" && k !== "model");
     return keys.length === 1 && keys[0] === "default_agent" && typeof j.default_agent === "string" ? j.default_agent : undefined;
   } catch {
     return undefined;
   }
 }
-const agentOnlyText = (agent: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: agent }, null, 2) + "\n";
+/**
+ * The chat's model goes into the folder's config too: opencode 2.0 ignores the `model:` of the primary agent's file (a subagent's
+ * is used), only `model` in opencode.json or `--model` choose the chat's model.
+ */
+const agentOnlyText = (agent: string, model?: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: agent, ...(model ? { model } : {}) }, null, 2) + "\n";
 
-export function yoloConfig(storiesDir?: string, agent?: string): Record<string, unknown> {
+/** Two configs that differ only in their `model` (the model setting changed since): still aihub's. */
+function sameButModel(a: string, b: string): boolean {
+  try {
+    const x = JSON.parse(a) as Record<string, unknown>;
+    const y = JSON.parse(b) as Record<string, unknown>;
+    delete x.model;
+    delete y.model;
+    return JSON.stringify(x) === JSON.stringify(y);
+  } catch {
+    return false;
+  }
+}
+
+export function yoloConfig(storiesDir?: string, agent?: string, model?: string): Record<string, unknown> {
   return {
     $schema: "https://opencode.ai/config.json",
     ...(agent ? { default_agent: agent } : {}),
+    ...(agent && model ? { model } : {}),
     permission: {
       edit: "allow",
       webfetch: "allow",
@@ -149,20 +176,24 @@ export function yolo(ctx: Ctx, o: { on: boolean; folder?: string }): { yolo: boo
   // the agent the folder's chat starts with: from the agent-only file, or from YOLO's own file (the mark keeps it)
   const markInfo = existsSync(mark) ? (JSON.parse(readFileSync(mark, "utf8")) as { agent?: string }) : {};
   const agent = (current !== undefined ? agentOnlyOf(current) : undefined) ?? markInfo.agent;
-  const text = JSON.stringify(yoloConfig(stories, agent), null, 2) + "\n";
+  // the orchestrator's model (AIHUB_MODEL_ORCHESTRATOR / subagentModels.orchestrator): opencode 2.0 takes the chat's model only from here
+  const model = agent ? subagentModels(ctx.env).orchestrator : undefined;
+  const text = JSON.stringify(yoloConfig(stories, agent, model), null, 2) + "\n";
   if (o.on) {
-    if (current !== undefined && !existsSync(mark) && current !== text && !agentOnlyOf(current)) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
+    if (current !== undefined && !existsSync(mark) && current !== text && !sameButModel(current, text) && !agentOnlyOf(current)) throw new BrowseError("badInput", `${file} exists and is not from aihub; YOLO leaves it alone`);
     writeFileSync(file, text, "utf8");
     writeFileSync(mark, JSON.stringify({ schema: 1, on: new Date((ctx.now ?? Date.now)()).toISOString(), ...(agent ? { agent } : {}) }) + "\n", "utf8");
     return { yolo: true, folder, file };
   }
   if (current === undefined || agentOnlyOf(current)) {
+    // the agent-only file stays, with the chat's model as configured now
+    if (current !== undefined && agent && current !== agentOnlyText(agent, model)) writeFileSync(file, agentOnlyText(agent, model), "utf8");
     rmSync(mark, { force: true });
     return { yolo: false, folder, file };
   }
-  if (current === text) {
+  if (current === text || sameButModel(current, text)) {
     // YOLO off: the agent-only file comes back when there was one, else the file goes
-    if (agent) writeFileSync(file, agentOnlyText(agent), "utf8");
+    if (agent) writeFileSync(file, agentOnlyText(agent, model), "utf8");
     else rmSync(file, { force: true });
     rmSync(mark, { force: true });
     return { yolo: false, folder, file };

@@ -140,4 +140,44 @@ describe("pipeline runs/logs/run", () => {
   });
 });
 
+describe("a pipeline whose YAML pushes with --force-with-lease is started: that push is the pipeline's, not the agent's", () => {
+  it("aihub pipeline run queues it on a feature branch; the agent's own force-push stays denied", async () => {
+    const defs: Route = { match: /build\/definitions\?/, respond: () => ({ body: { value: [{ id: 7, name: "integration-cd" }] } }) };
+    const post: Route = { method: "POST", match: /build\/builds\?/, respond: () => ({ body: { id: 701 } }) };
+    const { ctx, lines, f, dir } = ctxWith([defs, post]);
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(`${dir}/azure-pipelines.yml`, "steps:\n  - script: git push --force-with-lease origin HEAD:integration_test\n    displayName: update the integration branch\n");
+    expect(await main(["pipeline", "run", "--name", "integration-cd", "--branch", "feature/integration_test"], ctx, commands)).toBe(0);
+    expect(lines[0]).toBe("queued integration-cd on feature/integration_test: run 701");
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    // the text: starting a pipeline is no push; the agent's own force-push is still denied by its permissions
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const agent = readFileSync(join(__dirname, "..", "..", "agents", "opencode2", "aihub.md"), "utf8").replace(/\r\n/g, "\n");
+    expect(agent).toContain("Starting a pipeline is no push.");
+    expect(agent).toMatch(/resource: "git push \*--force\*"\n\s+effect: deny/);
+    expect(readFileSync(join(__dirname, "..", "..", "skills", "pipeline", "SKILL.md"), "utf8")).toContain("Starting a pipeline is no push of yours, whatever its YAML runs; ACC/PRD stages stay refused.");
+  });
+});
+
+describe("aihub pipeline run with several --name: side by side, dev and test only", () => {
+  const defs: Route = { match: /build\/definitions\?/, respond: (c) => ({ body: { value: [{ id: /tests-b/.test(c.url) ? 4 : 3, name: decodeURIComponent(/name=([^&]+)/.exec(c.url)?.[1] ?? "") }] } }) };
+  const post = (): Route => ({ method: "POST", match: /build\/builds\?/, respond: (c) => ({ body: { id: (c.body as { definition: { id: number } }).definition.id === 4 ? 102 : 101 } }) });
+
+  it("queues them on one branch, in the order given, and says how to wait for the first", async () => {
+    const { ctx, lines, f } = ctxWith([defs, post()]);
+    expect(await main(["pipeline", "run", "--name", "test-project-ci", "--name", "tests-b", "--branch", "feature/5-x"], ctx, commands)).toBe(0);
+    expect(lines.join("\n").split("\n")).toEqual(["queued test-project-ci on feature/5-x: run 101", "queued tests-b on feature/5-x: run 102", "follow them: aihub wait --run 101 --run 102 --first"]);
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(2);
+  });
+
+  it("refuses an ACC or PRD pipeline or branch before anything is queued", async () => {
+    const { ctx, errs, f } = ctxWith([defs, post()]);
+    expect(await main(["pipeline", "run", "--name", "test-project-ci", "--name", "deploy-acc", "--branch", "feature/5-x"], ctx, commands)).not.toBe(0);
+    expect(errs.join("\n")).toContain("'deploy-acc' reads as ACC");
+    expect(await main(["pipeline", "run", "--name", "a", "--name", "b", "--branch", "release/prd"], ctx, commands)).not.toBe(0);
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+});
+
 void B;

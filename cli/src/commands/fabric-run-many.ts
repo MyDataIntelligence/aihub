@@ -4,6 +4,8 @@ import { classifyError } from "../lib/fabric-diag.js";
 import { executionDataFromParams, isDone, type FabricClient, type FabricItem, type FabricWorkspace, type JobInstance } from "../lib/fabric.js";
 import { durationText, oneLine, toTable } from "../lib/fabric-ops.js";
 import { refreshAfterCopyRun } from "../lib/fabric-sql-refresh.js";
+import { heartbeat } from "../lib/jobs.js";
+import { releaseWarmSessions } from "../lib/fabric-livy-warm.js";
 import { CAPACITY_HINT, formatChain, rootCause, type Link } from "./fabric-deep.js";
 import { dryRun, emit, type Setup } from "./fabric.js";
 
@@ -85,6 +87,11 @@ export async function runItems(s: Setup, client: FabricClient, ws: FabricWorkspa
     return;
   }
   const rows: RunRow[] = items.map((item) => ({ item, spark: isSparkItem(item.type), state: "queued", capacityWaits: 0 }));
+  // our own warm Livy sessions in this workspace would hold Spark slots the notebooks need: closed first
+  if (rows.some((r) => r.spark)) {
+    const freed = await releaseWarmSessions(ctx.env, wsId, (lh, sid) => client.request("DELETE", `/workspaces/${wsId}/lakehouses/${lh}/livyapi/versions/2023-12-01/sessions/${sid}`));
+    if (freed.length && !v.json) ctx.out(`closed ${freed.length} warm Livy session(s) of this PC in ${ws.name} to free the capacity for the notebooks`);
+  }
   const pollMs = Number(ctx.env.AIHUB_POLL_MS ?? 5000);
   const started = Date.now();
   const timeoutMs = 6 * 3600_000;
@@ -116,6 +123,8 @@ export async function runItems(s: Setup, client: FabricClient, ws: FabricWorkspa
     while (rows.some((r) => r.state === "queued" || r.state === "running")) {
       if (Date.now() - started > timeoutMs) break;
       if (pollMs > 0) await new Promise((res) => setTimeout(res, pollMs));
+      // the job of this subagent stays fresh on the board while the run takes long (fabric:<workspace> is stale after 30 min)
+      heartbeat(ctx, `fabric run: ${rows.filter((x) => x.state === "done").length} of ${rows.length} done, ${rows.filter((x) => x.state === "running").length} running`);
       for (const r of rows.filter((x) => x.state === "running")) {
         try {
           const j = await client.jobStatus(wsId, r.item.id, r.jobId!);

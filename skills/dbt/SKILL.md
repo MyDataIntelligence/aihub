@@ -1,6 +1,6 @@
 ---
 name: dbt
-description: "Use when the repo is a dbt project (dbt_project.yml) and the user wants models built, tested, checked or explained: 'draai dbt', 'run the dbt tests', 'waarom faalt deze dbt test', 'wat raakt deze model-wijziging', 'maak yaml voor dit model', 'dbt impact'."
+description: "Builds, tests and explains dbt models with aihub. Use when the repo is a dbt project (dbt_project.yml) and the user wants models built, tested, checked or explained: 'draai dbt', 'run the dbt tests', 'waarom faalt deze dbt test', 'wat raakt deze model-wijziging', 'maak yaml voor dit model', 'dbt impact'."
 ---
 # dbt
 

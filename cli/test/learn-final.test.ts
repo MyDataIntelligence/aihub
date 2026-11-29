@@ -129,8 +129,8 @@ describe("level and afterPr", () => {
 });
 
 const MERM = "flowchart LR" + String.fromCharCode(10) + "  a --> b";
-const BOARD = JSON.parse(readFileSync(join(__dirname, "../../skills/learn/references/board-example.json"), "utf8"));
-const STORY = JSON.parse(readFileSync(join(__dirname, "../../skills/learn/references/story-example.json"), "utf8"));
+const BOARD = JSON.parse(readFileSync(join(__dirname, "../../skills/explain/references/board-example.json"), "utf8"));
+const STORY = JSON.parse(readFileSync(join(__dirname, "../../skills/explain/references/story-example.json"), "utf8"));
 
 describe("the rich board path (/boards/build)", () => {
   it("checks the board shape and size like the legacy prepareBoard, and the story scenes", () => {

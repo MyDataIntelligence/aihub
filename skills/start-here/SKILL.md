@@ -1,44 +1,41 @@
 ---
 name: start-here
-description: "Use when the user starts an Azure DevOps team task and it is unclear which workflow applies, or sends a dev.azure.com link, a slash command, or says 'where do I start', 'waar begin ik', 'wat kan aihub', 'help met mijn story/PR'."
+description: "Routes an Azure DevOps team task, resumes earlier work, gives a standup or a handover. Use when the user starts an Azure DevOps team task and it is unclear which workflow applies, or sends a dev.azure.com link, a slash command, or says 'where do I start', 'waar begin ik', 'wat kan aihub', 'help met mijn story/PR'. Also where they left off: 'waar was ik', 'waar was ik gebleven', 'wat was de vorige keer', 'ga verder', 'continue', a new chat, after a compaction, 'welke story was dat', 'zoek de story over ...'; and a standup or handover: '/standup', 'wat heb ik gisteren gedaan', 'what did I do', 'standup', '/handoff', 'draag mijn werk over', 'handoff note for <name>'."
 ---
 # Start here
 
 ## When
-Any Azure DevOps team request. Route it at once.
+Any Azure DevOps team request: route it at once.
 
 ## Steps
-A direct command needs no routing: "maak een PR" -> run `aihub pr create --summary-text "..."`; "voeg onder <sectie> toe" with a PR link -> `aihub pr update --pr <url> --section "<heading>" --append-text "..."`. No exploring first. Otherwise map the intent:
+A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-text "..."`; "voeg onder <sectie> toe" with a PR link -> `aihub pr update --pr <url> --section "<heading>" --append-text "..."`. No exploring first. Otherwise map the intent:
 
 | Intent or input | Skill |
 |---|---|
-| new story, bug or task | story-create |
-| refine, "verfijn" | story-refine |
-| "implementeer", "werk uit" | implement |
-| "maak een PR", "create PR" | pr-create |
-| "update de PR" | pr-update |
-| PR link, "watch", "volg de build" | pr-watch |
-| "verwerk de comments" | review-process |
-| cherry-pick, "update branch" | branch-sync |
-| failing pipeline, "build is rood" | pipeline-fix |
-| write or check pipeline YAML | pipeline-author |
-| "draai de CD lokaal" | preflight |
-| "start story 123" | story-start |
-| "rond af", clean up, complete the PR | story-finish |
+| new story, bug or task, "verfijn", "start/rond af/run story 123", voice notes | story |
+| "implementeer", "commit", code rules | code |
+| "maak een PR", "update de PR", PR link, "volg de build", screenshot | pr |
+| "verwerk de comments", review someone else's PR | review |
+| "build is rood", pipeline YAML | pipeline |
+| Fabric or Robot tests, "draai de CD lokaal" | test |
+| anything in a Fabric workspace / a dbt project | fabric / dbt |
+| cherry-pick, "update branch", release, other or not-cloned repos | repos |
 | worktree set, "repo X on branch Y" | worktrees |
-| "run story 123" | story-run |
-| review someone else's PR | pr-review |
-| "leg de PR uit" | pr-explain, learn |
-| "kan dit?" | feasibility |
-| not cloned, several repos | remote-repos |
-| wiki, other repo, Terraform | wiki, devops-repos, terraform |
-| policies, groups, PR admin | devops-admin |
-| screenshot, voice notes | evidence, voice-notes |
-| team.yaml, a template | team-settings |
-| release, release train | release |
-| "ga verder", "waar was ik", new chat | resume |
+| several parts at once | orchestrate |
+| policies, groups, PR admin, boards, test plans, team.yaml, a template | admin |
+| "leg de PR/wijziging uit", wiki | explain |
+| "kan dit?", Terraform | research |
 
-New chat: `aihub status`.
+## Where was I (new chat, compaction, "ga verder")
+One call: `aihub status` (story, PR, pipeline, threads, working tree, `Last time:` = the last aihub step on THIS branch, private note, `Next step:`). Not also `status --resume` or `pipeline status`; no files or `team.yaml` first. Answer in 2-3 lines: where it stands, the next step. Then stop, unless asked to continue.
+- Pasted `aihub resume --id N`: run that. "Nieuw gesprek", or summarised twice: `aihub handoff --new-chat`, give its line.
+- Offline or not signed in: `aihub status --resume` (local journal). A worktree set: `aihub status --all-repos`.
+- Only the story id: `aihub story recall --id 123`; only words: `aihub story search "<words>"`, then recall the fitting one.
+- Park a decision: `aihub note add "<why>"`; the next status shows it.
+Never read or edit the journal (`<git dir>/aihub/journal.md`). Nothing recorded yet: the live state is the answer. Never invent what was done before.
+
+## Standup and handoff
+`aihub standup` (since yesterday, on a Monday since Friday; `--since today`, `--since 3d`): show its 3 to 5 lines as they are, add nothing. `aihub handoff --to <name>` (open PRs with votes, threads, builds, stories, unpushed branches, watches, failing runs); `--clipboard`, `--wiki` (`--wiki-page <path>`) only on request, the one write. A part the CLI cannot read is left out; Fabric runs are not in it.
 
 ## What the CLI fills
 The CLI applies `team.yaml` (templates, target, links); never read it or ask for these. On `missing team setting`: ask that one question, run its `aihub team set`, repeat. Read the `guidelines:` files first.

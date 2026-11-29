@@ -197,7 +197,7 @@ describe("journal and resume", () => {
 
   it("nextHint and isJournaled", () => {
     expect(nextHint("pipeline", ["follow"], true, "PR !1: all 1 pipeline run(s) finished green")).toContain("comments get");
-    expect(nextHint("pipeline", ["follow"], true, "failed: build")).toContain("pipeline-fix");
+    expect(nextHint("pipeline", ["follow"], true, "failed: build")).toContain("skill pipeline");
     expect(isJournaled("status", [])).toBe(false);
     expect(isJournaled("commit", ["--type", "x"])).toBe(true);
     expect(isJournaled("pr", ["changes"])).toBe(false);

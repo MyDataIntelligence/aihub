@@ -8,7 +8,7 @@ Every workflow of the legacy Hub and where it lives now. A workflow is a skill (
 | story-start | `story-start` | `aihub story start --id N [--repos a,b] [--base B]` | done |
 | link-story-branch | `story-start` | `aihub story link --id N` | done |
 | worktrees, worktree sets (multi-repo) | `worktrees` | `aihub worktree create\|list\|remove --story N` | done |
-| implement | `implement` | none (agent writes code and tests) | done |
+| implement | `code` | none (agent writes code and tests) | done |
 | create-pr | `pr-create`, `pr-update` | `aihub pr create\|update` | done |
 | pr-comments (process review comments) | `review-process` | `aihub comments get\|reply` | done |
 | release-cherry-pick (one PR to other branches) | `branch-sync` | `aihub cherry-pick` | done (separate change) |
@@ -35,7 +35,7 @@ Every workflow of the legacy Hub and where it lives now. A workflow is a skill (
 | back to the session from a watch notification (even when the session was closed) | `pr-watch` | `aihub open --event ID\|--last\|--url aihub://open?event=ID [--print]`; `aihub watch --client C --session S`; the toast's Open button uses a per-user `aihub://` link (HKCU, no admin) | done (Windows button; macOS and Linux print the command) |
 | branch notes woven into the PR description | `pr-create` | `aihub note add "text"\|--file F`, `note list`; `pr create\|update` weave them (`--no-notes` skips) | done |
 | story state and resume ("Vorige keer ... Volgende stap ...") | `start-here`, `story-run` | `aihub status [--json]` | done |
-| story context for implementing (files, linked PRs and branches) | `implement` | `aihub story context --id N [--repos a,b] [--top 15]` | done |
+| story context for implementing (files, linked PRs and branches) | `code` | `aihub story context --id N [--repos a,b] [--top 15]` | done |
 | bug and task work items | `story-create` | `aihub workitem create --type Bug\|Task --title T --body-file F [--parent N]` (templates: `workItems.templates`) | done |
 | PR policy evaluations and requeue | `story-finish`, `pipeline-fix` | `aihub pr checks --pr N`, `aihub pr requeue --pr N [--policy build]` | done |
 | retry a failed pipeline stage | `pipeline-fix` | `aihub pipeline retry --run ID [--stage S]` | done |
@@ -47,8 +47,8 @@ Every workflow of the legacy Hub and where it lives now. A workflow is a skill (
 | Legacy skill | Decision |
 |---|---|
 | `setup` | covered by `aihub init`, `aihub doctor` and `aihub update` (install track) |
-| `devops-repos` | `devops-repos` skill plus `aihub repos list\|clone`; searching and reading stay with the agent's own tools |
-| `terraform` | `terraform` skill only; the legacy inventory tool had no real workflow beyond grep, and `terraform plan\|apply` is never run by the agent |
+| `devops-repos` | `repos` skill plus `aihub repos list\|clone`; searching and reading stay with the agent's own tools |
+| `terraform` | `research` skill only; the legacy inventory tool had no real workflow beyond grep, and `terraform plan\|apply` is never run by the agent |
 | `cross-repo-test` | `aihub crossrepo` and `aihub port` (cross-repo track) |
 | `tool-index` | not needed: there are no tools to index; `aihub --help` lists the commands and `start-here` routes intents |
 

@@ -3,7 +3,7 @@
  * branch, which story. The work is aihub.bar.openReposAsSet (clone what is not on this PC, one story is one set, the set in a
  * new window, Undo); this file builds its argument. No vscode.
  */
-import type { OpenReposArg, SetRepoArg } from "./openReposAsSet";
+import type { OpenReposArg, OpenReposResult, SetRepoArg } from "./openReposAsSet";
 
 /** A repository of the set as the questions know it: on this PC (its clone), or on Azure DevOps (to clone). */
 export interface NewSetRepo {
@@ -47,4 +47,111 @@ export function notOnThisPc<T extends { name: string }>(remote: T[], local: { na
 export function preTicked(arg: unknown): Set<string> {
   const repos = arg && typeof arg === "object" && Array.isArray((arg as { repos?: unknown }).repos) ? ((arg as { repos: unknown[] }).repos.filter((p) => typeof p === "string") as string[]) : [];
   return new Set(repos.map((p) => p.replace(/[\\/]+$/, "").toLowerCase()));
+}
+
+// ---- free task: a set without a story ---------------------------------------------------------------------------------
+
+/** "orders export with a header" -> "orders-export-with-a-header" (lower case, letters and digits, at most 48 characters). */
+export function slugOf(title: string): string {
+  const s = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return s.slice(0, 48).replace(/-+$/, "") || "task";
+}
+
+/** The branch a free task proposes: <prefix><slug of the title> (feature/ by default). */
+export const taskBranchName = (title: string, prefix = "feature/") => `${prefix}${slugOf(title)}`;
+
+/**
+ * The extra rows of the Open Story picker: "Start a free task: '<text>'" when what was typed is no story number and no story
+ * matches it, and always "Free task… (no story)". `matches`: the labels of the stories the picker shows now.
+ */
+export function freeTaskRows(typed: string, matches: readonly string[]): { label: string; description: string; task: string }[] {
+  const v = typed.trim();
+  const rows: { label: string; description: string; task: string }[] = [];
+  const isNumber = /^#?\d+$/.test(v);
+  const words = v.toLowerCase().split(/\s+/).filter(Boolean);
+  const storyMatch = matches.some((m) => words.every((w) => m.toLowerCase().includes(w)));
+  if (v && !isNumber && !storyMatch) rows.push({ label: `$(add) Start a free task: '${v}'`, description: "a set of worktrees without a story", task: v });
+  rows.push({ label: "$(edit) Free task… (no story)", description: "a set for your own task: a title, repositories, a branch, instructions", task: "" });
+  return rows;
+}
+
+// ---- a new branch: its name and its base ---------------------------------------------------------------------------
+
+const INTEGRATION = /^(main|master|staging|develop|dev|release)$/i;
+
+/**
+ * What the "New branch name" field starts with: the current branch (the cursor at its end, so "-2" is all there is to type), or
+ * only the team's prefix when the current branch is main, staging and the like.
+ */
+export function prefilledBranch(current: string | undefined, prefix = "feature/"): string {
+  const c = (current ?? "").trim();
+  return !c || INTEGRATION.test(c) ? prefix : c;
+}
+
+/** The first free name: <name>-2, <name>-3, ... (any case), for "exists already, use <name>-2?". */
+export function nextFreeName(name: string, existing: readonly string[]): string {
+  const have = new Set(existing.map((e) => e.toLowerCase()));
+  // "x-2" exists: the next one is "x-3", not "x-2-2"
+  const m = /^(.*)-(\d+)$/.exec(name);
+  const stem = m ? m[1] : name;
+  for (let i = m ? Number(m[2]) + 1 : 2; i < 1000; i++) if (!have.has(`${stem}-${i}`.toLowerCase())) return `${stem}-${i}`;
+  return `${stem}-${Date.now()}`;
+}
+
+/** The bases a new branch can start from, in order: the team's integration branch first, then main, the current branch, any other. */
+export function branchBases(o: { remote: readonly string[]; current?: string; teamTarget?: string; last?: string; derivedFromCurrent?: boolean }): string[] {
+  const has = (b: string) => o.remote.some((r) => r.toLowerCase() === b.toLowerCase());
+  const out: string[] = [];
+  const add = (b: string | undefined) => {
+    if (b && !out.some((x) => x.toLowerCase() === b.toLowerCase())) out.push(b);
+  };
+  // a name made from the current branch: "from <current>" first
+  if (o.derivedFromCurrent) add(o.current);
+  if (o.last && (has(o.last) || o.last === o.current)) add(o.last);
+  add(o.teamTarget && has(o.teamTarget) ? o.teamTarget : undefined);
+  if (has("staging")) add("staging");
+  for (const d of ["main", "master"]) if (has(d)) add(d);
+  add(o.current);
+  return out;
+}
+
+/**
+ * The rows of the branch picker for a typed name that does not exist yet: one "New Branch <name>" row per base (the first is the
+ * default), then "from other branch…". An existing name (any case) gives one row that says so and proposes <name>-2.
+ */
+export function newBranchRows(typed: string, existing: readonly string[], bases: readonly string[], valid: (name: string) => boolean): { label: string; description: string; newBranch?: string; from?: string; other?: boolean; exists?: string }[] {
+  const v = typed.trim();
+  if (!v || v.endsWith("/") || !valid(v)) return [];
+  const same = existing.find((e) => e.toLowerCase() === v.toLowerCase());
+  if (same) {
+    const free = nextFreeName(v, existing);
+    return [{ label: `$(warning) ${same} exists already`, description: `New Branch ${free} instead?`, newBranch: free, from: bases[0], exists: same }];
+  }
+  return [
+    ...bases.map((b, i) => ({ label: `$(add) New Branch ${v}`, description: `from ${b}${i === 0 ? " (default)" : ""}`, newBranch: v, from: b })),
+    { label: `$(add) New Branch ${v}`, description: "from other branch…", newBranch: v, other: true },
+  ];
+}
+
+// ---- after the set is made: what is in it --------------------------------------------------------------------------
+
+/**
+ * "Set: 3 repos" and a line per repository with its branch; every repository that was asked for but is not in the set, with
+ * its reason (the CLI's, else "no answer for it"), so nothing is skipped without a word.
+ */
+export function setSummary(asked: readonly string[], res: Pick<OpenReposResult, "repos">): { text: string; missing: { repo: string; why: string }[] } {
+  const ok = res.repos.filter((r) => r.ok);
+  const missing: { repo: string; why: string }[] = [];
+  for (const name of asked) {
+    const row = res.repos.find((r) => r.repo.toLowerCase() === name.toLowerCase());
+    if (!row) missing.push({ repo: name, why: "aihub gave no answer for it, so it is not in the set" });
+    else if (!row.ok) missing.push({ repo: name, why: row.error || "it could not be added" });
+  }
+  const text = `Set: ${ok.length} ${ok.length === 1 ? "repo" : "repos"} — ${ok.map((r) => `${r.repo} (${r.branch})`).join(", ")}`;
+  return { text, missing };
 }

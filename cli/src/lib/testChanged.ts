@@ -1,4 +1,5 @@
 import { countsOf, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
+import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
@@ -190,7 +191,11 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     }
     if (!o.json) lines.push(`changed tests passed (${runs.map((r) => outcomeOf(r, false)).join("; ")}); kept for the PR: aihub pr create / pr update put it in the test table`);
   }
-  return o.json ? JSON.stringify({ ...result, ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}) }) : lines.join("\n");
+  // a test switched off to get green is a fact the agent and the user see (it stops nothing)
+  const off = switchedOffIn(root, { base });
+  const offNote = switchedOffNote(off);
+  if (offNote && !o.json) lines.push(offNote);
+  return o.json ? JSON.stringify({ ...result, ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}), ...(off.length ? { switchedOff: off } : {}) }) : lines.join("\n");
 }
 
 /** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */

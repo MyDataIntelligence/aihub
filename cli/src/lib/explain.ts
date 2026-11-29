@@ -43,7 +43,7 @@ export const EXPLAIN: Record<string, string[]> = {
   workitem: ["aihub workitem state --id n --to state: changes the state of a work item (REST PATCH)."],
   evidence: ["aihub evidence add --pr n --file image: uploads the image as an attachment and adds it to the PR as a comment."],
   fabric: ["aihub fabric plan|run|status: plans and runs Fabric deployments for the workspaces in team.yaml."],
-  robot: ["aihub robot needed|run|targets: decides which Robot suites are needed, merges the feature into the integration branch in a temporary worktree, pushes and queues the run."],
+  robot: ["aihub robot needed|run|targets: decides which Robot suites are needed, merges the feature into the integration branch in a temporary worktree, pushes and queues the run.", "aihub robot logs --run N: the failing Robot tests of a pipeline run with their messages (published test results, else output.xml from an artifact)."],
 };
 
 export function explain(name: string | undefined): string[] {

@@ -20,7 +20,7 @@ export interface JournalEntry {
 }
 
 /** Commands that only read: they would drown the journal in noise. */
-const READ_ONLY = new Set(["status", "doctor", "watch", "update", "skills", "search", "repos", "open", "explain", "work", "probe", "research", "standup", "handoff", "library", "policy", "repo", "browse"]);
+const READ_ONLY = new Set(["status", "doctor", "watch", "update", "skills", "search", "repos", "open", "explain", "work", "probe", "research", "standup", "handoff", "resume", "library", "policy", "repo", "browse"]);
 
 export function isJournaled(name: string, args: string[]): boolean {
   if (args.includes("--help") || args.includes("--dry-run")) return false;
@@ -58,7 +58,7 @@ export function nextHint(name: string, args: string[], ok: boolean, result: stri
     case "pr update":
       return "aihub pipeline follow";
     case "pipeline follow":
-      return /green/.test(result) ? "aihub comments get (open review threads?), then report" : /failed|red/.test(result) ? "pipeline-fix: aihub pipeline logs --failed" : "aihub pipeline follow again";
+      return /green/.test(result) ? "aihub comments get (open review threads?), then report" : /failed|red/.test(result) ? "skill pipeline: aihub pipeline logs --failed" : "aihub pipeline follow again";
     case "comments reply":
       return "aihub pipeline follow";
     case "cherry-pick":

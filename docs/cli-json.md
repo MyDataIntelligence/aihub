@@ -9,6 +9,8 @@ Reads that do not depend on each other (status, standup, handoff, pr watch, pipe
 side by side, at most 15 at a time (`AIHUB_PARALLEL`, 1 to 50); the output keeps its order. A throttled Azure DevOps request (429, or 503
 on a read) waits as `Retry-After` says and is tried again, three times.
 
+`aihub robot logs --run N --json`: `{run, source: "test results"|"output.xml"|"none", artifact?, status: "PASS"|"FAIL"|"unknown", pass, fail, failed: [{name, message}], note?}`. `aihub pipeline run --name A --name B --json` (dev and test only, at most 6): `{branch, runs: [{name, id} | {name, error}]}`. `aihub jobs list --json`: a job has `details` (the path of its notes) after `jobs done --details-file`.
+
 ## `aihub pr list [--mine|--reviewer] [--branch <b>] [--status active|completed|abandoned|all] [--repo <r>] [--json]`
 
 Pull requests of the repositories in `team.yaml` (all repositories of the project when none are listed, or only `--repo`); newest first, at most 100.
@@ -33,6 +35,13 @@ The same fields plus:
 ## `aihub status --json`
 
 `pr` is `null` or `{id, title, status, draft, url, reviewers:[{name, vote, voteName, required}]}` (other fields as before: `repo, branch, story, pipeline, checks, openThreads, dirty, unpushed, notes, done, next, warnings`).
+
+## `aihub resume [--id <story>] --json` and `aihub handoff --new-chat --json`
+
+`resume`: `{handoffFile, handoff, now}`: the handoff of the previous chat (markdown, or `null` when there is none from the last 7 days) and
+the live lines of `status --resume` (`null` outside a repository). `handoff --new-chat`: `{file, line, text}`: where the handoff was written,
+the line to paste into the new chat and the handoff itself. A story's run state (`.aihub-run-<id>.json`) gets
+`newChat: {at, contextTokens, costEuro, compactions, line, handoff}` when aihub suggested a new chat while its goal was active.
 
 ## `aihub watch events [--limit N] [--since <30s|5m|2h>] [--json]`
 

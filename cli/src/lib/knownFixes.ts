@@ -8,7 +8,7 @@ import { loadTeam } from "./team.js";
 
 /**
  * Fix memory: errors the team has fixed before, with the fix, in the team pack (`known-fixes.md`). `fix known` reads it
- * (the pipeline-fix skill asks it first), `fix remember` proposes a new entry as a pull request, never silently.
+ * (the pipeline skill asks it first), `fix remember` proposes a new entry as a pull request, never silently.
  */
 export const KNOWN_FIXES = ".agents/skills/_shared/references/known-fixes.md";
 

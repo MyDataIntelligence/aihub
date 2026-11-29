@@ -2,7 +2,7 @@
   "name": "ai-context-hub",
   "displayName": "AI Context Hub",
   "description": "A thin status bar and panel over the aihub CLI: story, branch, pull request, pipeline, review threads, Fabric runs and watch events. Actions open in your chat (Copilot Chat or opencode).",
-  "version": "3.11.0",
+  "version": "3.12.0",
   "publisher": "FerronHooi",
   "license": "MIT",
   "private": true,
@@ -1009,6 +1009,11 @@
       {
         "command": "aihub.bar.addRepository",
         "title": "Add Repository to the Set...",
+        "category": "AI Context Hub"
+      },
+      {
+        "command": "aihub.bar.renameSet",
+        "title": "Rename Set...",
         "category": "AI Context Hub"
       },
       {
@@ -2037,6 +2042,10 @@
         },
         {
           "command": "aihub.bar.addRepository",
+          "when": "false"
+        },
+        {
+          "command": "aihub.bar.renameSet",
           "when": "false"
         },
         {

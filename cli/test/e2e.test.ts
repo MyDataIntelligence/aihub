@@ -282,6 +282,20 @@ describe("run progress and YOLO", () => {
     expect(() => yolo(t.ctx, { on: true })).toThrow(/not from aihub/);
   });
 
+  it("the orchestrator's model goes into the set's opencode.json (opencode 2.0 ignores the main agent's model: line); a changed model setting is still aihub's file", () => {
+    const t = world();
+    t.ctx.env.AIHUB_MODEL_ORCHESTRATOR = "openai/gpt-5.6-terra";
+    const file = yolo(t.ctx, { on: false }).file;
+    writeFileSync(file, `${JSON.stringify({ $schema: "https://opencode.ai/config.json", default_agent: "aihub" }, null, 2)}\n`);
+    yolo(t.ctx, { on: true });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ default_agent: "aihub", model: "openai/gpt-5.6-terra" });
+    t.ctx.env.AIHUB_MODEL_ORCHESTRATOR = "openai/gpt-5.6-sol";
+    expect(yolo(t.ctx, { on: true })).toMatchObject({ yolo: true });
+    expect(JSON.parse(readFileSync(file, "utf8")).model).toBe("openai/gpt-5.6-sol");
+    expect(yolo(t.ctx, { on: false })).toMatchObject({ yolo: false });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ $schema: "https://opencode.ai/config.json", default_agent: "aihub", model: "openai/gpt-5.6-sol" });
+  });
+
   it("YOLO keeps the agent of the set's agent-only opencode.json (opencode 2.0: default_agent) and puts it back when off", () => {
     const t = world();
     const off = yolo(t.ctx, { on: false });
@@ -305,7 +319,7 @@ describe("the options of Run End to End and bugs", () => {
     const t = "a\n{{#if x}}\nX line\n{{/if}}\nb{{#if y}} and y{{/if}}.\n";
     expect(conditionals(t, { x: true, y: false })).toBe("a\nX line\nb.\n");
     expect(conditionals(t, { x: false, y: true })).toBe("a\nb and y.\n");
-    expect(runOptions({}, true)).toEqual({ planFirst: true, fabric: true, setActive: false, draft: false, anyway: false });
+    expect(runOptions({}, true)).toEqual({ planFirst: false, fabric: true, setActive: false, draft: false, anyway: false });
     expect(runOptions({ planFirst: "false", fabric: "true" }, false)).toMatchObject({ planFirst: false, fabric: true });
   });
 
@@ -313,7 +327,11 @@ describe("the options of Run End to End and bugs", () => {
     const t = world();
     const s = t.s();
     s.teamCfg = { language: "nl", fabric: { workspaces: [{ name: "ws-feature-101", environment: "feature", branches: ["feature/101-*"] }] } } as never;
-    const all = await renderPrompt(t.ctx, s, "story-run", 101);
+    // from the chat (no dialog choice) the plan never waits; the dialog's "plan first" makes it wait
+    const chat = await renderPrompt(t.ctx, s, "story-run", 101);
+    expect(chat.options.planFirst).toBe(false);
+    expect(chat.text).not.toContain("## Plan first");
+    const all = await renderPrompt(t.ctx, s, "story-run", 101, { planFirst: true });
     expect(all.workspace).toBe("ws-feature-101");
     expect(all.fabricWorkspace).toBe("ws-feature-101");
     expect(all.options).toEqual({ planFirst: true, fabric: true, setActive: false, draft: false, anyway: false });
@@ -433,7 +451,7 @@ describe("the agent waits for the user", () => {
     const t = world();
     const s = t.s();
     s.teamCfg = { language: "nl" } as never;
-    const r = await renderPrompt(t.ctx, s, "story-run", 101);
+    const r = await renderPrompt(t.ctx, s, "story-run", 101, { planFirst: true }); // the dialog chose "plan first"
     expect(r.text).toContain("aihub story plan-file --id 101");
     expect(r.text).toContain("aihub story progress --id 101 --waiting plan --plan-file");
     expect(r.text).toContain("--waiting input");

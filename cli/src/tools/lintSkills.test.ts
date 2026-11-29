@@ -37,8 +37,8 @@ describe("skills discovery (npx skills add) sees every skill of the pack", () =>
     }
     expect(found.length).toBe(dirs.length);
     expect(new Set(found).size).toBe(found.length);
-    // the 26/27 skills the tool lists are all of them: nothing is hidden by a missing or odd front matter
-    expect(found.length).toBeGreaterThanOrEqual(26);
+    // every folder is a listed skill (above): nothing is hidden by a missing or odd front matter; 15 since the consolidation
+    expect(found.length).toBeGreaterThanOrEqual(15);
   });
 
   it("flags a link into _shared", () => {
@@ -59,7 +59,38 @@ describe("lintSkills", () => {
     expect(lint(pack("other", good())).join()).toMatch(/must equal folder/);
   });
   it("checks the token budget", () => {
-    expect(lint(pack("demo", good("x".repeat(4000)))).join()).toMatch(/max 500/);
+    expect(lint(pack("demo", good("x".repeat(4000)))).join()).toMatch(/max 800/);
+  });
+  it("follows the Agent Skills spec: name format, description length; refuses a folder name repositories ignore; a long reference has contents", () => {
+    expect(lint(pack("pr--create", good().replace("name: demo", "name: pr--create"))).join()).toMatch(/lower-case letters, digits and single hyphens/);
+    expect(lint(pack("build", good().replace("name: demo", "name: build"))).join()).toMatch(/folder name many repositories ignore/);
+    const long = good().replace('description: "Use when testing"', `description: "Use when ${"x".repeat(1100)}"`);
+    expect(lint(pack("demo", long)).join()).toMatch(/description is \d+ characters, max 1024/);
+    const dir = pack("demo", good());
+    fs.mkdirSync(path.join(dir, "demo", "references"));
+    fs.writeFileSync(path.join(dir, "demo", "references", "big.md"), "# Big\n" + "line\n".repeat(120));
+    expect(lint(dir).join()).toMatch(/big\.md: \d+ lines; start it with a "## Contents" list/);
+    fs.writeFileSync(path.join(dir, "demo", "references", "big.md"), "# Big\n\n## Contents\n- a\n" + "line\n".repeat(120));
+    expect(lint(dir)).toEqual([]);
+  });
+  it("references stay one level deep: a reference that links another file is flagged", () => {
+    const dir = pack("demo", good());
+    fs.mkdirSync(path.join(dir, "demo", "references"));
+    fs.writeFileSync(path.join(dir, "demo", "references", "b.md"), "# B\n");
+    fs.writeFileSync(path.join(dir, "demo", "references", "a.md"), "# A\nSee [b](b.md) and [docs](https://example.com/x.md).\n");
+    expect(lint(dir).join("\n")).toMatch(/a\.md: links b\.md; link it from SKILL\.md instead/);
+    expect(lint(dir).join("\n")).not.toMatch(/example\.com/);
+  });
+  it("flags more skills than the limit, and descriptions over their budget together", () => {
+    const dir = pack("s1", good().replace("name: demo", "name: s1"));
+    for (let i = 2; i <= 16; i++) {
+      fs.mkdirSync(path.join(dir, `s${i}`));
+      fs.writeFileSync(path.join(dir, `s${i}`, "SKILL.md"), good().replace("name: demo", `name: s${i}`));
+    }
+    expect(lint(dir).join("\n")).toMatch(/16 skills, max 15/);
+    expect(lint(dir).join("\n")).not.toMatch(/descriptions are/);
+    const long = good().replace('description: "Use when testing"', `description: "Use when ${"testing ".repeat(1200)}"`);
+    expect(lint(pack("demo", long)).join("\n")).toMatch(/descriptions are ~\d+ tokens together, max \d+/);
   });
   it("flags broken links, absolute paths and forbidden names", () => {
     const e = lint(pack("demo", good("[a](nope.md) C:\\Users\\x IQBS"))).join("\n");
@@ -82,7 +113,7 @@ describe("lintSkills", () => {
     const cmds = path.join(dir, "..", "commands", "opencode");
     fs.mkdirSync(cmds, { recursive: true });
     fs.writeFileSync(path.join(cmds, "pr.md"), "edited");
-    expect(lintSkills(dir).join("\n")).toMatch(/pr.md: does not match|skill "pr-create" does not exist/);
+    expect(lintSkills(dir).join("\n")).toMatch(/pr.md: does not match|skill "pr" does not exist/);
   });
 });
 

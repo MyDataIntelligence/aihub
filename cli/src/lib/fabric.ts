@@ -540,12 +540,13 @@ export async function waitForJob(
   wsId: string,
   itemId: string,
   jobId: string,
-  opts: { pollMs: number; timeoutMs?: number },
+  opts: { pollMs: number; timeoutMs?: number; onPoll?: (j: JobInstance) => void },
 ): Promise<JobInstance> {
   const deadline = Date.now() + (opts.timeoutMs ?? 6 * 3600_000);
   for (;;) {
     const j = await c.jobStatus(wsId, itemId, jobId);
     if (isDone(j.status)) return j;
+    opts.onPoll?.(j);
     if (Date.now() > deadline) throw new AihubError(`job ${jobId} still ${j.status} after the timeout; check with: aihub fabric status --job ${jobId} --item ${itemId}`);
     await new Promise((r) => setTimeout(r, opts.pollMs));
   }

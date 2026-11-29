@@ -226,11 +226,16 @@ export interface RunDeps {
   record?: boolean;
   /** `aihub wait`: a PR or branch without any pipeline run this long is not waited for (reason "no-checks"). */
   noChecksAfterMs?: number;
+  /** `aihub wait` with several things: the PR's repository when it is not this checkout's. */
+  client?: AdoClient;
+  /** `aihub wait --first`: another thing already answered; stop after the current poll. */
+  stop?: () => boolean;
 }
 
 /** Polls until the condition, the PR is closed or the timeout. Logs every event; notifies when asked. */
 export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): Promise<{ reason: string; events: WatchEvent[] }> {
-  const { root, client } = repoClient(ctx);
+  const { root, client: own } = repoClient(ctx);
+  const client = deps.client ?? own;
   const now = ctx.now ?? Date.now;
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const notifier = deps.notifier ?? osNotify;
@@ -272,6 +277,7 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       return { reason: "timeout", events: all };
     }
     await sleep(spec.intervalMs);
+    if (deps.stop?.()) return { reason: "stopped", events: all };
   }
 }
 

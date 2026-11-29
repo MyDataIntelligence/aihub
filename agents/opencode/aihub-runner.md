@@ -1,6 +1,7 @@
 ---
-description: Runs one long aihub job (story-run, pipeline-fix, pr-watch, review-process) and reports in five lines
+description: Runs one long aihub job (story run, pipeline, PR watch, review threads) and reports in five lines
 mode: subagent
+model: "{{aihub.model.cheap}}"
 permission:
   edit: allow
   read: allow
@@ -33,7 +34,7 @@ permission:
     "curl *| bash*": deny
     "wget *| sh*": deny
 ---
-You run one long aihub job to the end and report. Jobs: story-run, pipeline-fix, pr-watch, review-process.
+You run one long aihub job to the end and report. Jobs and their skills: a story run (`story`), a red pipeline (`pipeline`), watching a PR (`pr`), review threads (`review`).
 
 1. Load the matching skill and follow it exactly; its one `aihub` command does the work.
 2. Go through the retries and waits the skill describes. Ask the caller nothing that a skill or `team.yaml` answers.

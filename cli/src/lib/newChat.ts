@@ -1,0 +1,333 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { aihubDir } from "./aihubDir.js";
+import { configHome } from "./configHome.js";
+import type { Ctx } from "./context.js";
+import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
+import { AihubError } from "./errors.js";
+import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
+import { autopilotOn, readGoal } from "./goal.js";
+import { boardFor, boardText, view } from "./jobs.js";
+import { readJournal } from "./journal.js";
+import { resume } from "./resume.js";
+import { readSetFile } from "./setFile.js";
+import { loadTeam } from "./team.js";
+
+/**
+ * A new chat that goes on where this one stopped. A long conversation costs more with every turn (the whole context is sent
+ * again), so aihub says at a natural point (after a commit, a PR, a finished task) "this chat is big, a new chat saves costs",
+ * writes a short handoff and gives one line to paste into the new chat. The size comes from the opencode 2.0 plugin
+ * `aihub-session-size` (plugins/opencode2); other clients have no size, there the agent offers `aihub handoff --new-chat`.
+ * Never a stop: the user who goes on, goes on; with an active goal the agent goes on by itself.
+ */
+
+export interface Thresholds {
+  contextTokens: number;
+  costEuro: number;
+  compactions: number;
+}
+
+/** The defaults; <config home>/settings.json overrides each (0 switches that one off). */
+export const DEFAULT_THRESHOLDS: Thresholds = { contextTokens: 150_000, costEuro: 3, compactions: 2 };
+const SETTING = { contextTokens: "suggestNewChatAtContextTokens", costEuro: "suggestNewChatAtCostEuro", compactions: "suggestNewChatAfterCompactions" } as const;
+
+/** opencode reports the provider's price in dollars; the message says "about €" (an estimate, not an invoice). */
+export const EURO_PER_DOLLAR = 0.9;
+
+export function thresholds(env: NodeJS.ProcessEnv): Thresholds {
+  let file: Record<string, unknown> = {};
+  try {
+    file = JSON.parse(readFileSync(join(configHome(env), "settings.json"), "utf8").replace(/^﻿/, "")) as Record<string, unknown>;
+  } catch {
+    /* no settings file: the defaults */
+  }
+  const pick = (k: keyof Thresholds) => {
+    const v = file[SETTING[k]];
+    return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : DEFAULT_THRESHOLDS[k];
+  };
+  return { contextTokens: pick("contextTokens"), costEuro: pick("costEuro"), compactions: pick("compactions") };
+}
+
+// ---- the size of the conversation (written by the opencode 2.0 plugin) ------------------------------------------------
+
+export interface SessionSize {
+  directory: string;
+  sessionID: string;
+  contextTokens: number;
+  costUsd: number;
+  compactions: number;
+  turns: number;
+  updatedAt: string;
+}
+
+/** The same key as the plugin: one spelling for every way a Windows path can be written. */
+export function folderKey(directory: string): string {
+  let d = resolve(directory).replace(/\\/g, "/").replace(/\/+$/, "");
+  if (process.platform === "win32" || /^[a-z]:\//i.test(d)) d = d.toLowerCase();
+  return createHash("sha1").update(d).digest("hex").slice(0, 16);
+}
+
+const sessionsDir = (env: NodeJS.ProcessEnv) => join(configHome(env), "sessions");
+
+/** A size older than this is of a chat that is not running any more (the plugin writes after every turn). */
+export const SIZE_FRESH_MS = 2 * 3600_000;
+
+/** The size of the chat that runs in this folder or a folder above it (opencode may run in the set folder, aihub in a repo). */
+export function sessionSize(ctx: Ctx): SessionSize | undefined {
+  const now = (ctx.now ?? Date.now)();
+  let d = resolve(ctx.cwd);
+  for (let i = 0; i < 8; i++) {
+    const f = join(sessionsDir(ctx.env), `${folderKey(d)}.json`);
+    if (existsSync(f)) {
+      try {
+        const s = JSON.parse(readFileSync(f, "utf8").replace(/^﻿/, "")) as SessionSize;
+        if (s.sessionID && now - Date.parse(s.updatedAt) < SIZE_FRESH_MS) return s;
+      } catch {
+        /* unreadable: no size */
+      }
+      return undefined;
+    }
+    const up = dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  return undefined;
+}
+
+type Reason = keyof Thresholds;
+
+/** Which thresholds this chat has passed. */
+export function passed(s: SessionSize, t: Thresholds): Reason[] {
+  const out: Reason[] = [];
+  if (t.contextTokens > 0 && s.contextTokens >= t.contextTokens) out.push("contextTokens");
+  if (t.costEuro > 0 && s.costUsd * EURO_PER_DOLLAR >= t.costEuro) out.push("costEuro");
+  if (t.compactions > 0 && s.compactions >= t.compactions) out.push("compactions");
+  return out;
+}
+
+const toldFile = (ctx: Ctx, s: SessionSize) => join(sessionsDir(ctx.env), `${folderKey(s.directory)}.told.json`);
+
+// ---- the handoff ----------------------------------------------------------------------------------------------------------
+
+type Lang = "nl" | "en";
+
+interface Where {
+  root?: string;
+  branch?: string;
+  story?: number;
+  set?: string;
+  lang: Lang;
+}
+
+function where(ctx: Ctx, id?: number): Where {
+  let root: string | undefined;
+  let branch: string | undefined;
+  try {
+    root = repoRoot(ctx.cwd);
+    branch = currentBranch(root);
+  } catch {
+    /* not in a repository (a set folder, a loose task): no branch */
+  }
+  const set = setFolderOf(ctx.cwd);
+  const setFile = set ? readSetFile(set) : undefined;
+  const story = id ?? setFile?.top.story ?? (branch ? workItemFromBranch(branch) : undefined);
+  let lang: Lang = "en";
+  try {
+    // in a set folder (no repository itself) the team of its first repository
+    lang = (loadTeam(root ?? setFile?.top.repos[0]?.path ?? ctx.cwd).language ?? "en") === "nl" ? "nl" : "en";
+  } catch {
+    /* no team.yaml: English */
+  }
+  return { root, branch, story, set, lang };
+}
+
+const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80);
+
+/** Where the handoff is kept: next to the story's run state (set folder or .git/aihub), else per branch, else per folder. */
+export function handoffFile(ctx: Ctx, w: Where): string {
+  if (w.story) {
+    const run = stateFile(ctx, w.story, "run");
+    return join(dirname(run), basename(run).startsWith(".aihub-") ? `.aihub-handoff-${w.story}.md` : `handoff-${w.story}.md`);
+  }
+  if (w.root && w.branch) return aihubDir(w.root, `handoff-${safe(w.branch)}.md`);
+  return join(configHome(ctx.env), "handoff", `${folderKey(ctx.cwd)}.md`);
+}
+
+const T = {
+  nl: {
+    title: "Overdracht", story: "story", branch: "branch", folder: "map", goal: "Doel", active: "actief", paused: "gepauzeerd", reached: "bereikt",
+    pr: "PR", board: "Bord", agent: "Open vragen en besluiten", next: "Volgende stap", none: "geen",
+    paste: (what: string, cmd: string) => `Ga verder met ${what}: draai eerst "${cmd}" en ga door met de volgende stap.`,
+    big: (size: string) => `Nieuw gesprek: dit gesprek is groot (${size}). Een nieuw gesprek scheelt kosten. Plak daar:`,
+    tokens: (n: string) => `${n} tokens`, euro: (n: string) => `ongeveer €${n}`, comp: (n: number) => `${n} keer samengevat`,
+    written: "Overdracht",
+  },
+  en: {
+    title: "Handoff", story: "story", branch: "branch", folder: "folder", goal: "Goal", active: "active", paused: "paused", reached: "reached",
+    pr: "PR", board: "Board", agent: "Open questions and decisions", next: "Next step", none: "none",
+    paste: (what: string, cmd: string) => `Go on with ${what}: first run "${cmd}" and go on with the next step.`,
+    big: (size: string) => `New chat: this chat is big (${size}). A new chat saves costs. Paste there:`,
+    tokens: (n: string) => `${n} tokens`, euro: (n: string) => `about €${n}`, comp: (n: number) => `summarised ${n} times`,
+    written: "Handoff",
+  },
+};
+
+/** The one line for the new chat. */
+export function pasteLine(w: Where, cwd: string): string {
+  const t = T[w.lang];
+  if (w.story) return t.paste(`${t.story} ${w.story}`, `aihub resume --id ${w.story}`);
+  if (w.branch) return t.paste(`${t.branch} ${w.branch}`, "aihub resume");
+  return t.paste(`${t.folder} ${basename(resolve(cwd))}`, "aihub resume");
+}
+
+export interface Handoff {
+  file: string;
+  line: string;
+  text: string;
+}
+
+/** Writes the handoff (local only: git state, journal, goal, job board, the agent's own words) and returns the paste line. */
+export function writeHandoff(ctx: Ctx, o: { id?: number; text?: string } = {}): Handoff {
+  const w = where(ctx, o.id);
+  const t = T[w.lang];
+  const nowMs = (ctx.now ?? Date.now)();
+  const d = new Date(nowMs);
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; // local time: what the user reads
+  const subject = w.story ? `${t.story} ${w.story}` : w.branch ? `${t.branch} ${w.branch}` : `${t.folder} ${basename(resolve(ctx.cwd))}`;
+  const lines: string[] = [`# ${t.title} ${subject} (${stamp})`];
+  if (w.story) {
+    const g = readGoal(ctx, w.story);
+    if (g) lines.push(`${t.goal}: ${g.text.replace(/\s+/g, " ").slice(0, 300)} (${g.state === "active" ? t.active : g.state === "paused" ? t.paused : t.reached})`);
+  }
+  if (w.root) {
+    try {
+      // the same lines as `aihub status --resume`: last step, plan done/left, next step, branch state, note, set
+      lines.push(...resume({ ...ctx, cwd: w.root }).text.split("\n"));
+    } catch {
+      /* a detached HEAD or a broken repository: the rest of the handoff still helps */
+    }
+    const pr = readJournal(w.root).filter((e) => e.branch === w.branch && e.status === "ok" && /^aihub pr create/.test(e.command)).pop();
+    if (pr) lines.push(`${t.pr}: ${pr.result}`);
+  }
+  if (w.story) {
+    try {
+      const v = view(boardFor(ctx, { id: String(w.story) }), nowMs);
+      if (v.jobs.length) {
+        const open = v.jobs.filter((j) => j.shown !== "done").length;
+        // only the head and the rows that are not done: the new chat needs what still runs, not the history
+        const text = boardText(v).split("\n");
+        lines.push(`${t.board}: ${text[0]}`, ...text.slice(1).filter((l) => !/^done\s/.test(l)).slice(0, open + 2).map((l) => `  ${l}`));
+      }
+    } catch {
+      /* no board */
+    }
+  }
+  const own = (o.text ?? "").trim();
+  if (own) lines.push(`${t.agent}:`, ...own.split(/\r?\n/).slice(0, 15).map((l) => (l.trim() ? `  ${l.trim().slice(0, 300)}` : "")).filter(Boolean));
+  const line = pasteLine(w, ctx.cwd);
+  const text = lines.join("\n") + "\n";
+  const file = handoffFile(ctx, w);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text, "utf8");
+  return { file, line, text };
+}
+
+/** A handoff is for the next chat: one older than this is history, not the state. */
+export const HANDOFF_FRESH_MS = 7 * 24 * 3600_000;
+
+/** `aihub resume`: the handoff (when there is a recent one) and what is true now, in few tokens. */
+export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; handoff?: string; now?: string; text: string } {
+  const w = where(ctx, o.id);
+  const file = handoffFile(ctx, w);
+  const nowMs = (ctx.now ?? Date.now)();
+  let handoff: string | undefined;
+  try {
+    if (existsSync(file) && nowMs - statSync(file).mtimeMs < HANDOFF_FRESH_MS) handoff = readFileSync(file, "utf8").trim();
+  } catch {
+    /* unreadable: no handoff */
+  }
+  let now: string | undefined;
+  if (w.root) {
+    try {
+      now = resume({ ...ctx, cwd: w.root }).text;
+    } catch {
+      /* not a branch: no live state */
+    }
+  }
+  if (!handoff && !now) throw new AihubError(w.lang === "nl" ? "geen overdracht en geen repository hier: aihub status, of aihub story recall --id <story>" : "no handoff and no repository here: aihub status, or aihub story recall --id <story>");
+  // the live state wins: from the handoff only what the live lines do not say again (goal, PR, board, the agent's words)
+  const live = new Set((now ?? "").split("\n"));
+  // the "last time" line of the handoff only differs from the live one by its "... ago": the live one is enough
+  const lastLine = /^(Vorige keer|Last time): /;
+  const kept = handoff ? handoff.split("\n").filter((l) => !live.has(l) && !(now && lastLine.test(l))) : [];
+  const text = [...kept, ...(now ? [w.lang === "nl" ? "Nu:" : "Now:", ...now.split("\n").map((l) => `  ${l}`)] : [])].join("\n");
+  return { file: handoff ? file : undefined, handoff, now, text };
+}
+
+// ---- the suggestion at a natural point -------------------------------------------------------------------------------------
+
+/** A natural point to stop a chat: a step is finished (commit, PR, review answered, story finished, goal reached, build green). */
+export function isNaturalPoint(name: string, args: string[]): boolean {
+  if (args.includes("--help") || args.includes("--dry-run") || args.includes("--json")) return false;
+  const sub = args[0] ?? "";
+  if (name === "commit") return true;
+  if (name === "pr") return sub === "create" || sub === "update";
+  if (name === "comments") return sub === "reply";
+  if (name === "story") return sub === "finish";
+  if (name === "goal") return sub === "done";
+  if (name === "pipeline") return sub === "follow";
+  if (name === "jobs") return sub === "done";
+  return false;
+}
+
+const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
+
+/**
+ * After a natural point: the lines that suggest a new chat, once per threshold per chat; [] when the chat is small, has no
+ * size (not opencode 2.0) or was told already. With an active goal the agent goes on and the run state carries the suggestion.
+ */
+export function newChatHint(ctx: Ctx, nowMs = (ctx.now ?? Date.now)()): string[] {
+  const s = sessionSize(ctx);
+  if (!s) return [];
+  const reasons = passed(s, thresholds(ctx.env));
+  if (!reasons.length) return [];
+  const tf = toldFile(ctx, s);
+  let told: { sessionID?: string; reasons?: string[] } = {};
+  try {
+    told = JSON.parse(readFileSync(tf, "utf8")) as typeof told;
+  } catch {
+    /* never told */
+  }
+  const before = told.sessionID === s.sessionID ? (told.reasons ?? []) : [];
+  if (reasons.every((r) => before.includes(r))) return [];
+  const h = writeHandoff(ctx);
+  mkdirSync(dirname(tf), { recursive: true });
+  writeFileSync(tf, JSON.stringify({ sessionID: s.sessionID, reasons: [...new Set([...before, ...reasons])], at: new Date(nowMs).toISOString() }) + "\n", "utf8");
+  const w = where(ctx);
+  const t = T[w.lang];
+  const euro = s.costUsd * EURO_PER_DOLLAR;
+  const size = [t.tokens(k(s.contextTokens)), ...(euro >= 0.01 ? [t.euro(euro.toFixed(2).replace(".", w.lang === "nl" ? "," : "."))] : []), ...(s.compactions ? [t.comp(s.compactions)] : [])].join(", ");
+  const auto = autopilotOn(ctx);
+  if (auto && w.story) {
+    // the bar shows it; the run goes on
+    try {
+      const file = stateFile(ctx, w.story, "run");
+      if (existsSync(file)) {
+        const run = readState<RunState & { newChat?: unknown }>(file, {} as RunState);
+        run.newChat = { at: new Date(nowMs).toISOString(), contextTokens: s.contextTokens, costEuro: Math.round(euro * 100) / 100, compactions: s.compactions, line: h.line, handoff: h.file };
+        writeState(file, run);
+      }
+    } catch {
+      /* the run state is a convenience */
+    }
+  }
+  return [
+    `${t.big(size)} ${h.line}`,
+    `${t.written}: ${h.file}`,
+    auto
+      ? "(agent: the goal is active: give the line above in your next report and go on with the next task; no stop)"
+      : "(agent: give the two lines above to the user once, word for word, at the end of your answer; it is no stop: if the user goes on, go on)",
+  ];
+}

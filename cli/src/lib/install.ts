@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
 import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, type AgentSource, type Client } from "./clients.js";
 import { cliVersion, listFiles, packRoot, readPackFile, sha256, stamp } from "./pack.js";
+import { RETIRED_SKILLS, sweepRetired } from "./retiredSkills.js";
 
 // --dry-run: the same code path runs, but nothing is written and every planned write is printed.
 const wf = (p: string, c: string) => (trace.dryRun ? trace.plan(`would write ${p}`) : writeFileSync(p, c, "utf8"));
@@ -145,24 +146,36 @@ export function pluginEntries(version = cliVersion(), source: "opencode" | "open
 const opencodePluginDir = (skillsDir: string) => join(dirname(skillsDir), "plugin");
 
 /**
- * The models of the subagents: cheap (most subagents) and strong (a red pipeline, a second try). AIHUB_MODEL_CHEAP and
- * AIHUB_MODEL_STRONG, else `subagentModels: { cheap, strong }` in <config home>/settings.json. Not set: the subagent uses the
- * model of the chat that starts it (opencode's own default), so a colleague with another provider needs no setting.
+ * The models of the aihub agents: orchestrator (the main `aihub` agent; default the strong model), cheap (most subagents) and
+ * strong (a red pipeline, a second try). AIHUB_MODEL_ORCHESTRATOR, AIHUB_MODEL_CHEAP and AIHUB_MODEL_STRONG, else
+ * `subagentModels: { orchestrator, cheap, strong }` in <config home>/settings.json. Not set: the agent uses the model of the chat
+ * (opencode's own default), so a colleague with another provider needs no setting. A flex-tier model is never used.
  */
-export function subagentModels(env: NodeJS.ProcessEnv): { cheap?: string; strong?: string } {
-  let file: { cheap?: unknown; strong?: unknown } = {};
+export type ModelTier = "orchestrator" | "cheap" | "strong";
+export const isFlexModel = (m: string): boolean => /(^|[^a-z])flex([^a-z]|$)/i.test(m);
+
+export function subagentModels(env: NodeJS.ProcessEnv): Partial<Record<ModelTier, string>> & { refused?: string[] } {
+  let file: { orchestrator?: unknown; cheap?: unknown; strong?: unknown } = {};
   try {
     file = (JSON.parse(readFileSync(join(configHome(env), "settings.json"), "utf8")) as { subagentModels?: typeof file }).subagentModels ?? {};
   } catch {
     /* no settings file */
   }
-  const pick = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-  return { cheap: pick(env.AIHUB_MODEL_CHEAP) ?? pick(file.cheap), strong: pick(env.AIHUB_MODEL_STRONG) ?? pick(file.strong) };
+  const refused: string[] = [];
+  const pick = (v: unknown) => {
+    if (typeof v !== "string" || !v.trim()) return undefined;
+    if (isFlexModel(v)) return void refused.push(v.trim());
+    return v.trim();
+  };
+  const cheap = pick(env.AIHUB_MODEL_CHEAP) ?? pick(file.cheap);
+  const strong = pick(env.AIHUB_MODEL_STRONG) ?? pick(file.strong);
+  const orchestrator = pick(env.AIHUB_MODEL_ORCHESTRATOR) ?? pick(file.orchestrator) ?? strong;
+  return { orchestrator, cheap, strong, ...(refused.length ? { refused } : {}) };
 }
 
-/** An agent file's `model: "{{aihub.model.cheap|strong}}"` line: the configured model, or no line at all. */
-export function withModels(content: string, models: { cheap?: string; strong?: string }): string {
-  return content.replace(/^model: "\{\{aihub\.model\.(cheap|strong)\}\}"\r?\n/m, (_m, tier: "cheap" | "strong") => (models[tier] ? `model: ${JSON.stringify(models[tier])}\n` : ""));
+/** An agent file's `model: "{{aihub.model.orchestrator|cheap|strong}}"` line: the configured model, or no line at all. */
+export function withModels(content: string, models: Partial<Record<ModelTier, string>>): string {
+  return content.replace(/^model: "\{\{aihub\.model\.(orchestrator|cheap|strong)\}\}"\r?\n/m, (_m, tier: ModelTier) => (models[tier] ? `model: ${JSON.stringify(models[tier])}\n` : ""));
 }
 
 /** The optional aihub agents of one client (agents/<source> in the pack). */
@@ -171,6 +184,17 @@ export function agentEntries(source: AgentSource, version = cliVersion(), env: N
   if (!existsSync(src)) return [];
   const models = subagentModels(env);
   return listFiles(src).map((rel) => ({ rel, content: stamp(rel, withModels(readPackFile(join(src, rel)), models), version) }));
+}
+
+/** The old skills (RETIRED_SKILLS) whose folder a skills install removed: from the removed files and the sweep. */
+export function removedOldSkills(r: ClientReport): string[] {
+  const names = new Set<string>();
+  for (const x of r.results) {
+    if (x.action !== "removed" || !x.path.startsWith(r.dir)) continue;
+    const top = x.path.slice(r.dir.length).replace(/^[\\/]+/, "").split(/[\\/]/)[0];
+    if (top in RETIRED_SKILLS && !existsSync(join(r.dir, top))) names.add(top);
+  }
+  return [...names].sort();
 }
 
 export interface ClientReport {
@@ -198,7 +222,12 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
   const out: ClientReport[] = [];
   for (const c of clients) {
     const d = clientDirs(c, env, opts);
-    out.push({ client: c, dir: d.skills, results: installEntries(d.skills, skillEntries(version), version) });
+    const skills = installEntries(d.skills, skillEntries(version), version);
+    // old aihub skills the manifest no longer knows (an install without its record): aihub's when stamped and named so
+    const swept = sweepRetired(d.skills, Object.keys(readManifest(d.skills).files));
+    for (const n of swept.removed) skills.push({ action: "removed", path: join(d.skills, n), reason: "old aihub skill" });
+    for (const k of swept.kept) skills.push({ action: "skipped", path: join(d.skills, k.name), reason: `old aihub skill kept: ${k.reason}` });
+    out.push({ client: c, dir: d.skills, results: skills });
     if (d.commands) out.push({ client: c, dir: d.commands.dir, results: installEntries(d.commands.dir, commandEntries(d.commands.source, version), version) });
     const wantAgents = opts.agents === "installed" ? clientHasAgents(env, c) : opts.agents !== false;
     if (d.agents && wantAgents) {

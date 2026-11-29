@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { addJob, boardText, MIN_FREE_BYTES, readJob, setState, STALE_MS, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
+import { addJob, boardText, heartbeat, MIN_FREE_BYTES, readJob, resetHeartbeat, setState, STALE_FABRIC_MS, STALE_MS, STALE_READ_MS, staleMsFor, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch } from "./helpers.js";
 
@@ -24,7 +24,7 @@ describe("jobs board: add, start, update, done", () => {
     const j = readJob(b, "T1")!;
     expect(j).toMatchObject({ state: "running", last: "3 of 5 tests green", todo: "push", attempts: 1 });
     const text = boardText(view(b, NOW + 4000));
-    expect(text.split("\n")[0]).toBe("board test: 1 of 2 done, 1 running");
+    expect(text.split("\n")[0]).toBe("board test: 1 of 2 done, 1 running (3s, at most 1 at once)");
     expect(text).toMatch(/running\s+T1\s+aihub-repo\s+repo-a: build and test\s+3 of 5 tests green/);
     expect(text).toContain("still to do: T1 push");
   });
@@ -119,7 +119,25 @@ describe("jobs board: who starts a job", () => {
     const b = board();
     addJob(b, { task: "test-project: orders" }, NOW, BIG);
     setState(b, "T1", "running", {}, NOW, BIG);
-    expect(boardText(view(b, NOW + STALE_MS + 1))).toContain("stale T1: no update for 15 min; start each again (aihub-retry) or aihub jobs done --job <job> --failed");
+    expect(boardText(view(b, NOW + STALE_MS + 1))).toContain("stale T1 (15 min): no update for that long; start each again (aihub-retry) or aihub jobs done --job <job> --failed");
+  });
+});
+
+describe("jobs board: the measurement", () => {
+  it("seconds per job, first start to last end, and how many ran at once (list --json and the totals line)", () => {
+    const b = board();
+    addJob(b, { task: "test-project: orders" }, NOW, BIG);
+    addJob(b, { task: "test-consumer: orders" }, NOW, BIG);
+    addJob(b, { task: "pr text" }, NOW, BIG);
+    setState(b, "T1", "running", {}, NOW, BIG);
+    setState(b, "T2", "running", {}, NOW + 2_000, BIG);
+    setState(b, "T1", "done", {}, NOW + 96_000, BIG);
+    setState(b, "T2", "done", {}, NOW + 115_000, BIG);
+    setState(b, "T3", "running", {}, NOW + 120_000, BIG);
+    const v = view(b, NOW + 130_000);
+    expect(v.jobs.map((j) => j.seconds)).toEqual([96, 113, 10]);
+    expect(v.timing).toEqual({ wallSeconds: 130, mostAtOnce: 2, busySeconds: 219 });
+    expect(boardText(v).split("\n")[0]).toBe("board test: 2 of 3 done, 1 running (130s, at most 2 at once)");
   });
 });
 
@@ -158,10 +176,13 @@ describe("aihub jobs", () => {
     expect(lines.at(-1)).toBe("T2 stays queued: repo:repo-a is busy with T1; start it again when that changes");
     expect(await go(["update", "--last", "tests green"])).toBe(0);
     expect(await go(["done", "--result", "pushed 2 commits"])).toBe(0);
+    // T2's own subagent starts it (a subagent runs with the AIHUB_JOB of its own job)
+    ctx.env = { ...ctx.env, AIHUB_JOB: "T2" };
     expect(await go(["start", "--job", "T2", "--session", "ses_child_2"])).toBe(0);
     expect(lines.at(-1)).toBe("T2 running: repo-a: review");
+    ctx.env = { ...ctx.env, AIHUB_JOB: "T1" };
     expect(await go(["list"])).toBe(0);
-    expect(lines.at(-1)).toMatch(/^board demo: 1 of 2 done, 1 running\nrunning\s+T2/);
+    expect(lines.at(-1)).toMatch(/^board demo: 1 of 2 done, 1 running \(\d+s, at most \d at once\)\nrunning\s+T2/);
     expect(await go(["list", "--json"])).toBe(0);
     const json = JSON.parse(lines.at(-1)!);
     expect(json.jobs.map((j: { id: string; state: string }) => `${j.id}:${j.state}`)).toEqual(["T1:done", "T2:running"]);
@@ -169,6 +190,8 @@ describe("aihub jobs", () => {
     expect(json.counts).toEqual({ done: 1, running: 1 });
     expect(await go(["update", "--state", "done"])).toBe(1);
     expect(errs.at(-1)).toContain("aihub jobs done --job T1");
+    // clearing the board is the orchestrator's: without AIHUB_JOB
+    ctx.env = { ...ctx.env, AIHUB_JOB: "" };
     expect(await go(["clear"])).toBe(0);
     expect(lines.at(-1)).toBe("removed 1 done job(s) from the board demo");
   });
@@ -177,5 +200,61 @@ describe("aihub jobs", () => {
     const { ctx, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
     expect(await main(["jobs", "list"], ctx)).toBe(1);
     expect(errs.at(-1)).toContain("which board? --id <story> or --board <name>");
+  });
+});
+
+describe("stale per kind of job, and the heartbeat of long waits", () => {
+  it("a reading job is stale after 5 min, a Fabric job after 30, the rest after 15", () => {
+    expect(staleMsFor({ agent: "aihub-researcher" })).toBe(STALE_READ_MS);
+    expect(staleMsFor({ agent: "aihub-tests", key: "fabric:aihub-test-dev bench" })).toBe(STALE_FABRIC_MS);
+    expect(staleMsFor({ agent: "aihub-repo", key: "repo:a" })).toBe(STALE_MS);
+    const b = board();
+    addJob(b, { task: "read the logs", agent: "aihub-researcher" }, NOW, BIG);
+    addJob(b, { task: "Fabric tests DEV", agent: "aihub-tests", key: "fabric:DEV" }, NOW, BIG);
+    setState(b, "T1", "running", {}, NOW, BIG);
+    setState(b, "T2", "running", {}, NOW, BIG);
+    const at20 = view(b, NOW + 20 * 60_000);
+    expect(at20.jobs.map((j) => j.shown)).toEqual(["stale", "running"]);
+    expect(boardText(at20)).toContain("stale T1 (5 min)");
+    expect(view(b, NOW + 31 * 60_000).jobs.map((j) => j.shown)).toEqual(["stale", "stale"]);
+    expect(view(b, NOW).jobs.map((j) => j.staleAfterMs)).toEqual([STALE_READ_MS, STALE_FABRIC_MS]);
+    // the bar reads the job files itself (no process at rest): the limit is in the file
+    expect([readJob(b, "T1")!.staleAfterMs, readJob(b, "T2")!.staleAfterMs]).toEqual([STALE_READ_MS, STALE_FABRIC_MS]);
+  });
+  it("heartbeat: keeps the job of AIHUB_JOB on AIHUB_BOARD fresh, at most once a minute, silent without them", () => {
+    const home = mkdtempSync(join(tmpdir(), "aihub-hb-"));
+    const ctx = { env: { AIHUB_CONFIG_HOME: home, AIHUB_BOARD: "hb", AIHUB_JOB: "T1" }, cwd: home } as any;
+    const b: Board = { dir: join(home, "jobs", "hb"), label: "hb" };
+    addJob(b, { task: "Fabric tests", agent: "aihub-tests", key: "fabric:DEV", start: true }, NOW, BIG);
+    resetHeartbeat();
+    heartbeat(ctx, "fabric run: 1 of 3 done", NOW + 10 * 60_000);
+    expect(readJob(b, "T1")).toMatchObject({ last: "fabric run: 1 of 3 done", updatedAt: new Date(NOW + 10 * 60_000).toISOString() });
+    heartbeat(ctx, "fabric run: 2 of 3 done", NOW + 10 * 60_000 + 30_000);
+    expect(readJob(b, "T1")!.last).toBe("fabric run: 1 of 3 done");
+    heartbeat(ctx, "fabric run: 2 of 3 done", NOW + 11 * 60_000 + 1);
+    expect(readJob(b, "T1")!.last).toBe("fabric run: 2 of 3 done");
+    resetHeartbeat();
+    expect(() => heartbeat({ env: {}, cwd: home } as any, "x", NOW)).not.toThrow();
+    expect(() => heartbeat({ env: { AIHUB_CONFIG_HOME: home, AIHUB_BOARD: "hb", AIHUB_JOB: "T9" }, cwd: home } as any, "x", NOW + 99 * 60_000)).not.toThrow();
+  });
+});
+
+describe("jobs board: the notes of a job", () => {
+  it("done --details-file keeps the notes beside the job; the result stays one line; clear removes both", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const notes = join(dir, "notes.md");
+    writeFileSync(notes, "pipeline run 374, step Tests, line 88: ModuleNotFoundError: No module named 'context_fixture_a'\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "diag", "--task", "diagnose pipeline log", "--agent", "aihub-diagnose", "--start"], ctx)).toBe(0);
+    expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--result", "missing module context_fixture_a (zeker)", "--details-file", notes], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "list", "--board", "diag", "--json"], ctx)).toBe(0);
+    const j = JSON.parse(lines.join("")).jobs[0];
+    expect(j).toMatchObject({ state: "done", last: "missing module context_fixture_a (zeker)" });
+    expect(readFileSync(j.details, "utf8")).toContain("line 88: ModuleNotFoundError");
+    expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--details-file", join(dir, "nope.md")], ctx)).not.toBe(0);
+    expect(await main(["jobs", "clear", "--board", "diag"], ctx)).toBe(0);
+    expect(existsSync(j.details)).toBe(false);
   });
 });
