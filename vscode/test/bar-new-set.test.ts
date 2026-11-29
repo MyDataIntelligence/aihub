@@ -100,6 +100,10 @@ describe("New Set… / Open as Set…: the questions; the work is aihub.bar.open
     expect(s.text).toBe("Set: 2 repos — cdp_developers (feature/integration_test), cdp_orchestration (staging)");
     expect(s.missing).toEqual([{ repo: "cdp_central_repo", why: "the branch is checked out in C:/x" }, { repo: "repo-gone", why: "aihub gave no answer for it, so it is not in the set" }]);
   });
+  it("a failure aihub reported is not said twice (the message before the window opened named it, with its fix)", () => {
+    const res = { repos: [{ repo: "demo_central", ok: true, branch: "feature/new_thing", state: "created" }, { repo: "demo_third", ok: false, branch: "staging", state: "failed", error: "C:/w/demo_third exists and is not a worktree on this branch" }] };
+    expect(setSummary(["demo_central", "demo_third"], res).missing).toEqual([]);
+  });
 });
 
 describe("the question about a branch that already has a folder (repo not in the set, no word)", () => {
@@ -139,6 +143,33 @@ describe("the name of a set and Agent on a free task", () => {
     expect(freeTaskOf({ id: 12 }, { story: 0, task })).toBeUndefined();
     expect(freeTaskOf({}, { story: 12 })).toBeUndefined();
     expect(freeTaskOf({}, { story: 0 })).toBeUndefined();
+  });
+});
+
+describe("the message after New Set: plain words, a fix button, the command lines only in Show Details", () => {
+  it("one plain line per repository, a title that names no branch, Recreate for a folder in the way", async () => {
+    const { summarizeOpen } = await import("../src/repoSetModel");
+    const s = summarizeOpen({
+      branch: "feature/new_thing",
+      mode: "worktree",
+      folder: "C:/w/set",
+      opened: false,
+      repos: [
+        { repo: "demo_central", ok: true, state: "created", branch: "feature/new_thing", from: "origin/staging", note: "worktree, created from origin/staging" },
+        { repo: "demo_dev", ok: true, state: "reused-worktree", branch: "feature/integration_test", note: "branch already checked out in C:/w/staging/demo_dev; that folder is opened" },
+        { repo: "demo_third", ok: false, state: "failed", branch: "staging", note: "C:/w/set/demo_third exists and is not a worktree on this branch; move it away, or run again with --existing recreate: aihub worktree open --repos a,b --existing recreate" },
+      ],
+    } as never);
+    expect(s.title).toBe("2 of 3 repositories are ready; 1 needs attention");
+    expect(s.plain).toEqual([
+      "demo_central: new branch feature/new_thing from staging ✓",
+      "demo_dev: uses the existing folder on feature/integration_test ✓",
+      "demo_third: a folder with that name already exists ✗",
+    ]);
+    expect(s.plain.join(" ")).not.toContain("--");
+    expect(s.fixes).toEqual([{ repo: "demo_third", branch: "staging", path: "C:/w/set/demo_third", button: "Recreate demo_third (the old folder is kept as demo_third.old-…)" }]);
+    // the full answer stays for Show Details and the log
+    expect(s.lines[2]).toContain("--existing recreate");
   });
 });
 
