@@ -136,10 +136,10 @@ describe("aihub skills diff", () => {
     const { h, env } = setup();
     await run(["skills", "install", "--client", "codex"], env);
     expect((await run(["skills", "diff", "--client", "codex"], env)).out).toContain("no differences");
-    const f = join(h, ".codex", "skills", "pr-create", "SKILL.md");
-    writeFileSync(f, readFileSync(f, "utf8").replace("# Create a pull request", "# Create a pull request\nMy team rule.") , "utf8");
+    const f = join(h, ".codex", "skills", "pr", "SKILL.md");
+    writeFileSync(f, readFileSync(f, "utf8").replace("# Pull request: create, update, watch, evidence", "# Pull request: create, update, watch, evidence\nMy team rule.") , "utf8");
     const r = await run(["skills", "diff", "--client", "codex"], env);
-    expect(r.out).toContain("codex: pr-create/SKILL.md (edited by you)");
+    expect(r.out).toContain("codex: pr/SKILL.md (edited by you)");
     expect(r.out).toContain("+ My team rule.");
     expect(r.out).not.toMatch(/- <!-- aihub/);
     // update keeps the edit and lists it

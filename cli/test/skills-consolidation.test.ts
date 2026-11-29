@@ -17,6 +17,10 @@ export const MOVED: Record<string, string> = {
   implement: "code",
   "code-guidelines": "code",
   commit: "code",
+  "pr-create": "pr",
+  "pr-update": "pr",
+  "pr-watch": "pr",
+  evidence: "pr",
 };
 
 const skillsDir = path.join(root, "skills");

@@ -40,14 +40,14 @@ export interface CommandSpec {
 
 /** The slash commands, each loading one skill. Files must equal expectedCommand(). */
 export const COMMANDS: CommandSpec[] = [
-  { name: "pr", skill: "pr-create", description: "Create a pull request", hint: "optional story id or remarks" },
+  { name: "pr", skill: "pr", description: "Create a pull request", hint: "optional story id or remarks" },
   {
     name: "commit",
     run: "Run ONE command, nothing before it: `aihub commit --type <feat|fix|docs|test|chore|refactor> --subject \"<what changed, in the team language>\"`; add `--push` only when the input asks to push, `--all-repos` in a worktree set or for 'in alle repos'. No questions. A hook or another error stops it: load the `code` skill.",
     description: "Commit the working changes",
     hint: "optional type and remarks",
   },
-  { name: "pr-update", skill: "pr-update", description: "Update the open pull request", hint: "optional remarks" },
+  { name: "pr-update", skill: "pr", description: "Update the open pull request", hint: "optional remarks" },
   { name: "cherry-pick", skill: "branch-sync", description: "Cherry-pick a PR to other branches", hint: "PR id and target branches" },
   { name: "story", skill: "story-create", description: "Create a story", hint: "what the story is about" },
   { name: "fix", skill: "pipeline-fix", description: "Fix a failed build or Fabric run on your own branch", hint: "run link or id (empty: newest failed run of this branch)" },
@@ -65,7 +65,7 @@ export const COMMANDS: CommandSpec[] = [
   },
   { name: "refine", skill: "story-refine", description: "Refine a story", hint: "story id" },
   { name: "review", skill: "review-process", description: "Process review comments", hint: "optional PR id" },
-  { name: "watch", skill: "pr-watch", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },
+  { name: "watch", skill: "pr", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },
   { name: "preflight", skill: "preflight", description: "Run the team's deploy job steps on this PC before a push", hint: "optional --plan or --apply, or a step name" },
   { name: "test", skill: "test-run", description: "Run the Fabric or Robot tests for this branch", hint: "fabric or robot, optional item or suite" },
   { name: "start", skill: "story-start", description: "Start a story: branch, link, state", hint: "story id and optional repositories" },
