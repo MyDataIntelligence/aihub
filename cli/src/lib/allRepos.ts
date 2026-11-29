@@ -131,6 +131,9 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       try {
         const r = await linkPrs({ ...ctx, cwd: dirs[0].dir }, { story });
         ctx.out(`PRs cross-linked: ${r.results.map((x) => `${x.repo} !${x.pr}`).join(", ")}`);
+        // a repository with a PR that is not in the list: said, never left out in silence
+        const missing = rows.filter((x) => x.status?.pr && !r.results.some((y) => y.repo === x.repo || y.pr === x.status!.pr!.id)).map((x) => `${x.repo} !${x.status!.pr!.id}`);
+        if (missing.length) ctx.out(`not cross-linked (no link to story ${story} found): ${missing.join(", ")}; link it with aihub story link --id ${story}`);
       } catch (e) {
         ctx.out(`PRs not cross-linked: ${(e as Error).message}`);
       }

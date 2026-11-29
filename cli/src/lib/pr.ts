@@ -171,8 +171,39 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     isDraft: !!o.draft,
     ...(wi ? { workItemRefs: [{ id: String(wi) }] } : {}),
   });
-  const after = await runAfterCreate(ctx, team, created.pullRequestId, wi, target);
+  // the story link: Azure DevOps can drop it when several PRs link the same story at once (--all-repos); checked, else added
+  const linkNote = wi ? await ensureStoryLink(client, created, wi, ctx.sleep) : undefined;
+  const after = [...(linkNote ? [linkNote] : []), ...(await runAfterCreate(ctx, team, created.pullRequestId, wi, target))];
   return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : ""));
+}
+
+/**
+ * The PR's link to its story, made sure: Azure DevOps sets it from workItemRefs, but drops it now and then when several PRs link
+ * the same work item at the same moment (live: 1 of 3 PRs of `pr create --all-repos` had no story). Missing: added on the work
+ * item (a conflict is tried again, three times); still missing: said in the answer, never silent.
+ */
+export async function ensureStoryLink(client: AdoClient, pr: PullRequest, story: number, sleep?: (ms: number) => Promise<void>): Promise<string | undefined> {
+  const wait = sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const linked = async () => (await client.list<{ id: string }>(`${client.repoPath()}/pullRequests/${pr.pullRequestId}/workitems`)).some((r) => String(r.id) === String(story));
+  try {
+    if (await linked()) return undefined;
+  } catch {
+    return undefined; // the links cannot be read here: nothing to check (Azure DevOps set them from workItemRefs)
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (attempt && (await linked())) return `story AB#${story} linked (again)`;
+      const repo = (pr as { repository?: { id?: string; project?: { id?: string } } }).repository;
+      if (!repo?.id || !repo.project?.id) return `story AB#${story} not linked: the pull request has no repository id`;
+      await client.jsonPatch("PATCH", `wit/workitems/${story}`, [
+        { op: "add", path: "/relations/-", value: { rel: "ArtifactLink", url: `vstfs:///Git/PullRequestId/${repo.project.id}%2F${repo.id}%2F${pr.pullRequestId}`, attributes: { name: "Pull Request" } } },
+      ]);
+    } catch (e) {
+      if (attempt === 2) return `story AB#${story} not linked: ${(e as Error).message.split("\n")[0]}`;
+    }
+    await wait(500 * (attempt + 1));
+  }
+  return `story AB#${story} not linked after 3 tries; link it with aihub story link --id ${story}`;
 }
 
 function line(o: { json?: boolean }, j: { id: number; url: string; action: string; summary: string; afterCreate?: string[] }, text: string, c: AdoClient, summary: string): string {
