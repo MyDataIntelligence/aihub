@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
+import { gitCommonDir } from "./storyWorktrees.js";
 
 /**
  * The goal of a story run: the user sets it (or Run End to End does) and the agent goes on until it is reached. While it is
@@ -60,16 +61,21 @@ export function writeGoal(ctx: Ctx, id: number, change: (g: Goal | undefined) =>
 export function autopilotOn(ctx: Ctx): boolean {
   const v = ctx.env.AIHUB_AUTOPILOT;
   if (v !== undefined && v !== "") return v !== "0";
+  // the run files: in the set folder, else (a plain clone or worktree) in the repository's .git/aihub
   const set = setFolderOf(ctx.cwd);
-  if (!set || !existsSync(set)) return false;
+  const common = set ? undefined : gitCommonDir(ctx.cwd);
+  const dir = set ?? (common ? join(common, "aihub") : undefined);
+  const name = set ? RUN_FILE : /^run-(\d+)\.json$/;
+  if (!dir || !existsSync(dir)) return false;
   try {
-    return readdirSync(set).some((f) => RUN_FILE.test(f) && readGoalFile(join(set, f))?.state === "active");
+    return readdirSync(dir).some((f) => name.test(f) && readGoalFile(join(dir, f))?.state === "active");
   } catch {
     return false;
   }
 }
 
-const OPEN_JOB = new Set(["queued", "running", "blocked", "waiting", "todo", "open"]);
+/** Open on the job board (`aihub jobs`): queued, running, stale, waiting (the user), and failed until it is started again. */
+const OPEN_JOB = new Set(["queued", "running", "stale", "waiting", "failed"]);
 
 /** Open tasks on the story's job board (`.aihub-jobs-<id>/`, one JSON file per task with a `state`); 0 without a board. */
 export function openJobs(ctx: Ctx, id: number): number {

@@ -1,0 +1,57 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { main } from "../src/router.js";
+import { ctxFor, fakeFetch, makeRepo, type Route } from "./helpers.js";
+
+const build = (status: string, result?: string) => ({
+  id: 77,
+  buildNumber: "20260101.7",
+  status,
+  result,
+  sourceBranch: "refs/heads/feature/12-export",
+  definition: { name: "ci" },
+  _links: { web: { href: "https://dev.azure.com/ferron-org/test-project/_build/results?buildId=77" } },
+});
+
+function setup(routes: Route[], step = 1000) {
+  const { dir } = makeRepo();
+  const c = ctxFor(dir, fakeFetch(routes).fn);
+  let t = 0;
+  c.ctx.now = () => (t += step);
+  c.ctx.sleep = async () => {};
+  return { dir, ...c };
+}
+
+describe("aihub wait: the agent waits in the foreground for an outcome", () => {
+  it("a run that ends: one line with the outcome, exit 0, nothing recorded or notified", async () => {
+    let n = 0;
+    const s = setup([{ match: /build\/builds\/77\?/, respond: () => ({ body: n++ < 2 ? build("inProgress") : build("completed", "failed") }) }]);
+    expect(await main(["wait", "--run", "77"], s.ctx)).toBe(0);
+    expect(n).toBe(3);
+    expect(s.lines).toEqual(["run 77 (ci) failed on feature/12-export"]);
+    expect(existsSync(join(s.dir, ".git", "aihub", "events.log"))).toBe(false);
+  });
+
+  it("nothing yet after --max: exit 6 and the hint to run it again (the shell tool has a time limit)", async () => {
+    const s = setup([{ match: /build\/builds\/77\?/, respond: () => ({ body: build("inProgress") }) }], 20_000);
+    expect(await main(["wait", "--run", "77", "--max", "1m", "--json"], s.ctx)).toBe(6);
+    expect(JSON.parse(s.lines[0])).toEqual({ done: false, what: "run 77" });
+    expect(s.errs.join("\n")).toContain("still waiting: nothing new on run 77 after 1 min; run the same aihub wait again");
+  });
+
+  it("--json gives done, failed and the outcome", async () => {
+    const s = setup([{ match: /build\/builds\/77\?/, respond: () => ({ body: build("completed", "succeeded") }) }]);
+    expect(await main(["wait", "--run", "77", "--json"], s.ctx)).toBe(0);
+    expect(JSON.parse(s.lines[0])).toEqual({ done: true, what: "run 77", failed: false, outcome: "run 77 (ci) succeeded on feature/12-export" });
+  });
+
+  it("one thing at a time, and --until only for a PR or branch", async () => {
+    const s = setup([]);
+    expect(await main(["wait"], s.ctx)).toBe(1);
+    expect(s.errs.join("\n")).toMatch(/usage: aihub wait/);
+    expect(await main(["wait", "--run", "1", "--pr", "2"], s.ctx)).toBe(1);
+    expect(await main(["wait", "--run", "1", "--until", "vote"], s.ctx)).toBe(1);
+    expect(s.errs.join("\n")).toContain("--until is for --pr and --branch");
+  });
+});
