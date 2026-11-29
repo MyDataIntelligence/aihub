@@ -16,7 +16,7 @@
 import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
-const RUN_FILE = /^\.aihub-run-\d+\.json$/;
+const RUN_FILE = /^\.aihub-run-(\d+|task-[a-z0-9-]+)\.json$/; // a story run or a free task (task-<slug>)
 
 export const LOCK_STALE_MS = 10_000;
 const LOCK_WAIT_MS = 1_000;

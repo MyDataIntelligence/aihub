@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const RUN_FILE = /^\.aihub-run-\d+\.json$/;
+const RUN_FILE = /^\.aihub-run-(\d+|task-[a-z0-9-]+)\.json$/; // a story run or a free task (task-<slug>)
 
 /** Changes every running run file of the folder; `change` returns false to leave a file as it is. */
 function update(directory, change) {

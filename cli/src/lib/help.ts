@@ -194,7 +194,7 @@ export const USAGES: Record<string, Load> = {
   bar: async () => "aihub bar --json [--fabric] [--events N]   (everything the VS Code status bar shows, in one process)",
   token: async () => "aihub token refresh --resource <resource> --cache <file>   (started by aihub itself)",
   goal: async () =>
-    "aihub goal set --id <story> --text \"<goal>\" | show | check | done | pause | resume | clear [--id <story>] [--json]   (with an active goal aihub answers reversible questions itself: chose: lines)",
+    "aihub goal set --text '<goal>' [--id <story>|task-<slug>] [--criterion '<c>']... [--criteria-file f] | show | check | done | pause | resume | clear [--id ...] [--json] | criterion --n <k> --result pass|fail [--evidence e]   (no --id: the goal of this folder, or a free task task-<slug>)",
   wait: async () =>
     "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name>   (each may repeat)\n  [--first | --all] [--until done|comment|vote] [--max 4m] [--json]\n(waits in the foreground and prints one line per outcome; several things side by side, --all (default) waits for every one, --first for the first; --id: every open PR of the story and every open job on its board; exit 6: nothing yet, run it again)",
   task: async () => "aihub task show [--folder <set>] [--json]   (the free task of a set without a story: its title and instructions; board --board <task id>)",

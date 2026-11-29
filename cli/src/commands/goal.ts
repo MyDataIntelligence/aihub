@@ -1,43 +1,87 @@
-import { num, parse } from "../lib/args.js";
+import { readFileSync } from "node:fs";
+import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { goalStory, openJobs, reachedByWork, readGoal, writeGoal, type Goal } from "../lib/goal.js";
+import { goalStory, isTaskId, openJobs, parseGoalId, reachedByWork, readGoal, taskCheck, writeGoal, type Goal, type GoalCriterion } from "../lib/goal.js";
 
-const USAGE = "usage: aihub goal set --id <story> --text \"<goal>\" | show | check | done | pause | resume | clear [--id <story>] [--json]";
+const USAGE =
+  'usage: aihub goal set --text "<goal>" [--id <story>|task-<slug>] [--criterion "<c>"]... [--criteria-file f] | show | check | done | pause | resume | clear [--id …] [--json] | criterion --n <k> --result pass|fail [--evidence e] [--reason r]';
+
+/** Criteria from a file: its list lines ("- …", "1. …", "- [ ] …"), else its non-empty lines. */
+function criteriaOf(text: string): string[] {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).map((l) => l.trim());
+  const list = lines.map((l) => /^(?:[-*]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)(.+)$/.exec(l)?.[1]).filter((x): x is string => !!x);
+  return (list.length ? list : lines.filter((l) => l && !l.startsWith("#"))).slice(0, 20);
+}
 
 /**
- * aihub goal set|show|check|done|pause|resume|clear: the goal of a story run, in its run state. While it is active the agent goes
- * on until `goal check` says it is reached, and aihub answers questions that have a reversible default itself (`chose:` lines).
+ * aihub goal set|show|check|done|pause|resume|clear|criterion: the goal of a run, in its run state. A goal belongs to a story
+ * (--id <story>) or to a free task without one (no --id: `task-<slug>` from the text, or the free task of this set). While it is
+ * active the agent goes on until `goal check` says it is reached; a check that cannot decide something says so and never fails.
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  const p = parse(rest, { id: { type: "string" }, text: { type: "string" }, json: { type: "boolean" } }, true);
+  const p = parse(
+    rest,
+    { id: { type: "string" }, text: { type: "string" }, criterion: { type: "string", multiple: true }, "criteria-file": { type: "string" }, n: { type: "string" }, result: { type: "string" }, evidence: { type: "string" }, reason: { type: "string" }, json: { type: "boolean" } },
+    true,
+  );
   const v = p.values;
-  if (!sub || !["set", "show", "check", "done", "pause", "resume", "clear"].includes(sub)) throw new AihubError(USAGE);
-  const id = goalStory(ctx, num(v.id, "--id"));
+  if (!sub || !["set", "show", "check", "done", "pause", "resume", "clear", "criterion"].includes(sub)) throw new AihubError(USAGE);
+  const text = sub === "set" ? (v.text ?? p.positionals.join(" ")).trim() : undefined;
+  const id = goalStory(ctx, parseGoalId(v.id), text);
+  const what = isTaskId(id) ? `task ${id}` : `story ${id}`;
   const now = new Date((ctx.now ?? Date.now)()).toISOString();
   const show = (g: Goal | undefined, extra: Record<string, unknown> = {}) =>
-    v.json ? JSON.stringify({ id, goal: g ?? null, autopilot: g?.state === "active", ...extra }) : g ? `story ${id} goal (${g.state}): ${g.text}` : `story ${id} has no goal`;
+    v.json ? JSON.stringify({ id, goal: g ?? null, autopilot: g?.state === "active", ...extra }) : g ? `${what} goal (${g.state}): ${g.text}${g.criteria?.length ? `\n${g.criteria.map((c, i) => `${i + 1}. [${c.result ?? "open"}] ${c.text}`).join("\n")}` : ""}` : `${what} has no goal`;
+
   if (sub === "set") {
-    const text = (v.text ?? p.positionals.join(" ")).trim();
-    if (!text) throw new AihubError("aihub goal set needs the goal: --text \"<what is done when it is reached>\"");
-    const g = writeGoal(ctx, id, () => ({ text, state: "active", setAt: now, by: "user" }));
+    if (!text) throw new AihubError('aihub goal set needs the goal: --text "<what is done when it is reached>"');
+    const listed = [...((v.criterion as string[] | undefined) ?? []), ...(v["criteria-file"] ? criteriaOf(readFileSync(v["criteria-file"], "utf8")) : [])];
+    const criteria: GoalCriterion[] | undefined = listed.length ? listed.map((c) => ({ text: c.trim() })).filter((c) => c.text) : undefined;
+    const g = writeGoal(ctx, id, (cur) => ({ text, state: "active", setAt: now, by: "user", ...(criteria ? { criteria } : cur?.criteria ? { criteria: cur.criteria } : {}) }));
     return void ctx.out(v.json ? show(g) : `${show(g)}\nautopilot on: questions with a reversible default are answered with it (a chose: line); only sign-in, a real conflict, an irreversible step or a missing team setting still ask`);
   }
   if (sub === "show") return void ctx.out(show(readGoal(ctx, id)));
+
+  if (sub === "criterion") {
+    const n = Number(v.n);
+    const result = v.result as "pass" | "fail" | undefined;
+    if (!Number.isInteger(n) || n < 1) throw new AihubError("aihub goal criterion needs --n <number of the criterion>");
+    if (result !== "pass" && result !== "fail") throw new AihubError("--result is pass or fail");
+    if (result === "pass" && !v.evidence?.trim()) throw new AihubError("a passed criterion needs --evidence (a run link, a test name, a query and its outcome)");
+    const g = writeGoal(ctx, id, (cur) => {
+      if (!cur?.criteria?.[n - 1]) throw new AihubError(`${what}'s goal has ${cur?.criteria?.length ?? 0} criteria; there is no criterion ${n}`);
+      const criteria = cur.criteria.map((c, i) => (i === n - 1 ? { ...c, result, ...(v.evidence ? { evidence: v.evidence } : {}), ...(v.reason ? { reason: v.reason } : {}) } : c));
+      return { ...cur, criteria };
+    });
+    return void ctx.out(show(g));
+  }
+
   if (sub === "check") {
     let g = readGoal(ctx, id);
     const open = openJobs(ctx, id);
-    // the work itself can reach it: a linked PR open and every criterion proven (then the goal is marked done)
-    const by = g?.state === "active" && !open ? await reachedByWork(ctx, id) : undefined;
+    let by: string | undefined;
+    let missing: string[] = [];
+    let facts: string[] = [];
+    if (g?.state === "active" && !open) {
+      if (isTaskId(id)) {
+        // a free task: its own criteria, pushed, a PR when the goal asks for one; what cannot be checked is a fact, not an error
+        const t = await taskCheck(ctx, g);
+        ({ missing, facts } = t);
+        if (t.reached) by = `${g.criteria!.length}/${g.criteria!.length} criteria passed${t.pushed ? ", pushed" : ""}`;
+      } else by = await reachedByWork(ctx, id);
+    }
     if (by) g = writeGoal(ctx, id, (cur) => (cur ? { ...cur, state: "done" } : cur));
     const reached = !g || g.state === "done";
-    const state = !g ? "no goal" : reached ? "reached" : g.state === "paused" ? "paused" : open ? `not reached: ${open} open task(s) on the board` : "not reached";
-    return void ctx.out(v.json ? JSON.stringify({ id, reached, state: g?.state ?? null, openJobs: open, goal: g?.text ?? null, ...(by ? { by } : {}) }) : `goal ${state}${g ? `: ${g.text}` : ""}${by ? ` (${by})` : ""}`);
+    const state = !g ? "no goal" : reached ? "reached" : g.state === "paused" ? "paused" : open ? `not reached: ${open} open task(s) on the board` : missing.length ? `not reached: ${missing.join("; ")}` : "not reached";
+    if (v.json) return void ctx.out(JSON.stringify({ id, reached, state: g?.state ?? null, openJobs: open, goal: g?.text ?? null, ...(by ? { by } : {}), ...(missing.length ? { missing } : {}), ...(facts.length ? { facts } : {}) }));
+    return void ctx.out([`goal ${state}${g ? `: ${g.text}` : ""}${by ? ` (${by})` : ""}`, ...facts.map((f) => `note: ${f}`)].join("\n"));
   }
+
   const g = writeGoal(ctx, id, (cur) => {
     if (sub === "clear") return undefined;
-    if (!cur) throw new AihubError(`story ${id} has no goal; set one with aihub goal set --id ${id} --text "..."`);
+    if (!cur) throw new AihubError(`${what} has no goal; set one with aihub goal set --text "..."`);
     return { ...cur, state: sub === "done" ? "done" : sub === "pause" ? "paused" : "active" };
   });
   ctx.out(show(g));

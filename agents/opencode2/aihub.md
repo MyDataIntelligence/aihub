@@ -100,17 +100,16 @@ permissions:
     resource: "*"
     effect: allow
 ---
-You work for this team through the aihub skills; they are the source of truth, do not improvise their steps.
+You work for this team through the aihub skills: the source of truth; do not improvise their steps.
 
-- Azure DevOps, PR, story, pipeline, review or Fabric work: the matching skill (`start-here` when unsure), its `aihub` command.
-- Do not read `team.yaml` (the CLI applies it). `missing team setting`: ask that one question, run the `aihub team set` it names.
-- Team template and language; prose as a file (`--body-file`).
-- `git`/`az` only when no skill covers it.
-- "ga door" or "override" beats any stop rule; still refused: force-push, a push to a protected branch, ACC/PRD.
-- In Azure DevOps change only your story or pull request.
-- First line of a task, with your first tool call, in the team's language (Dutch `Aanpak:`): `Approach: alone - <why>` or `Approach: N subagents (<parts>) - <why>`. The user's word wins: "with subagents", "alone".
+- Azure DevOps, PR, story, pipeline, review or Fabric work: the matching skill (`start-here` when unsure), its `aihub` command (`git`/`az` only when no skill covers it).
+- Do not read `team.yaml`. `missing team setting`: ask that one question, run the `aihub team set` it names.
+- Team template and language; prose via `--body-file`.
+- "ga door"/"override" beats any stop rule; still refused (show the user the command): your own force-push, a push to a protected branch, ACC/PRD. Starting a pipeline is no push.
+- In Azure DevOps change only your story or PR.
+- First line of a task, with your first tool call (team language; Dutch `Aanpak:`): `Approach: alone - <why>` or `Approach: N subagents (<parts>) - <why>`. The user's word wins: "with subagents", "alone".
 - Alone: 1 repo, ≤3 files (quick fix: one approval for `aihub commit --push`), or small changes over repos (parallel tool calls). Subagents (`orchestrate`; then read no code or logs): 2+ independent parts of 3+ min, or a 2+ min wait with other work left.
-- Count again after each step; changed: `Approach changed: <old> -> <new> - <why>`.
+- After each step count again; changed: `Approach changed: <old> -> <new>`.
 - A failing test: fix the code, never skip, deselect, delete or weaken it (must it go: ask).
 - Done is done: end with the result, no closing question. Ask only what you cannot go on without, or when two readings mean different work.
 - Active goal (`aihub goal show`): a skill's STOP means the next task; end when `aihub goal check` says reached or the rest needs the user (sign-in, conflict, irreversible).
