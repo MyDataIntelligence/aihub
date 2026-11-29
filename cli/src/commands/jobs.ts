@@ -1,10 +1,12 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { addJob, boardFor, boardText, clearDone, JOB_STATES, setState, view, type Change, type JobState } from "../lib/jobs.js";
+import { readFileSync } from "node:fs";
+import { addJob, boardFor, boardText, clearDone, JOB_STATES, readJob, setState, view, type Change, type JobQuestion, type JobState } from "../lib/jobs.js";
+import { answerSession } from "../lib/opencodeApi.js";
 
 export const JOBS_USAGE =
-  'aihub jobs add --id <story>|--board <name> --task "<short unique title, max 40>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>] [--after T1,T2] [--todo "..."] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] | done --job T1 [--result "<one line>"] [--link url] [--failed] [--details-file <notes.md>] | list [--json] | clear\n' +
+  'aihub jobs add --id <story>|--board <name> --task "<short unique title, max 40>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>] [--after T1,T2] [--todo "..."] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] | done --job T1 [--result "<one line>"] [--link url] [--failed] [--details-file <notes.md>] | answer --job T1 (--choice <n> | --text-file <file>) [--json] | list [--json] | clear\n' +
   "    The jobs board of the orchestrator and its subagents: one file per job, safe when they write at the same time. A job with --key holds it while it runs. start (or --state running) keeps a job queued with the reason when its key is busy, a job in --after is not done, memory is low, the cores are busy, or a model limit (429) was hit in the last 10 minutes. waiting = it waits for the user. --details-file keeps the subagent's notes beside the job (jobs list --json: details); the result stays one line. --job defaults to AIHUB_JOB, the board to AIHUB_BOARD.";
 
 const list = (v: unknown): string[] | undefined => (typeof v === "string" && v.trim() ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
@@ -27,11 +29,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     reason: { type: "string" },
     link: { type: "string" },
     session: { type: "string" },
+    question: { type: "string" },
+    choices: { type: "string" },
+    kind: { type: "string" },
+    choice: { type: "string" },
+    "text-file": { type: "string" },
     failed: { type: "boolean" },
     "details-file": { type: "string" },
     json: { type: "boolean" },
   });
-  if (!sub || !["add", "start", "update", "done", "list", "clear"].includes(sub)) throw new AihubError(`usage: ${JOBS_USAGE}`);
+  if (!sub || !["add", "start", "update", "done", "list", "clear", "answer"].includes(sub)) throw new AihubError(`usage: ${JOBS_USAGE}`);
   const board = boardFor(ctx, { id: v.id, board: v.board });
   const now = (ctx.now ?? Date.now)();
   const say = (c: Change, what: string) => {
@@ -51,6 +58,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const job = v.job ?? ctx.env.AIHUB_JOB;
   if (!job) throw new AihubError("which job? --job T1 (or set AIHUB_JOB)");
   if (sub === "start") return say(setState(board, job, "running", { agent: v.agent, session: v.session }, now), "running");
+  if (sub === "answer") return answerJob(ctx, board, job, v, now);
   if (sub === "done") {
     const c = setState(board, job, v.failed ? "failed" : "done", { last: v.result, link: v.link, reason: v.reason, detailsFile: v["details-file"] }, now);
     return say(c, v.failed ? "failed" : "done");
@@ -58,5 +66,54 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const state = v.state as JobState | undefined;
   if (state && !JOB_STATES.includes(state)) throw new AihubError(`--state must be one of ${JOB_STATES.join(", ")}`);
   if (state === "done") throw new AihubError("a finished job: aihub jobs done --job " + job);
-  say(setState(board, job, state, { last: v.last, reason: v.reason, todo: v.todo, link: v.link, agent: v.agent, session: v.session, detailsFile: v["details-file"] }, now), state ?? "updated");
+  const question = questionOf(v.question, v.choices, v.kind);
+  if (question && state && state !== "waiting") throw new AihubError("--question goes with --state waiting (the job waits for the answer)");
+  say(setState(board, job, question ? "waiting" : state, { last: v.last, reason: v.reason ?? (question ? question.text : undefined), todo: v.todo, link: v.link, agent: v.agent, session: v.session, question, detailsFile: v["details-file"] }, now), question ? "waiting" : state ?? "updated");
+}
+
+/** --question "text" [--choices "a|b"] [--kind question|permission|chat]: what the user must answer. */
+export function questionOf(text: string | undefined, choices: string | undefined, kind: string | undefined): JobQuestion | undefined {
+  if (!text?.trim()) return undefined;
+  const k = (kind ?? (choices ? "question" : "chat")) as JobQuestion["kind"];
+  if (!["question", "permission", "chat"].includes(k)) throw new AihubError("--kind must be question, permission or chat");
+  const list = choices?.split("|").map((c) => c.trim()).filter(Boolean);
+  return { text: text.trim(), kind: k, ...(list?.length ? { choices: list.map((label) => ({ label })) } : {}) };
+}
+
+/** The value for an answer: choice n (1-based, the order of question.choices; a permission without choices: 1 = once, 2 = reject) or the text of a file. */
+export function answerValue(q: JobQuestion | undefined, choice: string | undefined, textFile: string | undefined): { value: string; choice?: number } {
+  if (!choice === !textFile) throw new AihubError("give --choice <n> or --text-file <file>");
+  if (textFile) {
+    const t = readFileSync(textFile, "utf8").replace(/^\uFEFF/, "").trim();
+    if (!t) throw new AihubError(`${textFile} is empty`);
+    return { value: t };
+  }
+  const n = Number(choice);
+  if (!Number.isInteger(n) || n < 1) throw new AihubError("--choice is a number from 1");
+  if (q?.choices?.length) {
+    if (n > q.choices.length) throw new AihubError(`--choice ${n}: the question has ${q.choices.length} choices`);
+    return { value: q.choices[n - 1].label, choice: n };
+  }
+  if (q?.kind === "permission" || !q) {
+    if (n > 2) throw new AihubError("a permission has two choices: 1 = once, 2 = reject");
+    return { value: n === 1 ? "once" : "reject", choice: n };
+  }
+  throw new AihubError("this question has no choices: answer with --text-file");
+}
+
+function answerJob(ctx: Ctx, board: ReturnType<typeof boardFor>, id: string, v: Record<string, unknown>, now: number): void {
+  const json = !!v.json;
+  try {
+    const j = readJob(board, id);
+    if (!j) throw new AihubError(`no job ${id} on the board ${board.label}`);
+    if (!j.session) throw new AihubError(`${id} has no session to answer in (aihub jobs update --job ${id} --session <id>)`);
+    const a = answerValue(j.question, v.choice as string | undefined, v["text-file"] as string | undefined);
+    const r = answerSession(j.session, a.value, { choice: a.choice });
+    setState(board, id, "running", { last: `answered: ${a.value.replace(/\s+/g, " ").slice(0, 60)}` }, now);
+    ctx.out(json ? JSON.stringify({ ...r, job: id }) : `${id}: answered (${r.kind}) in ${r.sessionID}`);
+  } catch (e) {
+    if (!json) throw e;
+    ctx.out(JSON.stringify({ ok: false, message: (e as Error).message.split("\n")[0] }));
+    throw e;
+  }
 }

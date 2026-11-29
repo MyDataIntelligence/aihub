@@ -1,6 +1,7 @@
 ---
 description: Researches one feasibility question (docs, community or live read-only probes) and reports with sources
 mode: subagent
+model: "{{aihub.model.cheap}}"
 permission:
   bash:
     "*": ask
