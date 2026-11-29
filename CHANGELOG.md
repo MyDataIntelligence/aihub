@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- Fabric for a new colleague: a dry run of `fabric api create_item` shows the real type, name and workspace instead of {placeholders}; a workspace without capacity says so and how to assign one (instead of "403 The feature is not available"); a lakehouse name is checked before the call (letters, digits, underscores, starting with a letter) and every Fabric error now carries its reason from `moreDetails`; help and the fabric skill send multi-line Livy code through `--code-file`.
 - Run End to End no longer stops on a permission prompt for aihub's own folder: with YOLO on, the set's `opencode.json` also allows `external_directory` for exactly `<aihub config>/stories/**` (the run's plan and proposals), nothing wider. `aihub skills install` adds an opencode plugin (`plugin/aihub-run-state.js`): when opencode asks for a permission or the agent asks a question, it marks the running run state in its folder as waiting (`approval` or `input`), so the bar shows "Agent waits for you", and clears it on the answer; it only reads and writes that run file, starts no process and uses no network.
 
 ## 1.14.0

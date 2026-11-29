@@ -6,6 +6,7 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import {
   buildPlan,
+  lakehouseNameProblem,
   jobTypeFor,
   type Plan,
   executionDataFromParams,
@@ -793,6 +794,8 @@ async function itemCreate(s: Setup): Promise<void> {
   const type0 = need(v, "type", "Notebook|DataPipeline|Lakehouse|...");
   const type = KNOWN_TYPES.find((k) => k.toLowerCase() === type0.toLowerCase()) ?? type0;
   const name = need(v, "name", "display name");
+  const badName = type === "Lakehouse" ? lakehouseNameProblem(name) : undefined;
+  if (badName) throw new AihubError(`${badName}. Nothing was created.`);
   const parts = v["definition-dir"] ? readDefinitionDir(v["definition-dir"] as string) : undefined;
   const t = await target(s, client, true);
   const existing = (await client.items(t.id)).find((i) => i.displayName.toLowerCase() === name.toLowerCase() && i.type === type);

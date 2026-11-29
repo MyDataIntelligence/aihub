@@ -293,6 +293,16 @@ export interface JobInstance {
 }
 
 /** A Fabric REST failure with its HTTP status, so callers can fall back when an endpoint is not available. */
+/**
+ * Fabric's naming rule for lakehouses (and their tables): letters, digits and underscores, starting with a letter, at most 256
+ * characters. Fabric itself answers a wrong name with "The request has an invalid input"; this says what is wrong and offers a name.
+ */
+export function lakehouseNameProblem(name: string): string | undefined {
+  if (/^[A-Za-z][A-Za-z0-9_]{0,255}$/.test(name)) return undefined;
+  const fixed = name.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^[^A-Za-z]+/, "") || "lh";
+  return `a lakehouse name may only contain letters, digits and underscores and must start with a letter (got '${name}'); for example '${fixed.slice(0, 256)}'`;
+}
+
 export class FabricHttpError extends AihubError {
   constructor(
     message: string,
@@ -402,10 +412,16 @@ export class FabricClient {
       if (!res.ok) {
         let detail = "";
         try {
-          const j = JSON.parse(text) as { message?: string; errorCode?: string; error?: { message?: string } };
-          detail = redact(j.message ?? j.error?.message ?? j.errorCode ?? "");
+          const j = JSON.parse(text) as { message?: string; errorCode?: string; error?: { message?: string }; moreDetails?: { errorCode?: string; message?: string }[] };
+          // Fabric's reason is often only in moreDetails ("DisplayName is Invalid for ArtifactType"): add it, and the error code
+          const more = (j.moreDetails ?? []).map((m) => (m.message ?? m.errorCode ?? "").replace(/<\/?pi>/g, "")).filter(Boolean);
+          detail = redact([j.errorCode && j.errorCode !== j.message ? `${j.errorCode}:` : "", j.message ?? j.error?.message ?? "", ...more.map((m) => `(${m})`)].filter(Boolean).join(" "));
         } catch {
           detail = redact(text.slice(0, 200));
+        }
+        if (res.status === 403 && /feature is not available|FeatureNotAvailable/i.test(text)) {
+          const ws = /\/workspaces\/([0-9a-f-]{36})/i.exec(path)?.[1];
+          throw new FabricHttpError(`the workspace${ws ? ` ${ws}` : ""} has no capacity (or its capacity is paused), so Fabric cannot create or run items there (403 "The feature is not available"). Assign one: aihub fabric workspace assign-capacity --workspace <workspace> --capacity <name|id> (list them: aihub fabric capacities)`, 403);
         }
         if (res.status === 403) throw new FabricHttpError(`Fabric denied access (403): your account needs access to this workspace${detail ? ` (${detail})` : ""}`, 403);
         if (res.status === 429) throw new FabricHttpError(`Fabric kept answering 429 (too many requests) after ${this.maxRetries} retries; try again in a minute`, 429);
