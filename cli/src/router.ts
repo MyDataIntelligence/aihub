@@ -73,6 +73,7 @@ export const commands: Record<string, CommandFn> = {
   token: lazy(() => import("./commands/token.js")),
   goal: lazy(() => import("./commands/goal.js")),
   wait: lazy(() => import("./commands/wait.js")),
+  task: lazy(() => import("./commands/task.js")),
   watch: lazy(() => import("./commands/watch.js")),
   update: lazy(() => import("./commands/update.js")),
   explain: lazy(() => import("./commands/explain.js")),
@@ -101,6 +102,7 @@ export const commands: Record<string, CommandFn> = {
   learn: lazy(() => import("./commands/learn.js")),
   standup: lazy(() => import("./commands/standup.js")),
   handoff: lazy(() => import("./commands/handoff.js")),
+  resume: lazy(() => import("./commands/resume.js")),
   jobs: lazy(() => import("./commands/jobs.js")),
 };
 
@@ -165,6 +167,18 @@ async function autopilotChoice(name: string, args: string[], e: AihubError, ctx:
   return undefined;
 }
 
+/** After a finished step: one suggestion to go on in a new chat when this one is big (never a failure, never a stop). */
+async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<void> {
+  // only after a step that can be a natural point: every other command loads nothing extra
+  if (!["commit", "pr", "comments", "story", "goal", "pipeline", "jobs"].includes(name)) return;
+  try {
+    const m = await import("./lib/newChat.js");
+    if (m.isNaturalPoint(name, args)) for (const l of m.newChatHint(ctx)) ctx.out(l);
+  } catch {
+    /* the suggestion is a convenience */
+  }
+}
+
 /** Returns the process exit code. */
 export async function main(argv: string[], ctx: Ctx, registry: Record<string, CommandFn> = commands): Promise<number> {
   const [name, ...rest] = argv;
@@ -216,6 +230,7 @@ export async function main(argv: string[], ctx: Ctx, registry: Record<string, Co
     if (wantsAllRepos(name, args)) await runAllRepos(name, args, run, registry);
     else await runWithAutopilot(name, args, run, fn);
     keep(true);
+    if (!dryRun) await suggestNewChat(name, args, ctx);
     if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "preflight") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {
