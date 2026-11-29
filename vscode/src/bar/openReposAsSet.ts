@@ -72,6 +72,14 @@ const posInt = (v: unknown): number | undefined => {
   return typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined;
 };
 
+/**
+ * "Open in Its Own Window" in the question about a branch that already has a folder: only when the set has that one
+ * repository. With more, it opened that folder alone and the other repositories were left out without a word.
+ */
+export function offerOwnWindow(repoCount: number): boolean {
+  return repoCount === 1;
+}
+
 /** The argument checked and trimmed; a sentence for what is missing. */
 export function parseOpenRepos(a: unknown): OpenReposArg | { problem: string } {
   const o = (a ?? {}) as Record<string, unknown>;

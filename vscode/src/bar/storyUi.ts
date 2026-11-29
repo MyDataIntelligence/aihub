@@ -732,7 +732,9 @@ async function newSet(h: StoryHooks, arg: unknown, task?: { title: string }): Pr
   // one engine for every "repositories as a set": clone, one story one set, the set in a new window, Undo
   const res = (await vscode.commands.executeCommand(BAR_COMMANDS.openReposAsSet, arg2)) as ({ error?: { kind: string; message: string } } & Partial<import("./openReposAsSet").OpenReposResult>) | undefined;
   if (res?.error) {
-    if (res.error.kind !== "cancelled") void vscode.window.showWarningMessage(`AI Context Hub: no set was made: ${res.error.message}`);
+    // never silent: a closed question says what did not happen, a failure says why
+    if (res.error.kind === "cancelled") void vscode.window.showInformationMessage(`AI Context Hub: ${res.error.message}`);
+    else void vscode.window.showWarningMessage(`AI Context Hub: no set was made: ${res.error.message}`);
     return;
   }
   if (!res?.repos) return;

@@ -96,3 +96,13 @@ describe("New Set… / Open as Set…: the questions; the work is aihub.bar.open
     expect(s.missing).toEqual([{ repo: "cdp_central_repo", why: "the branch is checked out in C:/x" }, { repo: "repo-gone", why: "aihub gave no answer for it, so it is not in the set" }]);
   });
 });
+
+describe("the question about a branch that already has a folder (repo not in the set, no word)", () => {
+  it("offers 'Open in Its Own Window' only for a set of one repository", async () => {
+    const { offerOwnWindow } = await import("../src/bar/openReposAsSet");
+    const { existingOptions } = await import("../src/repoSetModel");
+    const q = { needsChoice: true, question: "", existing: [{ repo: "demo_dev", branch: "feature/integration_test", path: "/w/staging/demo_dev", clean: true }], choices: [{ choice: "move" }, { choice: "reuse" }, { choice: "recreate" }] } as never;
+    expect(existingOptions(q, offerOwnWindow(2)).map((o) => o.key)).toEqual(["move", "reuse", "recreate"]);
+    expect(existingOptions(q, offerOwnWindow(1)).map((o) => o.key)).toContain("own");
+  });
+});
