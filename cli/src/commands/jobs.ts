@@ -44,6 +44,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "clear") return ctx.out(`removed ${clearDone(board)} done job(s) from the board ${board.label}`);
   if (sub === "add") {
     const c = addJob(board, { task: v.task ?? "", job: v.job, agent: v.agent, key: v.key, after: list(v.after), todo: v.todo, session: v.session, start: v.start }, now);
+    if (c.held && !c.started && c.job.state === "queued" && c.held.includes("starts")) return ctx.out(v.json ? JSON.stringify({ job: c.job, started: false, note: c.held }) : `${c.job.id} ${c.held}`);
     return say(c, c.started ? "added and running" : "added");
   }
   const job = v.job ?? ctx.env.AIHUB_JOB;

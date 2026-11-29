@@ -216,6 +216,10 @@ export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachi
   const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0 };
   const id = claimId(b, o.job, base);
   const job = { ...base, id };
+  // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it
+  if (o.start && o.agent && o.agent !== "aihub") {
+    return { job, started: false, held: `added, not started: ${o.agent} starts it itself with aihub jobs start; start the subagent now` };
+  }
   return o.start ? setState(b, id, "running", {}, now, m) : { job };
 }
 
@@ -324,5 +328,8 @@ export function boardText(v: BoardView): string {
   });
   const hidden = total - rows.length;
   const todo = v.jobs.filter((j) => j.todo && j.state !== "done").map((j) => `${j.id} ${cut(j.todo, 50)}`);
-  return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
+  // a stale job has nobody working on it any more: say what to do, never leave it standing
+  const stale = v.jobs.filter((j) => j.shown === "stale").map((j) => j.id);
+  const staleLine = stale.length ? [`stale ${stale.join(", ")}: no update for ${STALE_MS / 60_000} min; start each again (aihub-retry) or aihub jobs done --job <job> --failed --reason "...", then go on`] : [];
+  return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...staleLine, ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
 }
