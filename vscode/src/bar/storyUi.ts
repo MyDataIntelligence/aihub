@@ -24,6 +24,7 @@ import { withUndo } from "./undoUi";
 import { addable, branchChoices, singleToSetArgs, validBranchName, type RepoPick } from "./singleToSet";
 import { branchBases, freeTaskRows, newBranchRows, notOnThisPc, openReposArgOf, prefilledBranch, preTicked, setSummary, taskBranchName, type NewSetRepo, type PerRepoBranch, slugOf } from "./newSet";
 import { configHome } from "../../../cli/src/lib/configHome";
+import { defaultTargetFor, loadTeam } from "../../../cli/src/lib/team";
 import { BAR_COMMANDS } from "./types";
 import { targetInfo } from "./repoStatus";
 import { branchesOf, copyName, gitRun, openOwn, ownWindowItems, worktreesOf } from "./ownWindow";
@@ -720,7 +721,7 @@ async function newSet(h: StoryHooks, arg: unknown, task?: { title: string }): Pr
         const known = await branchesOf(gitRun, c.repo.path).catch(() => ({ all: [] as string[], local: new Set<string>(), remote: new Set<string>() }));
         const current = c.repo.branch ?? "";
         const names = [current, ...known.all.filter((x) => x !== current)].filter(Boolean);
-        b = await pickBranchOrNew(names, current, known.local, await defaultTarget(c.repo.path), c.repo.name, { remote: [...known.remote], path: c.repo.path, proposed: task ? taskBranchName(task.title) : undefined });
+        b = await pickBranchOrNew(names, current, known.local, await defaultTarget(c.repo.path), c.repo.name, { remote: [...known.remote], path: c.repo.path, proposed: task ? taskBranchName(task.title) : undefined, teamTarget: teamTargetOf(c.repo.path, c.repo.name) });
       } else {
         // not on this PC yet: the branch is typed (it is checked out after the clone)
         b = (await vscode.window.showInputBox({ title: `Branch for ${c.repo.name}`, prompt: "An existing branch on Azure DevOps", value: "main", validateInput: (v) => (validBranchName(v) ? undefined : "Not a valid branch name") }))?.trim();
@@ -790,7 +791,7 @@ async function newSet(h: StoryHooks, arg: unknown, task?: { title: string }): Pr
  * The branch of one repository of New Set…: an existing branch, or a name typed that does not exist yet ("New Branch <name>, from
  * <target>" on top, active, so Enter makes that branch from the target). Undefined when closed.
  */
-async function pickBranchOrNew(names: string[], current: string, local: Set<string>, target: string, repo: string, o: { remote?: string[]; path?: string; proposed?: string } = {}): Promise<PerRepoBranch | undefined> {
+async function pickBranchOrNew(names: string[], current: string, local: Set<string>, target: string, repo: string, o: { remote?: string[]; path?: string; proposed?: string; teamTarget?: string } = {}): Promise<PerRepoBranch | undefined> {
   type Item = vscode.QuickPickItem & { name: string; isNew?: boolean; from?: string; other?: boolean };
   const qp = vscode.window.createQuickPick<Item>();
   const remote = (o.remote?.length ? o.remote : names).map((b) => b.replace(/^origin\//, ""));
@@ -803,7 +804,8 @@ async function pickBranchOrNew(names: string[], current: string, local: Set<stri
     const typed = v.trim();
     // a name made from the current branch ("feature/x-2"): "from <current>" first
     const derived = !!current && typed.toLowerCase().startsWith(current.toLowerCase()) && typed.length > current.length;
-    const bases = branchBases({ remote, current, teamTarget: target, last, derivedFromCurrent: derived });
+    // the team's working branch (team.yaml), else staging, else main: origin's HEAD (often main) is no reason to put main first
+    const bases = branchBases({ remote, current, teamTarget: o.teamTarget, last, derivedFromCurrent: derived });
     return newBranchRows(typed, names, bases, validBranchName).map((r) => ({ label: r.label, description: r.description, name: r.newBranch ?? typed, isNew: true, from: r.from, other: r.other, alwaysShow: true }));
   };
   const refill = (v: string) => {
@@ -812,9 +814,8 @@ async function pickBranchOrNew(names: string[], current: string, local: Set<stri
     if (extra.length) qp.activeItems = [qp.items[0]];
   };
   qp.onDidChangeValue(refill);
-  // the field starts with the proposed name (a free task) or the current branch, the cursor at the end: "-2" is all there is to type
-  qp.value = o.proposed ?? prefilledBranch(current);
-  refill(qp.value);
+  const start = o.proposed ?? prefilledBranch(current);
+  refill(start);
   let asking = false;
   return new Promise((resolve) => {
     qp.onDidAccept(async () => {
@@ -842,6 +843,10 @@ async function pickBranchOrNew(names: string[], current: string, local: Set<stri
       qp.dispose();
     });
     qp.show();
+    // the field starts with the proposed name (a free task) or the current branch, the cursor at the end and nothing
+    // selected (a first letter must not wipe "feature/"): a QuickPick selects its whole value when it is shown, and has no
+    // valueSelection, so the value is set after show (the input then keeps the caret at the end)
+    qp.value = start;
   });
 }
 
@@ -867,6 +872,15 @@ function rememberBase(clone: string, base: string): void {
     writeFileSync(BASES_FILE(), JSON.stringify(all, null, 2), "utf8");
   } catch {
     /* only a preference */
+  }
+}
+
+/** The branch team.yaml names as the target of this repository (repositories[].defaultTarget), read when the picker opens. */
+function teamTargetOf(dir: string, repo: string): string | undefined {
+  try {
+    return defaultTargetFor(loadTeam(dir), repo);
+  } catch {
+    return undefined;
   }
 }
 

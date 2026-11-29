@@ -81,6 +81,11 @@ describe("New Set… / Open as Set…: the questions; the work is aihub.bar.open
     const remote = ["main", "staging", "feature/integration_test"];
     expect(branchBases({ remote, current: "feature/integration_test", teamTarget: "staging" })).toEqual(["staging", "main", "feature/integration_test"]);
     expect(branchBases({ remote: ["main"], current: "main", teamTarget: "main" })).toEqual(["main"]);
+    // no team.yaml target: staging is the default when the remote has it, main after it (the user's rule, 29-11)
+    expect(branchBases({ remote: ["main", "staging"], current: "main" })).toEqual(["staging", "main"]);
+    expect(branchBases({ remote: ["main"], current: "main" })).toEqual(["main"]);
+    // team.yaml names another working branch: that one first
+    expect(branchBases({ remote: ["main", "staging", "develop"], current: "main", teamTarget: "develop" })).toEqual(["develop", "staging", "main"]);
     expect(branchBases({ remote, current: "feature/integration_test", teamTarget: "staging", last: "main" })).toEqual(["main", "staging", "feature/integration_test"]);
     // a name made from the current branch: from the current branch first
     expect(branchBases({ remote, current: "feature/integration_test", teamTarget: "staging", derivedFromCurrent: true })[0]).toBe("feature/integration_test");
