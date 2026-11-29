@@ -1,6 +1,6 @@
 # Learn: understand a change or a repository
 
-Learn is personal and visual. The CLI gives **facts**, the `learn` skill writes the **lesson**, a view shows it (the VS Code view comes in a later slice). Nothing is stored in a repository, and nothing is run: Learn never executes code.
+Learn is personal and visual. The CLI gives **facts**, the `explain` skill writes the **lesson**, a view shows it (the VS Code view comes in a later slice). Nothing is stored in a repository, and nothing is run: Learn never executes code.
 
 ## Slice 1 (this version)
 

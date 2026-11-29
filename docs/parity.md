@@ -47,8 +47,8 @@ Every workflow of the legacy Hub and where it lives now. A workflow is a skill (
 | Legacy skill | Decision |
 |---|---|
 | `setup` | covered by `aihub init`, `aihub doctor` and `aihub update` (install track) |
-| `devops-repos` | `devops-repos` skill plus `aihub repos list\|clone`; searching and reading stay with the agent's own tools |
-| `terraform` | `terraform` skill only; the legacy inventory tool had no real workflow beyond grep, and `terraform plan\|apply` is never run by the agent |
+| `devops-repos` | `repos` skill plus `aihub repos list\|clone`; searching and reading stay with the agent's own tools |
+| `terraform` | `research` skill only; the legacy inventory tool had no real workflow beyond grep, and `terraform plan\|apply` is never run by the agent |
 | `cross-repo-test` | `aihub crossrepo` and `aihub port` (cross-repo track) |
 | `tool-index` | not needed: there are no tools to index; `aihub --help` lists the commands and `start-here` routes intents |
 

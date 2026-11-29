@@ -1,6 +1,6 @@
 ---
 name: start-here
-description: "Use when the user starts an Azure DevOps team task and it is unclear which workflow applies, or sends a dev.azure.com link, a slash command, or says 'where do I start', 'waar begin ik', 'wat kan aihub', 'help met mijn story/PR'. Also where they left off: 'waar was ik', 'waar was ik gebleven', 'wat was de vorige keer', 'ga verder', 'continue', a new chat, after a compaction, 'welke story was dat', 'zoek de story over ...'; and a standup or handover: '/standup', 'wat heb ik gisteren gedaan', 'what did I do', 'standup', '/handoff', 'draag mijn werk over', 'handoff note for <name>'."
+description: "Routes an Azure DevOps team task, resumes earlier work, gives a standup or a handover. Use when the user starts an Azure DevOps team task and it is unclear which workflow applies, or sends a dev.azure.com link, a slash command, or says 'where do I start', 'waar begin ik', 'wat kan aihub', 'help met mijn story/PR'. Also where they left off: 'waar was ik', 'waar was ik gebleven', 'wat was de vorige keer', 'ga verder', 'continue', a new chat, after a compaction, 'welke story was dat', 'zoek de story over ...'; and a standup or handover: '/standup', 'wat heb ik gisteren gedaan', 'what did I do', 'standup', '/handoff', 'draag mijn werk over', 'handoff note for <name>'."
 ---
 # Start here
 
@@ -16,13 +16,15 @@ A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-t
 | "implementeer", "commit", code rules | code |
 | "maak een PR", "update de PR", PR link, "volg de build", screenshot | pr |
 | "verwerk de comments", review someone else's PR | review |
-| cherry-pick, "update branch" / release, release train | branch-sync / release |
-| "build is rood" / write or check pipeline YAML | pipeline-fix / pipeline-author |
-| "draai de CD lokaal" / Fabric or Robot tests | preflight / test-run |
-| worktree set, "repo X on branch Y" / not cloned, several repos | worktrees / remote-repos |
-| "leg de PR uit" / "kan dit?" | pr-explain, learn / feasibility |
-| wiki, other repo, Terraform | wiki, devops-repos, terraform |
-| policies, groups, PR admin / team.yaml, a template | devops-admin / team-settings |
+| "build is rood", pipeline YAML | pipeline |
+| Fabric or Robot tests, "draai de CD lokaal" | test |
+| anything in a Fabric workspace / a dbt project | fabric / dbt |
+| cherry-pick, "update branch", release, other or not-cloned repos | repos |
+| worktree set, "repo X on branch Y" | worktrees |
+| several parts at once | orchestrate |
+| policies, groups, PR admin, boards, test plans, team.yaml, a template | admin |
+| "leg de PR/wijziging uit", wiki | explain |
+| "kan dit?", Terraform | research |
 
 ## Where was I (new chat, compaction, "ga verder")
 One call: `aihub status` (story, PR, pipeline, threads, working tree, `Last time:` = the last aihub step on THIS branch, private note, `Next step:`). Not also `status --resume` or `pipeline status`; no files or `team.yaml` first. Answer in 2-3 lines: where it stands, the next step. Then stop, unless asked to continue.

@@ -13,7 +13,14 @@ export interface LintOptions {
   commandsDir?: string;
   maxTokens?: number;
   minTokens?: number;
+  /** At most this many skills (docs/skills-consolidation.md: 14, so a new one is a choice, not a drift). */
+  maxSkills?: number;
+  /** All descriptions together: they go into every session and every subagent. */
+  maxDescriptionTokens?: number;
 }
+
+export const MAX_SKILLS = 15;
+export const MAX_DESCRIPTION_TOKENS = 2400;
 
 export const DEFAULT_FORBIDDEN = ["iqbs", "mydataintelligence", "ferronhooi", "ferron hooi"];
 
@@ -48,9 +55,9 @@ export const COMMANDS: CommandSpec[] = [
     hint: "optional type and remarks",
   },
   { name: "pr-update", skill: "pr", description: "Update the open pull request", hint: "optional remarks" },
-  { name: "cherry-pick", skill: "branch-sync", description: "Cherry-pick a PR to other branches", hint: "PR id and target branches" },
+  { name: "cherry-pick", skill: "repos", description: "Cherry-pick a PR to other branches", hint: "PR id and target branches" },
   { name: "story", skill: "story", description: "Create a story", hint: "what the story is about" },
-  { name: "fix", skill: "pipeline-fix", description: "Fix a failed build or Fabric run on your own branch", hint: "run link or id (empty: newest failed run of this branch)" },
+  { name: "fix", skill: "pipeline", description: "Fix a failed build or Fabric run on your own branch", hint: "run link or id (empty: newest failed run of this branch)" },
   {
     name: "standup",
     run: "Run `aihub standup` (add `--since <window>` when the input names one, e.g. `--since 2d` or `--since today`). Show its 3 to 5 lines as they are, in the team language; add nothing. It only reads; 0 questions.",
@@ -66,8 +73,8 @@ export const COMMANDS: CommandSpec[] = [
   { name: "refine", skill: "story", description: "Refine a story", hint: "story id" },
   { name: "review", skill: "review", description: "Process review comments", hint: "optional PR id" },
   { name: "watch", skill: "pr", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },
-  { name: "preflight", skill: "preflight", description: "Run the team's deploy job steps on this PC before a push", hint: "optional --plan or --apply, or a step name" },
-  { name: "test", skill: "test-run", description: "Run the Fabric or Robot tests for this branch", hint: "fabric or robot, optional item or suite" },
+  { name: "preflight", skill: "test", description: "Run the team's deploy job steps on this PC before a push", hint: "optional --plan or --apply, or a step name" },
+  { name: "test", skill: "test", description: "Run the Fabric or Robot tests for this branch", hint: "fabric or robot, optional item or suite" },
   {
     name: "start",
     run: "Run `aihub story start --id <story id>` (add `--repos a,b` when the input names repositories). Report branch, base and story state in one line, then: \"Bouwen is een aparte vraag: zeg 'bouw story <id>'.\" and STOP: no reading, coding, commit, push or PR in this turn. An error: report it in one line (`aihub doctor` when not signed in).",
@@ -81,12 +88,17 @@ export const COMMANDS: CommandSpec[] = [
     hint: "story id",
   },
   { name: "review-pr", skill: "review", description: "Review someone else's pull request", hint: "PR id or link" },
-  { name: "explain", skill: "pr-explain", description: "Explain a pull request", hint: "PR id or link" },
-  { name: "release", skill: "release", description: "Release stories or PRs to target branches", hint: "stories or PRs and target branches" },
-  { name: "kan-dit", skill: "feasibility", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
-  { name: "can-it", skill: "feasibility", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
-  { name: "leer", skill: "learn", description: "Explain a change or the repository with pictures", hint: "PR id, branch or repository" },
-  { name: "wiki", skill: "wiki", description: "Write or update a wiki page", hint: "page and subject" },
+  {
+    name: "explain",
+    run: "Run `aihub pr explain --pr <id or link>` and explain it in plain language, at most 8 lines: why (the story), what changed (files grouped by purpose), the state of the pipelines and open threads, what is still needed to merge. Never guess a fact the CLI does not give. Read only: no comment, vote or complete.",
+    description: "Explain a pull request",
+    hint: "PR id or link",
+  },
+  { name: "release", skill: "repos", description: "Release stories or PRs to target branches", hint: "stories or PRs and target branches" },
+  { name: "kan-dit", skill: "research", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
+  { name: "can-it", skill: "research", description: "Research whether something is possible (Fabric, Azure DevOps, ...)", hint: "the question: can this be done?", extra: "First run `aihub research template > report.md`; your answer is that file with every section filled, including \"Waar hoort het: Fabric, DevOps/CI-CD of beide?\"." },
+  { name: "leer", skill: "explain", description: "Explain a change or the repository with pictures", hint: "PR id, branch or repository" },
+  { name: "wiki", skill: "explain", description: "Write or update a wiki page", hint: "page and subject" },
 ];
 
 /** The slash commands of the team prompts (prompts/<action>.md): each renders its prompt for a story and hands it to the agent. */
@@ -176,6 +188,7 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
   const max = opts.maxTokens ?? 800;
   const min = opts.minTokens ?? 200;
   const skillNames: string[] = [];
+  let descriptionTokens = 0;
 
   for (const e of fs.readdirSync(skillsDir, { withFileTypes: true })) {
     if (!e.isDirectory() || e.name.startsWith("_")) continue;
@@ -213,8 +226,13 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
       for (const r of fs.readdirSync(refs).filter((f) => f.endsWith(".md"))) {
         const lines = fs.readFileSync(path.join(refs, r), "utf8").split(/\r?\n/);
         if (lines.length > REFERENCE_TOC_LINES && !lines.slice(0, 20).some((l) => /^## Contents\b/.test(l))) errors.push(`${path.join(refs, r)}: ${lines.length} lines; start it with a "## Contents" list`);
+        // references stay one level deep from SKILL.md: a reference does not send the agent on to another file
+        for (const m of lines.join("\n").matchAll(/\]\(([^)\s#]+\.(?:md|json))(#[^)]*)?\)/g))
+          if (!/^[a-z]+:/i.test(m[1])) errors.push(`${path.join(refs, r)}: links ${m[1]}; link it from SKILL.md instead (references stay one level deep)`);
       }
-    if (!/^Use when /.test(fm.data.description ?? "")) errors.push(`${file}: description must start with "Use when "`);
+    // what the skill does (third person), then "Use when" with the trigger words (Agent Skills spec, Anthropic best practices)
+    if (!/(^|\. )Use when /.test(fm.data.description ?? "")) errors.push(`${file}: description must say what the skill does and then "Use when ..." with its triggers`);
+    descriptionTokens += tokens(fm.data.description ?? "");
     const n = tokens(fm.body);
     if (n > max) errors.push(`${file}: body is ~${n} tokens, max ${max}`);
     if (n < min) errors.push(`${file}: body is ~${n} tokens, min ${min}`);
@@ -222,6 +240,11 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
       if (!fm.body.includes(h)) errors.push(`${file}: section "${h}" missing`);
     }
   }
+
+  const maxSkills = opts.maxSkills ?? MAX_SKILLS;
+  if (skillNames.length > maxSkills) errors.push(`${skillsDir}: ${skillNames.length} skills, max ${maxSkills}: add to an existing skill (a section or a reference) instead`);
+  const maxDesc = opts.maxDescriptionTokens ?? MAX_DESCRIPTION_TOKENS;
+  if (descriptionTokens > maxDesc) errors.push(`${skillsDir}: the descriptions are ~${descriptionTokens} tokens together, max ${maxDesc} (they are in every session)`);
 
   for (const file of walk(skillsDir)) {
     if (/\.(md|txt|ya?ml)$/.test(file)) checkText(file, fs.readFileSync(file, "utf8"), forbidden, errors);

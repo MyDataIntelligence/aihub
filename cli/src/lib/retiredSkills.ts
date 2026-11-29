@@ -24,6 +24,23 @@ export const RETIRED_SKILLS: Record<string, string> = {
   "voice-notes": "story",
   "review-process": "review",
   "pr-review": "review",
+  "pipeline-fix": "pipeline",
+  "pipeline-author": "pipeline",
+  preflight: "test",
+  "test-run": "test",
+  "cross-repo": "repos",
+  "remote-repos": "repos",
+  "devops-repos": "repos",
+  "branch-sync": "repos",
+  release: "repos",
+  "devops-boards": "admin",
+  "devops-admin": "admin",
+  "team-settings": "admin",
+  "pr-explain": "explain",
+  learn: "explain",
+  wiki: "explain",
+  feasibility: "research",
+  terraform: "research",
 };
 
 const AIHUB_MARK = /^(?:---\n[\s\S]*?\n---\n)?(?:<!-- aihub \d[^>]*-->|# aihub \d\S*|\/\/ aihub \d\S*)\n/;
