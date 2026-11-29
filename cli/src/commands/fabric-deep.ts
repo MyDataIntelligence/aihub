@@ -1,5 +1,4 @@
-import { spawnSync } from "../lib/proc.js";
-import { spawn as nodeSpawn } from "node:child_process";
+import { spawn as nodeSpawn, spawnSync } from "../lib/proc.js";
 import { getWarm, keepWarmMs, MAX_WARM_LIFETIME_MS, processAlive, reaperStep, reusable, setWarm, warmKey } from "../lib/fabric-livy-warm.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
