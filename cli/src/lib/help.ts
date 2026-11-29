@@ -179,7 +179,7 @@ export const USAGES: Record<string, Load> = {
       "aihub story open --id <story> [--mode worktree|switch] [--window new|this|none] [--json]",
     ),
   worktree: async () =>
-    "aihub worktree create|list|remove --story <id> [--repos a,b] [--root <folder>] | list --all [--refresh] [--json] (every set and repository on this PC) | look-in [add <folder>|remove <folder>|reset] | open --group <name>|--repos a,b --branch <b> [--from <target>] [--mode worktree|switch] [--window new|this] [--new-set] | add --repos d [--branch <b>] | drop --repos d | repair | branches --group <name>|--repos a,b | groups list|save <name> --repos a,b|remove <name> | cleanup [--json] [--repos a,b] [--remove p1,p2 [--delete-branch]]",
+    "aihub worktree create|list|remove --story <id> [--repos a,b] [--root <folder>] | list --all [--refresh] [--json] (every set and repository on this PC) | look-in [add <folder>|remove <folder>|reset] | open --group <name>|--repos a,b --branch <b> [--from <target>] [--mode worktree|switch] [--window new|this] [--new-set [--title '<task>' [--instructions-file f]]] | rename --folder <set> --name '<name>' | link-story --folder <set> --id <story> | add --repos d [--branch <b>] | drop --repos d | repair | branches --group <name>|--repos a,b | groups list|save <name> --repos a,b|remove <name> | cleanup [--json] [--repos a,b] [--remove p1,p2 [--delete-branch]]",
   recent: async () => "aihub recent [--json] | recent forget <path>",
   review: async () => "aihub review show|prepare --pr <n|url> [--json] | post --pr <n> [--pick 1,3,5] [--findings-file f] | post --pr <n> --comments-file <file.yaml>",
   wiki: async () => (await import("../commands/wiki.js")).USAGE,
@@ -197,6 +197,7 @@ export const USAGES: Record<string, Load> = {
     "aihub goal set --id <story> --text \"<goal>\" | show | check | done | pause | resume | clear [--id <story>] [--json]   (with an active goal aihub answers reversible questions itself: chose: lines)",
   wait: async () =>
     "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name>   (each may repeat)\n  [--first | --all] [--until done|comment|vote] [--max 4m] [--json]\n(waits in the foreground and prints one line per outcome; several things side by side, --all (default) waits for every one, --first for the first; --id: every open PR of the story and every open job on its board; exit 6: nothing yet, run it again)",
+  task: async () => "aihub task show [--folder <set>] [--json]   (the free task of a set without a story: its title and instructions; board --board <task id>)",
   watch: async () =>
     "aihub watch --run <id|link> | --robot <build> | --fabric-job <ws/item/job> [--notify]\naihub watch --mine [--notify] [--interval 2m] [--at-logon] | --remove-at-logon | --pr <n>|--branch <b> [--until done|comment|vote] [--notify] [--timeout 2h]\naihub watch list | stop [--id X] | events [--limit N] [--since 2h] [--json] | config [--notify all|needed|off] | quiet --for 1h|--until 18:00|--off",
   update: async () => "aihub update [--check]   (newer CLI from npm, then the skills)",
@@ -263,6 +264,7 @@ export const EXAMPLES: Record<string, string> = {
   token: "aihub token refresh --resource <r> --cache <f>",
   goal: "aihub goal set --id 123 --text \"PR with all criteria proven\"",
   wait: "aihub wait --run 1234",
+  task: "aihub task show",
   watch: "aihub watch --pr 42 --notify",
   update: "aihub update",
   explain: "aihub explain pr",
