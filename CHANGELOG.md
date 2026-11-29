@@ -5,6 +5,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 ## Unreleased
 
 - A subagent's permission prompt no longer hangs a run in silence: the opencode 2.0 plugin puts the running job whose folder holds the path on `waiting` with the prompt ("approval: edit …") and the asking session, so `aihub wait --id` returns it and `aihub jobs answer` can reply; the answer lets the job run again. `aihub-repo` writes at most about 6 files per patch, the tests in a separate patch (in the core measurement one patch of 14 new files hung, every patch of 8 or fewer finished).
+
 ## 1.17.1
 
 - The first line of a task is an example with a real reason (`Aanpak: alleen - 1 repo, 2 bestanden`), no placeholder, and the agent goes on in the same turn: in the core measurement a lone agent wrote "Aanpak gewijzigd: alleen - <waarom> -> …" and ended its turn after it (agents, `aihub status`/`story context` hint, Run End to End prompt nl and en).
