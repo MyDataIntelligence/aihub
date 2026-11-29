@@ -1,10 +1,11 @@
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { cpus, freemem } from "node:os";
 import { dirname, join } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { stateFile } from "./e2e/state.js";
 import { AihubError } from "./errors.js";
+import { renameInPlace, withFileLock } from "./fileLock.js";
 
 /**
  * The jobs board: what the orchestrator handed out to its subagents (and what it does itself), with the owner, the state,
@@ -17,6 +18,11 @@ import { AihubError } from "./errors.js";
  * A job with a key (`repo:<name>`, `pr:<id>`, `workitem:<id>`) holds that key while it runs: a second job on the same key
  * stays queued with the reason. The brakes are here, in the CLI, not in the agent text: free memory, busy cores and a
  * model limit (429) keep a job queued with the reason on the board instead of starting it.
+ *
+ * Writers at the same time: every change of a job is one read-change-write under a lock on that job's file, and raises
+ * its `rev`; a start with a key also holds a lock on the key, so two starts on the same key never both run. A writer that
+ * says which rev it read (`rev`) and finds a newer one is refused with what changed. A subagent (AIHUB_JOB set) changes
+ * only its own job; the orchestrator (no AIHUB_JOB) and the user's answer change any job. Everyone reads the whole board.
  */
 
 export const JOB_STATES = ["queued", "running", "waiting", "done", "failed"] as const;
@@ -32,6 +38,8 @@ export interface JobQuestion {
 export interface Job {
   schema: 1;
   id: string;
+  /** raised by every write; a writer that read an older rev is refused (no "the last one wins") */
+  rev?: number;
   task: string;
   /** who does it: the subagent (aihub-repo, aihub-tests, ...) or the orchestrator itself */
   agent?: string;
@@ -125,12 +133,15 @@ function keepDetails(b: Board, id: string, from: string): string {
   writeFileSync(to, text, "utf8");
   return to;
 }
+/** The lock of one job's file and of one key; names that readJobs (only *.json) and the bar never read as a job. */
+const jobLock = (b: Board, id: string) => `${jobFile(b, id)}.lock`;
+const keyLock = (b: Board, key: string) => join(b.dir, `_key-${safe(key)}.lock`);
 
 function writeAtomic(file: string, data: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   writeFileSync(tmp, JSON.stringify(data) + "\n", "utf8");
-  renameSync(tmp, file);
+  renameInPlace(tmp, file);
 }
 
 export function readJob(b: Board, id: string): Job | undefined {
@@ -182,7 +193,7 @@ function claimId(b: Board, wanted: string | undefined, job: Omit<Job, "id">): st
   const tryId = (id: string): boolean => {
     try {
       const fd = openSync(jobFile(b, id), "wx");
-      writeSync(fd, JSON.stringify({ ...job, id }) + "\n");
+      writeSync(fd, JSON.stringify({ ...job, id, rev: 1 }) + "\n");
       closeSync(fd);
       return true;
     } catch (e) {
@@ -277,7 +288,7 @@ export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachi
   if (same) throw new AihubError(`--task "${task}" is already the title of ${same.id}; start each title with what is different (the repository or the part)`);
   const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
   const id = claimId(b, o.job, base);
-  const job = { ...base, id };
+  const job: Job = { ...base, id, rev: 1 };
   // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it
   if (o.start && o.agent && o.agent !== "aihub") {
     return { job, started: false, held: `added, not started: ${o.agent} starts it itself with aihub jobs start; start the subagent now` };
@@ -295,6 +306,20 @@ export interface UpdateOpts {
   question?: JobQuestion;
   /** a file with the subagent's notes: copied beside the job file (the subagent's own copy may be temporary) */
   detailsFile?: string;
+  /** the rev the writer read; when the job has a newer one, nothing is written and the writer is told what changed */
+  rev?: number;
+  /** the job of the writer (AIHUB_JOB of a subagent): it may change only that job; absent = the orchestrator or the user */
+  by?: string;
+}
+
+/** A subagent writes only its own job: a fact with what it can do instead, never a bare stop. */
+function ownerCheck(b: Board, id: string, old: Job, by: string | undefined): void {
+  if (!by || by === id) return;
+  throw new AihubError(
+    `${id} is not your job: you run as ${by} (AIHUB_JOB=${by}) and ${id} belongs to ${old.agent ?? "the orchestrator"}; nothing was changed. ` +
+      `You can read the whole board (aihub jobs list) and write your own job (aihub jobs update --job ${by} --last "..."); ` +
+      `a change to ${id} is for the orchestrator: put it in your report or in --last of ${by}.`,
+  );
 }
 
 /**
@@ -302,9 +327,25 @@ export interface UpdateOpts {
  * A failed job with a model limit in its reason or result throttles the board for 10 minutes.
  */
 export function setState(b: Board, id: string, state: JobState | undefined, o: UpdateOpts, now: number, m: Machine = thisMachine()): Change {
-  const old = readJob(b, id);
-  if (!old) throw new AihubError(`no job ${id} on the board ${b.label} (aihub jobs list shows them)`);
-  const next: Job = { ...old, updatedAt: iso(now) };
+  if (!readJob(b, id)) throw new AihubError(`no job ${id} on the board ${b.label} (aihub jobs list shows them)`);
+  // read, change and write as one step: a heartbeat, an answer and the subagent itself never overwrite each other
+  return withFileLock(jobLock(b, id), `job ${id} on the board ${b.label}`, () => {
+    const old = readJob(b, id);
+    if (!old) throw new AihubError(`no job ${id} on the board ${b.label} (aihub jobs list shows them)`);
+    ownerCheck(b, id, old, o.by);
+    const rev = old.rev ?? 0;
+    if (o.rev !== undefined && o.rev !== rev) {
+      throw new AihubError(`${id} changed since you read it (you read rev ${o.rev}, it is rev ${rev} now: ${old.state}${old.last ? `, "${old.last}"` : ""}); nothing was changed: read it again (aihub jobs list --json) and send your change with --rev ${rev}`);
+    }
+    const starting = state === "running" && old.state !== "running";
+    // two starts on the same key at the same moment: the second waits for the first and then sees it running
+    if (starting && old.key) return withFileLock(keyLock(b, old.key), `the key ${old.key} on the board ${b.label}`, () => applyChange(b, id, old, state, o, now, m));
+    return applyChange(b, id, old, state, o, now, m);
+  });
+}
+
+function applyChange(b: Board, id: string, old: Job, state: JobState | undefined, o: UpdateOpts, now: number, m: Machine): Change {
+  const next: Job = { ...old, rev: (old.rev ?? 0) + 1, updatedAt: iso(now) };
   if (o.last !== undefined) next.last = o.last;
   if (o.todo !== undefined) next.todo = o.todo || undefined;
   if (o.link !== undefined) next.link = o.link;
@@ -342,17 +383,22 @@ export function setState(b: Board, id: string, state: JobState | undefined, o: U
 }
 
 /** Removes the jobs of a board that are done (the board starts clean for a new goal); failed and open jobs stay. */
-export function clearDone(b: Board): number {
+export function clearDone(b: Board, by?: string): number {
+  if (by) throw new AihubError(`clearing the board is for the orchestrator: you run as ${by} (AIHUB_JOB=${by}); nothing was removed. Your own job: aihub jobs done --job ${by} --result "..."`);
   let n = 0;
   for (const j of readJobs(b)) {
     if (j.state !== "done") continue;
-    try {
-      unlinkSync(jobFile(b, j.id));
-      if (j.details && existsSync(j.details)) unlinkSync(j.details);
-      n++;
-    } catch {
-      /* gone already */
-    }
+    // under the job's lock: a job that was started again a moment ago is not removed
+    n += withFileLock(jobLock(b, j.id), `job ${j.id} on the board ${b.label}`, () => {
+      if (readJob(b, j.id)?.state !== "done") return 0;
+      try {
+        unlinkSync(jobFile(b, j.id));
+        if (j.details && existsSync(j.details)) unlinkSync(j.details);
+        return 1;
+      } catch {
+        return 0; /* gone already */
+      }
+    });
   }
   return n;
 }

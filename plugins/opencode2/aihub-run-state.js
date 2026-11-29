@@ -9,11 +9,136 @@
 // A run with an active goal (`aihub goal`) goes on by itself: when the turn ends and the goal is not reached, and nothing
 // waits for the user, the session gets a short follow-up message; after a model error it is tried again (30 s, 2 min,
 // 10 min). The brake: three follow-ups without progress (the steps and the job board did not change) and the run is
-// marked blocked instead of asking.
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+// marked blocked instead of asking. Only the run's own session (`session` in the run state) gets that follow-up: a subagent's
+// session that ends is not the run ending.
+// Every write is one read-change-write under `<run file>.lock` (the same lock as the CLI's, cli/src/lib/fileLock.ts) and
+// raises `rev`, so the plugin and `aihub story progress` / `aihub goal` never overwrite each other.
+import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 const RUN_FILE = /^\.aihub-run-\d+\.json$/;
+
+export const LOCK_STALE_MS = 10_000;
+const LOCK_WAIT_MS = 1_000;
+
+function pause(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      // no Atomics.wait here: wait the few milliseconds
+    }
+  }
+}
+
+function alive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return !!e && e.code === "EPERM";
+  }
+}
+
+/** The content of a lock whose writer cannot finish any more (process gone, or older than LOCK_STALE_MS), else undefined. */
+function staleLock(lock) {
+  let text;
+  let age;
+  try {
+    text = readFileSync(lock, "utf8");
+    age = Date.now() - statSync(lock).mtimeMs;
+  } catch {
+    return undefined;
+  }
+  const [pid, at] = text.trim().split(/\s+/).map(Number);
+  const old = age > LOCK_STALE_MS || (Number.isFinite(at) && Date.now() - at > LOCK_STALE_MS);
+  if (!text.trim()) return old ? text : undefined;
+  return old || !alive(pid) ? text : undefined;
+}
+
+function breakStale(lock, seen) {
+  const aside = `${lock}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.stale`;
+  try {
+    renameSync(lock, aside);
+  } catch {
+    return;
+  }
+  try {
+    if (readFileSync(aside, "utf8") !== seen) {
+      try {
+        linkSync(aside, lock);
+      } catch {
+        // a newer writer holds it now
+      }
+    }
+  } finally {
+    rmSync(aside, { force: true });
+  }
+}
+
+/** Windows: a rename onto a file another process reads at that moment fails for a moment (EPERM): try again up to 1 s. */
+function renameInPlace(tmp, file) {
+  const deadline = Date.now() + 1_000;
+  for (;;) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (e) {
+      if (e && (e.code === "EPERM" || e.code === "EACCES" || e.code === "EBUSY") && Date.now() < deadline) {
+        pause(3 + Math.floor(Math.random() * 10));
+        continue;
+      }
+      rmSync(tmp, { force: true });
+      throw e;
+    }
+  }
+}
+
+/** `fn` while holding `<file>.lock`; false when another writer kept it longer than LOCK_WAIT_MS (nothing is written then). */
+export function withRunLock(file, fn) {
+  const lock = `${file}.lock`;
+  const mine = `${process.pid} ${Date.now()} ${Math.random().toString(36).slice(2, 10)}`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = openSync(lock, "wx");
+      try {
+        writeSync(fd, mine);
+      } finally {
+        closeSync(fd);
+      }
+      break;
+    } catch (e) {
+      // Windows: a lock file that is being removed answers EPERM for a moment; that is busy, like EEXIST
+      if (e && (e.code === "EPERM" || e.code === "EACCES")) {
+        if (Date.now() > deadline) return false;
+        pause(2);
+        continue;
+      }
+      if (!e || e.code !== "EEXIST") return false;
+      const seen = staleLock(lock);
+      if (seen !== undefined) {
+        breakStale(lock, seen);
+        continue;
+      }
+      if (Date.now() > deadline) return false;
+      pause(5 + Math.floor(Math.random() * 15));
+    }
+  }
+  try {
+    fn();
+    return true;
+  } finally {
+    try {
+      if (readFileSync(lock, "utf8") === mine) rmSync(lock, { force: true });
+    } catch {
+      // gone already
+    }
+  }
+}
 
 /** Changes every running run file of the folder (`all`: also one that is not running); `change` returns false to leave it. */
 function update(directory, change, all = false) {
@@ -26,13 +151,17 @@ function update(directory, change, all = false) {
   for (const name of names) {
     const file = join(directory, name);
     try {
-      const run = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")); // a file saved by an editor may carry a BOM
-      if (!run || (!all && !run.running)) continue;
-      if (change(run) === false) continue;
-      run.updatedAt = new Date().toISOString();
-      const tmp = `${file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(run, null, 2) + "\n", "utf8");
-      renameSync(tmp, file);
+      withRunLock(file, () => {
+        // read inside the lock: the change starts from the newest version
+        const run = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")); // a file saved by an editor may carry a BOM
+        if (!run || (!all && !run.running)) return;
+        if (change(run) === false) return;
+        run.updatedAt = new Date().toISOString();
+        run.rev = (Number(run.rev) || 0) + 1;
+        const tmp = `${file}.${process.pid}.tmp`;
+        writeFileSync(tmp, JSON.stringify(run, null, 2) + "\n", "utf8");
+        renameInPlace(tmp, file);
+      });
     } catch {
       // a run file that cannot be read or written is left alone
     }
@@ -127,10 +256,13 @@ function gitActivity(directory) {
 function nudge(directory, sessionID, send, eventID) {
   let text;
   let seen = false;
+  let child = false;
   update(
     directory,
     (run) => {
       if (!goalActive(run) || waitsForUser(run) || run.blocked) return false;
+      // the goal follow-up goes to the run's own session only; a subagent's session that ends is not the run ending
+      if (run.session && sessionID !== run.session) return !(child = true) && false;
       // one event, one follow-up (also when the plugin runs twice for this folder)
       if (eventID && run.lastEvent === eventID) return !(seen = true) && false;
       run.lastEvent = eventID;
@@ -153,7 +285,7 @@ function nudge(directory, sessionID, send, eventID) {
     true,
   );
   if (text) send(sessionID, text);
-  return !!text || seen;
+  return !!text || seen || child;
 }
 
 /** A model error during a run with a goal: try again later, at most three times. */
