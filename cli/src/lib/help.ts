@@ -193,6 +193,8 @@ export const USAGES: Record<string, Load> = {
   status: async () => "aihub status [--json] [--resume]   (where this branch stands and the next step; --resume: from the local journal, no network)",
   bar: async () => "aihub bar --json [--fabric] [--events N]   (everything the VS Code status bar shows, in one process)",
   token: async () => "aihub token refresh --resource <resource> --cache <file>   (started by aihub itself)",
+  goal: async () =>
+    "aihub goal set --id <story> --text \"<goal>\" | show | check | done | pause | resume | clear [--id <story>] [--json]   (with an active goal aihub answers reversible questions itself: chose: lines)",
   wait: async () =>
     "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> [--until done|comment|vote] [--max 9m] [--json]\n(waits in the foreground and prints the outcome in one line; exit 6: nothing yet, run it again)",
   watch: async () =>
@@ -257,6 +259,7 @@ export const EXAMPLES: Record<string, string> = {
   status: "aihub status",
   bar: "aihub bar --json",
   token: "aihub token refresh --resource <r> --cache <f>",
+  goal: "aihub goal set --id 123 --text \"PR with all criteria proven\"",
   wait: "aihub wait --run 1234",
   watch: "aihub watch --pr 42 --notify",
   update: "aihub update",
