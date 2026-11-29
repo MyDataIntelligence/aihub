@@ -324,11 +324,12 @@ const ORDER: Record<string, number> = { waiting: 0, failed: 1, running: 2, stale
 export interface BoardView {
   board: string;
   counts: Record<string, number>;
-  jobs: (Job & { shown: string })[];
+  /** shown: the state, or "stale"; staleAfterMs: this job's limit (per kind of job), so a UI reads it instead of guessing 15 min */
+  jobs: (Job & { shown: string; staleAfterMs: number })[];
 }
 
 export function view(b: Board, now: number): BoardView {
-  const jobs = readJobs(b).map((j) => ({ ...j, shown: isStale(j, now) ? "stale" : j.state }));
+  const jobs = readJobs(b).map((j) => ({ ...j, shown: isStale(j, now) ? "stale" : j.state, staleAfterMs: staleMsFor(j) }));
   const counts: Record<string, number> = {};
   for (const j of jobs) counts[j.shown] = (counts[j.shown] ?? 0) + 1;
   return { board: b.label, counts, jobs };

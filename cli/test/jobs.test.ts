@@ -194,6 +194,7 @@ describe("stale per kind of job, and the heartbeat of long waits", () => {
     expect(at20.jobs.map((j) => j.shown)).toEqual(["stale", "running"]);
     expect(boardText(at20)).toContain("stale T1 (5 min)");
     expect(view(b, NOW + 31 * 60_000).jobs.map((j) => j.shown)).toEqual(["stale", "stale"]);
+    expect(view(b, NOW).jobs.map((j) => j.staleAfterMs)).toEqual([STALE_READ_MS, STALE_FABRIC_MS]);
   });
   it("heartbeat: keeps the job of AIHUB_JOB on AIHUB_BOARD fresh, at most once a minute, silent without them", () => {
     const home = mkdtempSync(join(tmpdir(), "aihub-hb-"));
