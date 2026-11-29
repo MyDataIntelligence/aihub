@@ -51,18 +51,18 @@ export function criteriaTable(st: CriteriaStatus, lang: Lang): string {
 }
 
 /** The line on top of the PR: "3/3 bewezen", or which criteria are not proven yet. */
-export function provenLine(st: CriteriaStatus, lang: Lang): string {
+export function provenLine(st: CriteriaStatus, lang: Lang, how: { draft?: boolean; anyway?: boolean } = {}): string {
   const L = W[lang];
   if (st.proven === st.total) return `**${st.proven}/${st.total} ${L.heading.toLowerCase()} ${L.proven}**`;
   const open = st.criteria.filter((c) => c.result !== "pass").map((c) => String(c.n));
   const n = st.total - st.proven;
   return lang === "nl"
-    ? `> **Let op: ${n} ${n === 1 ? "criterium" : "criteria"} niet bewezen** (${st.proven}/${st.total} bewezen): ${n === 1 ? "criterium" : "criteria"} ${open.join(", ")}. Deze pull request blijft een concept tot dat bewezen is.`
-    : `> **Note: ${n} ${n === 1 ? "criterion" : "criteria"} not proven** (${st.proven}/${st.total} proven): ${open.join(", ")}. This pull request stays a draft until that is proven.`;
+    ? `> **Let op: ${n} ${n === 1 ? "criterium" : "criteria"} niet bewezen** (${st.proven}/${st.total} bewezen): ${n === 1 ? "criterium" : "criteria"} ${open.join(", ")}. ${how.anyway && !how.draft ? "Deze pull request is op verzoek van de gebruiker toch gemaakt, niet als concept." : "Deze pull request blijft een concept tot dat bewezen is."}`
+    : `> **Note: ${n} ${n === 1 ? "criterion" : "criteria"} not proven** (${st.proven}/${st.total} proven): ${open.join(", ")}. ${how.anyway && !how.draft ? "This pull request was made anyway at the user's request, not as a draft." : "This pull request stays a draft until that is proven."}`;
 }
 
 /** Puts the line on top and the section after the first section (or replaces the section of the team template). */
-export function withCriteria(description: string, st: CriteriaStatus, lang: Lang): string {
+export function withCriteria(description: string, st: CriteriaStatus, lang: Lang, how: { draft?: boolean; anyway?: boolean } = {}): string {
   const L = W[lang];
   const table = criteriaTable(st, lang);
   const parsed = parseSections(description);
@@ -71,7 +71,7 @@ export function withCriteria(description: string, st: CriteriaStatus, lang: Lang
   if (has >= 0) sections[has].body = table;
   else sections.splice(Math.min(1, sections.length), 0, { heading: L.heading, body: table });
   const pre = parsed.preamble.trim().replace(/^(\*\*\d+\/\d+ [^*]+\*\*|> \*\*(?:Let op|Note):[^\n]*)\s*/m, "").trim();
-  return [provenLine(st, lang), pre, ...sections.map((s) => `## ${s.heading}\n\n${s.body.trim()}`)].filter(Boolean).join("\n\n") + "\n";
+  return [provenLine(st, lang, how), pre, ...sections.map((s) => `## ${s.heading}\n\n${s.body.trim()}`)].filter(Boolean).join("\n\n") + "\n";
 }
 
 /**

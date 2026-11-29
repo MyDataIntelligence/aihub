@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- PR descriptions say what really happened: the block of a branch template keeps its own lines ("- Release: ") until the author fills them; `aihub test changed --run [--criterion <n>]` keeps its outcome (counts, command, time, commit) and `pr create` / `pr update` put it in the test table and prove that criterion, labelled as a local run; a PR made with `--anyway` says it is not a draft at the user's request.
 - Run End to End no longer stops on a permission prompt for aihub's own folder: with YOLO on, the set's `opencode.json` also allows `external_directory` for exactly `<aihub config>/stories/**` (the run's plan and proposals), nothing wider. `aihub skills install` adds an opencode plugin (`plugin/aihub-run-state.js`): when opencode asks for a permission or the agent asks a question, it marks the running run state in its folder as waiting (`approval` or `input`), so the bar shows "Agent waits for you", and clears it on the answer; it only reads and writes that run file, starts no process and uses no network.
 
 ## 1.14.0

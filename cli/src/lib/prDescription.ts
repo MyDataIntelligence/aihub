@@ -2,6 +2,7 @@ import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import type { Lang } from "./e2e/criteria.js";
 import { checkActionSections } from "./prActions.js";
+import { evidenceOf, outcomeOf } from "./localTests.js";
 import { checkNoise } from "./prNoise.js";
 import type { TeamConfig } from "./team.js";
 import { compose, emptyFor, keepMarkedLast, markLast, parseSections, type CodeValues, type ResolvedTemplate } from "./templates.js";
@@ -28,6 +29,11 @@ export interface DescribeInput {
   plainExtra?: string;
   /** the text checked for technical noise (default: given with the summary); pr create checks the author's text, not woven notes */
   noiseText?: string;
+  /** how the PR is made, so the line above the criteria says what really happened: a draft, or not a draft at the user's request */
+  draft?: boolean;
+  anyway?: boolean;
+  /** local test runs of this branch (aihub test changed --run): a run that names a criterion proves it, labelled as local */
+  localRuns?: import("./localTests.js").LocalRun[];
 }
 
 export interface Described {
@@ -50,7 +56,8 @@ export async function describePr(ctx: Ctx, client: AdoClient, team: TeamConfig, 
   let filled: Described["filled"] = [];
   let dropped: string[] = [];
   if (o.tpl) {
-    const c = compose({ template: o.tpl.content, body: given, code: o.code, emptyText, fallback: o.fallback, dropExtra: !o.asIs });
+    const keepBody = (o.tpl as { blockHeadings?: string[] }).blockHeadings ?? [];
+    const c = compose({ template: o.tpl.content, body: given, code: o.code, emptyText, fallback: o.fallback, dropExtra: !o.asIs, keepBody });
     description = c.text;
     filled = c.filled;
     dropped = c.dropped;
@@ -63,7 +70,8 @@ export async function describePr(ctx: Ctx, client: AdoClient, team: TeamConfig, 
   if (o.storyId) {
     const ps = await import("./e2e/prSection.js");
     criteria = await ps.prCriteria(ctx, client, o.storyId, team.language as string | undefined).catch(() => undefined);
-    if (criteria) description = ps.withCriteria(description, criteria.status, criteria.lang);
+    if (criteria && o.localRuns?.length) criteria = { ...criteria, status: withLocalRuns(criteria.status, o.localRuns, criteria.lang === "nl") };
+    if (criteria) description = ps.withCriteria(description, criteria.status, criteria.lang, { draft: o.draft, anyway: o.anyway });
   }
   // the block of a branch template ("Release metadata") stays the last part, below every result (templates.ts LAST_MARK)
   const block = (o.tpl as { blockHeadings?: string[] } | undefined)?.blockHeadings ?? [];
@@ -73,3 +81,13 @@ export async function describePr(ctx: Ctx, client: AdoClient, team: TeamConfig, 
 
 /** "Not run yet." in the team language. */
 export const notRunYet = (team: TeamConfig) => (String(team.language ?? "").toLowerCase() === "nl" ? "Nog niet uitgevoerd." : "Not run yet.");
+
+/** A criterion not proven yet that a passing local run names (test changed --run --criterion N) counts as proven, with the run as evidence. */
+export function withLocalRuns(st: import("./e2e/workitem.js").CriteriaStatus, runs: import("./localTests.js").LocalRun[], nl: boolean): import("./e2e/workitem.js").CriteriaStatus {
+  const criteria = st.criteria.map((c) => {
+    if (c.result === "pass") return c;
+    const r = runs.filter((x) => x.criterion === c.n && x.exit === 0).pop();
+    return r ? { ...c, result: "pass" as const, evidence: `${evidenceOf(r, nl)}: ${outcomeOf(r, nl)}`, reason: undefined } : c;
+  });
+  return { ...st, criteria, proven: criteria.filter((c) => c.result === "pass").length };
+}
