@@ -109,3 +109,40 @@ export function toSparkSql(query: string): string {
   }
   return q;
 }
+
+/** Statements of a query file: split at ";" outside quotes, [brackets] and comments; empty pieces dropped. */
+export function splitStatements(text: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (c === "-" && n === "-") {
+      const end = text.indexOf("\n", i);
+      const stop = end < 0 ? text.length : end;
+      cur += text.slice(i, stop);
+      i = stop;
+    } else if (c === "/" && n === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const stop = end < 0 ? text.length : end + 2;
+      cur += text.slice(i, stop);
+      i = stop;
+    } else if (c === "'" || c === '"' || c === "[" || c === "`") {
+      const close = c === "[" ? "]" : c;
+      let j = i + 1;
+      while (j < text.length && !(text[j] === close && text[j + 1] !== close)) j += text[j] === close ? 2 : 1;
+      cur += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === ";") {
+      out.push(cur);
+      cur = "";
+      i++;
+    } else {
+      cur += c;
+      i++;
+    }
+  }
+  out.push(cur);
+  return out.map((x) => x.trim()).filter((x) => x && !/^(--[^\n]*\s*)+$/.test(x));
+}

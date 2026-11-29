@@ -41,7 +41,10 @@ export interface Rows {
 }
 
 /** Runs one SELECT in a workspace; `how` says through what (SQL endpoint or Livy). */
-export type DataRunner = (workspace: string, item: string, sql: string, itemType?: string) => Promise<Rows & { how: string }>;
+export type DataRunner = ((workspace: string, item: string, sql: string, itemType?: string) => Promise<Rows & { how: string }>) & {
+  /** All queries of one workspace in one call (one Livy session per lakehouse); one outcome per query, in order. */
+  batch?: (workspace: string, item: string, sqls: string[], itemType?: string) => Promise<((Rows & { how: string }) | { error: string })[]>;
+};
 
 export interface Metric {
   table: string;
@@ -106,6 +109,9 @@ const num = (v: unknown): number | undefined => {
   return undefined;
 };
 
+/** Livy sessions of a data diff at the same time (one per workspace; never more than fabric.maxParallelSpark's default). */
+const DEFAULT_MAX_PARALLEL_SPARK_SESSIONS = 6;
+
 /** At most this many data-diff queries at the same time (both workspaces together); throttling (429/430) is retried. */
 export const DEFAULT_MAX_PARALLEL_QUERIES = 15;
 const THROTTLED = /\b(429|430)\b|TooManyRequests|throttl/i;
@@ -149,11 +155,31 @@ interface Measured {
 async function measureBoth(run: DataRunner, baseline: string, feature: string, checks: DataChecks, max: number, wait: (ms: number) => Promise<void>): Promise<[Measured, Measured]> {
   const sides: Measured[] = [baseline, feature].map(() => ({ values: new Map(), errors: new Map(), how: "" }));
   const jobs = [baseline, feature].flatMap((ws, side) => checks.tables.map((t) => ({ ws, side, t })));
-  const results = await inParallel(
-    jobs.map((j) => () => run(j.ws, checks.item, queryFor(j.t).sql, checks.itemType ?? "Lakehouse")),
-    max,
-    wait,
-  );
+  const one = (j: (typeof jobs)[number]) => () => run(j.ws, checks.item, queryFor(j.t).sql, checks.itemType ?? "Lakehouse");
+  let results: PromiseSettledResult<Rows & { how: string }>[];
+  if (run.batch) {
+    // one call per workspace: through Livy one session per lakehouse instead of one per query; through the endpoint the call runs its
+    // queries in parallel itself. The two workspaces at the same time (at most maxParallelSpark sessions).
+    const perSide = await inParallel(
+      [0, 1].map((side) => async () => {
+        const mine = jobs.filter((j) => j.side === side);
+        return run.batch!(mine[0].ws, checks.item, mine.map((j) => queryFor(j.t).sql), checks.itemType ?? "Lakehouse");
+      }),
+      DEFAULT_MAX_PARALLEL_SPARK_SESSIONS,
+      wait,
+    );
+    results = [];
+    for (const side of [0, 1]) {
+      const mine = jobs.filter((j) => j.side === side);
+      const got = perSide[side];
+      if (got.status === "fulfilled" && got.value.length === mine.length) {
+        for (const o of got.value) results.push("error" in o ? { status: "rejected", reason: new Error(o.error) } : { status: "fulfilled", value: o });
+      } else {
+        // the batch call failed as a whole: the queries one by one, as before
+        results.push(...(await inParallel(mine.map(one), max, wait)));
+      }
+    }
+  } else results = await inParallel(jobs.map(one), max, wait);
   results.forEach((r, i) => {
     const { side, t } = jobs[i];
     const m = sides[side];
@@ -275,15 +301,23 @@ export interface DataDiffOpts {
  * through `aihub fabric livy run` (Spark SQL) once more; a query that already ran through Livy is never run twice.
  */
 export function fabricRunner(ctx: Ctx, fabricRun: (argv: string[], ctx: Ctx) => Promise<void>): DataRunner {
+  // the JSON the command printed, also when it ended with an error afterwards (several queries: some failed)
   const call = async (argv: string[]): Promise<{ result: Record<string, unknown> }> => {
     const out: string[] = [];
-    await fabricRun([...argv, "--json"], { ...ctx, out: (l) => out.push(l) });
+    try {
+      await fabricRun([...argv, "--json"], { ...ctx, out: (l) => out.push(l) });
+    } catch (e) {
+      const printed = out.join("\n");
+      if (printed.includes('"results"')) return JSON.parse(printed);
+      throw e;
+    }
     return JSON.parse(out.join("\n"));
   };
-  return async (workspace, item, sql, itemType = "Lakehouse") => {
+  const how = (r: { route?: string; note?: string }) => (r.route === "livy" ? `Livy (Spark SQL; ${r.note ?? "fabric.sqlRoute"})` : "the SQL endpoint");
+  const single = async (workspace: string, item: string, sql: string, itemType = "Lakehouse") => {
     try {
       const r = (await call(["sql", "--workspace", workspace, "--item", item, "--type", itemType, "--query", sql])).result as { columns: string[]; rows: unknown[][]; route?: string; note?: string };
-      return { columns: r.columns, rows: r.rows, how: r.route === "livy" ? `Livy (Spark SQL; ${r.note ?? "fabric.sqlRoute"})` : "the SQL endpoint" };
+      return { columns: r.columns, rows: r.rows, how: how(r) };
     } catch (sqlError) {
       if (itemType !== "Lakehouse" || /through Livy|used Livy|can only be read through its SQL endpoint|Confirm first/i.test((sqlError as Error).message)) throw sqlError;
       try {
@@ -295,6 +329,14 @@ export function fabricRunner(ctx: Ctx, fabricRun: (argv: string[], ctx: Ctx) => 
       }
     }
   };
+  const runner: DataRunner = single;
+  runner.batch = async (workspace, item, sqls, itemType = "Lakehouse") => {
+    if (sqls.length === 1) return [await single(workspace, item, sqls[0], itemType)];
+    const r = (await call(["sql", "--workspace", workspace, "--item", item, "--type", itemType, ...sqls.flatMap((q) => ["--query", q])])).result as { route?: string; note?: string; results?: ({ columns: string[]; rows: unknown[][] } | { error: string })[] };
+    if (!Array.isArray(r.results)) throw new AihubError("the SQL call returned no results");
+    return r.results.map((o) => ("error" in o ? { error: o.error } : { columns: o.columns, rows: o.rows, how: how(r) }));
+  };
+  return runner;
 }
 
 export async function prDataDiff(ctx: Ctx, o: DataDiffOpts, run: DataRunner): Promise<string> {
