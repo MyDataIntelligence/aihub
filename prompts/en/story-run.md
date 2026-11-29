@@ -18,6 +18,7 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 - Acceptance criteria from Azure DevOps, each with how tested and proof:
 {{criteria}}
 - Tasks: {{tasks}}
+- The story touches several repositories with their own changes: follow the skill `orchestrate` (one `aihub-repo` per repository, you read no code or logs yourself). One repository: do it yourself.
 
 ## Definition of done
 Done is done only when everything below is true. If something is not true, say so; do not make it look better.

@@ -5,12 +5,15 @@ description: "Use when one request has two or more parts that can go on at the s
 # Orchestrate: subagents and the board
 
 ## When
-Two or more parts can go on at the same time. One part: do it yourself.
+2+ independent parts of real work (own repo, or 3+ min each), no shared key. A quick fix (1 repo, 3 files or fewer): yourself.
+
+## Phases
+F0 you: `aihub doctor`, `aihub story context`, plan, a short `contract-<id>.md`, board. F1 parts side by side. F2 you: integration, report. You read no code or logs. [Details](references/phases.md).
 
 ## Steps
-1. One `aihub` call that does several things (`--all-repos`, `fabric run --item A --item B`) beats several subagents.
-2. Every part on the board first: `aihub jobs add --id <story> --task "<repo or part: what, max 40>" --agent <subagent> --key repo:<name>` (`pr:<id>`, `workitem:<id>`); a part that needs another: `--after T1`. The board only records: it starts nothing.
-3. Then start the subagents yourself, all in the same message, one call each: board, job id, folder or pull request; each starts its own job. Session ids on the board: `aihub jobs update --job <job> --session <id>`. Reports come on their own: never `aihub watch` or poll.
+1. One `aihub` call that does several things (`--all-repos`, `fabric run --item A --item B`) beats subagents.
+2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name>` (`pr:<id>`, `workitem:<id>`); needs another: `--after T1`. The board only records.
+3. Start the subagents yourself, all in one message: board, job id, folder or PR, the contract path. Session ids: `aihub jobs update --job <job> --session <id>`. Reports come on their own: never poll.
 
 | Subagent | For |
 |---|---|
@@ -18,15 +21,15 @@ Two or more parts can go on at the same time. One part: do it yourself.
 | `aihub-tests` | the tests of the criteria, recorded |
 | `aihub-pipeline` | one red pipeline |
 | `aihub-review` | the open threads of one pull request |
-| `aihub-pr-text` | PR text and impact into a file |
+| `aihub-pr-text` | PR text and impact (a file) |
 | `aihub-researcher` | one read-only question |
 
-4. One after the other (the key does it): git in one repository, one pull request or work item. Fabric items that read each other: one `aihub fabric run`.
-5. After every report: `aihub jobs list --id <story>`, show that table in the chat and start what may start now. A stale job: start it again with `aihub-retry`, or mark it failed and go on.
-6. Your turn ends only when every job is done or waits for the user; then one line on what the user must do.
+4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Fabric items that read each other: one `aihub fabric run`.
+5. After every report: `aihub jobs list --id <story>`, show the table, start what may start now. Stale: `aihub-retry`, or mark it failed and go on.
+6. Your turn ends when every job is done or waits for the user; then one line on what they must do.
 
 ## What the CLI fills
-Job ids, the key check, and the brakes: a job stays queued with the reason (key busy, memory, cores, model limit).
+Job ids, the key check, the brakes: a job stays queued with the reason.
 
 ## If it fails
-A queued job: start it again when another job is done, never on a timer. A failed job runs once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"` and go on with the rest.
+Queued: start it again when another job is done, never on a timer. Failed: once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.

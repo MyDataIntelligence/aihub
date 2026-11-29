@@ -18,6 +18,7 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 - Acceptatiecriteria uit Azure DevOps, elk met Hoe getest en Bewijs:
 {{criteria}}
 - Taken: {{tasks}}
+- Raakt de story meerdere repo's met eigen wijzigingen: volg de skill `orchestrate` (een `aihub-repo` per repo, jij leest zelf geen code of logs). Eén repo: doe het zelf.
 
 ## Definition of done
 Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak het niet mooier.
