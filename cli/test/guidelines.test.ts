@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { commands, main } from "../src/router.js";
-import { addedLines, applyToOf, collectGuidelines, guidelinesSettings, parseLinterOutput, rulesOf } from "../src/lib/guidelines.js";
+import { addedLines, applyToOf, codeRulesSettings, collectGuidelines, formatGuidelines, guidelinesSettings, parseLinterOutput, rulesOf } from "../src/lib/guidelines.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -75,7 +75,9 @@ describe("aihub guidelines show: the rules for the files you are about to change
     expect(out).toContain("[src/etl/AGENTS.md]");
     expect(out).toContain("- Use snake_case for column names. (3)");
     expect(out).toContain("[.github/instructions/sql.instructions.md] (for src/etl/orders.sql)");
-    expect(out.length).toBeLessThan(1200);
+    const [files, code] = out.split("[error handling, logging and reuse]");
+    expect(files.length).toBeLessThan(1200);
+    expect(code.length).toBeLessThan(850);
     lines.length = 0;
     expect(await main(["guidelines", "show", "--paths", "src/etl/orders.py", "--json"], ctx, commands)).toBe(0);
     const j = JSON.parse(lines[0]);
@@ -160,5 +162,135 @@ describe("aihub guidelines check: the changed lines of the branch, the team's li
     ]);
     const lines = addedLines("diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -2,0 +3,2 @@\n+a\n+b\n@@ -9 +11 @@\n-c\n+d\n");
     expect([...lines.get("x.py")!]).toEqual([3, 4, 11]);
+  });
+});
+
+describe("error handling, logging and reuse: in guidelines show, and as notes in guidelines check", () => {
+  /** a repository with its own shared logger module, used by one script */
+  function loggerWorld(teamYaml?: string) {
+    const { dir } = makeRepo();
+    for (const [k, v] of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"]]) sh(dir, ["config", k, v]);
+    write(
+      dir,
+      "scripts/configs/logging_config.py",
+      'import logging\nimport os\n\ndef get_logger(name: str = __name__):\n    return logging.getLogger(name)\n\ndef level_from_env(var: str = "APP_DEBUG") -> int:\n    return logging.DEBUG if os.environ.get(var) == "true" else logging.INFO\n\ndef log_debug_payload(logger, event, payload):\n    logger.debug("%s %s", event, payload)\n\ndef configure_logging(level: int):\n    logging.basicConfig(level=level)\n',
+    );
+    write(dir, "scripts/load_orders.py", "from scripts.configs.logging_config import get_logger\n\nLOGGER = get_logger(__name__)\n\ndef load(path):\n    LOGGER.info('loading %s', path)\n");
+    write(dir, "scripts/validators.py", "def check_name(name):\n    return bool(name)\n");
+    // two entrypoints import only the configure call: more often than get_logger, but a module needs the get_logger import
+    for (const n of ["run_a", "run_b"]) write(dir, `scripts/${n}.py`, "from scripts.configs.logging_config import configure_logging\n\nif __name__ == \"__main__\":\n    configure_logging(20)\n");
+    if (teamYaml) write(dir, ".agents/skills/_shared/references/team.yaml", teamYaml);
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-q", "-m", "logger"]);
+    sh(dir, ["push", "-q", "origin", "main"]);
+    sh(dir, ["fetch", "-q", "origin"]);
+    return dir;
+  }
+
+  it("show without team.yaml: the repository's own logger and the import line the files use, the default levels and message style", () => {
+    const dir = loggerWorld();
+    const r = collectGuidelines(dir, ["scripts/load_orders.py"], {});
+    expect(r.codeRules.logger).toEqual({
+      module: "scripts/configs/logging_config.py",
+      importLine: "from scripts.configs.logging_config import get_logger",
+      from: "repository",
+      offersLoggerFunction: true,
+      functions: ["get_logger", "level_from_env", "log_debug_payload", "configure_logging"],
+      getLoggerCall: "LOGGER = get_logger(__name__)",
+      configureInEntrypoint: "configure_logging(...)",
+      debugFlagEnvVar: "APP_DEBUG",
+    });
+    const text = formatGuidelines(r);
+    expect(text).toContain("No guideline files found for scripts/load_orders.py.");
+    expect(text).toContain("- Log through the team logger: `from scripts.configs.logging_config import get_logger` (scripts/configs/logging_config.py, offers get_logger, level_from_env, log_debug_payload, configure_logging, found in the repository)");
+    expect(text).toContain(
+      "- Logger setup: `LOGGER = get_logger(__name__)` per module; `configure_logging(...)` only in the entrypoint; debug on with APP_DEBUG=true, never a fixed level; big payloads only at debug (log_debug_payload).",
+    );
+    expect(text).toContain("error = failed; what went wrong and what to change");
+    expect(text).toContain("what went wrong (with the value) and what to change");
+    expect(text).toContain("- Reuse first:");
+  });
+
+  it("show with team.yaml: its logger, levels, message style and reuse switch win; a non-Python file gets the generic logging line", () => {
+    const dir = loggerWorld(
+      'guidelines:\n  logging:\n    sharedLoggerModule: common/log.py\n    sharedLoggerImport: "from common.log import get_logger"\n    levels:\n      info: "start and end of every step"\n  errors:\n    messageStyle: "what failed + which key in config.yaml to set"\n  reuse:\n    preferExistingFiles: false\n',
+    );
+    const team = {
+      guidelines: {
+        logging: {
+          sharedLoggerModule: "common/log.py",
+          sharedLoggerImport: "from common.log import get_logger",
+          getLoggerCall: "log = get_logger(__name__)",
+          configureInEntrypoint: "setup_logs(level_from_env())",
+          debugFlagEnvVar: "PIPELINE_DEBUG",
+          payloadsOnlyAtDebug: false,
+          levels: { info: "start and end of every step" },
+        },
+        errors: { messageStyle: "what failed + which key in config.yaml to set" },
+        reuse: { preferExistingFiles: false },
+      },
+    };
+    const py = formatGuidelines(collectGuidelines(dir, ["scripts/load_orders.py"], team as never));
+    expect(py).toContain("`from common.log import get_logger` (common/log.py, team.yaml)");
+    expect(py).toContain("- Logger setup: `log = get_logger(__name__)` per module; `setup_logs(level_from_env())` only in the entrypoint; debug on with PIPELINE_DEBUG=true, never a fixed level.");
+    expect(py).toContain("info = start and end of every step");
+    expect(py).toContain("what failed + which key in config.yaml to set");
+    expect(py).not.toContain("Reuse first");
+    const sql = formatGuidelines(collectGuidelines(dir, ["models/orders.sql"], team as never));
+    expect(sql).toContain("- Log through the logger the repository already uses");
+  });
+
+  it("check: notes for print, an own logging setup, getLogger beside the team logger, a bare raise, a message without what to do and a new file next to a fitting one; exit stays 0", async () => {
+    const dir = loggerWorld();
+    sh(dir, ["switch", "-q", "-c", "feature/4720-validation"]);
+    write(
+      dir,
+      "scripts/load_orders.py",
+      [
+        "from scripts.configs.logging_config import get_logger",
+        "",
+        "LOGGER = get_logger(__name__)",
+        "",
+        "def load(path):",
+        "    LOGGER.info('loading %s', path)",
+        "    if not path:",
+        "        raise ValueError(\"path is empty; pass --path with the CSV file, e.g. data/orders.csv\")",
+        "    if path.startswith('_'):",
+        "        raise ValueError(f\"path {path} is invalid\")",
+        "    print('done')",
+        "    raise KeyError('pipeline_name must not be empty')",
+        "    configure_logging(20)",
+        "",
+      ].join("\n"),
+    );
+    write(dir, "scripts/validation.py", "import logging\nlogging.basicConfig(level=logging.INFO)\nlog = logging.getLogger('v')\n\ndef check(x):\n    if not x:\n        raise ValueError\n");
+    write(dir, "tests/test_validation.py", "def test_x():\n    print('debug in a test is fine')\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx, commands)).toBe(0);
+    const j = JSON.parse(lines[0]);
+    const notes = j.notes.map((n: { source: string; file: string; line?: number; message: string }) => `${n.source} ${n.file}:${n.line ?? ""} ${n.message}`);
+    expect(notes).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^errors scripts\/load_orders.py:10 the message "path \{path\} is invalid" says what broke, not what to do/),
+        expect.stringMatching(/^logging scripts\/load_orders.py:11 print\(\) on a changed line: log through `from scripts.configs.logging_config import get_logger`/),
+        expect.stringMatching(/^errors scripts\/load_orders.py:12 the message "pipeline_name must not be empty" says what broke, not what to do/),
+        expect.stringMatching(/^logging scripts\/validation.py:2 own logging setup/),
+        expect.stringMatching(/^logging scripts\/validation.py:3 logging.getLogger beside the team logger/),
+        expect.stringMatching(/^errors scripts\/validation.py:7 raise without a message/),
+        expect.stringMatching(/^reuse scripts\/validation.py: new file while scripts\/validators.py already exists/),
+        expect.stringMatching(/^logging scripts\/load_orders.py:13 configure_logging\(\) outside the entrypoint/),
+      ]),
+    );
+    expect(notes.join("\n")).not.toMatch(/load_orders.py:8 |test_validation/);
+    lines.length = 0;
+    expect(await main(["guidelines", "check", "--base", "main"], ctx, commands)).toBe(0);
+    expect(lines.join("\n")).toMatch(/\d+ note\(s\) on error handling, logging and reuse: the team rules for code you wrote\. Fix each one now/);
+  });
+
+  it("settings: defaults without team.yaml, a list form of guidelines keeps the defaults", () => {
+    const d = codeRulesSettings({});
+    expect(d).toMatchObject({ logger: { from: "none" }, preferExistingFiles: true });
+    expect(Object.keys(d.levels)).toEqual(["debug", "info", "warning", "error"]);
+    expect(codeRulesSettings({ guidelines: ["docs/x.md"] } as never).messageStyle).toBe(d.messageStyle);
   });
 });
