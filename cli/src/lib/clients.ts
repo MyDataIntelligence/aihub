@@ -22,12 +22,14 @@ export interface ClientDirs {
 const home = (env: NodeJS.ProcessEnv): string => env.HOME || env.USERPROFILE || homedir();
 
 let probed: string | undefined;
+let probedRaw = "";
 
 /** The installed opencode version: AIHUB_OPENCODE_VERSION (tests, overrides) or `opencode --version`; undefined when opencode is not installed. */
 export function opencodeVersion(env: NodeJS.ProcessEnv): string | undefined {
   if (env.AIHUB_OPENCODE_VERSION !== undefined) return env.AIHUB_OPENCODE_VERSION || undefined;
   if (probed === undefined) {
     const r = spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 8000, shell: process.platform === "win32" });
+    probedRaw = r.status === 0 ? String(r.stdout ?? "").trim() : "";
     probed = r.status === 0 ? (/\d+\.\d+\.\d+\S*/.exec(r.stdout ?? "")?.[0] ?? "") : "";
   }
   return probed || undefined;
@@ -52,10 +54,15 @@ export function opencodeTakesAgentFlag(env: NodeJS.ProcessEnv): boolean {
   return helpTakesAgentFlag(probedHelp);
 }
 
+/**
+ * opencode 2.0: a version 2 or higher, or the 2.0 preview, which prints "opencode2 v0.0.0-beta-…" (its number says nothing, its name does).
+ */
+export const isOpencode2 = (versionText: string): boolean => /\bopencode2\b|OpenCode 2/i.test(versionText) || Number(/(?:^|\s)v?(\d+)\.\d+\.\d+/.exec(versionText)?.[1]) >= 2;
+
 /** opencode 1.x reads `agent/` with a `permission` map; 2.x prefers `agents/` with a `permissions` list. Unknown (not installed) gets 1.x, which 2.x still translates. */
 export function opencodeAgentSource(env: NodeJS.ProcessEnv): "opencode" | "opencode2" {
-  const major = Number(/^v?(\d+)/.exec(opencodeVersion(env) ?? "")?.[1]);
-  return major >= 2 ? "opencode2" : "opencode";
+  const v = opencodeVersion(env);
+  return isOpencode2(env.AIHUB_OPENCODE_VERSION !== undefined ? (v ?? "") : probedRaw || (v ?? "")) ? "opencode2" : "opencode";
 }
 
 function opencodeAgents(base: string, env: NodeJS.ProcessEnv): NonNullable<ClientDirs["agents"]> {

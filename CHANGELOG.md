@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## Unreleased
+
+- opencode 2.0 (preview `opencode2 v0.0.0-beta-…`) is recognised by its name, not only by a version 2: `aihub skills install` then installs the 2.0 agents (`agents/`) and a 2.0 run-state plugin (2.0 loads only a default definition with `id` and `setup`; the 1.x plugin did not load at all). The 2.0 plugin reads 2.0's events (`permission.asked`/`replied`, `session.execution.failed`/`succeeded`/`started`) and only for the sessions of its own folder, because one 2.0 server serves every folder. A story set's opencode.json names the chat's agent (`default_agent`, written by the bar when the set has none), so the set's chat runs as the aihub agent without `--agent`; YOLO keeps that agent and puts the agent-only file back when it goes off.
+
 ## 1.15.0
 
 - Fabric for a new colleague: a dry run of `fabric api create_item` shows the real type, name and workspace instead of {placeholders}; a workspace without capacity says so and how to assign one (instead of "403 The feature is not available"); a lakehouse name is checked before the call (letters, digits, underscores, starting with a letter) and every Fabric error now carries its reason from `moreDetails`; help and the fabric skill send multi-line Livy code through `--code-file`.
