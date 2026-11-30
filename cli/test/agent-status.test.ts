@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { agentStatusFile } from "../src/commands/session.js";
 import { ctxFor, fakeFetch, tmp } from "./helpers.js";
+import { openInVscode, openLinkFile } from "../src/lib/open.js";
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "plugins", "opencode2", "aihub-agent-status.js");
 type Mem = { top: Set<string>; parent: Map<string, string>; kids: Map<string, unknown>; last: Record<string, string>; sig: string; current?: unknown; before?: unknown };
@@ -133,5 +134,41 @@ describe("a chat that waited for the user's answer when the opencode server rest
     expect(out.map((s) => s.state)).toEqual(["working"]);
     ev("session.synthetic", { sessionID: "ses_top", description: "Continuing after restart" }); // a later restart while it works: resumed
     expect(stopped).toHaveLength(2);
+  });
+
+  it("'Moved to <worktree>': the status follows the chat to the new folder; 'open dit in VS Code' links that window to the same chat", async () => {
+    const m = await load();
+    const home = tmp("aihub-home-");
+    const wt = tmp("aihub-worktree-");
+    const out: Record<string, any>[] = [];
+    const mem = newMem();
+    const ev = (type: string, where: string, data: Record<string, unknown>) => m.onStatusEvent(home, mem, { type, location: { directory: where }, data }, (s) => out.push(s as Record<string, any>));
+    ev("session.created", home, { sessionID: "ses_top" });
+    ev("session.execution.started", home, { sessionID: "ses_top" });
+    ev("session.moved", home, { sessionID: "ses_top", location: { directory: wt } });
+    ev("form.created", wt, { form: { sessionID: "ses_top", fields: [{ description: "Which branch?", options: [] }] } });
+    expect(out.map((s) => [s.directory === home ? "home" : "worktree", s.state])).toEqual([["home", "working"], ["home", "done"], ["worktree", "working"], ["worktree", "waiting"]]);
+    expect(out[1]).toMatchObject({ last: `moved to ${wt}`, movedTo: wt });
+    // the chat's size and its budget (the bar shows both) move along; the CLI then reads them with the new folder's key
+    const sizePlugin = (await import(pathToFileURL(join(dirname(plugin), "aihub-session-size.js")).href)) as { tracker: (d: string, env: NodeJS.ProcessEnv) => { onEvent: (e: unknown) => void; file: string }; budgetFile: (d: string, env: NodeJS.ProcessEnv) => string };
+    const sizeEnv = { AIHUB_CONFIG_HOME: tmp("aihub-cfg-size-") } as NodeJS.ProcessEnv;
+    const t = sizePlugin.tracker(home, sizeEnv);
+    t.onEvent({ type: "session.execution.started", location: { directory: home }, data: { sessionID: "ses_top" } });
+    writeFileSync(sizePlugin.budgetFile(home, sizeEnv), JSON.stringify({ sessionID: "ses_top", limit: 5, step: 5, base: { used: 10, total: 300, quota: "premium", at: 1 } }));
+    t.onEvent({ type: "session.moved", location: { directory: home }, data: { sessionID: "ses_top", location: { directory: wt } } });
+    expect(JSON.parse(readFileSync(t.file, "utf8"))).toMatchObject({ sessionID: "ses_top", directory: wt });
+    expect(JSON.parse(readFileSync(sizePlugin.budgetFile(wt, sizeEnv), "utf8"))).toMatchObject({ sessionID: "ses_top", limit: 5, base: { used: 10 } });
+    expect(() => readFileSync(sizePlugin.budgetFile(home, sizeEnv), "utf8")).toThrow();
+    // the agent runs `aihub open vscode` in the worktree: the link names this chat, VS Code gets the folder
+    const cfg = tmp("aihub-cfg-");
+    mkdirSync(join(cfg, "sessions"), { recursive: true });
+    writeFileSync(join(cfg, "sessions", "last-aihub-call.json"), JSON.stringify({ sessionID: "ses_top", directory: wt, at: new Date().toISOString() }));
+    const c = ctxFor(wt, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: cfg };
+    const opened: string[] = [];
+    const said = openInVscode(c.ctx, { folder: wt }, (f) => (opened.push(f), true));
+    expect(opened).toEqual([wt]);
+    expect(said).toContain("continues this chat (session ses_top)");
+    expect(JSON.parse(readFileSync(openLinkFile(c.ctx.env, wt), "utf8"))).toMatchObject({ folder: wt, session: "ses_top" });
   });
 });

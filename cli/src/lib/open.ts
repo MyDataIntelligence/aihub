@@ -1,11 +1,15 @@
 import { spawn, spawnSync } from "./proc.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { opencodeTakesAgentFlag } from "./clients.js";
 import { quietUntilOf, setQuiet } from "./notifyPolicy.js";
+import { configHome } from "./configHome.js";
+import { repoRoot } from "./git.js";
+import { folderKey, LAST_CALL_FRESH_MS } from "./newChat.js";
+import { launchCode, type CodeLauncher } from "./repoSet.js";
 
 export const CLIENTS = ["opencode", "codex", "claude", "copilot"] as const;
 export type Client = (typeof CLIENTS)[number];
@@ -220,4 +224,50 @@ export function ensureProtocol(platform: NodeJS.Platform = process.platform, nod
   const cur = spawnSync("reg", ["query", "HKCU\\Software\\Classes\\aihub\\shell\\open\\command", "/ve"], { encoding: "utf8" });
   if (cur.status === 0 && cur.stdout.includes(cli) && cur.stdout.includes("--headless")) return true;
   return protocolCommands(node, cli).every((a) => spawnSync("reg", a, { stdio: "ignore" }).status === 0);
+}
+
+/**
+ * "Open this in VS Code": a VS Code window on the folder (an open one is reused), whose PyCharm Git extension then opens its opencode
+ * terminal on THIS chat (`opencode --session <id>` on the same background server) instead of a new one. The link is one small file
+ * in the aihub config folder, `<config home>/sessions/<folder key>.open.json` ({ folder, session, at }), never in the work folder;
+ * the extension takes it once. The terminal the user started in stays open: one chat, two screens.
+ */
+export const openLinkFile = (env: NodeJS.ProcessEnv, folder: string) => join(configHome(env), "sessions", `${folderKey(folder)}.open.json`);
+
+const readJson = <T>(file: string): T | undefined => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as T;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The chat that runs this command (the opencode plugin notes it at every aihub call), else the agent status of the folder. */
+function sessionOf(ctx: Ctx, folder: string, now: number): string | undefined {
+  const sessions = join(configHome(ctx.env), "sessions");
+  const call = readJson<{ sessionID?: string; at?: string }>(join(sessions, "last-aihub-call.json"));
+  if (call?.sessionID && now - Date.parse(call.at ?? "") < LAST_CALL_FRESH_MS) return call.sessionID;
+  return readJson<{ session?: string }>(join(sessions, `${folderKey(folder)}.agent.json`))?.session || undefined;
+}
+
+export function openInVscode(ctx: Ctx, o: { folder?: string }, launcher: CodeLauncher = launchCode): string {
+  let folder = o.folder ? resolve(ctx.cwd, o.folder) : undefined;
+  if (!folder) {
+    try {
+      folder = resolve(repoRoot(ctx.cwd));
+    } catch {
+      folder = resolve(ctx.cwd);
+    }
+  }
+  const now = (ctx.now ?? Date.now)();
+  const session = sessionOf(ctx, folder, now);
+  if (session) {
+    const file = openLinkFile(ctx.env, folder);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ schema: 1, folder, session, at: new Date(now).toISOString() }) + "\n", "utf8");
+  }
+  if (!launcher(folder, "new", ctx.env)) return `VS Code could not be started (is \`code\` on the PATH?); open ${folder} yourself${session ? `, then run opencode --session ${session} in its terminal` : ""}`;
+  return session
+    ? `VS Code opens ${folder}; its opencode terminal continues this chat (session ${session}). This terminal stays open: one chat, two screens.`
+    : `VS Code opens ${folder}; no opencode chat is known for it, so its terminal starts a new one.`;
 }

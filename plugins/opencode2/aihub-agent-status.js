@@ -92,7 +92,20 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
   const where = event && event.location && event.location.directory;
   const id = data.sessionID;
   if (!id) return;
-  if (where !== undefined && !same(where, directory)) return;
+  // "Moved to <folder>" (opencode 2.0 session.moved): the status follows the chat; the old folder's file says where it went
+  if (type === "session.moved" && mem.top.has(topOf(mem, id))) {
+    const to = data.location && data.location.directory;
+    const from = mem.where || directory;
+    if (!to || same(to, from)) return;
+    mem.where = to;
+    const at = new Date(nowMs).toISOString();
+    put({ schema: 1, directory: from, session: id, state: "done", last: oneLine(`moved to ${to}`, 120), movedTo: to, updatedAt: at });
+    if (!mem.current) return; // nothing ran yet: the first event in the new folder writes its file
+    mem.current = { ...mem.current, directory: to, updatedAt: at };
+    mem.sig = "";
+    return emit(to, mem, put, nowMs);
+  }
+  if (where !== undefined && !same(where, directory) && !same(where, mem.where)) return;
   // the server restarted while this chat only waited for the user's answer (`mem.before`: the file before the restart)
   const before = mem.before;
   if (act && type === "session.synthetic" && restartResume(data) && before && before.session === id && before.state === "waiting" && before.waitingFor === "input" && before.question) {
@@ -113,7 +126,7 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
     if (data.parentID) {
       mem.parent.set(id, data.parentID);
       mem.kids.set(id, { session: id, ...(data.agent ? { agent: String(data.agent) } : {}), ...(data.title ? { title: oneLine(data.title, 60) } : {}), state: "running", startedAt: now, updatedAt: now });
-      return emit(directory, mem, put, nowMs);
+      return emit(mem.where || directory, mem, put, nowMs);
     }
     mem.top.add(id);
     return;
@@ -142,14 +155,15 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
     else delete kid.error;
     kid.updatedAt = now;
     if (!mem.top.has(topOf(mem, id)) && where === undefined) return;
-    return emit(directory, mem, put, nowMs);
+    return emit(mem.where || directory, mem, put, nowMs);
   }
   if (where === undefined && !mem.top.has(id)) return;
   mem.top.add(id);
-  const next = stateOf(type, data, { schema: 1, directory, session: id, updatedAt: now }, mem.last[id]);
+  const here = mem.where || directory;
+  const next = stateOf(type, data, { schema: 1, directory: here, session: id, updatedAt: now }, mem.last[id]);
   if (!next) return;
   mem.current = next;
-  return emit(directory, mem, put, nowMs);
+  return emit(here, mem, put, nowMs);
 }
 
 function emit(directory, mem, put, nowMs) {
@@ -182,7 +196,7 @@ export default {
     const events = ctx.event.subscribe();
     void (async () => {
       try {
-        for await (const event of events) onStatusEvent(directory, mem, event, (s) => write(file, s), Date.now(), act);
+        for await (const event of events) onStatusEvent(directory, mem, event, (s) => write(s.directory ? agentFile(s.directory) : file, s), Date.now(), act);
       } catch {
         // the event stream ended (the server stops): nothing to clean up
       }
