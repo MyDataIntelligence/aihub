@@ -44,8 +44,10 @@ function questionOf(data) {
 /**
  * opencode's own goal of a chat (`/goal`): opencode puts it in a synthetic message (metadata source "goal", goalID) when it is
  * set ("A goal is now active for this session") and at every follow-up ("Continue working toward the active goal"), the goal
- * itself between <untrusted_objective> tags. opencode sends no event when the goal is reached or cleared: the file says when
- * it was set and when opencode last pushed it on.
+ * itself between <untrusted_objective> tags. opencode 2.4 and later also send `rpc.opencode.goal.changed` ({ sessionID, goal })
+ * whenever the goal is set, paused, reached (status "complete", with the reviewer's reason) or cleared (goal null): see
+ * goalFromRpc. Older versions send no event when the goal is reached or cleared: the file then says when it was set and when
+ * opencode last pushed it on. A goal belongs to its chat (session), never to the folder: another chat there does not inherit it.
  */
 export function goalOf(data, nowIso, before) {
   const m = data.metadata || {};
@@ -55,6 +57,38 @@ export function goalOf(data, nowIso, before) {
   const same = before && before.id === id;
   const set = /^\s*A goal is now active/i.test(String(data.text ?? ""));
   return { ...(id ? { id } : {}), text: text || (same ? before.text : ""), setAt: same && !set ? before.setAt : nowIso, lastFollowUpAt: set ? undefined : nowIso };
+}
+
+/** opencode's goal state (rpc opencode.goal, event "changed") as the file keeps it; null: the goal was cleared. */
+export function goalFromRpc(goal, nowIso, before) {
+  if (!goal) return null;
+  const id = goal.id ? String(goal.id) : undefined;
+  const same = before && before.id === id;
+  const status = goal.status === "complete" ? "reached" : goal.status === "paused" ? "paused" : "active";
+  return {
+    ...(id ? { id } : {}),
+    text: oneLine(goal.objective, 300) || (same ? before.text : ""),
+    setAt: same && before.setAt ? before.setAt : nowIso,
+    ...(same && before.lastFollowUpAt ? { lastFollowUpAt: before.lastFollowUpAt } : {}),
+    status,
+    ...(status === "reached" ? { reachedAt: same && before.reachedAt ? before.reachedAt : nowIso, ...(goal.reason ? { reason: oneLine(goal.reason, 300) } : {}) } : {}),
+    ...(status === "paused" && goal.reason ? { reason: oneLine(goal.reason, 300) } : {}),
+  };
+}
+
+/** The goal of one chat (top-level session) for the file. */
+const goalFor = (mem, id) => (mem.goals && id ? mem.goals.get(id) : undefined);
+
+/** The goal of a chat changed: kept for that chat only; the file follows when that chat is the folder's current one. */
+function setGoal(mem, id, g, now) {
+  mem.goals = mem.goals || new Map();
+  if (g) mem.goals.set(id, JSON.parse(JSON.stringify(g))); // without undefined fields
+  else mem.goals.delete(id);
+  if (mem.current && mem.current.session === id) {
+    const { goal: _old, ...rest } = mem.current;
+    mem.current = g ? { ...rest, goal: mem.goals.get(id), updatedAt: now } : { ...rest, updatedAt: now };
+  }
+  mem.sig = "";
 }
 
 /** A resume that was interrupted: its execution may start just after the restart event; later work is the user's. */
@@ -140,13 +174,20 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
   const now = new Date(nowMs).toISOString();
   // the goal message comes as a session.synthetic event, or (a synthetic message admitted through the chat's inbox, as the
   // HTTP API does) only as session.inbox.enqueued with the message as its item
+  // opencode 2.4+: the goal's own state (set, paused, reached, cleared) for this chat
+  if (type === "rpc.opencode.goal.changed" && !mem.kids.has(id)) {
+    mem.top.add(id);
+    setGoal(mem, id, goalFromRpc(data.goal, now, goalFor(mem, id)), now);
+    return emit(mem.where || directory, mem, put, nowMs);
+  }
   const item = type === "session.inbox.enqueued" && data.item && data.item.type === "synthetic" ? data.item.payload || {} : undefined;
   if ((type === "session.synthetic" || item) && mem.top.has(id)) {
-    const g = goalOf(item ? { text: item.text, metadata: item.metadata } : data, now, mem.goal);
+    const before = goalFor(mem, id);
+    const g = goalOf(item ? { text: item.text, metadata: item.metadata } : data, now, before);
     if (g) {
-      mem.goal = JSON.parse(JSON.stringify(g)); // without undefined fields
-      if (mem.current) mem.current = { ...mem.current, goal: mem.goal, updatedAt: now };
-      mem.sig = "";
+      // the rpc state (2.4+) of the same goal stays; a new goal starts active
+      const keep = before && before.id === g.id && before.status ? { status: before.status, ...(before.reachedAt ? { reachedAt: before.reachedAt } : {}), ...(before.reason ? { reason: before.reason } : {}) } : {};
+      setGoal(mem, id, { ...g, ...keep }, now);
       return emit(mem.where || directory, mem, put, nowMs);
     }
   }
@@ -190,14 +231,15 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
   const here = mem.where || directory;
   const next = stateOf(type, data, { schema: 1, directory: here, session: id, updatedAt: now }, mem.last[id]);
   if (!next) return;
-  mem.current = mem.goal ? { ...next, goal: mem.goal } : next;
+  const goal = goalFor(mem, id);
+  mem.current = goal ? { ...next, goal } : next;
   return emit(here, mem, put, nowMs);
 }
 
 function emit(directory, mem, put, nowMs) {
   const children = childrenNow(mem, nowMs);
-  const cur = mem.current || { schema: 1, directory, session: topOf(mem, children[0] ? children[0].session : ""), state: "working", updatedAt: new Date(nowMs).toISOString(), ...(mem.goal ? { goal: mem.goal } : {}) };
-  const sig = JSON.stringify([cur.state, cur.waitingFor, cur.question && cur.question.text, cur.error, children.map((k) => [k.session, k.state, k.question && k.question.text, k.error])]);
+  const cur = mem.current || { schema: 1, directory, session: topOf(mem, children[0] ? children[0].session : ""), state: "working", updatedAt: new Date(nowMs).toISOString() };
+  const sig = JSON.stringify([cur.session, cur.goal && [cur.goal.id, cur.goal.status, cur.goal.lastFollowUpAt], cur.state, cur.waitingFor, cur.question && cur.question.text, cur.error, children.map((k) => [k.session, k.state, k.question && k.question.text, k.error])]);
   if (sig === mem.sig) return;
   mem.sig = sig;
   put(children.length ? { ...cur, children } : cur);
