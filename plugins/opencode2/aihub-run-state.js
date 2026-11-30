@@ -13,8 +13,11 @@
 // session that ends is not the run ending.
 // Every write is one read-change-write under `<run file>.lock` (the same lock as the CLI's, cli/src/lib/fileLock.ts) and
 // raises `rev`, so the plugin and `aihub story progress` / `aihub goal` never overwrite each other.
+// A chat handed off with `aihub handoff --new-chat` starts no new work: opencode's own goal follow-up and its resume after a
+// server restart are interrupted for that chat (the marker <config home>/sessions/handed-off-<session>.json).
 import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { configHome } from "./aihub-session-size.js";
 
 const RUN_FILE = /^\.aihub-run-(\d+|task-[a-z0-9-]+)\.json$/; // a story run or a free task (task-<slug>)
 
@@ -452,6 +455,19 @@ function retry(directory, sessionID, reason, send, later, eventID) {
   if (delay !== undefined) later(delay, () => send(sessionID, `The last attempt stopped on an error (${reason}). Go on where you were.`));
 }
 
+/** `aihub handoff --new-chat` marked this chat as handed off: the user goes on in a new chat. */
+export const handedOff = (sessionID, env = process.env) =>
+  existsSync(join(configHome(env), "sessions", `handed-off-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`));
+
+/** opencode's own continuation of a chat: the follow-up of its goal, or the resume after a server restart. */
+const continuation = (data) => {
+  const m = data.metadata || {};
+  return m.source === "goal" || m.notice === "restart" || data.description === "Continuing after restart";
+};
+
+/** Handed-off chats whose continuation was admitted: their next execution is interrupted (it may start after the event). */
+const stopNext = new Set();
+
 /**
  * One event of opencode 2.0 for the run files of `directory`; `sessions` holds the sessions seen in that folder. `act` sends a
  * follow-up message (`send(sessionID, text)`) and plans a retry (`later(ms, fn)`); without it nothing is sent.
@@ -466,6 +482,12 @@ export function onEvent(directory, sessions, event, act) {
     if (!same(where, directory)) return;
     if (data.sessionID) sessions.add(data.sessionID);
   } else if (!data.sessionID || !sessions.has(data.sessionID)) return;
+  // a handed-off chat starts no new work: opencode's goal follow-up or restart resume is stopped (the step it was on is done)
+  if (type === "session.synthetic" && act && act.interrupt && continuation(data) && handedOff(data.sessionID, act.env)) {
+    stopNext.add(data.sessionID);
+    return void act.interrupt(data.sessionID);
+  }
+  if (type === "session.execution.started" && act && act.interrupt && stopNext.delete(data.sessionID)) return void act.interrupt(data.sessionID);
   if (type === "session.tool.called") learnJob(data);
   if (type === "permission.asked") {
     update(directory, wait("approval", "opencode"));
@@ -501,6 +523,7 @@ export default {
         const act = {
           send: (sessionID, text) => void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}),
           later: (ms, fn) => setTimeout(fn, ms).unref?.(),
+          interrupt: (sessionID) => void Promise.resolve(ctx.session.interrupt({ sessionID })).catch(() => {}),
         };
         // a subagent's tool call that hangs: its session is interrupted after HUNG_TOOL_MS (once), so the orchestrator goes on
         const tools = toolWatch((sessionID) => ctx.session.interrupt({ sessionID }));
