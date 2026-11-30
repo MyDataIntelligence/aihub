@@ -1,11 +1,13 @@
 import { spawnSync } from "./proc.js";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { chooseTarget } from "./branch.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, repoRoot } from "./git.js";
 import { loadTeam, type TeamConfig } from "./team.js";
+import { builtinGuidelines, builtinRuffConfig, builtinSettings } from "./builtinGuidelines.js";
 
 /**
  * The rules that apply to a set of files, collected from the places agents and editors already read:
@@ -19,11 +21,13 @@ import { loadTeam, type TeamConfig } from "./team.js";
 export interface GuidelineSource {
   /** repository-relative path */
   path: string;
-  kind: "AGENTS.md" | "CLAUDE.md" | "copilot-instructions" | "instructions" | "team.yaml" | "guideline";
+  kind: "AGENTS.md" | "CLAUDE.md" | "copilot-instructions" | "instructions" | "team.yaml" | "guideline" | "builtin";
   /** the files of the request this source applies to */
   appliesTo: string[];
   /** a linked guideline: the file that links to it */
   via?: string;
+  /** a guideline that ships with aihub (`guidelines.builtin` in team.yaml): its text with the team's names filled in */
+  text?: string;
 }
 export interface GuidelineRule {
   text: string;
@@ -44,6 +48,8 @@ export interface GuidelinesResult {
   rules: GuidelineRule[];
   /** sources whose rules did not all fit in the budget: read the rest there */
   more: { path: string; hidden: number }[];
+  /** builtin topics left out because the repository has its own guideline with that name (the repository wins) */
+  overruled?: { path: string; by: string }[];
   /** error handling, logging and reuse: from team.yaml, else the defaults; always given */
   codeRules: CodeRules;
 }
@@ -505,8 +511,8 @@ function toRepoPath(root: string, cwd: string, p: string): string {
 /** Collects the sources and rules for `paths` (repository-relative), nearest AGENTS.md first, de-duplicated. */
 export function collectGuidelines(root: string, paths: string[], team: TeamConfig = loadTeam(root)): GuidelinesResult {
   const sources = new Map<string, GuidelineSource>();
-  const add = (path: string, kind: GuidelineSource["kind"], file: string, via?: string) => {
-    const s = sources.get(path) ?? { path, kind, appliesTo: [], ...(via ? { via } : {}) };
+  const add = (path: string, kind: GuidelineSource["kind"], file: string, via?: string, text?: string) => {
+    const s = sources.get(path) ?? { path, kind, appliesTo: [], ...(via ? { via } : {}), ...(text !== undefined ? { text } : {}) };
     if (!s.appliesTo.includes(file)) s.appliesTo.push(file);
     sources.set(path, s);
   };
@@ -539,11 +545,26 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
     const p = norm(g.path);
     if (existsSync(join(root, p))) for (const f of paths) if (!g.applyTo.length || g.applyTo.some((x) => globMatches(x, f))) add(p, "team.yaml", f);
   }
+  // the guidelines that ship with aihub, when the team switched them on; the repository's own guideline of a topic wins
+  const codeRules = codeRulesFor(root, paths, team);
+  const overruled: { path: string; by: string }[] = [];
+  for (const b of builtinGuidelines(team, codeRules.logger.module)) {
+    const label = `aihub:${b.topic}`;
+    const name = `${b.topic}.md`;
+    const own = existsSync(join(root, ".github", "guidelines", name)) ? `.github/guidelines/${name}` : [...sources.values()].find((x) => x.path.split("/").pop() === name)?.path;
+    if (own) {
+      overruled.push({ path: label, by: own });
+      continue;
+    }
+    if (/^applyTo:\s*""\s*$/m.test(b.text)) continue; // a topic whose files only the team can name, and the team did not
+    const globs = applyToOf(b.text);
+    for (const f of paths) if (!globs.length || globs.some((g) => globMatches(g, f))) add(label, "builtin", f, undefined, b.text);
+  }
   const seen = new Set<string>();
   const bySource = new Map<string, GuidelineRule[]>();
   for (const s of sources.values()) {
     const own: GuidelineRule[] = [];
-    for (const r of rulesOf(read(join(root, s.path)) ?? "", s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" })) {
+    for (const r of rulesOf(s.text ?? read(join(root, s.path)) ?? "", s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" || s.kind === "builtin" })) {
       // "Read and follow [x](x.md)": its rules are in the list already, the pointer itself says nothing more
       const pointsTo = linksOf(r.text, s.path).filter((t) => sources.get(t)?.kind === "guideline");
       if (pointsTo.length && r.text.replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/[\s.:,;]+/g, " ").trim().split(" ").length <= 6) continue;
@@ -564,7 +585,7 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
     rules.push(...rs.slice(0, cap));
     if (rs.length > cap) more.push({ path, hidden: rs.length - cap });
   }
-  return { paths, sources: [...sources.values()], rules, more, codeRules: codeRulesFor(root, paths, team) };
+  return { paths, sources: [...sources.values()], rules, more, ...(overruled.length ? { overruled } : {}), codeRules };
 }
 
 /** The compact text: per source the files it applies to (when not all) and its rules; then error handling, logging and reuse. */
@@ -579,8 +600,9 @@ export function formatGuidelines(r: GuidelinesResult): string {
     lines.push(`[${s.path}]${s.via ? ` (via ${s.via})` : ""}${scope}`);
     for (const x of own) lines.push(`- ${x.text} (${x.source.slice(s.path.length + 1)})`);
     const hidden = r.more.find((m) => m.path === s.path);
-    if (hidden) lines.push(`- … ${hidden.hidden} more rule(s) in ${s.path}: read them there when they concern your change`);
+    if (hidden) lines.push(`- … ${hidden.hidden} more rule(s) in ${s.kind === "builtin" ? `the aihub topic ${s.path.slice(6)}` : s.path}: ${s.kind === "builtin" ? "they apply too; ask for fewer files at once to see them" : "read them there when they concern your change"}`);
   }
+  for (const o of r.overruled ?? []) lines.push(`(${o.path} left out: the repository has its own ${o.by}, which wins)`);
   return [...lines, ...code].join("\n");
 }
 
@@ -861,10 +883,22 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const team = loadTeam(root);
   const findings: Finding[] = [];
   const skipped: CheckResult["skipped"] = [];
+  // the builtin set switched on and the team's linter is Ruff: its rules through a temporary config that extends the repository's
+  const builtinOn = builtinSettings(team).enabled;
+  let ruffConfig: string | undefined;
+  const ruffCommand = (command: string): string => {
+    if (!builtinOn || !/^ruff check\b/.test(command)) return command;
+    if (!ruffConfig) {
+      ruffConfig = join(mkdtempSync(join(tmpdir(), "aihub-ruff-")), "ruff.toml");
+      writeFileSync(ruffConfig, builtinRuffConfig(root, team, codeRulesFor(root, files.length ? files : ["x.py"], team).logger.module), "utf8");
+    }
+    return command.replace(/^ruff check\b/, `ruff check --config ${quote(ruffConfig.replace(/\\/g, "/"))}`);
+  };
   for (const l of guidelinesSettings(team).linters) {
     const mine = files.filter((f) => l.files.some((g) => globMatches(g, f)) && existsSync(join(root, f)));
     if (!mine.length) continue;
-    const cmd = l.command.includes("{files}") ? l.command.replace("{files}", mine.map(quote).join(" ")) : `${l.command} ${mine.map(quote).join(" ")}`;
+    const base = ruffCommand(l.command);
+    const cmd = base.includes("{files}") ? base.replace("{files}", mine.map(quote).join(" ")) : `${base} ${mine.map(quote).join(" ")}`;
     const r = spawnSync(cmd, { cwd: root, shell: true, encoding: "utf8", timeout: 120_000, windowsHide: true });
     const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
     // 127: the shell did not find the command; Windows says it in words; a Python linter that is missing says No module named
@@ -874,6 +908,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
     }
     findings.push(...parseLinterOutput(l.name, out, root).filter((f) => mine.includes(f.file)).filter(onChanged));
   }
+  if (ruffConfig) rmSync(dirname(ruffConfig), { recursive: true, force: true });
   const collected = files.length ? collectGuidelines(root, files, team) : undefined;
   const rules = collected?.rules ?? [];
   const codeRules = collected?.codeRules ?? codeRulesSettings(team);

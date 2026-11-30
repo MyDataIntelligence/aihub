@@ -57,5 +57,9 @@ guidelines:                      # what the agent follows before and after it wr
     messageLanguage: followFile  # the language the file already uses; or nl, en
   reuse:                         # reuse before new files
     preferExistingFiles: true    # extend an existing file or function first; a new file only when nothing fits
+  builtin:                       # guidelines that ship with aihub (python, logging, testing, pipelines, ...): generic, off by default
+    enabled: false               # true: aihub guidelines show/check and every subagent use them; your own .github/guidelines win
+    topics: []                   # empty: every topic; or e.g. [python, logging, testing]
+    names: {}                    # optional, what your repositories call things, e.g. jsonHelper, userErrorClass (see docs/team-yaml.md)
 
 # Optional sections (see docs/team-yaml.md in the aihub repository): fabric: (workspaces) and robot: (integration tests).
