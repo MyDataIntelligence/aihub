@@ -75,6 +75,28 @@ describe("aihub pipeline validate, cancel, artifacts", () => {
     expect(e.errs.join(NL)).toContain("NOT valid: /ci/x.yml (Line: 3, Col: 1): Unexpected value 'stepz'");
   });
 
+  it("a template file, or a full pipeline pulled in as a template, is said in one sentence instead of NOT valid", async () => {
+    const { dir } = makeRepo();
+    let msg = "/cicd/cd_pipeline.yaml (Line: 1, Col: 1): Unexpected value 'parameters'";
+    const r = routes([{ method: "POST", match: /_apis\/pipelines\/5\/runs\?/, respond: () => ({ status: 400, body: { message: msg } }) }]);
+    const f = join(dir, "cd_pipeline.yaml");
+    writeFileSync(f, "parameters:\n  - name: env\n    default: dev\nstages:\n  - stage: deploy\n");
+    const t = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["pipeline", "validate", "--pipeline", "ci", "--file", f], t.ctx)).toBe(1);
+    expect(t.errs.join(NL)).toMatch(/cd_pipeline\.yaml is a template \(no trigger, pool or stages of its own\): it cannot be checked alone; check the pipeline that uses it/);
+    msg = "/central/cd.yml@central (Line: 1, Col: 1): Unexpected value 'trigger'";
+    const full = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["pipeline", "validate", "--pipeline", "ci"], full.ctx)).toBe(1);
+    expect(full.errs.join(NL)).toContain("a file it includes as a template is a full pipeline on this ref");
+    expect(full.errs.join(NL)).not.toContain("NOT valid");
+  });
+
+  it("a command with shell and arguments runs as one line (no DEP0190 warning from Node)", async () => {
+    const { oneShellLine } = await import("../src/lib/proc.js");
+    expect(oneShellLine(["az", ["account", "get-access-token", "--query", "[accessToken]"], { shell: true }])).toEqual(['az account get-access-token --query "[accessToken]"', [], { shell: true }]);
+    expect(oneShellLine(["az", ["x"], { shell: false }])).toEqual(["az", ["x"], { shell: false }]);
+  });
+
   it("cancels a run (guarded by the pipeline name), and lists and downloads artifacts", async () => {
     const { dir } = makeRepo();
     const patched: any[] = [];

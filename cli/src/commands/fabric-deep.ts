@@ -815,6 +815,9 @@ export class ConfirmNeeded extends AihubError {
  * route this is how ACC and PRD lakehouses are read; the read-only guard (one SELECT/WITH) stays hard.
  */
 async function sqlThroughLivy(s: Setup, client: FabricClient, t: Target, it: FabricItem, queries: string[], max: number, note: string, writes: boolean[] = []): Promise<void> {
+  // Spark SQL has no INFORMATION_SCHEMA or sys views: the columns come from the lakehouse itself, without a Spark session
+  if (queries.some((q) => /\b(INFORMATION_SCHEMA|sys\.(columns|tables|schemas|objects))\b/i.test(q)))
+    throw new AihubError(`${note.replace(/^used Livy: /, "Livy (Spark SQL) is used here: ")}; Spark SQL has no INFORMATION_SCHEMA. For columns and types: aihub fabric lakehouse columns --lakehouse "${it.displayName}" [--table <t>]`);
   const env = inferEnv(t.ws.name);
   if (env !== "dev" && !s.v.yes)
     throw new ConfirmNeeded(
