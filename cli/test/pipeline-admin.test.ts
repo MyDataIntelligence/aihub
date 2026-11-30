@@ -69,6 +69,18 @@ describe("aihub pipeline validate, cancel, artifacts", () => {
     expect(await main(["pipeline", "validate", "--pipeline", "ci", "--file", f], ok.ctx)).toBe(0);
     expect(bodies[0]).toMatchObject({ previewRun: true, yamlOverride: "steps:\n- script: x\n", resources: { repositories: { self: { refName: "refs/heads/main" } } } });
     expect(ok.lines.join(NL)).toContain("the YAML is valid (2 lines");
+    // expand: a long expanded YAML goes to a file, --full prints it
+    const longYaml = Array.from({ length: 400 }, (_, i) => `- script: echo step ${i}`).join(NL);
+    const big = routes([{ method: "POST", match: /_apis\/pipelines\/5\/runs\?/, respond: () => ({ body: { finalYaml: longYaml } }) }]);
+    const ex = ctxFor(dir, fakeFetch(big).fn);
+    expect(await main(["pipeline", "expand", "--pipeline", "ci"], ex.ctx)).toBe(0);
+    const said = ex.lines.join(NL);
+    expect(said).toMatch(/the 400 lines after template expansion are in .*pipeline-expand\.yml/);
+    expect(said).not.toContain("echo step 399");
+    expect(readFileSync(/in (\S+pipeline-expand\.yml)/.exec(said)![1], "utf8")).toContain("echo step 399");
+    const exFull = ctxFor(dir, fakeFetch(big).fn);
+    expect(await main(["pipeline", "expand", "--pipeline", "ci", "--full"], exFull.ctx)).toBe(0);
+    expect(exFull.lines.join(NL)).toContain("echo step 399");
     bad = true;
     const e = ctxFor(dir, fakeFetch(r).fn);
     expect(await main(["pipeline", "validate", "--pipeline", "ci"], e.ctx)).toBe(1);
