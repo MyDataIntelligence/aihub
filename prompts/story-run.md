@@ -27,8 +27,8 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
    - Is een criterium vaag ("snel", "goed")? Scherp het aan met de meest letterlijke lezing en zet die aanname in de PR; leg het alleen voor als twee lezingen tot ander werk leiden.
    - Ontbreekt Hoe getest of Bewijs, of zijn er geen criteria: stel ze voor met /story-criteria {{story.id}} en bouw verder op dat voorstel (zet het in de PR).
    - Geen criteria, of vraag ik eerst de criteria ("eerst de AC"): stel ze voor en wacht op mijn akkoord; geen schrijvend werk (geen wijziging, commit of schrijvende subagent) vóór dat akkoord.
-2. Per criterium een test van het soort dat de story vraagt: een end-to-end- of integratiestory krijgt alleen dat scenario in de bestaande integratietest, geen extra unit tests tenzij ik erom vraag{{#if fabric}}; een Fabric-run in {{workspace}}{{/if}}; of een data-check met query
-   en verwachte uitkomst. Geen criterium zonder test.{{#if fabric}} Test op Fabric alleen in {{workspace}}.{{/if}}{{#if noFabric}} Draai niets op Fabric.{{/if}}
+2. Per criterium functioneel bewijs van het soort dat de story vraagt: een run{{#if fabric}} (een Fabric-run in {{workspace}}){{/if}}, een data-check met query en verwachte uitkomst,
+   of een Robot-test waar de story erom vraagt; een end-to-end- of integratiestory krijgt alleen dat scenario in de bestaande integratietest. Een unit test alleen als de story erom vraagt: geen extra unit tests tenzij ik erom vraag; nooit meer test dan code. Geen criterium zonder bewijs.{{#if fabric}} Test op Fabric alleen in {{workspace}}.{{/if}}{{#if noFabric}} Draai niets op Fabric.{{/if}}
 3. Draai alleen de gerichte tests (de bestanden en modellen die je raakt), niet de hele suite: `aihub test changed --run`.
 4. Richtlijnen: vóór je eerste wijziging `aihub guidelines show --paths <bestanden die je raakt>`, en vóór elke commit, push of PR `aihub guidelines check`. Los wat het noemt zelf op. Blijft er een overtreding over, noem die in de PR als open punt, in één gewone zin.
    Commits maak je met aihub, klein, met het storynummer in het bericht: `aihub commit --type <type> --subject "<wat>" --push`.

@@ -158,6 +158,10 @@ describe("aihub review and pr", () => {
     expect(r.out).toContain("Files: 2 (1 edit, 1 add)");
     expect(r.out).toContain("Pipelines: ci succeeded");
     expect(r.out).toContain("Threads: 1 (1 open)");
+    // without --pr: the open pull request of the current branch
+    const own = await run(dir, [{ match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [PR(5)] } }) }, ...routes], ["pr", "explain"]);
+    expect(own.errs).toEqual([]);
+    expect(own.out).toContain("Story: AB#1234 Zoeken (Active)");
   });
 
   it("pr complete --auto without policies says it completed immediately (live: ferron-test)", async () => {

@@ -29,7 +29,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const v = p.values;
   if (!sub || !["set", "show", "check", "done", "pause", "resume", "clear", "criterion"].includes(sub)) throw new AihubError(USAGE);
   const text = sub === "set" ? (v.text ?? p.positionals.join(" ")).trim() : undefined;
-  const id = goalStory(ctx, parseGoalId(v.id), text);
+  let id: ReturnType<typeof goalStory>;
+  try {
+    id = goalStory(ctx, parseGoalId(v.id), text);
+  } catch (e) {
+    // show/check with no aihub goal here is a fact, not an error: the chat's own goal (opencode /goal) may be the goal
+    if ((sub !== "show" && sub !== "check") || !/^no goal here/.test((e as Error).message)) throw e;
+    return void ctx.out(v.json ? JSON.stringify({ id: null, goal: null, autopilot: false }) : "no aihub goal here (no story on this branch, no goal set); a goal of the chat itself (opencode /goal) still applies: follow it");
+  }
   const what = isTaskId(id) ? `task ${id}` : `story ${id}`;
   const now = new Date((ctx.now ?? Date.now)()).toISOString();
   const show = (g: Goal | undefined, extra: Record<string, unknown> = {}) =>
