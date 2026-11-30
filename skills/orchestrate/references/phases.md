@@ -27,7 +27,7 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 | a part turns out to touch 5+ files or a second repository | that part to `aihub-repo` |
 | a test, Fabric run or pipeline takes over 2 min and other work is left | the other work to a subagent; waiting stays `aihub wait` |
 | your own reading goes past about 30K tokens (a big log, many files) | a subagent reads it and reports in 5 lines |
-| 2+ red PRs, or the cause unknown after 2 rounds | one subagent per PR or per log source |
+| 2+ red PRs, each with long runs | one subagent per PR; one red run you diagnose yourself |
 | one part left, or the rest is under 2 min | finish it yourself |
 | parts turn out to share a key (repository, PR, workspace) | one after the other, one writer |
 | the board keeps a job queued twice (memory, model limit) | do that part yourself after the running jobs |
