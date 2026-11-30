@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -69,6 +70,26 @@ describe("aihub <command> [<sub>] --help", () => {
     const d = ctx();
     expect(await main(["policy", "create", "--cout", "2"], d.ctx)).toBe(1);
     expect(d.err.join("\n")).toContain("example: aihub policy create --type min-reviewers --branch main --count 2");
+  });
+
+  it("usage answers (a wrong flag or subcommand) never get the repeat suffix and never count", async () => {
+    const file = join(tmpdir(), `aihub-help-usage-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
+    const one = () => {
+      const c = ctx();
+      (c.ctx as { env: Record<string, string> }).env.AIHUB_REPEAT_FILE = file;
+      return c;
+    };
+    for (let i = 0; i < 3; i++) {
+      const h = one();
+      expect(await main(["pr", "update", "--help"], h.ctx)).toBe(0);
+      const u = one();
+      expect(await main(["pr", "update", "--sectoin", "x"], u.ctx)).toBe(1);
+      expect(u.err.join("\n")).not.toContain("same answer");
+      const s = one();
+      await main(["story", "refin"], s.ctx);
+      expect(s.err.join("\n")).not.toContain("same answer");
+    }
+    expect(existsSync(file)).toBe(false);
   });
 
   it("a parse error shows the one usage line of its subcommand", async () => {
