@@ -118,7 +118,7 @@ describe("the quick-pick flow", () => {
     const bad: OpenResultJson = { ...ok, repos: [...ok.repos, { repo: "c", ok: false, state: "skipped", branch: "b", note: "uncommitted changes" }] };
     const s = summarizeOpen(bad);
     expect(s.ok).toBe(false);
-    expect(s.title).toContain("1 of 2 repositories are open on b; 1 need attention");
+    expect(s.title).toContain("1 of 2 repositories are ready; 1 needs attention");
     expect(s.lines[1]).toBe("FAIL  c: skipped - uncommitted changes");
   });
 });

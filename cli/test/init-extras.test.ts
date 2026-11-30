@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectAreas } from "../src/lib/initExtras.js";
+import { collectGuidelines, formatGuidelines, lintGuidelines } from "../src/lib/guidelines.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
@@ -36,17 +37,24 @@ describe("detectAreas", () => {
 });
 
 describe("aihub init: .github/instructions skeletons", () => {
-  it("proposes one skeleton per detected file type with applyTo front matter and empty rule bullets, plus a README", async () => {
+  it("a file type with a starter guideline gets it (rules plus an instruction that links to it); the others an empty skeleton; plus a README", async () => {
     const dir = repo({ "models/a.sql": "select 1", "models/b.sql": "select 2", "src/x.py": "x=1", "src/y.py": "y=2", "src/z.py": "z=3" });
     const r = await init(dir);
     expect(r.code).toBe(0);
     expect(r.out).toContain("created  .github/instructions/python.instructions.md");
+    expect(r.out).toContain("created  .github/guidelines/python.md");
+    expect(r.out).toContain("created  .github/guidelines/logging.md");
     expect(r.out).toContain("created  .github/instructions/sql.instructions.md");
     const py = read(dir, ".github/instructions/python.instructions.md");
-    expect(py.startsWith('---\napplyTo: "**/*.py"\n---\n')).toBe(true);
-    expect(py).toContain("# Python rules");
-    expect(py).toContain("aihub does not invent rules");
-    expect(py).toMatch(/\n- \n- \n- \n$/); // empty bullets, no invented rules
+    expect(py).toBe('---\napplyTo: "**/*.py"\n---\n\nRead and follow the [Python guidelines](../guidelines/python.md).\n');
+    expect(read(dir, ".github/guidelines/python.md")).toMatch(/^# Python guidelines\n[\s\S]*## Rules\n\n- Reuse first/);
+    expect(read(dir, "AGENTS.md")).toContain("[pull request guidelines](.github/guidelines/pull-requests.md)");
+    // no test files: no testing guideline; no pipeline YAML: no pipeline guideline
+    expect(existsSync(join(dir, ".github/guidelines/testing.md"))).toBe(false);
+    expect(existsSync(join(dir, ".github/guidelines/azure-pipelines-yaml.md"))).toBe(false);
+    const sql = read(dir, ".github/instructions/sql.instructions.md");
+    expect(sql).toContain("aihub does not invent rules");
+    expect(sql).toMatch(/\n- \n- \n- \n$/); // a file type without a starter set: empty bullets, no invented rules
     expect(read(dir, ".github/instructions/sql.instructions.md")).toContain('applyTo: "**/*.sql"');
     expect(read(dir, ".github/instructions/README.md")).toContain("GitHub Copilot loads them automatically");
     expect(existsSync(join(dir, ".github/instructions/typescript.instructions.md"))).toBe(false);
@@ -139,5 +147,51 @@ describe("aihub init: AGENTS.md block", () => {
     expect(r.out).toContain(".github/instructions/python.instructions.md");
     expect(existsSync(join(dir, "AGENTS.md"))).toBe(false);
     expect(existsSync(join(dir, ".github/instructions"))).toBe(false);
+  });
+});
+
+describe("aihub guidelines init: the generic starter set", () => {
+  async function gInit(dir: string, args: string[]) {
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    const code = await main(["guidelines", "init", "--no-pr", ...args], ctx);
+    return { code, out: lines.join("\n"), errs: errs.join("\n") };
+  }
+
+  it("writes the topics the repository has, each guideline with an instruction; Dutch by default name, English with --language en; lint finds nothing; nothing names a team", async () => {
+    const dir = repo({ "src/a.py": "1", "src/b.py": "2", "tests/test_a.py": "def test_a():\n    pass\n", "cicd/jobs/deploy.yml": "steps: []\n", "azure-pipelines.yml": "trigger: none\n" });
+    const r = await gInit(dir, ["--language", "nl"]);
+    expect(r.code).toBe(0);
+    for (const t of ["maintaining-guidance", "python", "logging", "testing", "azure-pipelines-yaml", "pull-requests"]) {
+      expect(r.out).toContain(`created  .github/guidelines/${t}.md`);
+      if (t !== "pull-requests") expect(r.out).toContain(`created  .github/instructions/${t}.instructions.md`);
+    }
+    expect(r.out).toContain('add to AGENTS.md: "- Pull requests: [pull request guidelines](.github/guidelines/pull-requests.md)."');
+    expect(read(dir, ".github/instructions/azure-pipelines-yaml.instructions.md")).toContain('applyTo: "cicd/**/*.yml,cicd/**/*.yaml,azure-pipelines.yml"');
+    expect(read(dir, ".github/instructions/testing.instructions.md")).toContain("Lees en volg de [richtlijnen voor unittests](../guidelines/testing.md).");
+    expect(read(dir, ".github/guidelines/python.md")).toContain("# Python-richtlijnen");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-q", "-m", "starter"]);
+    expect(lintGuidelines(dir, {})).toEqual([]);
+    const show = formatGuidelines(collectGuidelines(dir, ["src/a.py"], {}));
+    expect(show).toContain("[.github/guidelines/python.md] (via .github/instructions/python.instructions.md)");
+    expect(show).toContain("[.github/guidelines/logging.md] (via .github/instructions/logging.instructions.md)");
+    for (const f of readdirSync(join(dir, ".github/guidelines"))) expect(read(dir, `.github/guidelines/${f}`)).not.toMatch(/cdp|iqbs|ferron|contoso/i);
+    // a second run creates nothing and touches nothing
+    const again = await gInit(dir, ["--language", "nl"]);
+    expect(again.out).toContain("skipped  .github/guidelines/python.md (exists)");
+    expect(again.out).not.toContain("created");
+  });
+
+  it("--only picks topics, an unknown one names the topics; without a language it asks", async () => {
+    const dir = repo({ "README.md": "x" });
+    const a = await gInit(dir, ["--language", "en", "--only", "logging,testing"]);
+    expect(a.out).toContain("created  .github/guidelines/logging.md");
+    expect(read(dir, ".github/guidelines/logging.md")).toContain("# Logging and error messages");
+    expect(a.out).not.toContain("python.md");
+    const b = await gInit(dir, ["--language", "en", "--only", "cobol"]);
+    expect(b.code).toBe(1);
+    expect(b.errs).toContain("unknown guideline topic(s): cobol; the topics: maintaining-guidance, python, logging, testing, azure-pipelines-yaml, pull-requests");
+    const c = await gInit(dir, []);
+    expect(c.out).toContain("Language of the guidelines? nl | en");
   });
 });

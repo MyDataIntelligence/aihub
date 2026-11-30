@@ -1,9 +1,10 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { guidelinesCheck, guidelinesShow } from "../lib/guidelines.js";
+import { guidelinesCheck, guidelinesLint, guidelinesShow } from "../lib/guidelines.js";
+import { reportInit, runGuidelinesInit } from "../lib/init.js";
 
-export const USAGE = "usage: aihub guidelines show --paths <file>[,<file>...] [--json] | guidelines check [--base <branch>] [--json]";
+export const USAGE = "usage: aihub guidelines show --paths <file>[,<file>...] [--json] | guidelines check [--base <branch>] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr]";
 
 /** Exit code 1 after the findings were printed: the check found violations on the changed lines. */
 class Violations extends AihubError {
@@ -17,7 +18,7 @@ class Violations extends AihubError {
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  const p = parse(rest, { paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" } }, true);
+  const p = parse(rest, { paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, repo: { type: "string" } }, true);
   if (sub === "show") {
     const paths = [...(p.values.paths ?? []), ...p.positionals].flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean);
     return void ctx.out(guidelinesShow(ctx, { paths, json: p.values.json }));
@@ -42,6 +43,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       }
     }
     if (r.code !== 0 && !p.values.json) throw new Violations("guideline violations on the changed lines: fix them, then run aihub guidelines check again");
+    return;
+  }
+  if (sub === "init") {
+    const only = String(p.values.only ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const r = await runGuidelinesInit(ctx, { repo: p.values.repo as string | undefined, noPr: !!p.values["no-pr"], language: p.values.language as string | undefined, only: only.length ? only : undefined });
+    for (const l of reportInit(r)) ctx.out(l);
+    return;
+  }
+  if (sub === "lint") {
+    const r = guidelinesLint(ctx, { json: p.values.json });
+    ctx.out(r.text);
+    if (r.code !== 0 && !p.values.json) throw new Violations("fix the guidance files so their rules reach the agent, then run aihub guidelines lint again");
     return;
   }
   throw new AihubError(USAGE);

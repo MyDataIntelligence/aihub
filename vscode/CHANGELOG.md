@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.13.1
+
+- Branch for <repo> in New Set starts with the cursor at the end and nothing selected; the base list has staging before main unless team.yaml names a target (read with the extension's own line reader).
+- The message after New Set in plain words: one line per repository, Recreate for a folder in the way, command lines only in Show Details; after Recreate the closing message and "Set: n repos" count the recreated repository.
+
 ## 3.13.0
 
 - Every set in the bar state says what is in it, for the tooltip in the bar: `folder` and `members` (per repository its name, the branch from its HEAD file without a process, its folder, and only what is already known: changed files, ahead/behind from an earlier status read, the remembered pull request).

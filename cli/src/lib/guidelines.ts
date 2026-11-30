@@ -5,31 +5,45 @@ import { chooseTarget } from "./branch.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, repoRoot } from "./git.js";
-import { globToRegExp, loadTeam, type TeamConfig } from "./team.js";
+import { loadTeam, type TeamConfig } from "./team.js";
 
 /**
  * The rules that apply to a set of files, collected from the places agents and editors already read:
  * AGENTS.md in the folder of the file and every folder above it (the nearest wins on a conflict, the higher ones add),
  * CLAUDE.md, .github/copilot-instructions.md, .github/instructions/*.instructions.md whose `applyTo` globs match, and the
- * files team.yaml lists under `guidelines:`. Only the rules (list items), de-duplicated, each with its source, so it costs
- * few tokens.
+ * files team.yaml lists under `guidelines:`. A matching .instructions.md that links to guideline files (one level deep, the
+ * way Copilot reads them) brings their rules too, and so does an AGENTS.md link into .github/guidelines/. Only the rules
+ * (list items; of a guideline file only its `## Rules` section when it has one), de-duplicated, each with its source, at most
+ * about 1500 tokens: so it costs few tokens and every agent and subagent gets the repository's own rules.
  */
 export interface GuidelineSource {
   /** repository-relative path */
   path: string;
-  kind: "AGENTS.md" | "CLAUDE.md" | "copilot-instructions" | "instructions" | "team.yaml";
+  kind: "AGENTS.md" | "CLAUDE.md" | "copilot-instructions" | "instructions" | "team.yaml" | "guideline";
   /** the files of the request this source applies to */
   appliesTo: string[];
+  /** a linked guideline: the file that links to it */
+  via?: string;
 }
 export interface GuidelineRule {
   text: string;
   /** "path:line" */
   source: string;
+  /** a machine check of the rule: `<!-- check: forbid "regex" in glob [except glob] -->` (or require) */
+  check?: RuleCheck;
+}
+export interface RuleCheck {
+  mode: "forbid" | "require";
+  pattern: string;
+  in: string[];
+  except: string[];
 }
 export interface GuidelinesResult {
   paths: string[];
   sources: GuidelineSource[];
   rules: GuidelineRule[];
+  /** sources whose rules did not all fit in the budget: read the rest there */
+  more: { path: string; hidden: number }[];
   /** error handling, logging and reuse: from team.yaml, else the defaults; always given */
   codeRules: CodeRules;
 }
@@ -60,6 +74,10 @@ export interface CodeRules {
   };
   /** large payloads (JSON, definitions) only at debug level */
   payloadsOnlyAtDebug: boolean;
+  /** a file that already prints everywhere (and does not use the team logger) keeps its print style */
+  keepPrintStyleInPrintFiles: boolean;
+  /** the language of error messages: "followFile" (the language the file already uses) or a language such as nl or en */
+  messageLanguage: string;
   /** what each log level is for */
   levels: Record<string, string>;
   /** globs where print() is fine (scripts that talk to a terminal, tests) */
@@ -79,7 +97,8 @@ export const DEFAULT_MESSAGE_STYLE = "what went wrong (with the value) and what 
 const DEFAULT_PRINT_ALLOWED = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"];
 
 export interface GuidelinesSettings {
-  files: string[];
+  /** team guideline files; `applyTo` limits one to the files it is for (none: every file) */
+  files: { path: string; applyTo: string[] }[];
   linters: LinterSpec[];
 }
 export interface LinterSpec {
@@ -98,13 +117,32 @@ const PRESETS: Record<string, Omit<LinterSpec, "name">> = {
 
 const asList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(Boolean) : typeof v === "string" && v ? [v] : []);
 
+/** A `guidelines.files` entry: a path, or `{ path, applyTo }` (applyTo: a list or a comma separated string of globs). */
+function fileEntries(v: unknown): { path: string; applyTo: string[] }[] {
+  const list = Array.isArray(v) ? v : typeof v === "string" && v ? [v] : [];
+  return list
+    .map((e) => {
+      if (typeof e === "string") return { path: e, applyTo: [] as string[] };
+      const o = (e ?? {}) as Record<string, unknown>;
+      const glob = Array.isArray(o.applyTo) ? o.applyTo.map(String) : typeof o.applyTo === "string" ? o.applyTo.split(",") : [];
+      return { path: String(o.path ?? ""), applyTo: glob.map((x) => x.trim()).filter(Boolean) };
+    })
+    .filter((e) => e.path);
+}
+
+/** The repository paths of the team's guideline files, in either form of team.yaml (for doctor and `team learn`). */
+export function guidelineFilePaths(team: TeamConfig): string[] {
+  const g = (team as Record<string, unknown>).guidelines;
+  return fileEntries(Array.isArray(g) ? g : g && typeof g === "object" ? (g as Record<string, unknown>).files : undefined).map((e) => e.path);
+}
+
 /**
- * `guidelines:` in team.yaml: a list of files (the old form), or `{ files: [...], linters: [...] }`. A linter is a preset name
- * (ruff, sqlfluff) or `{ name, command, files }`.
+ * `guidelines:` in team.yaml: a list of files (the old form), or `{ files: [...], linters: [...] }`; a file is a path or
+ * `{ path, applyTo }`. A linter is a preset name (ruff, sqlfluff) or `{ name, command, files }`.
  */
 export function guidelinesSettings(team: TeamConfig): GuidelinesSettings {
   const g = (team as Record<string, unknown>).guidelines;
-  if (Array.isArray(g)) return { files: asList(g), linters: [] };
+  if (Array.isArray(g)) return { files: fileEntries(g), linters: [] };
   if (!g || typeof g !== "object") return { files: [], linters: [] };
   const o = g as Record<string, unknown>;
   const linters: LinterSpec[] = [];
@@ -122,7 +160,7 @@ export function guidelinesSettings(team: TeamConfig): GuidelinesSettings {
       linters.push({ name, command, files: asList(x.files).length ? asList(x.files) : preset?.files ?? ["**/*"] });
     }
   }
-  return { files: asList(o.files), linters };
+  return { files: fileEntries(o.files), linters };
 }
 
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -155,6 +193,8 @@ export function codeRulesSettings(team: TeamConfig): CodeRules {
       debugFlagEnvVar: opt("debugFlagEnvVar"),
     },
     payloadsOnlyAtDebug: logging.payloadsOnlyAtDebug !== false,
+    keepPrintStyleInPrintFiles: logging.keepPrintStyleInPrintFiles !== false,
+    messageLanguage: text(errors.messageLanguage) || "followFile",
     levels,
     printAllowedIn: asList(logging.printAllowedIn).length ? asList(logging.printAllowedIn) : DEFAULT_PRINT_ALLOWED,
     messageStyle: text(errors.messageStyle) || DEFAULT_MESSAGE_STYLE,
@@ -250,6 +290,8 @@ export function codeRulesFor(root: string, paths: string[], team: TeamConfig): C
   return r;
 }
 
+const LANGUAGE: Record<string, string> = { followfile: "in the language of the file", nl: "in Dutch", en: "in English" };
+
 /** The code rules as a few lines for `guidelines show` (and so for every contract and subagent briefing built from it). */
 export function formatCodeRules(r: CodeRules, paths: string[]): string[] {
   const from = r.logger.from === "team.yaml" ? "team.yaml" : r.logger.from === "repository" ? "found in the repository" : "";
@@ -258,11 +300,11 @@ export function formatCodeRules(r: CodeRules, paths: string[]): string[] {
     if (r.logger.module || r.logger.importLine) {
       const how = r.logger.importLine ? `\`${r.logger.importLine}\`` : `the module ${r.logger.module}`;
       const offers = r.logger.functions?.length ? `, offers ${r.logger.functions.join(", ")}` : "";
-      out.push(`- Log through the team logger: ${how}${r.logger.module && r.logger.importLine ? ` (${r.logger.module}${offers}, ${from})` : ` (${from}${offers})`}; no print(), no own basicConfig or handlers.`);
+      out.push(`- Log through the team logger: ${how}${r.logger.module && r.logger.importLine ? ` (${r.logger.module}${offers}, ${from})` : ` (${from}${offers})`}; no print(), no own basicConfig or handlers${r.keepPrintStyleInPrintFiles ? " (a file that already prints everywhere keeps its print style)" : ""}.`);
       const payloadFn = r.logger.functions?.find((f) => /payload/i.test(f));
       const setup = [
-        r.logger.getLoggerCall ? `\`${r.logger.getLoggerCall}\` per module` : "",
-        r.logger.configureInEntrypoint ? `\`${r.logger.configureInEntrypoint}\` only in the entrypoint` : "",
+        r.logger.getLoggerCall ? `\`${r.logger.getLoggerCall}\` per module (a logging.getLogger line you change becomes this)` : "",
+        r.logger.configureInEntrypoint ? `\`${r.logger.configureInEntrypoint}\` only in main() or if __name__ == "__main__", never at module level` : "",
         r.logger.debugFlagEnvVar ? `debug on with ${r.logger.debugFlagEnvVar}=true, never a fixed level` : "",
         r.payloadsOnlyAtDebug ? `big payloads only at debug${payloadFn ? ` (${payloadFn})` : ""}` : "",
       ].filter(Boolean);
@@ -271,18 +313,46 @@ export function formatCodeRules(r: CodeRules, paths: string[]): string[] {
   } else out.push("- Log through the logger the repository already uses; no print/console.log for what the user must read.");
   out.push(`- Log levels: ${Object.entries(r.levels).map(([k, v]) => `${k} = ${v}`).join("; ")}.`);
   out.push(
-    `- Error messages and error logs: ${r.messageStyle}. E.g. "pipeline_name '_orders' starts with '_': set file_name_prefix to a name starting with a letter". Never a bare raise.`,
+    `- Error messages and error logs: ${r.messageStyle}, ${LANGUAGE[r.messageLanguage.toLowerCase()] ?? `in ${r.messageLanguage}`}. E.g. "pipeline_name '_orders' starts with '_': set file_name_prefix to a name starting with a letter". Never a bare raise.`,
   );
   if (r.preferExistingFiles) out.push("- Reuse first: search for an existing file or function and extend it; a new file only when nothing fits, or for a rename.");
   return out;
 }
 
-/** A repository path matches a glob; "**\/x" also matches "x" at the root. */
+/** `{a,b}` expanded (one level, several groups): `src/{a,b}/*.py` -> `src/a/*.py`, `src/b/*.py`. */
+function expandBraces(glob: string): string[] {
+  const m = /\{([^{}]*)\}/.exec(glob);
+  if (!m) return [glob];
+  return m[1].split(",").flatMap((alt) => expandBraces(glob.slice(0, m.index) + alt + glob.slice(m.index + m[0].length)));
+}
+
+/** A glob as VS Code reads it: `**` is zero or more folders (`a/**\/b` also matches `a/b`), `*` and `?` stay in one folder. */
+function vscodeGlob(glob: string): RegExp {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*" && glob[i + 1] === "*") {
+      const slashAfter = glob[i + 2] === "/";
+      const slashBefore = i === 0 || glob[i - 1] === "/";
+      if (slashBefore && slashAfter) {
+        re += "(?:[^/]+/)*";
+        i += 2;
+      } else {
+        re += ".*";
+        i += 1;
+      }
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^$()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/** A repository path matches a glob the way VS Code applies `applyTo`: `**` spans zero or more folders, `{a,b}` works. */
 export function globMatches(glob: string, path: string): boolean {
   const g = norm(glob.trim());
   if (!g) return false;
-  if (globToRegExp(g).test(path)) return true;
-  return g.startsWith("**/") && globToRegExp(g.slice(3)).test(path);
+  return expandBraces(g).some((x) => vscodeGlob(x).test(path));
 }
 
 /** The `applyTo` globs of an .instructions.md file (front matter), comma separated; none means every file. */
@@ -304,17 +374,43 @@ const short = (s: string): string => {
   return one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
 };
 
+const CHECK = /<!--\s*check:\s*(forbid|require)\s+"((?:\\.|[^"\\])*)"\s+in\s+(\S+)(?:\s+except\s+(\S+))?\s*-->/i;
+const checkOf = (l: string): RuleCheck | undefined => {
+  const m = CHECK.exec(l);
+  return m ? { mode: m[1].toLowerCase() as RuleCheck["mode"], pattern: m[2].replace(/\\"/g, '"'), in: m[3].split(","), except: (m[4] ?? "").split(",").filter(Boolean) } : undefined;
+};
+
+/** The `## Rules` section of a guideline (heading to the next heading of that level or higher), or undefined. */
+function rulesSection(lines: string[]): [number, number] | undefined {
+  const start = lines.findIndex((l) => /^#{1,3}\s+rules\s*$/i.test(l.trim()));
+  if (start < 0) return undefined;
+  const level = /^(#+)/.exec(lines[start].trim())![1].length;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    const h = /^(#+)\s/.exec(lines[i]);
+    if (h && h[1].length <= level) {
+      end = i;
+      break;
+    }
+  }
+  return [start + 1, end];
+}
+
 /**
- * The rules of a guideline file: its list items (`-`, `*`, `1.`), outside code blocks and front matter. A file without
- * list items gives its first plain lines (at most 12). Each rule with its line.
+ * The rules of a guideline file: its list items (`-`, `*`, `1.`), outside code blocks and front matter; an indented
+ * continuation line belongs to its item (up to 200 characters). `onlyRules`: a file with a `## Rules` section gives only
+ * that section (the explanation and examples stay out). A file without list items gives its first plain lines (at most 12).
+ * Each rule with its line, and a `<!-- check: ... -->` marker on its line or the next one as its machine check.
  */
-export function rulesOf(text: string, path: string): GuidelineRule[] {
+export function rulesOf(text: string, path: string, opts: { onlyRules?: boolean } = {}): GuidelineRule[] {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const [from, to] = (opts.onlyRules && rulesSection(lines)) || [0, lines.length];
   const out: GuidelineRule[] = [];
   const plain: GuidelineRule[] = [];
   let fence = false;
-  let front = lines[0] === "---";
-  for (let i = 0; i < lines.length; i++) {
+  let front = from === 0 && lines[0] === "---";
+  let open: { rule: GuidelineRule; indent: number; raw: string } | undefined;
+  for (let i = from; i < to; i++) {
     const l = lines[i];
     if (front) {
       if (i > 0 && l === "---") front = false;
@@ -322,20 +418,60 @@ export function rulesOf(text: string, path: string): GuidelineRule[] {
     }
     if (/^\s*(```|~~~)/.test(l)) {
       fence = !fence;
+      open = undefined;
       continue;
     }
     if (fence) continue;
-    const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$/.exec(l);
+    const check = checkOf(l);
+    const item = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*\S)\s*$/.exec(l);
     if (item) {
-      // a continuation line of the same item is not read: one line per rule keeps it short
-      out.push({ text: short(item[1]), source: `${path}:${i + 1}` });
+      const raw = item[2].replace(CHECK, "").trim();
+      const rule: GuidelineRule = { text: short(raw), source: `${path}:${i + 1}`, ...(check ? { check } : {}) };
+      out.push(rule);
+      open = { rule, indent: item[1].length, raw };
       continue;
     }
+    if (open && check && !l.replace(CHECK, "").trim()) {
+      open.rule.check = check;
+      continue;
+    }
+    // an indented line right under an item continues it
+    if (open && l.trim() && /^\s+/.test(l) && /^(\s*)/.exec(l)![1].length > open.indent && !/^\s*[|>#]/.test(l)) {
+      open.raw = `${open.raw} ${l.trim()}`;
+      open.rule.text = short(open.raw);
+      continue;
+    }
+    if (!l.trim() || /^\S/.test(l)) open = undefined;
     const t = l.trim();
-    if (t && !/^#/.test(t) && !/^[|>]/.test(t) && plain.length < 12) plain.push({ text: short(t), source: `${path}:${i + 1}` });
+    if (t && !/^#/.test(t) && !/^[|>]/.test(t) && !/^<!--/.test(t) && plain.length < 12) plain.push({ text: short(t), source: `${path}:${i + 1}` });
   }
   return out.length ? out : plain;
 }
+
+/** Relative links to *.md files in a markdown text, as repository paths (outside the repository or a URL: left out). */
+export function linksOf(text: string, fromPath: string): string[] {
+  const out: string[] = [];
+  const dir = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";
+  for (const m of text.matchAll(/\[[^\]]*\]\(\s*<?([^)\s>#]+\.md)>?(?:#[^)\s]*)?(?:\s+"[^"]*")?\s*\)/gi)) {
+    const target = m[1];
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("/")) continue;
+    const parts = (dir ? `${dir}/${target}` : target).split("/");
+    const stack: string[] = [];
+    let outside = false;
+    for (const seg of parts) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (!stack.length) outside = true;
+        stack.pop();
+      } else stack.push(seg);
+    }
+    if (!outside && !out.includes(stack.join("/"))) out.push(stack.join("/"));
+  }
+  return out;
+}
+
+/** About 1500 tokens of rules per call (4 characters a token). */
+export const RULES_BUDGET_CHARS = 6000;
 
 const read = (abs: string): string | undefined => {
   try {
@@ -369,16 +505,24 @@ function toRepoPath(root: string, cwd: string, p: string): string {
 /** Collects the sources and rules for `paths` (repository-relative), nearest AGENTS.md first, de-duplicated. */
 export function collectGuidelines(root: string, paths: string[], team: TeamConfig = loadTeam(root)): GuidelinesResult {
   const sources = new Map<string, GuidelineSource>();
-  const add = (path: string, kind: GuidelineSource["kind"], file: string) => {
-    const s = sources.get(path) ?? { path, kind, appliesTo: [] };
+  const add = (path: string, kind: GuidelineSource["kind"], file: string, via?: string) => {
+    const s = sources.get(path) ?? { path, kind, appliesTo: [], ...(via ? { via } : {}) };
     if (!s.appliesTo.includes(file)) s.appliesTo.push(file);
     sources.set(path, s);
+  };
+  // the guideline files a source links to, one level deep: what Copilot reads through an .instructions.md
+  const follow = (from: string, file: string, only?: (target: string) => boolean) => {
+    for (const target of linksOf(read(join(root, from)) ?? "", from)) {
+      if (target === from || (only && !only(target)) || !existsSync(join(root, target))) continue;
+      if (!sources.has(target) || sources.get(target)!.kind === "guideline") add(target, "guideline", file, sources.get(target)?.via ?? from);
+    }
   };
   // the nearest AGENTS.md of every file first (by depth, deepest first), then the higher ones
   const chains = paths.map((p) => ({ p, chain: agentsChain(root, p) }));
   const depth = (s: string) => s.split("/").length;
   const agents = [...new Set(chains.flatMap((c) => c.chain))].sort((a, b) => depth(b) - depth(a));
   for (const a of agents) for (const c of chains) if (c.chain.includes(a)) add(a, "AGENTS.md", c.p);
+  for (const a of agents) for (const c of chains) if (c.chain.includes(a)) follow(a, c.p, (t) => t.startsWith(".github/guidelines/"));
   for (const [p, kind] of [["CLAUDE.md", "CLAUDE.md"], [".github/copilot-instructions.md", "copilot-instructions"]] as const) {
     if (existsSync(join(root, p))) for (const f of paths) add(p, kind, f);
   }
@@ -389,22 +533,38 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
       const globs = applyToOf(read(join(root, p)) ?? "");
       for (const f of paths) if (!globs.length || globs.some((g) => globMatches(g, f))) add(p, "instructions", f);
     }
+    for (const s of [...sources.values()].filter((x) => x.kind === "instructions")) for (const f of s.appliesTo) follow(s.path, f);
   }
   for (const g of guidelinesSettings(team).files) {
-    const p = norm(g);
-    if (existsSync(join(root, p))) for (const f of paths) add(p, "team.yaml", f);
+    const p = norm(g.path);
+    if (existsSync(join(root, p))) for (const f of paths) if (!g.applyTo.length || g.applyTo.some((x) => globMatches(x, f))) add(p, "team.yaml", f);
   }
   const seen = new Set<string>();
-  const rules: GuidelineRule[] = [];
+  const bySource = new Map<string, GuidelineRule[]>();
   for (const s of sources.values()) {
-    for (const r of rulesOf(read(join(root, s.path)) ?? "", s.path)) {
+    const own: GuidelineRule[] = [];
+    for (const r of rulesOf(read(join(root, s.path)) ?? "", s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" })) {
+      // "Read and follow [x](x.md)": its rules are in the list already, the pointer itself says nothing more
+      const pointsTo = linksOf(r.text, s.path).filter((t) => sources.get(t)?.kind === "guideline");
+      if (pointsTo.length && r.text.replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/[\s.:,;]+/g, " ").trim().split(" ").length <= 6) continue;
       const key = r.text.toLowerCase().replace(/[`*_]/g, "").replace(/[\s.;:]+$/g, "").replace(/\s+/g, " ");
       if (seen.has(key)) continue;
       seen.add(key);
-      rules.push(r);
+      own.push(r);
     }
+    bySource.set(s.path, own);
   }
-  return { paths, sources: [...sources.values()], rules, codeRules: codeRulesFor(root, paths, team) };
+  // the budget: every source keeps its first rules, the same number for all, until the whole fits; the rest is named
+  const size = (cap: number) => [...bySource.values()].reduce((n, rs) => n + rs.slice(0, cap).reduce((m, r) => m + r.text.length + 12, 0), 0);
+  let cap = Math.max(0, ...[...bySource.values()].map((rs) => rs.length));
+  while (cap > 3 && size(cap) > RULES_BUDGET_CHARS) cap--;
+  const rules: GuidelineRule[] = [];
+  const more: GuidelinesResult["more"] = [];
+  for (const [path, rs] of bySource) {
+    rules.push(...rs.slice(0, cap));
+    if (rs.length > cap) more.push({ path, hidden: rs.length - cap });
+  }
+  return { paths, sources: [...sources.values()], rules, more, codeRules: codeRulesFor(root, paths, team) };
 }
 
 /** The compact text: per source the files it applies to (when not all) and its rules; then error handling, logging and reuse. */
@@ -416,8 +576,10 @@ export function formatGuidelines(r: GuidelinesResult): string {
     const own = r.rules.filter((x) => x.source.startsWith(`${s.path}:`));
     if (!own.length) continue;
     const scope = s.appliesTo.length === r.paths.length ? "" : ` (for ${s.appliesTo.join(", ")})`;
-    lines.push(`[${s.path}]${scope}`);
+    lines.push(`[${s.path}]${s.via ? ` (via ${s.via})` : ""}${scope}`);
     for (const x of own) lines.push(`- ${x.text} (${x.source.slice(s.path.length + 1)})`);
+    const hidden = r.more.find((m) => m.path === s.path);
+    if (hidden) lines.push(`- … ${hidden.hidden} more rule(s) in ${s.path}: read them there when they concern your change`);
   }
   return [...lines, ...code].join("\n");
 }
@@ -515,7 +677,10 @@ export function codeNotes(root: string, o: { files: string[]; added: Map<string,
     const changed = isNew ? lines.map((_, i) => i + 1) : [...(o.added.get(f) ?? [])].sort((a, b) => a - b);
     const isLoggerModule = f === rules.logger.module;
     const importsTeamLogger = stem ? new RegExp(`\\b${stem}\\b`).test(body) : false;
-    const printOk = rules.printAllowedIn.some((g) => globMatches(g, f)) || isTestFile(f);
+    // a file that already prints everywhere and does not use the team logger keeps its style (the team's choice)
+    const changedSet = new Set(changed);
+    const printFile = !isNew && rules.keepPrintStyleInPrintFiles && !importsTeamLogger && lines.some((l, i) => !changedSet.has(i + 1) && /(^|[^\w.])print\s*\(/.test(l));
+    const printOk = rules.printAllowedIn.some((g) => globMatches(g, f)) || isTestFile(f) || printFile;
     const isEntrypoint = /__name__\s*==\s*["']__main__["']/.test(body);
     const configureFn = /^([A-Za-z_][\w.]*)\s*\(/.exec(rules.logger.configureInEntrypoint ?? "")?.[1]?.split(".").pop();
     for (const n of changed) {
@@ -525,10 +690,10 @@ export function codeNotes(root: string, o: { files: string[]; added: Map<string,
         notes.push({ source: "logging", file: f, line: n, message: `print() on a changed line: log through ${loggerName} (info for what the user should see)` });
       if (!isLoggerModule && /logging\.basicConfig\s*\(|logging\.(StreamHandler|FileHandler)\s*\(|\.addHandler\s*\(/.test(l))
         notes.push({ source: "logging", file: f, line: n, message: `own logging setup: the team logger ${loggerName} does that; use it` });
-      if (!isLoggerModule && rules.logger.offersLoggerFunction && !importsTeamLogger && /logging\.getLogger\s*\(/.test(l))
+      if (!isLoggerModule && rules.logger.offersLoggerFunction && /logging\.getLogger\s*\(/.test(l))
         notes.push({ source: "logging", file: f, line: n, message: `logging.getLogger beside the team logger: use ${loggerName}` });
-      if (!isLoggerModule && !isEntrypoint && configureFn && new RegExp(`(^|[^\\w.])${configureFn}\\s*\\(`).test(l) && !/^\s*def\s/.test(l))
-        notes.push({ source: "logging", file: f, line: n, message: `${configureFn}() outside the entrypoint: configure logging once, in the script's if __name__ == "__main__" part; a module only gets its logger` });
+      if (!isLoggerModule && configureFn && (!isEntrypoint || /^\S/.test(l)) && new RegExp(`(^|[^\\w.])${configureFn}\\s*\\(`).test(l) && !/^\s*def\s/.test(l))
+        notes.push({ source: "logging", file: f, line: n, message: `${configureFn}() ${isEntrypoint ? "at module level" : "outside the entrypoint"}: call it once, in main() or under if __name__ == "__main__"; a module only gets its logger` });
       if (/^\s*raise\s+[\w.]+\s*(\(\s*\))?\s*(#.*)?$/.test(l))
         notes.push({ source: "errors", file: f, line: n, message: `raise without a message: say ${rules.messageStyle}` });
       const msg = messageAt(lines, n - 1);
@@ -551,6 +716,111 @@ export function codeNotes(root: string, o: { files: string[]; added: Map<string,
     }
   }
   return notes;
+}
+
+/**
+ * The machine checks of the guideline rules (`<!-- check: forbid "regex" in glob [except glob] -->` or `require`) on the
+ * changed files: forbid looks at the changed lines, require at the whole changed file. A note with the rule's own text.
+ */
+export function ruleCheckNotes(root: string, rules: GuidelineRule[], files: string[], added: Map<string, Set<number>>, newFiles: Set<string>): Finding[] {
+  const notes: Finding[] = [];
+  for (const r of rules.filter((x) => x.check)) {
+    const c = r.check!;
+    let re: RegExp;
+    try {
+      re = new RegExp(c.pattern);
+    } catch {
+      continue; // `aihub guidelines lint` names a pattern that is no regex
+    }
+    for (const f of files.filter((x) => c.in.some((g) => globMatches(g, x)) && !c.except.some((g) => globMatches(g, x)))) {
+      const body = read(join(root, f));
+      if (body === undefined) continue;
+      const lines = body.replace(/\r\n/g, "\n").split("\n");
+      if (c.mode === "require") {
+        if (!re.test(body)) notes.push({ source: "guideline", file: f, message: `${r.text} (${r.source})` });
+        continue;
+      }
+      const changed = newFiles.has(f) ? lines.map((_, i) => i + 1) : [...(added.get(f) ?? [])].sort((a, b) => a - b);
+      for (const n of changed) if (re.test(lines[n - 1] ?? "")) notes.push({ source: "guideline", file: f, line: n, message: `${r.text} (${r.source})` });
+    }
+  }
+  return notes;
+}
+
+// ---- lint: the repository's own guidance files, so agents can read them ----
+
+const WORDS_MAX = 600;
+
+/**
+ * Problems in the guidance files that keep their rules from an agent: an `applyTo` that fits no tracked file, a link to a
+ * file that does not exist, and in a guideline file: no `## Rules` section, a rule over several lines, rules in a table, a
+ * check marker that is no regex, more than about 600 words.
+ */
+export function lintGuidelines(root: string, team: TeamConfig = loadTeam(root)): Finding[] {
+  const out: Finding[] = [];
+  const tracked = git(root, ["ls-files", "-z"], { allowFail: true }).split("\0").filter(Boolean);
+  const linkers: string[] = tracked.filter((f) => /(^|\/)AGENTS\.md$/.test(f) || f === ".github/copilot-instructions.md" || /^\.github\/instructions\/[^/]+\.instructions\.md$/.test(f));
+  const guides = new Set<string>(guidelineFilePaths(team).map(norm));
+  for (const f of linkers) {
+    const text = read(join(root, f)) ?? "";
+    if (f.endsWith(".instructions.md")) {
+      const globs = applyToOf(text);
+      if (globs.length && !tracked.some((t) => globs.some((g) => globMatches(g, t)))) out.push({ source: "guidelines", file: f, message: `applyTo ${globs.join(",")} fits no file in the repository: the rules never reach an agent` });
+    }
+    for (const target of linksOf(text, f)) {
+      if (!existsSync(join(root, target))) out.push({ source: "guidelines", file: f, message: `the link to ${target} goes nowhere` });
+      else if (f.endsWith(".instructions.md") || target.startsWith(".github/guidelines/")) guides.add(target);
+    }
+  }
+  for (const g of guides) {
+    const text = read(join(root, g));
+    if (text === undefined) continue;
+    const lines = text.replace(/\r\n/g, "\n").split("\n");
+    const section = rulesSection(lines);
+    if (!section) out.push({ source: "guidelines", file: g, message: "no ## Rules section: agents get every list item, also the examples; put the rules under ## Rules" });
+    const [from, to] = section ?? [0, lines.length];
+    let fence = false;
+    let inItem = false;
+    for (let i = from; i < to; i++) {
+      const l = lines[i];
+      if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+      if (fence) continue;
+      if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(l)) {
+        inItem = true;
+        const c = CHECK.exec(l);
+        if (c) {
+          try {
+            new RegExp(c[2]);
+          } catch {
+            out.push({ source: "guidelines", file: g, line: i + 1, message: `the check pattern "${c[2]}" is no regular expression` });
+          }
+        }
+        continue;
+      }
+      if (inItem && /^\s+\S/.test(l) && !/^\s*<!--/.test(l)) out.push({ source: "guidelines", file: g, line: i + 1, message: "a rule over several lines: put it on one line (one line per rule)" });
+      else if (/^\s*\|.*\|\s*$/.test(l) && section && !/^\s*\|[\s:|-]+\|\s*$/.test(l)) out.push({ source: "guidelines", file: g, line: i + 1, message: "a rule in a table is not read as a rule: make it a list item" });
+      if (!l.trim() || /^\S/.test(l)) inItem = false;
+    }
+    const words = text.replace(/```[\s\S]*?```/g, "").split(/\s+/).filter(Boolean).length;
+    if (words > WORDS_MAX) out.push({ source: "guidelines", file: g, message: `${words} words: keep a guideline under about ${WORDS_MAX} (split it per subject)` });
+  }
+  // one finding per table, not per row
+  const seenTable = new Set<string>();
+  return out.filter((f) => {
+    if (!f.message.startsWith("a rule in a table")) return true;
+    const k = `${f.file}:${Math.floor((f.line ?? 0) / 50)}`;
+    if (seenTable.has(k)) return false;
+    seenTable.add(k);
+    return true;
+  });
+}
+
+export function guidelinesLint(ctx: Ctx, o: { json?: boolean }): { text: string; code: number } {
+  const root = repoRoot(ctx.cwd);
+  const found = lintGuidelines(root);
+  if (o.json) return { text: JSON.stringify({ problems: found }), code: found.length ? 1 : 0 };
+  if (!found.length) return { text: "The guidance files read well: every link works, every applyTo fits a file, the rules are one line each.", code: 0 };
+  return { text: [`${found.length} problem(s) in the guidance files:`, ...found.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`)].join("\n"), code: 1 };
 }
 
 const quote = (s: string) => (/^[\w./:@-]+$/.test(s) ? s : `"${s.replace(/"/g, '\\"')}"`);
@@ -608,7 +878,9 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const rules = collected?.rules ?? [];
   const codeRules = collected?.codeRules ?? codeRulesSettings(team);
   const added = git(root, ["diff", "--name-only", "--diff-filter=A", mb], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean);
-  const notes = codeNotes(root, { files: files.filter((f) => existsSync(join(root, f))), added: lines, newFiles: new Set([...added, ...untracked]), base: mb, rules: codeRules });
+  const present = files.filter((f) => existsSync(join(root, f)));
+  const newFiles = new Set([...added, ...untracked]);
+  const notes = [...codeNotes(root, { files: present, added: lines, newFiles, base: mb, rules: codeRules }), ...ruleCheckNotes(root, collected?.rules ?? [], present, lines, newFiles)];
   const res: CheckResult = { base: target, baseReason: reason, files, findings, skipped, rules, notes, codeRules };
   const code = findings.length ? 1 : 0;
   if (o.json) return { text: JSON.stringify(res), code };

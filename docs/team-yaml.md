@@ -93,9 +93,21 @@ pipelines:                                                      # pipelines to f
 | `cherryPick.groups` | Named sets of target branches for `aihub cherry-pick --to <group>`. |
 | `pipelines` | Pipelines to follow per repository. |
 | `guidelines` | Optional list of repository files (for example `docs/CONTRIBUTING.md`) the generic skills tell the agent to read first; `aihub doctor` checks they exist. As a map: `files`, `linters`, and the error handling, logging and reuse standard below. |
-| `guidelines.logging` | The team's shared logger: `sharedLoggerModule` (repo path), `sharedLoggerImport` (the import line), `getLoggerCall` (the line that gives a module its logger), `configureInEntrypoint` (the configure call, only under `if __name__ == "__main__"`), `debugFlagEnvVar` (the variable that turns debug on), `payloadsOnlyAtDebug`, `levels` (what debug, info, warning and error are for), `printAllowedIn` (globs where `print()` is fine). Left empty, aihub finds the repository's own `*log*.py` module, the import and logger lines the other files use, its configure function and its debug variable. |
+| `guidelines.files` | A path, or `{ path, applyTo }`: then the file counts only for the files its globs fit (`**/*.sql`). |
+| `guidelines.logging` | The team's shared logger: `sharedLoggerModule` (repo path), `sharedLoggerImport` (the import line), `getLoggerCall` (the line that gives a module its logger), `configureInEntrypoint` (the configure call, only under `if __name__ == "__main__"`), `debugFlagEnvVar` (the variable that turns debug on), `payloadsOnlyAtDebug`, `keepPrintStyleInPrintFiles` (default true: a file that already prints everywhere keeps its style), `levels` (what debug, info, warning and error are for), `printAllowedIn` (globs where `print()` is fine). Left empty, aihub finds the repository's own `*log*.py` module, the import and logger lines the other files use, its configure function and its debug variable. |
+| `guidelines.errors.messageLanguage` | Default `followFile`: error messages in the language the file already uses (a new file: the code around it); or `nl`, `en`. |
 | `guidelines.errors.messageStyle` | How an error message or error log reads. Default: what went wrong (with the value) and what to change (file, key or parameter, a valid example). |
 | `guidelines.reuse.preferExistingFiles` | Default `true`: extend an existing file or function first; a new file only when nothing fits, or for a rename. |
+
+Where the rules come from: `AGENTS.md` (nearest first), `CLAUDE.md`, `.github/copilot-instructions.md`, every
+`.github/instructions/*.instructions.md` whose `applyTo` fits (globs as in VS Code: `scripts/**/*.py` also fits `scripts/x.py`,
+`{a,b}` works), and the files it links to, one level deep, like Copilot reads them (an `AGENTS.md` link only into
+`.github/guidelines/`). Of a linked guideline only its `## Rules` section counts when it has one; an indented continuation line
+belongs to its rule. About 1500 tokens at most: each source keeps its first rules and names how many more it has.
+A rule may carry a check: `<!-- check: forbid "##vso\[" in scripts/**/*.py except scripts/ado.py -->` (or `require`);
+`aihub guidelines check` then notes the changed lines that break it. `aihub guidelines lint` (and `aihub doctor`) names what
+keeps rules from the agent: an `applyTo` that fits no file, a dead link, no `## Rules`, a rule over several lines, rules in a
+table, a guideline over about 600 words.
 
 `aihub guidelines show` always adds these rules (the defaults where team.yaml is silent), so every agent and every subagent
 contract gets them without the user asking. `aihub guidelines check` lists deviations on the changed lines as notes, never as
