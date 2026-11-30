@@ -225,6 +225,7 @@ export const USAGES: Record<string, Load> = {
   standup: async () => "aihub standup [--since yesterday|today|<duration>] [--json]   (3-5 lines of what I did, read-only)",
   handoff: async () =>
     `aihub handoff [--to <name>] [--clipboard] [--wiki [--wiki-page <path>]] [--json]   (my open work as a short note)\naihub handoff --new-chat [--id <story>] [--text "open questions, decisions" | --text-file <file>] [--json]   (a handoff for a new chat and the one line to paste there; local only)`,
+  budget: async () => (await import("../commands/budget.js")).BUDGET_USAGE,
   resume: async () => "aihub resume [--id <story>] [--json]   (the handoff of the previous chat and where the work stands now; local only)",
   jobs: async () => (await import("../commands/jobs.js")).JOBS_USAGE,
 };
@@ -292,6 +293,7 @@ export const EXAMPLES: Record<string, string> = {
   standup: "aihub standup",
   handoff: "aihub handoff --new-chat",
   resume: "aihub resume --id 4711",
+  budget: "aihub budget set 5%",
 };
 
 const PARSE_ERROR = /^(Unknown option|Option '[^']+' argument (missing|ambiguous)|Unexpected argument)/;

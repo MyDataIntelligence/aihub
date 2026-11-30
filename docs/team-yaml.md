@@ -109,6 +109,32 @@ A rule may carry a check: `<!-- check: forbid "##vso\[" in scripts/**/*.py excep
 keeps rules from the agent: an `applyTo` that fits no file, a dead link, no `## Rules`, a rule over several lines, rules in a
 table, a guideline over about 600 words.
 
+### Guidelines that ship with aihub (`guidelines.builtin`)
+
+aihub carries a generic guidelines set: python, logging, testing, azure-pipelines-yaml, yaml-configs, config-schemas,
+integration-tests and pull-requests. It names no files, modules or teams. It is on in the team.yaml that `aihub init` writes and in a repository without
+team.yaml; a team.yaml from before the set existed (no `guidelines.builtin`) keeps it off, and `aihub doctor` says once how
+to switch it on:
+
+```yaml
+guidelines:
+  builtin:
+    enabled: true         # false switches the set off
+    topics: []            # empty: every topic; or pick, e.g. [python, logging, testing]
+    names:                # optional
+      jsonHelper: "`read_json` (src/shared/json_tools.py)"
+      jsonHelperModule: src/shared/json_tools.py
+```
+
+- On, `aihub guidelines show` and `check` (and so every subagent contract) add the topics whose files are changed; a guideline
+  of the repository with the same topic name (`.github/guidelines/python.md`) wins, and `show` says so.
+- A rule names a thing with the team's value from `names`, else in general words ("the repository's shared JSON helper"). A
+  check marker that needs a name the team did not give is left out; the logger module comes from `guidelines.logging` or is
+  found in the repository. Every name is explained in the schema (`aihub team settings` shows them).
+- With `linters: [ruff]` the check runs Ruff with the set's extra rules (banned `logging.basicConfig` outside the logger
+  module, HTTP only through `names.httpClient`, a timeout on every request, no f-strings in log calls) through a temporary
+  config that extends the repository's own; findings count only on the changed lines, and nothing is written in the repository.
+
 `aihub guidelines show` always adds these rules (the defaults where team.yaml is silent), so every agent and every subagent
 contract gets them without the user asking. `aihub guidelines check` lists deviations on the changed lines as notes, never as
 a failure: `print()` or an own logging setup beside the team logger, a `raise` or error log that says what broke but not what

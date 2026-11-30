@@ -104,6 +104,7 @@ export const commands: Record<string, CommandFn> = {
   standup: lazy(() => import("./commands/standup.js")),
   handoff: lazy(() => import("./commands/handoff.js")),
   resume: lazy(() => import("./commands/resume.js")),
+  budget: lazy(() => import("./commands/budget.js")),
   jobs: lazy(() => import("./commands/jobs.js")),
 };
 
@@ -170,11 +171,24 @@ async function autopilotChoice(name: string, args: string[], e: AihubError, ctx:
 
 /** After a finished step: one suggestion to go on in a new chat when this one is big (never a failure, never a stop). */
 async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<void> {
-  // only after a step that can be a natural point: every other command loads nothing extra
-  if (!["commit", "pr", "comments", "story", "goal", "pipeline", "jobs"].includes(name)) return;
+  if (name === "budget" || args.includes("--help")) return;
+  // after every finished step (a natural point, or any command that changes something): the budget of the chat; after a
+  // natural point also the new-chat suggestion. A read only takes a chat budget's first reading (nothing when no budget is set).
+  // Never extra lines after --json: a program reads that output.
+  let natural = false;
+  try {
+    natural = ["commit", "pr", "comments", "story", "goal", "pipeline", "jobs"].includes(name) && (await import("./lib/newChat.js")).isNaturalPoint(name, args);
+    const step = natural || (isJournaled(name, args) && !args.includes("--json"));
+    const b = await import("./lib/budget.js");
+    if (!step) return void (await b.budgetBaseline(ctx));
+    for (const l of await b.budgetHint(ctx)) ctx.out(l);
+  } catch {
+    /* the budget is a convenience */
+  }
+  if (!natural) return;
   try {
     const m = await import("./lib/newChat.js");
-    if (m.isNaturalPoint(name, args)) for (const l of m.newChatHint(ctx)) ctx.out(l);
+    for (const l of m.newChatHint(ctx)) ctx.out(l);
   } catch {
     /* the suggestion is a convenience */
   }

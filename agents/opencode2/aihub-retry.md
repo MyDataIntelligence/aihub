@@ -10,77 +10,80 @@ permissions:
     resource: "git reset --hard*"
     effect: ask
   - action: shell
-    resource: "git push *--force*"
+    resource: "*git push *--force*"
     effect: deny
   - action: shell
-    resource: "git push -f*"
+    resource: "*git push -f*"
     effect: deny
   - action: shell
-    resource: "git push * -f*"
+    resource: "*git push * -f*"
     effect: deny
   - action: shell
-    resource: "git push * main"
+    resource: "*git push * main"
     effect: deny
   - action: shell
-    resource: "git push * main *"
+    resource: "*git push * main *"
     effect: deny
   - action: shell
-    resource: "git push * *:main"
+    resource: "*git push * *:main"
     effect: deny
   - action: shell
-    resource: "git push * master"
+    resource: "*git push * master"
     effect: deny
   - action: shell
-    resource: "git push * master *"
+    resource: "*git push * master *"
     effect: deny
   - action: shell
-    resource: "git push * *:master"
+    resource: "*git push * *:master"
     effect: deny
   - action: shell
-    resource: "git push * staging"
+    resource: "*git push * staging"
     effect: deny
   - action: shell
-    resource: "git push * staging *"
+    resource: "*git push * staging *"
     effect: deny
   - action: shell
-    resource: "git push * *:staging"
+    resource: "*git push * *:staging"
     effect: deny
   - action: shell
-    resource: "git push * release/*"
+    resource: "*git push * release/*"
     effect: deny
   - action: shell
-    resource: "git push * *:release/*"
+    resource: "*git push * *:release/*"
     effect: deny
   - action: shell
-    resource: "rm -rf /*"
+    resource: "*rm -rf /*"
     effect: deny
   - action: shell
-    resource: "rm -rf ~*"
+    resource: "*rm -rf ~*"
     effect: deny
   - action: shell
-    resource: "az * delete*"
+    resource: "*az * delete*"
     effect: deny
   - action: shell
-    resource: "az boards work-item delete*"
+    resource: "*az boards work-item delete*"
     effect: deny
   - action: shell
-    resource: "az pipelines variable-group delete*"
+    resource: "*az pipelines variable-group delete*"
     effect: deny
   - action: shell
     resource: "az repos pr update*"
     effect: allow
   - action: shell
-    resource: "curl *| sh*"
+    resource: "*curl *| sh*"
     effect: deny
   - action: shell
-    resource: "curl *|sh*"
+    resource: "*curl *|sh*"
     effect: deny
   - action: shell
-    resource: "curl *| bash*"
+    resource: "*curl *| bash*"
     effect: deny
   - action: shell
-    resource: "wget *| sh*"
+    resource: "*wget *| sh*"
     effect: deny
+  - action: external_directory
+    resource: "*"
+    effect: allow
   - action: read
     resource: "*"
     effect: allow
@@ -104,8 +107,8 @@ You do one job from the board that failed once. The caller gives the board, the 
 
 1. First `aihub jobs start --id <board> --job <job>`. If it answers "stays queued", report that line and stop.
 2. Read the reason first and do the task with the skill the task names; do not repeat what already failed.
-3. After each step one line of progress: `aihub jobs update --id <board> --job <job> --last "<what is true now>"`.
-4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
+3. After each step: `aihub jobs update --id <board> --job <job> --note "<fact, e.g. tests 12/12 green>"`.
+4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --checked "<per criterion: met / not met: why>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
 5. Active goal (`aihub goal show`): take the reasonable default (`chose: …`), do not ask. Ask only what you cannot decide: first `aihub jobs update --id <board> --job <job> --question "<the question>" --choices "a|b"`, then ask it with your question tool, never as plain chat text.
 6. Your last message is at most 3 lines: the result, the link, what is open.
 Never skip, deselect, delete or weaken a test to get green: fix the code, or report it as blocked.

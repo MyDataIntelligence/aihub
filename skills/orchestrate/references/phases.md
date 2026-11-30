@@ -3,7 +3,8 @@
 ## When a subagent pays off
 All four must be true, else do it yourself:
 - two or more parts that do not need each other's output;
-- each part is about 3 minutes of work or more, or waits long for tests or a Fabric run (its own repository alone is not enough);
+- each part waits minutes for tests, a pipeline or a Fabric run, or is much work in its own repository (its own repository alone is not enough);
+- never for short reading, searching, log or review parts: measured, subagents were about 2.5x slower for a review and 25x for a diagnosis, and 2.5x faster only for long test suites;
 - the parts share no key (the same repository, pull request, work item or Fabric workspace);
 - the contract is fixed, or the part only reads.
 

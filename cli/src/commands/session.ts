@@ -5,11 +5,12 @@ import { configHome } from "../lib/configHome.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import type { JobQuestion } from "../lib/jobs.js";
+import { budgetFile } from "../lib/budget.js";
 import { folderKey } from "../lib/newChat.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { answerValue } from "./jobs.js";
 
-const USAGE = "usage: aihub session status|answer --folder <dir> [--choice <n> | --text-file <file>] [--json]";
+const USAGE = "usage: aihub session status|answer --folder <dir> [--session <subagent session>] [--choice <n> | --text-file <file>] [--json]";
 
 interface AgentStatus {
   schema: 1;
@@ -20,6 +21,20 @@ interface AgentStatus {
   question?: JobQuestion;
   error?: string;
   last?: string;
+  updatedAt: string;
+  /** the subagents of this agent (opencode's subagent tool), newest first */
+  children?: ChildStatus[];
+}
+
+interface ChildStatus {
+  session: string;
+  agent?: string;
+  title?: string;
+  state: "running" | "waiting" | "done" | "error";
+  question?: JobQuestion;
+  error?: string;
+  last?: string;
+  startedAt: string;
   updatedAt: string;
 }
 
@@ -34,6 +49,16 @@ function readStatus(env: NodeJS.ProcessEnv, folder: string): AgentStatus | undef
   }
 }
 
+/** The budget note of the chat in `folder` (`<config home>/sessions/<key>.budget.json`), when a budget is set. */
+function readBudgetNote(env: NodeJS.ProcessEnv, folder: string): { level: string; limit: number; chatPercent?: number; monthPercent?: number; at: string } | undefined {
+  try {
+    const b = JSON.parse(readFileSync(budgetFile(env, folder), "utf8")) as { limit: number; state?: { level: string; chatPercent?: number; monthPercent?: number; at: string } };
+    return b.state ? { ...b.state, limit: b.limit } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * aihub session status --folder <dir>: what the agent of that folder is doing (working, waiting with its question, done, error).
  * aihub session answer --folder <dir> (--choice <n> | --text-file <file>): answers what it waits for, in its own session (a form
@@ -42,21 +67,41 @@ function readStatus(env: NodeJS.ProcessEnv, folder: string): AgentStatus | undef
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   if (sub !== "status" && sub !== "answer") throw new AihubError(USAGE);
-  const v = parse(rest, { folder: { type: "string" }, choice: { type: "string" }, "text-file": { type: "string" }, json: { type: "boolean" } }).values;
+  const v = parse(rest, { folder: { type: "string" }, session: { type: "string" }, choice: { type: "string" }, "text-file": { type: "string" }, json: { type: "boolean" } }).values;
   const folder = resolve(v.folder ?? ctx.cwd);
   const st = readStatus(ctx.env, folder);
   if (sub === "status") {
-    if (v.json) return void ctx.out(JSON.stringify(st ?? { schema: 1, directory: folder, state: null }));
-    return void ctx.out(st ? `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}` : "no agent status for this folder");
+    // the chat budget of the folder (no request: what the last reading of the chat noted), so the bar can show it next to the status
+    const budget = readBudgetNote(ctx.env, folder);
+    if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}) }));
+    const budgetLine = budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : [];
+    if (!st) return void ctx.out(["no agent status for this folder", ...budgetLine].join("\n"));
+    const kids = (st.children ?? []).filter((k) => k.state === "running" || k.state === "waiting");
+    const head = `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`;
+    const lines = kids.map((k) => `  ${k.state} ${k.agent ?? "subagent"}${k.title ? ` - ${k.title}` : ""}${k.question ? `: ${k.question.text} (aihub session answer --session ${k.session})` : ""}`);
+    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...budgetLine].join("\n"));
   }
   try {
     if (!st?.session) throw new AihubError(`no agent session known for ${folder} (the opencode 2.0 plugin writes it once the agent works there)`);
-    const a = answerValue(st.question, v.choice, v["text-file"]);
-    const r = answerSession(st.session, a.value, { choice: a.choice });
+    const now = new Date((ctx.now ?? Date.now)()).toISOString();
+    let next: AgentStatus;
+    let r: ReturnType<typeof answerSession>;
+    if (v.session && v.session !== st.session) {
+      // a subagent's question: answered in its own session, which runs again
+      const kid = st.children?.find((k) => k.session === v.session);
+      if (!kid) throw new AihubError(`--session ${v.session} is not a subagent of the agent in ${folder}; aihub session status --folder <dir> --json lists them under children`);
+      const a = answerValue(kid.question, v.choice, v["text-file"]);
+      r = answerSession(kid.session, a.value, { choice: a.choice });
+      const { question: _q, ...rest } = kid;
+      next = { ...st, children: st.children!.map((k) => (k.session === kid.session ? { ...rest, state: "running" as const, updatedAt: now } : k)) };
+    } else {
+      const a = answerValue(st.question, v.choice, v["text-file"]);
+      r = answerSession(st.session, a.value, { choice: a.choice });
+      next = { ...st, state: "working", updatedAt: now };
+      delete next.waitingFor;
+      delete next.question;
+    }
     const file = agentStatusFile(ctx.env, folder);
-    const next: AgentStatus = { ...st, state: "working", updatedAt: new Date((ctx.now ?? Date.now)()).toISOString() };
-    delete next.waitingFor;
-    delete next.question;
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(next) + "\n", "utf8");
     renameSync(tmp, file);

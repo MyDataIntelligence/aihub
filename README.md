@@ -31,7 +31,7 @@ Skills alone, without the installer: `npx skills add MyDataIntelligence/aihub -g
 (each skill folder is self-contained) to `~/.agents/skills`. The slash commands (`/pr`, `/review`, `/story-run`, ...) and the scoped opencode permission for the
 skills folder only come from `aihub skills install`, so use that for the full setup.
 
-Status: 1.0.0 (see [docs/releases/1.0.0.md](docs/releases/1.0.0.md)).
+Status: 2.0.0, version 1 (see [docs/releases/2.0.0.md](docs/releases/2.0.0.md)).
 
 ## Agents (optional)
 

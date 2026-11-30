@@ -160,7 +160,8 @@ export function yoloConfig(storiesDir?: string, agent?: string, model?: string):
     },
     // an agent's own rules win over the folder's (opencode 2.0: the aihub agent allows every command): the limits go into the
     // aihub agents here too, so they hold for them as well
-    agent: Object.fromEntries([...new Set([agent ?? "aihub", "aihub", "aihub-runner"])].map((a) => [a, { permission: { bash: Object.fromEntries(LIMIT_DENY.map((p) => [p, "deny"])) } }])),
+    // "*": allow first: should opencode take this block instead of the agent file's rules, nothing else may fall back to asking
+    agent: Object.fromEntries([...new Set([agent ?? "aihub", "aihub", "aihub-runner"])].map((a) => [a, { permission: { bash: { "*": "allow", ...Object.fromEntries(LIMIT_DENY.map((p) => [p, "deny"])) } } }])),
   };
 }
 

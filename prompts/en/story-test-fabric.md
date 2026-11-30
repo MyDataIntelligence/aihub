@@ -14,7 +14,7 @@ Test story #{{story.id}} per criterion in the workspace of the feature branch.
 - the workspace of the feature branch: {{workspace}}
 
 ## Do
-1. Find the workspace {{workspace}}. It does not exist: stop and say so.
+1. Find the workspace: {{workspace}}.{{#if wsUnknown}} Not known yet: `aihub fabric workspaces`, or let `aihub fabric run` pick it by the branch; dev/test only, never ACC/PRD.{{/if}} It does not exist: stop and say so.
 2. Sync the branch {{branch}} and run what "How tested" names (`aihub fabric run`, `aihub fabric sql`): independent items in one `aihub fabric run --item A --item B --wait`, only a step that needs another's result after it. After a copy aihub refreshes the SQL endpoint itself: no refresh notebook.
 3. Run the check per criterion: a query with the expected outcome, or the run.
 4. Record per criterion: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<outcome>"`.

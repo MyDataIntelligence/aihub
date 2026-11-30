@@ -29,11 +29,11 @@ interface Result {
 }
 
 const USAGE =
-  "usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name> (each may repeat) [--first | --all] [--until done|comment|vote] [--max 4m]";
+  "usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name> (each may repeat) [--first | --all] [--until done|comment|vote] [--max 100s]";
 
 /**
  * aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr N | --branch B | --id <story> (each may repeat)
- * [--first | --all] [--until done|comment|vote] [--max 4m] [--interval 30s] [--json]: waits in the foreground until there is an
+ * [--first | --all] [--until done|comment|vote] [--max 100s] [--interval 30s] [--json]: waits in the foreground until there is an
  * outcome the agent can act on (a run ended, a Fabric job ended, a comment or vote on the PR, a job on the story's board ended)
  * and prints it in one line. With several things (or --id: every open pull request of the story and every open job on its
  * board) they are followed side by side: one line per outcome as it comes; --all (the default) waits for every one, --first
@@ -63,7 +63,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (v.until && !prs.length && !branches.length && !v.id) throw new AihubError("--until is for --pr and --branch; a run waits until it ends");
   const until = (v.until ?? "done") as "done" | "comment" | "vote";
   // under the shell-tool limit of the agent clients (opencode: 300 s), so the agent gets an answer and calls again
-  const maxMs = parseDuration(v.max ?? "4m", 4 * 60_000, { flag: "--max", unitRequired: true });
+  // 100 s: under the shell timeout an agent sets itself (opencode 2.0, Terra: 120 s), so the answer and the card are never cut off
+  const maxMs = parseDuration(v.max ?? "100s", 100_000, { flag: "--max", unitRequired: true });
   // at most one REST call per 10 s per thing (the speed rules): a shorter --interval is raised to 10 s
   const intervalMs = Math.max(10_000, parseDuration(v.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true }));
   const watch = await import("../lib/watch.js");
@@ -97,15 +98,33 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const label = v.id ? `story ${v.id}` : `board ${v.board}`;
   if (!todo.length) return void ctx.out(v.json ? JSON.stringify({ done: true, what: label, failed: false, outcome: "nothing open" }) : `${label}: no open pull request or job to wait for`);
 
+  // a board in the wait: its status card follows every answer, so the user sees the whole board without asking
+  const jobBoard = todo.find((t): t is Extract<Thing, { kind: "job" }> => t.kind === "job")?.board;
+  const card = async () => {
+    if (!jobBoard || v.json) return;
+    const { cardText, view } = await import("../lib/jobs.js");
+    const { teamLanguage } = await import("../lib/language.js");
+    let lang: string | undefined;
+    try {
+      lang = teamLanguage((await import("../lib/team.js")).loadTeam((await import("../lib/git.js")).repoRoot(ctx.cwd)));
+    } catch {
+      lang = undefined;
+    }
+    const now = (ctx.now ?? Date.now)();
+    ctx.out(cardText(view(jobBoard, now), lang, now));
+  };
+
   // ---- one thing: the answer exactly as before --------------------------------------------------------------------------
   if (todo.length === 1) {
     const r = await waitOne(ctx, todo[0], { maxMs, intervalMs, until });
     if (r.reason === "timeout") {
       if (v.json) ctx.out(JSON.stringify({ done: false, what: r.what }));
-      throw new WaitAgain(`still waiting: nothing new on ${r.what} after ${Math.round(maxMs / 60000)} min; run the same aihub wait again`);
+      await card();
+      throw new WaitAgain(`still waiting: nothing new on ${r.what} after ${maxMs % 60_000 ? `${Math.round(maxMs / 1000)} s` : `${Math.round(maxMs / 60000)} min`}; run the same aihub wait again`);
     }
     if (r.reason === "error") throw new AihubError(`aihub wait stopped: ${r.message}`);
     ctx.out(v.json ? JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message }) : r.message);
+    await card();
     return;
   }
 
@@ -145,10 +164,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       return r;
     }),
   );
-  if (v.first ? answered.length : results.every((r) => r.reason !== "timeout")) return;
+  if (v.first ? answered.length : results.every((r) => r.reason !== "timeout")) return void (await card());
   const open = results.filter((r) => r.reason === "timeout").map((r) => r.what);
   if (v.json) for (const w of open) ctx.out(JSON.stringify({ done: false, what: w }));
-  throw new WaitAgain(`still waiting on ${open.join(", ")} after ${Math.round(maxMs / 60000)} min; run the same aihub wait again`);
+  await card();
+  throw new WaitAgain(`still waiting on ${open.join(", ")} after ${maxMs % 60_000 ? `${Math.round(maxMs / 1000)} s` : `${Math.round(maxMs / 60000)} min`}; run the same aihub wait again`);
 }
 
 function keyOf(t: Thing): string {

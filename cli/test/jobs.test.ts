@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { addJob, boardText, heartbeat, MIN_FREE_BYTES, readJob, resetHeartbeat, setState, STALE_FABRIC_MS, STALE_MS, STALE_READ_MS, staleMsFor, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
+import { addJob, boardText, cardText, heartbeat, MIN_FREE_BYTES, readJob, resetHeartbeat, setState, STALE_FABRIC_MS, STALE_MS, STALE_READ_MS, staleMsFor, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch } from "./helpers.js";
 
@@ -256,5 +256,107 @@ describe("jobs board: the notes of a job", () => {
     expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--details-file", join(dir, "nope.md")], ctx)).not.toBe(0);
     expect(await main(["jobs", "clear", "--board", "diag"], ctx)).toBe(0);
     expect(existsSync(j.details)).toBe(false);
+  });
+  it("done --details keeps notes given as text, so a subagent never writes a file outside the project (D3: that asked a permission nobody answered)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "diag", "--task", "diagnose job 2", "--agent", "aihub-diagnose", "--start"], ctx)).toBe(0);
+    expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--result", "a typo in the step (zeker)", "--details", "ran: aihub pipeline logs --failed --run 472\n\nline 12: Error: unknown option"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "list", "--board", "diag", "--json"], ctx)).toBe(0);
+    const j = JSON.parse(lines.join("")).jobs[0];
+    expect(j.details.startsWith(dir)).toBe(true);
+    expect(readFileSync(j.details, "utf8")).toBe("ran: aihub pipeline logs --failed --run 472\n\nline 12: Error: unknown option");
+  });
+});
+
+describe("jobs board: reading jobs share a key", () => {
+  it("three aihub-diagnose jobs on repo:test-project run at once; a writer still waits for them, and they for a writer", () => {
+    const b = board();
+    // a subagent starts its own job (aihub jobs start = setState running)
+    for (const n of [1, 2, 3]) {
+      const { job } = addJob(b, { task: `diagnose job ${n}`, agent: "aihub-diagnose", key: "repo:test-project" }, NOW, BIG);
+      expect(setState(b, job.id, "running", {}, NOW, BIG).started).toBe(true);
+    }
+    addJob(b, { task: "fix test-project", agent: "aihub-repo", key: "repo:test-project" }, NOW, BIG);
+    expect(setState(b, "T4", "running", {}, NOW, BIG).held).toBe("repo:test-project is busy with T1");
+    const c = board();
+    addJob(c, { task: "fix test-project", agent: "aihub-repo", key: "repo:test-project" }, NOW, BIG);
+    setState(c, "T1", "running", {}, NOW, BIG);
+    addJob(c, { task: "diagnose job 1", agent: "aihub-diagnose", key: "repo:test-project" }, NOW, BIG);
+    expect(setState(c, "T2", "running", {}, NOW, BIG).held).toBe("repo:test-project is busy with T1");
+  });
+});
+
+
+describe("jobs card: the board for the user, unasked", () => {
+  it("at most 8 lines in the team language: counts and minutes, what needs the user first, the repository, the last fact, what comes next", () => {
+    const b = board();
+    addJob(b, { task: "orders module", agent: "aihub-repo", key: "repo:test-project" }, NOW, BIG);
+    addJob(b, { task: "PR text", agent: "aihub-pr-text" }, NOW, BIG);
+    addJob(b, { task: "billing module", agent: "aihub-repo", key: "repo:test-developers" }, NOW, BIG);
+    for (let i = 4; i <= 9; i++) addJob(b, { task: `part ${i}`, agent: "aihub-repo" }, NOW, BIG);
+    setState(b, "T1", "running", {}, NOW, BIG);
+    setState(b, "T1", undefined, { last: "tests 136/136 green" }, NOW + 60_000, BIG);
+    setState(b, "T2", "running", {}, NOW, BIG);
+    setState(b, "T2", "done", { last: "pr.md written" }, NOW + 120_000, BIG);
+    setState(b, "T3", "running", {}, NOW, BIG);
+    setState(b, "T3", "waiting", { question: { text: "Which branch: main or staging?", kind: "question" } }, NOW + 30_000, BIG);
+    const nl = cardText(view(b, NOW + 14 * 60_000), "nl", NOW + 14 * 60_000).split("\n");
+    expect(nl.length).toBeLessThanOrEqual(8);
+    expect(nl[0]).toBe("Bord test: 1/9 klaar · 1 bezig · 1 wacht op jou · 6 in de rij · 14 min");
+    expect(nl[1]).toBe("? T3 test-developers: billing module — Which branch: main or staging? (14 min)");
+    expect(nl[2]).toBe("⟳ T1 test-project: orders module — tests 136/136 green (14 min)");
+    expect(nl.at(-1)).toBe("(+3) Volgende: T3 wacht op jouw antwoord");
+    const en = cardText(view(b, NOW + 14 * 60_000), "en", NOW + 14 * 60_000);
+    expect(en.split("\n")[0]).toBe("Board test: 1/9 done · 1 running · 1 waiting for you · 6 queued · 14 min");
+  });
+
+  it("all done: the time of the board, and the next step is putting the results together; update --note is --last", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "card", "--task", "repo-a: build", "--key", "repo:repo-a", "--start"], ctx)).toBe(0);
+    expect(await main(["jobs", "update", "--board", "card", "--job", "T1", "--note", "pushed 70e7838"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "card", "--board", "card"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("⟳ T1 repo-a: repo-a: build — pushed 70e7838");
+    expect(await main(["jobs", "done", "--board", "card", "--job", "T1", "--result", "pushed 70e7838"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "card", "--board", "card"], ctx)).toBe(0);
+    expect(lines.join("\n")).toMatch(/^Board card: 1\/1 done · \d+s\n✓ T1 repo-a: repo-a: build — pushed 70e7838 \(\d+s\)\nNext: all done: put the results together$/);
+  });
+});
+
+describe("jobs criteria: word for word to the subagent (G10: a summary lost 'at least six test files')", () => {
+  it("add --criteria-file keeps them as written; start prints them; done without --checked says so and the card shows it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const crit = join(dir, "contract-part.md");
+    writeFileSync(crit, "1. At least six test files in tests/orders/.\n2. 24 tests per package, not 24 together.\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "crit", "--task", "orders: tests", "--agent", "aihub-repo", "--criteria-file", crit], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "start", "--board", "crit", "--job", "T1"], ctx)).toBe(0);
+    const started = lines.join("\n");
+    expect(started).toContain("criteria (word for word; meet every one");
+    expect(started).toContain("  1. At least six test files in tests/orders/.");
+    expect(started).toContain("  2. 24 tests per package, not 24 together.");
+    lines.length = 0;
+    expect(await main(["jobs", "done", "--board", "crit", "--job", "T1", "--result", "tests added"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("note: T1 has criteria and no --checked");
+    lines.length = 0;
+    expect(await main(["jobs", "card", "--board", "crit"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("T1 orders: tests — tests added · criteria not checked");
+    expect(await main(["jobs", "update", "--board", "crit", "--job", "T1", "--checked", "1 met (6 files); 2 met (24 per package)"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "list", "--board", "crit", "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines.join("")).jobs[0]).toMatchObject({ criteria: "1. At least six test files in tests/orders/.\n2. 24 tests per package, not 24 together.", checked: "1 met (6 files); 2 met (24 per package)" });
+  });
+
+  it("criteria that are too long are refused with what to do", () => {
+    const b = board();
+    expect(() => addJob(b, { task: "x", criteria: "c".repeat(9000) }, NOW, BIG)).toThrow(/at most 8000: give only this part's criteria/);
   });
 });

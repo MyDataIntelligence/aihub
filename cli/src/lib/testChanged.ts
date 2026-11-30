@@ -1,4 +1,4 @@
-import { countsOf, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
+import { countsOf, localRuns, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
 import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync } from "node:fs";
@@ -23,6 +23,8 @@ export interface TestsConfig {
   map?: { source: string | string[]; tests: string | string[] }[];
   /** dbt projects: how the changed models are tested (see DbtTestsConfig) */
   dbt?: DbtTestsConfig;
+  /** the whole suite, only where the team wants it: once per commit, before a pull request to one of these branches */
+  wholeSuite?: { command: string; beforePrTo?: string[] };
 }
 
 export interface TestPlan {
@@ -40,6 +42,7 @@ export interface TestPlan {
 const PY_TEST = /(^|\/)(test_[^/]+|[^/]+_test)\.py$/i;
 const JS_TEST = /\.(test|spec)\.[cm]?[jt]sx?$/i;
 const isTest = (p: string): boolean => PY_TEST.test(p) || JS_TEST.test(p) || /(^|\/)__tests__\//.test(p);
+const CONFIG = /\.(ya?ml|json|sql|toml)$/i;
 const CODE = /\.(py|[cm]?[jt]sx?)$/i;
 const arr = (v: string | string[] | undefined): string[] => (Array.isArray(v) ? v : v ? [v] : []);
 
@@ -61,6 +64,9 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Does this test file import the changed module? (`import a.b.mod`, `from a.b import mod`, `from "./mod"`.) */
 function importsModule(text: string, changed: string): boolean {
   const m = esc(stem(changed));
+  // a package's __init__.py: only a test that imports the package itself (`from scripts import x`, `import scripts`), not every
+  // test under it (`from scripts.functions.x import y` named the whole suite on the work laptop)
+  if (/(^|\/)__init__\.py$/i.test(changed)) return new RegExp(`(^|\\n)\\s*(from\\s+([\\w]+\\.)*${m}\\s+import|import\\s+([\\w]+\\.)*${m}(?![\\w.]))`).test(text);
   if (/\.py$/i.test(changed)) return new RegExp(`(^|\\n)\\s*(from\\s+[\\w.]*\\b${m}\\b[\\w.]*\\s+import|import\\s+[\\w.]*\\b${m}\\b|from\\s+[\\w.]+\\s+import\\s+[^\\n]*\\b${m}\\b)`).test(text);
   return new RegExp(`(from|require\\(|import\\()\\s*['"][^'"]*[/.]${m}(\\.[cm]?[jt]sx?)?['"]`).test(text);
 }
@@ -83,6 +89,7 @@ export function planTests(
       for (const t of allFiles.filter((x) => anyGlob(arr(rule.tests), x))) (add(t, f), (any = true));
     }
     if (isTest(f)) (add(f, f), (any = true));
+    else if (/(^|\/)tests?\/(.+\/)?__init__\.py$/i.test(f)) continue; // a test folder's __init__.py: no test of its own
     else if (CODE.test(f)) {
       const s = stem(f);
       const isPy = /\.py$/i.test(f);
@@ -93,7 +100,12 @@ export function planTests(
         const byName = isPy ? names.some((n) => bn === n.toLowerCase()) : names.some((n) => bn.startsWith(n.toLowerCase() + "."));
         if (byName || importsModule(read(t), f)) (add(t, f), (any = true));
       }
-    } else continue; // docs, config: no test belongs to them
+    } else if (CONFIG.test(f)) {
+      // a YAML, JSON, SQL or TOML file: the tests that name it (a validator test that loads jobs/orders.yaml)
+      const name = basename(f).toLowerCase();
+      for (const t of testFiles) if (read(t).toLowerCase().includes(name)) (add(t, f), (any = true));
+      if (!any) continue; // config without a test of its own: nothing to run, and nothing to report
+    } else continue; // docs: no test belongs to them
     if (!any) unmapped.push(f);
   }
   const tests = [...found].map(([file, forSet]) => ({ file, for: [...forSet].sort() })).sort((a, b) => a.file.localeCompare(b.file));
@@ -108,6 +120,25 @@ export function commandsFor(files: string[], template?: string): string[] {
   const py = files.filter((f) => /\.py$/i.test(f));
   const js = files.filter((f) => !/\.py$/i.test(f));
   return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(js.length ? [`npx vitest run ${js.map(q).join(" ")}`] : [])];
+}
+
+/** Test runners a repository's own pre-commit hook starts: aihub commit triggers it, so the agent does not run them again. */
+const TEST_RUNNER = /\b(pytest|vitest|jest|tox|nox|npm (run )?test|yarn test|pnpm test|dotnet test|go test|mvn test|gradlew? test)\b/i;
+
+/** The hook file that runs tests on every commit (pre-commit framework, husky or a plain git hook), or undefined. */
+export function testsInCommitHook(root: string): string | undefined {
+  const cands = [".pre-commit-config.yaml", ".husky/pre-commit", ".githooks/pre-commit"];
+  try {
+    const hooks = git(root, ["rev-parse", "--git-path", "hooks"], { allowFail: true }).trim();
+    if (hooks) cands.push(join(hooks.startsWith(root) ? hooks.slice(root.length + 1) : hooks, "pre-commit"));
+  } catch {
+    /* no git: only the files in the work tree */
+  }
+  for (const c of cands) {
+    const text = readSome(root, c) || (existsSync(c) ? readSome("", c) : "");
+    if (text && TEST_RUNNER.test(text)) return c.replace(/\\/g, "/");
+  }
+  return undefined;
 }
 
 /** Committed since the merge base, plus uncommitted and untracked, minus deleted files. */
@@ -161,7 +192,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     if (plan.tests.length) {
       lines.push(`tests to run (${plan.tests.length}):`, ...plan.tests.map((t) => `  ${t.file}  (for ${t.for.join(", ")})`));
       lines.push(...plan.commands.map((c) => `command: ${c}`));
-    } else if (!dbt.length) lines.push("no tests map to the changed files: run nothing locally, the pipeline runs the full suite");
+    } else if (!dbt.length) lines.push(`no test belongs to these ${changed.length} changed file(s): run no tests now, and never the whole suite (the pipeline runs it)`);
     for (const d of dbt) {
       lines.push(`dbt project ${d.project} (${d.route === "other" ? "local adapter" : `Fabric ${d.route}`}): ${d.changed.length} changed node(s), ${d.downstream} downstream model(s)`);
       if (d.command) lines.push(`command: ${d.command}`);
@@ -170,9 +201,20 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     if (plan.unmapped.length) lines.push(`no test found for: ${plan.unmapped.join(", ")} (add tests.map in team.yaml, or write the test)`);
   }
   const runnable = [...plan.commands, ...dbt.filter((d) => d.command && !d.needsWorkspace).map((d) => d.command!)];
+  // the whole suite only where team.yaml asks for it (tests.wholeSuite.beforePrTo), once per commit
+  const whole = cfg.wholeSuite?.command && (cfg.wholeSuite.beforePrTo ?? []).some((b) => b.toLowerCase() === target.toLowerCase()) ? cfg.wholeSuite.command : undefined;
+  if (whole) {
+    const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
+    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
+    const done = localRuns(root, branch).some((r) => r.command === whole && r.head === head && r.exit === 0);
+    if (!o.json) lines.push(done ? `whole suite (team.yaml tests.wholeSuite, before a PR to ${target}): already passed on this commit, not again` : `whole suite (team.yaml tests.wholeSuite, before a PR to ${target}): once on this commit: ${whole}`);
+    if (!done) runnable.push(whole);
+  }
+  const hook = testsInCommitHook(root);
+  if (hook && !o.json) lines.push(`note: the repository's pre-commit hook runs tests itself (${hook}); aihub commit starts it, so do not run them again by hand`);
   const runs: LocalRun[] = [];
   if (o.run && runnable.length) {
-    // each outcome is kept for the PR (lib/localTests.ts): pr create / pr update put it in the test table, honestly as a local run
+    // each outcome is kept on this PC (lib/localTests.ts) for aihub itself (tests.wholeSuite once per commit); never in the PR
     const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
     const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
     for (const c of runnable) {
@@ -189,7 +231,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
         throw new AihubError(`tests failed (exit ${code}): ${c}`);
       }
     }
-    if (!o.json) lines.push(`changed tests passed (${runs.map((r) => outcomeOf(r, false)).join("; ")}); kept for the PR: aihub pr create / pr update put it in the test table`);
+    if (!o.json) lines.push(`changed tests passed (${runs.map((r) => outcomeOf(r, false)).join("; ")}); this is for you, not for the PR (its test table holds only functional tests)`);
   }
   // a test switched off to get green is a fact the agent and the user see (it stops nothing)
   const off = switchedOffIn(root, { base });

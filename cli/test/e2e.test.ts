@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
@@ -193,7 +193,7 @@ describe("team prompts", () => {
     mkdirSync(join(repo, TEAM_PROMPT_DIR), { recursive: true });
     writeFileSync(join(repo, TEAM_PROMPT_DIR, "story-test-fabric.md"), "---\ntitle: Test op Fabric (team)\n---\nTest #{{story.id}} in {{workspace}}.\n");
     expect(findPrompt(s, "story-test-fabric", { set: t.set }).source).toBe("team");
-    expect((await renderPrompt(t.ctx, s, "story-test-fabric", 101)).text).toBe("Test #101 in de workspace van de featurebranch (team.yaml noemt er geen).\n");
+    expect((await renderPrompt(t.ctx, s, "story-test-fabric", 101)).text).toBe("Test #101 in de Fabric-workspace van de featurebranch.\n");
     savePrompt(s, 101, "story-test-fabric", "Eigen prompt voor #101.");
     const own = await renderPrompt(t.ctx, s, "story-test-fabric", 101);
     expect([own.source, own.text, own.title]).toEqual(["story", "Eigen prompt voor #101.\n", "Test op Fabric (team)"]);
@@ -321,6 +321,28 @@ describe("the options of Run End to End and bugs", () => {
     expect(conditionals(t, { x: false, y: true })).toBe("a\nb and y.\n");
     expect(runOptions({}, true)).toEqual({ planFirst: false, fabric: true, setActive: false, draft: false, anyway: false });
     expect(runOptions({ planFirst: "false", fabric: "true" }, false)).toMatchObject({ planFirst: false, fabric: true });
+    // a workspace aihub could not find is no ban on Fabric: only the user's own choice is
+    expect(runOptions({}, false).fabric).toBe(true);
+    expect(runOptions({ fabric: false }, true).fabric).toBe(false);
+  });
+
+  it("no workspace known (started outside the set): never 'Draai niets op Fabric', the agent looks the workspace and the repositories up; --no-fabric still bans it", async () => {
+    const t = world();
+    const s = t.s();
+    s.teamCfg = { language: "nl" } as never;
+    const r = await renderPrompt(t.ctx, s, "story-run", 101);
+    expect(r.options.fabric).toBe(true);
+    expect(r.text).not.toContain("Draai niets op Fabric");
+    expect(r.text).toContain("zoek hem zelf op met `aihub fabric workspaces`");
+    expect(r.text).toContain("nooit ACC/PRD");
+    const off = await renderPrompt(t.ctx, s, "story-run", 101, { fabric: false });
+    expect(off.text).toContain("Draai niets op Fabric.");
+    // started from the home folder: no set, no repository
+    rmSync(join(t.set, ".aihub-set.json"));
+    t.ctx.cwd = t.empty;
+    const home = { ...s, root: undefined } as never;
+    const fromHome = await renderPrompt(t.ctx, home, "story-run", 101);
+    expect(fromHome.text).toContain("dit venster is geen repo): zoek ze zelf op met `aihub story context --id 101`");
   });
 
   it("the dialog's options from the run state fill story-run; the PR choice fills story-pr", async () => {
@@ -468,7 +490,7 @@ describe("the Fabric workspace as a field", () => {
     s.teamCfg = { language: "en" } as never;
     const r = await renderPrompt(t.ctx, s, "story-test-fabric", 101);
     expect(r.fabricWorkspace).toBeNull();
-    expect(r.workspace).toBe("the workspace of the feature branch (team.yaml names none)");
+    expect(r.workspace).toBe("the Fabric workspace of the feature branch");
   });
 });
 

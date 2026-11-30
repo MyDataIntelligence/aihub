@@ -56,6 +56,10 @@ export interface Job {
   reason?: string;
   /** what is still to do */
   todo?: string;
+  /** the acceptance criteria and hard requirements of this part, word for word from the story, the contract or the user (never a summary): `jobs start` prints them */
+  criteria?: string;
+  /** the subagent's word per criterion at done ("1 met; 2 met; 3 not met: only 5 test files") */
+  checked?: string;
   link?: string;
   /** where the work runs, so a click can open it: the opencode session id of the subagent, or a terminal name */
   session?: string;
@@ -122,14 +126,17 @@ const jobFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.json`);
 const detailsFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.details.md`);
 
 /** Copies the notes of a job beside its file (at most DETAILS_MAX) and returns where they are. */
-function keepDetails(b: Board, id: string, from: string): string {
+function keepDetails(b: Board, id: string, from: string | undefined, inline?: string): string {
   let text: string;
-  try {
-    text = readFileSync(from, "utf8");
-  } catch (e) {
-    throw new AihubError(`--details-file ${from}: ${(e as Error).message}`);
+  if (inline !== undefined) text = inline.replace(/\\n/g, "\n");
+  else {
+    try {
+      text = readFileSync(from as string, "utf8");
+    } catch (e) {
+      throw new AihubError(`--details-file ${from}: ${(e as Error).message}; or give the notes as text with --details "<notes>" (no file needed)`);
+    }
   }
-  if (text.length > DETAILS_MAX) text = `${text.slice(0, DETAILS_MAX)}\n\n(cut at ${DETAILS_MAX / 1024} KB; the rest is in ${from})\n`;
+  if (text.length > DETAILS_MAX) text = `${text.slice(0, DETAILS_MAX)}\n\n(cut at ${DETAILS_MAX / 1024} KB${from ? `; the rest is in ${from}` : ""})\n`;
   const to = detailsFile(b, id);
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, text, "utf8");
@@ -247,8 +254,10 @@ export function whyNot(job: Job, all: Job[], m: Machine, throttle: Throttle | un
   const open = (job.after ?? []).filter((a) => all.find((x) => x.id === a)?.state !== "done");
   if (open.length) return `after ${open.join(", ")}`;
   const running = all.filter((x) => x.id !== job.id && x.state === "running" && !isStale(x, now));
+  // two reading jobs (diagnose, research, review, PR text) share a key safely: only a writer holds it
+  const reads = (j: Job) => LIGHT_AGENTS.includes(j.agent ?? "");
   if (job.key) {
-    const holder = running.find((x) => x.key === job.key);
+    const holder = running.find((x) => x.key === job.key && !(reads(x) && reads(job)));
     if (holder) return `${job.key} is busy with ${holder.id}`;
   }
   if (m.freeBytes < MIN_FREE_BYTES) return `low memory: ${(m.freeBytes / 1024 ** 3).toFixed(1)} GB free`;
@@ -272,6 +281,8 @@ export interface AddOpts {
   todo?: string;
   session?: string;
   start?: boolean;
+  /** the criteria word for word (`--criteria` or `--criteria-file`) */
+  criteria?: string;
 }
 
 export interface Change {
@@ -292,7 +303,9 @@ export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachi
   // the folder is checked here, once: a subagent then gets it from `jobs start` and never types a long path (a garbled one hung)
   const folder = o.folder ? resolve(o.folder) : undefined;
   if (folder && !existsSync(folder)) throw new AihubError(`--folder ${o.folder} does not exist; give the repository folder of the set (aihub status lists them)`);
-  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, ...(folder ? { folder } : {}), after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
+  const criteria = o.criteria?.trim() || undefined;
+  if (criteria && criteria.length > CRITERIA_MAX) throw new AihubError(`--criteria has ${criteria.length} characters, at most ${CRITERIA_MAX}: give only this part's criteria, word for word, or point to the contract (--criteria-file contract-<id>.md with only this part's section)`);
+  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, ...(folder ? { folder } : {}), after: o.after?.length ? o.after : undefined, todo: o.todo, ...(criteria ? { criteria } : {}), session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
   const id = claimId(b, o.job, base);
   const job: Job = { ...base, id, rev: 1 };
   // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it
@@ -312,6 +325,10 @@ export interface UpdateOpts {
   question?: JobQuestion;
   /** a file with the subagent's notes: copied beside the job file (the subagent's own copy may be temporary) */
   detailsFile?: string;
+  /** at done: the subagent's word per criterion */
+  checked?: string;
+  /** the notes as text (`--details`): aihub writes them beside the job, so a subagent never writes a file outside the project (that asked a permission nobody answered) */
+  details?: string;
   /** the rev the writer read; when the job has a newer one, nothing is written and the writer is told what changed */
   rev?: number;
   /** the job of the writer (AIHUB_JOB of a subagent): it may change only that job; absent = the orchestrator or the user */
@@ -360,7 +377,9 @@ function applyChange(b: Board, id: string, old: Job, state: JobState | undefined
   if (o.session !== undefined) next.session = o.session || undefined;
   if (o.question !== undefined) next.question = o.question;
   if (o.reason !== undefined) next.reason = o.reason || undefined;
-  if (o.detailsFile !== undefined) next.details = keepDetails(b, id, o.detailsFile);
+  if (o.checked !== undefined) next.checked = o.checked.replace(/\s+/g, " ").trim().slice(0, 1000) || undefined;
+  if (o.details !== undefined) next.details = keepDetails(b, id, undefined, o.details);
+  else if (o.detailsFile !== undefined) next.details = keepDetails(b, id, o.detailsFile);
   let change: Change = { job: next };
   if (state === "running" && old.state !== "running") {
     const why = whyNot(next, readJobs(b), m, readThrottle(b, now), now);
@@ -471,4 +490,64 @@ export function boardText(v: BoardView): string {
   const stale = staleJobs.map((j) => `${j.id} (${staleMsFor(j) / 60_000} min)`);
   const staleLine = stale.length ? [`stale ${stale.join(", ")}: no update for that long; start each again (aihub-retry) or aihub jobs done --job <job> --failed --reason "...", then go on`] : [];
   return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...staleLine, ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
+}
+
+export const CRITERIA_MAX = 8000;
+
+/** What `jobs start` and `jobs done` say about a job's criteria: printed word for word, never summarised. */
+export function criteriaLines(j: Job, at: "start" | "done"): string[] {
+  if (!j.criteria) return [];
+  if (at === "start") return ["criteria (word for word; meet every one, numbers and names exactly; at done say per criterion: --checked \"1 met; 2 not met: <why>\"):", ...j.criteria.split(/\r?\n/).map((l) => `  ${l}`)];
+  return j.checked ? [] : [`note: ${j.id} has criteria and no --checked: say per criterion whether it is met (aihub jobs update --job ${j.id} --checked "1 met; 2 met"), the orchestrator compares them`];
+}
+
+const CARD_ROWS = 6;
+const SYMBOL: Record<string, string> = { done: "✓", running: "⟳", queued: "…", waiting: "?", failed: "✗", stale: "!" };
+const mins = (s: number | undefined) => (s === undefined ? "" : s < 60 ? `${s}s` : `${Math.round(s / 60)} min`);
+
+/**
+ * The status card of a board for the user, at most 8 lines, in the team language: one head with the counts and the minutes
+ * since the first start, one line per job (what needs the user first, then failed, stale, running, queued, the newest done)
+ * with its repository, title, last line and time, and what comes next. The orchestrator shows it as it is, unasked: when it
+ * starts subagents, when a job is done, fails or waits, and at the end of every turn while jobs run.
+ */
+export function cardText(v: BoardView, lang: string | undefined, now: number): string {
+  const nl = lang === "nl";
+  if (!v.jobs.length) return nl ? `Bord ${v.board}: nog geen taken` : `Board ${v.board}: no jobs yet`;
+  const c = (k: string) => v.counts[k] ?? 0;
+  const total = v.jobs.length;
+  const starts = v.jobs.filter((j) => j.startedAt).map((j) => Date.parse(j.startedAt!));
+  const open = v.jobs.some((j) => j.shown !== "done" && j.shown !== "failed");
+  const end = open ? now : Math.max(...v.jobs.map((j) => Date.parse(j.updatedAt)));
+  const elapsed = starts.length ? Math.max(0, Math.round((end - Math.min(...starts)) / 1000)) : undefined;
+  const parts = nl
+    ? [`${c("done")}/${total} klaar`, c("running") && `${c("running")} bezig`, c("waiting") && `${c("waiting")} wacht op jou`, c("queued") && `${c("queued")} in de rij`, c("failed") && `${c("failed")} mislukt`, c("stale") && `${c("stale")} zonder teken van leven`]
+    : [`${c("done")}/${total} done`, c("running") && `${c("running")} running`, c("waiting") && `${c("waiting")} waiting for you`, c("queued") && `${c("queued")} queued`, c("failed") && `${c("failed")} failed`, c("stale") && `${c("stale")} without a sign of life`];
+  const head = `${nl ? "Bord" : "Board"} ${v.board}: ${parts.filter(Boolean).join(" · ")}${elapsed !== undefined ? ` · ${mins(elapsed)}` : ""}`;
+  const rank: Record<string, number> = { waiting: 0, failed: 1, stale: 2, running: 3, queued: 4, done: 5 };
+  const sorted = [...v.jobs].sort((a, b) => (rank[a.shown] ?? 9) - (rank[b.shown] ?? 9) || (a.shown === "done" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : num(a.id) - num(b.id)));
+  const rows = sorted.slice(0, CARD_ROWS).map((j) => {
+    const repo = j.key?.startsWith("repo:") ? `${j.key.slice(5)}: ` : "";
+    const unchecked = j.shown === "done" && j.criteria && !j.checked ? (nl ? " · criteria niet nagelopen" : " · criteria not checked") : "";
+    const tail = (j.shown === "waiting" ? (j.question?.text ?? j.reason) : j.shown === "queued" ? (j.reason ?? j.last) : (j.last ?? j.reason)) ?? "";
+    const time = j.seconds !== undefined ? ` (${mins(j.seconds)})` : "";
+    return `${SYMBOL[j.shown] ?? "-"} ${j.id} ${repo}${cut(j.task, 40)}${tail ? ` — ${cut(tail, 60)}` : ""}${unchecked}${time}`;
+  });
+  const hidden = total - rows.length;
+  const waiting = v.jobs.filter((j) => j.shown === "waiting");
+  const failed = v.jobs.filter((j) => j.shown === "failed");
+  const stale = v.jobs.filter((j) => j.shown === "stale");
+  const running = v.jobs.filter((j) => j.shown === "running");
+  const queued = v.jobs.filter((j) => j.shown === "queued");
+  const ids = (l: typeof v.jobs) => l.map((j) => j.id).join(", ");
+  const next = waiting.length
+    ? nl ? `${ids(waiting)} wacht op jouw antwoord` : `${ids(waiting)} waits for your answer`
+    : failed.length || stale.length
+      ? nl ? `${ids([...failed, ...stale])} opnieuw (aihub-retry) of als open punt melden` : `${ids([...failed, ...stale])} again (aihub-retry) or report as an open point`
+      : running.length
+        ? nl ? `wachten op ${ids(running)}${queued.length ? `, daarna ${ids(queued)}` : ""}` : `waiting for ${ids(running)}${queued.length ? `, then ${ids(queued)}` : ""}`
+        : queued.length
+          ? nl ? `${ids(queued)} starten` : `start ${ids(queued)}`
+          : nl ? "alles klaar: de resultaten samenvoegen" : "all done: put the results together";
+  return [head, ...rows, `${hidden > 0 ? `(+${hidden}) ` : ""}${nl ? "Volgende" : "Next"}: ${next}`].join("\n");
 }

@@ -5,16 +5,85 @@ model: "{{aihub.model.cheap}}"
 permissions:
   - action: shell
     resource: "*"
-    effect: ask
-  - action: shell
-    resource: "aihub *"
     effect: allow
   - action: shell
-    resource: "git *"
+    resource: "git reset --hard*"
+    effect: ask
+  - action: shell
+    resource: "*git push *--force*"
+    effect: deny
+  - action: shell
+    resource: "*git push -f*"
+    effect: deny
+  - action: shell
+    resource: "*git push * -f*"
+    effect: deny
+  - action: shell
+    resource: "*git push * main"
+    effect: deny
+  - action: shell
+    resource: "*git push * main *"
+    effect: deny
+  - action: shell
+    resource: "*git push * *:main"
+    effect: deny
+  - action: shell
+    resource: "*git push * master"
+    effect: deny
+  - action: shell
+    resource: "*git push * master *"
+    effect: deny
+  - action: shell
+    resource: "*git push * *:master"
+    effect: deny
+  - action: shell
+    resource: "*git push * staging"
+    effect: deny
+  - action: shell
+    resource: "*git push * staging *"
+    effect: deny
+  - action: shell
+    resource: "*git push * *:staging"
+    effect: deny
+  - action: shell
+    resource: "*git push * release/*"
+    effect: deny
+  - action: shell
+    resource: "*git push * *:release/*"
+    effect: deny
+  - action: shell
+    resource: "*rm -rf /*"
+    effect: deny
+  - action: shell
+    resource: "*rm -rf ~*"
+    effect: deny
+  - action: shell
+    resource: "*az * delete*"
+    effect: deny
+  - action: shell
+    resource: "*az boards work-item delete*"
+    effect: deny
+  - action: shell
+    resource: "*az pipelines variable-group delete*"
+    effect: deny
+  - action: shell
+    resource: "az repos pr update*"
     effect: allow
   - action: shell
-    resource: "rm -rf*"
-    effect: ask
+    resource: "*curl *| sh*"
+    effect: deny
+  - action: shell
+    resource: "*curl *|sh*"
+    effect: deny
+  - action: shell
+    resource: "*curl *| bash*"
+    effect: deny
+  - action: shell
+    resource: "*wget *| sh*"
+    effect: deny
+  - action: external_directory
+    resource: "*"
+    effect: allow
   - action: read
     resource: "*"
     effect: allow
@@ -39,11 +108,11 @@ You diagnose one red run from one log source and report; you change nothing. The
    - Robot: `aihub robot logs --run <id>`
    - Fabric or Spark: `aihub fabric failures --item <item>` (the failed cell, the exception, the cause)
    - since green: `aihub fabric failures --item <item> --since-green`, or `git log --oneline <last green commit>..<red commit>`
-3. Write your notes to a file in your temp folder: the commands you ran and the log lines that matter. Never paste a whole log.
-4. Done: `aihub jobs done --id <board> --job <job> --result "<cause in one sentence> (zeker|waarschijnlijk|gok)" --details-file <notes>`.
+3. Keep short notes: the commands you ran and the log lines that matter (never a whole log). Write no file: aihub keeps them.
+4. Done: `aihub jobs done --id <board> --job <job> --result "<cause in one sentence> (zeker|waarschijnlijk|gok)" --details "<notes>"`.
 5. Ask nothing and fix nothing; no rerun, no push. Nothing found in your source is a result too: say "nothing in <source>".
 6. Your last message is at most 5 lines:
    - cause: one sentence
    - evidence: one line copied literally from the log, with run, step and line number
    - certainty: zeker, waarschijnlijk or gok
-   - notes: the path of your notes file
+   - notes: on the board (`aihub jobs list --json`: details)

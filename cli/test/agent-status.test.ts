@@ -7,21 +7,22 @@ import { agentStatusFile } from "../src/commands/session.js";
 import { ctxFor, fakeFetch, tmp } from "./helpers.js";
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "plugins", "opencode2", "aihub-agent-status.js");
-type Mem = { top: Set<string>; children: Set<string>; last: Record<string, string>; sig: string };
-const load = async () => (await import(pathToFileURL(plugin).href)) as { onStatusEvent: (d: string, m: Mem, e: unknown, put: (s: unknown) => void) => void; agentFile: (d: string, env?: NodeJS.ProcessEnv) => string };
+type Mem = { top: Set<string>; parent: Map<string, string>; kids: Map<string, unknown>; last: Record<string, string>; sig: string; current?: unknown };
+const newMem = (): Mem => ({ top: new Set(), parent: new Map(), kids: new Map(), last: {}, sig: "" });
+const load = async () => (await import(pathToFileURL(plugin).href)) as { onStatusEvent: (d: string, m: Mem, e: unknown, put: (s: unknown) => void, nowMs?: number) => void; agentFile: (d: string, env?: NodeJS.ProcessEnv) => string };
 
 describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () => {
-  it("working, waiting with the question, done with its last line, error; a subagent does not count; only changes are written", async () => {
+  it("working, waiting with the question, done with its last line, error; a subagent is no state of its own; only changes are written", async () => {
     const m = await load();
     const dir = tmp("aihub-work-");
-    const mem: Mem = { top: new Set(), children: new Set(), last: {}, sig: "" };
+    const mem = newMem();
     const out: Record<string, unknown>[] = [];
     const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, (s) => out.push(s as Record<string, unknown>));
     ev("session.created", { sessionID: "ses_top" });
     ev("session.created", { sessionID: "ses_kid", parentID: "ses_top" });
     ev("session.execution.started", { sessionID: "ses_top" });
     ev("session.execution.started", { sessionID: "ses_top" }); // the same state: not written again
-    ev("session.execution.started", { sessionID: "ses_kid" }); // a subagent: not shown
+    ev("session.execution.started", { sessionID: "ses_kid" }); // a subagent: a line in children, not the state
     // opencode 2.0: a question of the agent is a form (form.created, the session inside data.form), answered with form.replied
     ev("form.created", { form: { id: "frm_1", sessionID: "ses_top", title: "Question", metadata: { kind: "question" }, fields: [{ key: "q0", title: "Branch", description: "Which branch?", options: [{ value: "main", label: "main" }, { value: "staging", label: "staging", description: "the integration branch" }] }] } });
     ev("form.replied", { id: "frm_1", sessionID: "ses_top", answer: { q0: "main" } });
@@ -54,5 +55,56 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
     expect(c.lines[0]).toBe("waiting: Which branch?");
     void readFileSync;
+  });
+
+  it("subagents (opencode's subagent tool, grandchildren too) are children: agent, title, state, question, last line; done ones stay 10 minutes, at most 20", async () => {
+    const m = await load();
+    const dir = tmp("aihub-work-");
+    const mem = newMem();
+    const out: Record<string, any>[] = [];
+    let now = Date.parse("2026-11-30T10:00:00Z");
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, (s) => out.push(s as Record<string, any>), now);
+    ev("session.created", { sessionID: "ses_top" });
+    ev("session.execution.started", { sessionID: "ses_top" });
+    ev("session.created", { sessionID: "ses_kid", parentID: "ses_top", agent: "aihub-repo", title: "test-project: orders module and its tests, the whole lot" });
+    ev("session.created", { sessionID: "ses_grand", parentID: "ses_kid", agent: "aihub-tests" });
+    expect(out.at(-1)).toMatchObject({ state: "working", session: "ses_top" });
+    expect(out.at(-1)!.children.map((k: { session: string }) => k.session).sort()).toEqual(["ses_grand", "ses_kid"]);
+    expect(out.at(-1)!.children.find((k: { session: string }) => k.session === "ses_kid")).toMatchObject({ agent: "aihub-repo", title: "test-project: orders module and its tests, the whole lot".slice(0, 60), state: "running" });
+    // a subagent waits for an approval: the agent itself keeps working
+    ev("permission.asked", { sessionID: "ses_kid", action: "external_directory", resources: ["C:/sets/4088/test-developers/*"] });
+    const waiting = out.at(-1)!;
+    expect(waiting.state).toBe("working");
+    expect(waiting.children.find((k: { session: string }) => k.session === "ses_kid")).toMatchObject({ state: "waiting", question: { kind: "permission", text: "approval: external_directory C:/sets/4088/test-developers/*" } });
+    ev("permission.replied", { sessionID: "ses_kid" });
+    expect(out.at(-1)!.children.find((k: { session: string }) => k.session === "ses_kid").question).toBeUndefined();
+    ev("session.text.ended", { sessionID: "ses_kid", text: "pushed 3 commits" });
+    ev("session.execution.succeeded", { sessionID: "ses_kid" });
+    expect(out.at(-1)!.children.find((k: { session: string }) => k.session === "ses_kid")).toMatchObject({ state: "done", last: "pushed 3 commits" });
+    ev("session.execution.failed", { sessionID: "ses_grand", error: { message: "pytest: 2 failed" } });
+    expect(out.at(-1)!.children.find((k: { session: string }) => k.session === "ses_grand")).toMatchObject({ state: "error", error: "pytest: 2 failed" });
+    // 11 minutes later the finished ones are gone with the next change
+    now += 11 * 60 * 1000;
+    ev("session.execution.succeeded", { sessionID: "ses_top" });
+    expect(out.at(-1)).toMatchObject({ state: "done" });
+    expect(out.at(-1)!.children).toBeUndefined();
+    // at most 20 lines
+    for (let i = 0; i < 25; i++) ev("session.created", { sessionID: `ses_k${i}`, parentID: "ses_top" });
+    expect(out.at(-1)!.children).toHaveLength(20);
+  });
+
+  it("aihub session status names running subagents; answer --session refuses a session that is no subagent of the folder", async () => {
+    const home = tmp("aihub-cfg-");
+    const dir = tmp("aihub-work-");
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    const f = agentStatusFile(c.ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    const kid = { session: "ses_kid", agent: "aihub-repo", title: "orders module", state: "waiting", question: { text: "approval: shell rm -rf build", choices: [{ label: "once" }, { label: "reject" }], kind: "permission" }, startedAt: "", updatedAt: "" };
+    writeFileSync(f, JSON.stringify({ schema: 1, directory: dir, session: "ses_top", state: "working", updatedAt: "", children: [kid, { session: "ses_old", state: "done", startedAt: "", updatedAt: "" }] }));
+    expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
+    expect(c.lines.join("\n").split("\n")).toEqual(["working (1 subagent)", "  waiting aihub-repo - orders module: approval: shell rm -rf build (aihub session answer --session ses_kid)"]);
+    expect(await main(["session", "answer", "--folder", dir, "--session", "ses_other", "--choice", "1"], c.ctx)).toBe(1);
+    expect(c.errs.join("\n")).toContain("--session ses_other is not a subagent of the agent in");
   });
 });

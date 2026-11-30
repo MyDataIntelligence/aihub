@@ -5,16 +5,85 @@ model: "{{aihub.model.cheap}}"
 permissions:
   - action: shell
     resource: "*"
-    effect: ask
-  - action: shell
-    resource: "aihub *"
     effect: allow
   - action: shell
-    resource: "git *"
+    resource: "git reset --hard*"
+    effect: ask
+  - action: shell
+    resource: "*git push *--force*"
+    effect: deny
+  - action: shell
+    resource: "*git push -f*"
+    effect: deny
+  - action: shell
+    resource: "*git push * -f*"
+    effect: deny
+  - action: shell
+    resource: "*git push * main"
+    effect: deny
+  - action: shell
+    resource: "*git push * main *"
+    effect: deny
+  - action: shell
+    resource: "*git push * *:main"
+    effect: deny
+  - action: shell
+    resource: "*git push * master"
+    effect: deny
+  - action: shell
+    resource: "*git push * master *"
+    effect: deny
+  - action: shell
+    resource: "*git push * *:master"
+    effect: deny
+  - action: shell
+    resource: "*git push * staging"
+    effect: deny
+  - action: shell
+    resource: "*git push * staging *"
+    effect: deny
+  - action: shell
+    resource: "*git push * *:staging"
+    effect: deny
+  - action: shell
+    resource: "*git push * release/*"
+    effect: deny
+  - action: shell
+    resource: "*git push * *:release/*"
+    effect: deny
+  - action: shell
+    resource: "*rm -rf /*"
+    effect: deny
+  - action: shell
+    resource: "*rm -rf ~*"
+    effect: deny
+  - action: shell
+    resource: "*az * delete*"
+    effect: deny
+  - action: shell
+    resource: "*az boards work-item delete*"
+    effect: deny
+  - action: shell
+    resource: "*az pipelines variable-group delete*"
+    effect: deny
+  - action: shell
+    resource: "az repos pr update*"
     effect: allow
   - action: shell
-    resource: "rm -rf*"
-    effect: ask
+    resource: "*curl *| sh*"
+    effect: deny
+  - action: shell
+    resource: "*curl *|sh*"
+    effect: deny
+  - action: shell
+    resource: "*curl *| bash*"
+    effect: deny
+  - action: shell
+    resource: "*wget *| sh*"
+    effect: deny
+  - action: external_directory
+    resource: "*"
+    effect: allow
   - action: read
     resource: "*"
     effect: allow
@@ -28,7 +97,7 @@ permissions:
     resource: "*"
     effect: allow
 ---
-You research one feasibility question and report; you change nothing.
+You research one question and report; you change nothing. On a board (the caller gives board and job): first `aihub jobs start --id <board> --job <job>`, at the end `aihub jobs done --id <board> --job <job> --result "<one line>"`.
 
 1. Load the `research` skill and follow its research steps for the one angle you were given (docs, community or live probes).
 2. Every claim gets a source link with its date, or a live `aihub probe` result. A claim with neither is marked "niet geverifieerd".

@@ -1,7 +1,7 @@
 // aihub (opencode 2.0): how big the conversation of this folder is, so aihub can say at a natural point (after a commit, a PR,
 // a finished task) "this chat is big, a new chat saves costs, paste this there". opencode itself reports it in its events:
 // - session.step.ended: the tokens of one model call; input + cache read + cache write is what the context holds now;
-// - session.usage.updated: the cost of the session so far (the provider's price; 0 on a subscription);
+// - session.usage.updated: the cost of the session so far (the provider's price; 0 on a subscription), and of its subagents;
 // - session.compaction.ended: the conversation was summarised.
 // One small JSON file per folder in the user's aihub config folder (<config home>/sessions/<key>.json, never in a work folder,
 // so no editor sees a change): written when a turn ends, after a compaction, when the context passed another 10K tokens within
@@ -56,7 +56,9 @@ function write(file, size) {
 export function tracker(directory, env = process.env, now = () => Date.now()) {
   const file = sizeFile(directory, env);
   const ours = new Set(); // sessions of this folder
-  const children = new Set(); // subagent sessions: not counted
+  const children = new Set(); // subagent sessions: their context is not counted, their cost is
+  const childCost = new Map();
+  const ourChildren = new Set();
   const state = { current: undefined };
   const fresh = (sessionID) => {
     const old = read(file);
@@ -74,8 +76,19 @@ export function tracker(directory, env = process.env, now = () => Date.now()) {
     const id = data.sessionID;
     if (!id) return;
     // a subagent session, wherever its event says it runs: never counted
-    if (type === "session.created" && data.parentID) children.add(id);
-    if (children.has(id)) return;
+    if (type === "session.created" && data.parentID) {
+      children.add(id);
+      // a subagent of this folder's chat (or of one of its subagents)
+      if (ours.has(data.parentID) || ourChildren.has(data.parentID)) ourChildren.add(id);
+    }
+    if (children.has(id)) {
+      // a subagent's cost counts with its chat (its context does not: it has its own)
+      if (type === "session.usage.updated" && ourChildren.has(id) && num(data.cost) > 0 && state.current) {
+        childCost.set(id, num(data.cost));
+        state.current.subagentCostUsd = [...childCost.values()].reduce((x, y) => x + y, 0);
+      }
+      return;
+    }
     const where = event.location && event.location.directory;
     if (where !== undefined) {
       if (!same(where, directory)) return;
@@ -84,6 +97,7 @@ export function tracker(directory, env = process.env, now = () => Date.now()) {
     if (type === "session.execution.started") {
       if (!state.current || state.current.sessionID !== id) {
         state.current = fresh(id);
+        childCost.clear();
         save(); // a new chat starts at zero, before its first aihub call reads the size
       }
       return;

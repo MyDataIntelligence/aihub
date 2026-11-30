@@ -214,7 +214,8 @@ export function proposalYaml(eff: Effective[]): string {
   if (val("pipelines") === undefined) doc.deleteIn(["pipelines"]);
   const ws = val("fabric.workspaces");
   if (ws !== undefined) setKeep(doc, ["fabric", "workspaces"], ws);
-  doc.deleteIn(["guidelines"]);
+  // the example guideline file is not copied by init; the rest (the builtin set on, the logging and error defaults) stays
+  doc.deleteIn(["guidelines", "files"]);
   doc.deleteIn(["cherryPick"]);
   // the key and its explanation stay, without a value: the answer fills it (aihub team set language nl|en)
   if (langOpen) setKeep(doc, ["language"], null);
