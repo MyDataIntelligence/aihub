@@ -220,6 +220,29 @@ describe("the new-chat suggestion comes in time, for the right chat", () => {
   });
 });
 
+describe("opencode 2.4: the new-chat suggestion starts no model turn and leaves nothing waiting (live 2.4.2)", () => {
+  it("no line in the chat on 2.4 and later (it would wait in the inbox and hang `opencode run`): the size file carries it", async () => {
+    const m = (await import(pathToFileURL(plugin).href)) as {
+      chatLineShows: (v: unknown) => boolean;
+      sizeFile: (d: string, env: NodeJS.ProcessEnv) => string;
+      tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number, notify?: (s: string, t: string) => void, opts?: { chatLine?: boolean }) => { onEvent: (e: unknown) => void };
+    };
+    expect([m.chatLineShows("2.4.2"), m.chatLineShows("2.5.0"), m.chatLineShows("3.0.1")]).toEqual([false, false, false]);
+    expect([m.chatLineShows("2.3.2"), m.chatLineShows("0.0.0-beta-19271"), m.chatLineShows(undefined)]).toEqual([true, true, true]);
+    const chatFolder = tmp("aihub-chat24-");
+    const env = { AIHUB_CONFIG_HOME: tmp("aihub-cfg24-") };
+    const said: string[] = [];
+    const t = m.tracker(chatFolder, env, () => Date.parse("2026-12-01T00:00:00Z"), (_s, text) => void said.push(text), { chatLine: false });
+    const at = { location: { directory: chatFolder } };
+    t.onEvent({ type: "session.execution.started", ...at, data: { sessionID: "ses_a" } });
+    t.onEvent({ type: "session.step.ended", ...at, data: { sessionID: "ses_a", tokens: { input: 155_464, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } });
+    t.onEvent({ type: "session.execution.succeeded", ...at, data: { sessionID: "ses_a" } });
+    expect(said).toEqual([]);
+    const size = JSON.parse(readFileSync(m.sizeFile(chatFolder, env), "utf8"));
+    expect(size.newChat).toMatchObject({ contextTokens: 155_464, at: "2026-12-01T00:00:00.000Z", line: expect.stringMatching(/^aihub: this chat is big \(155K tokens\).*nieuw gesprek/) });
+  });
+});
+
 describe("the user's own corrections survive a summary and a handoff", () => {
   it("'geen unit test' is kept verbatim: back in the chat after a compaction, and in the handoff for the new chat", async () => {
     const m = (await import(pathToFileURL(plugin).href)) as { tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number, notify?: (s: string, t: string) => void) => { onEvent: (e: unknown) => void } };
