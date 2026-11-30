@@ -163,6 +163,16 @@ describe("jobs board: writers at the same time", () => {
 });
 
 describe("aihub jobs", () => {
+  it("reads --id T1 --job <story> (swapped) as --id <story> --job T1, and explains --id T1 without a story", async () => {
+    const { ctx, lines, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
+    expect(await main(["jobs", "add", "--id", "880012", "--task", "story A: build"], ctx)).toBe(0);
+    expect(await main(["jobs", "start", "--id", "T1", "--job", "880012"], ctx)).toBe(0);
+    expect(lines.at(-1)).toBe("T1 running: story A: build");
+    expect(errs.at(-1)).toBe("note: --id and --job were swapped; read as --id 880012 --job T1");
+    expect(await main(["jobs", "start", "--id", "T1"], ctx)).toBe(1);
+    expect(errs.at(-1)).toContain("aihub jobs start --id <story> --job T1");
+  });
+
   it("add, start, update, done and list through the command line, on a named board, with AIHUB_JOB", async () => {
     const { ctx, lines, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
     ctx.now = () => NOW;
