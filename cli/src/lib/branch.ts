@@ -27,7 +27,7 @@ export interface UpdateResult {
 }
 
 /** The repository name for team.yaml: the Azure DevOps name when the remote is one, else the last part of the remote URL. */
-function repoNameOf(root: string): string {
+export function repoNameOf(root: string): string {
   let url = "";
   try {
     url = remoteUrl(root);

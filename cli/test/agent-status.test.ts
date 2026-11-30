@@ -7,9 +7,9 @@ import { agentStatusFile } from "../src/commands/session.js";
 import { ctxFor, fakeFetch, tmp } from "./helpers.js";
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "plugins", "opencode2", "aihub-agent-status.js");
-type Mem = { top: Set<string>; parent: Map<string, string>; kids: Map<string, unknown>; last: Record<string, string>; sig: string; current?: unknown };
+type Mem = { top: Set<string>; parent: Map<string, string>; kids: Map<string, unknown>; last: Record<string, string>; sig: string; current?: unknown; before?: unknown };
 const newMem = (): Mem => ({ top: new Set(), parent: new Map(), kids: new Map(), last: {}, sig: "" });
-const load = async () => (await import(pathToFileURL(plugin).href)) as { onStatusEvent: (d: string, m: Mem, e: unknown, put: (s: unknown) => void, nowMs?: number) => void; agentFile: (d: string, env?: NodeJS.ProcessEnv) => string };
+const load = async () => (await import(pathToFileURL(plugin).href)) as { onStatusEvent: (d: string, m: Mem, e: unknown, put: (s: unknown) => void, nowMs?: number, act?: { interrupt: (s: string) => void; say: (s: string, t: string) => void }) => void; agentFile: (d: string, env?: NodeJS.ProcessEnv) => string };
 
 describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () => {
   it("working, waiting with the question, done with its last line, error; a subagent is no state of its own; only changes are written", async () => {
@@ -106,5 +106,32 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     expect(c.lines.join("\n").split("\n")).toEqual(["working (1 subagent)", "  waiting aihub-repo - orders module: approval: shell rm -rf build (aihub session answer --session ses_kid)"]);
     expect(await main(["session", "answer", "--folder", dir, "--session", "ses_other", "--choice", "1"], c.ctx)).toBe(1);
     expect(c.errs.join("\n")).toContain("--session ses_other is not a subagent of the agent in");
+  });
+});
+
+describe("a chat that waited for the user's answer when the opencode server restarted", () => {
+  it("is not resumed: the resume is interrupted, the open question is put in the chat once more, and the user's answer goes on", async () => {
+    const m = await load();
+    const dir = tmp("aihub-work-");
+    // the status file before the restart: the chat waited for an answer
+    const mem: Mem = { ...newMem(), before: { schema: 1, directory: dir, session: "ses_top", state: "waiting", waitingFor: "input", question: { text: "Which CD reference do you keep?", choices: [{ label: "test branch" }, { label: "main" }], kind: "question" } } };
+    const out: Record<string, unknown>[] = [];
+    const stopped: string[] = [];
+    const said: string[] = [];
+    const act = { interrupt: (s: string) => void stopped.push(s), say: (_s: string, t: string) => void said.push(t) };
+    let now = 1_000_000;
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, (s) => out.push(s as Record<string, unknown>), now, act);
+    ev("session.synthetic", { sessionID: "ses_other", description: "Continuing after restart" }); // another chat: resumed as opencode does
+    ev("session.synthetic", { sessionID: "ses_top", description: "Continuing after restart", metadata: { notice: "restart" } });
+    ev("session.execution.started", { sessionID: "ses_top" });
+    expect(stopped).toEqual(["ses_top", "ses_top"]);
+    expect(said).toEqual(["aihub: the opencode server restarted while this chat waited for your answer, so nothing was run again. Open question: Which CD reference do you keep? (test branch / main). Answer here to go on."]);
+    expect(out).toEqual([]); // the bar still shows the question
+    now += 5 * 60_000;
+    ev("session.execution.started", { sessionID: "ses_top" }); // the user's answer
+    expect(stopped).toHaveLength(2);
+    expect(out.map((s) => s.state)).toEqual(["working"]);
+    ev("session.synthetic", { sessionID: "ses_top", description: "Continuing after restart" }); // a later restart while it works: resumed
+    expect(stopped).toHaveLength(2);
   });
 });

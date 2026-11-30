@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { clientDirs } from "./clients.js";
 import { configHome } from "./configHome.js";
@@ -128,4 +129,103 @@ export function removeSkillsPermission(env: NodeJS.ProcessEnv): Result {
   else delete cfg.permission;
   writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
   return { action: "removed", path };
+}
+
+// ---- compaction at about 150K tokens (opencode 2.0) -------------------------------------------------------------------------
+
+/**
+ * opencode 2.0 summarises a chat when its context reaches min(input limit - reserved, window - max(output, reserved)), so near
+ * the model's window (1M on today's models): a chat grows to 500K and every turn sends all of it again. There is no absolute
+ * threshold, and one global `compaction.reserved` would make a model with a small window compact on every turn. aihub
+ * therefore sets the input limit of each model the team uses (the aihub agents' models, the chat's model, with GitHub Copilot
+ * also Luna and Terra) to 150K + reserved, in the model's own config entry, and only where the window leaves room for the
+ * output above that. A limit the user set himself stays.
+ */
+export const COMPACT_AT_TOKENS = 150_000;
+/** opencode 2.0's defaults: `compaction.reserved` 20K; the output it keeps free is capped at 32K. */
+const OPENCODE_RESERVED = 20_000;
+const OPENCODE_OUTPUT_CAP = 32_000;
+/** With GitHub Copilot: the cheap and the strong model the team uses. */
+export const COPILOT_COMPACT_MODELS = ["github-copilot/gpt-6-luna", "github-copilot/gpt-6.1-terra"];
+
+interface Limit {
+  context: number;
+  input?: number;
+  output: number;
+}
+
+export interface CompactionRow {
+  model: string;
+  /** set: aihub's limit is in place; own: the user's own limit stays; missing: not yet; small: the window leaves no room; unknown: not in opencode's model list */
+  state: "set" | "own" | "missing" | "small" | "unknown";
+  limit?: Limit;
+}
+
+/** opencode's model list (models.dev, cached by opencode): the window and output of each provider's models. */
+function catalog(env: NodeJS.ProcessEnv): Record<string, { models?: Record<string, { limit?: Limit }> }> {
+  const base = env.XDG_CACHE_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".cache");
+  try {
+    return JSON.parse(readFileSync(join(base, "opencode", "models.json"), "utf8")) as ReturnType<typeof catalog>;
+  } catch {
+    return {};
+  }
+}
+
+/** The models to compact at ~150K: the given ones and the chat's model; with GitHub Copilot among them also Luna and Terra. */
+function compactionModels(cfg: Json | undefined, models: (string | undefined)[]): string[] {
+  const list = [...models, typeof cfg?.model === "string" ? cfg.model : undefined].filter((m): m is string => !!m && m.includes("/"));
+  if (list.some((m) => m.startsWith("github-copilot/"))) list.push(...COPILOT_COMPACT_MODELS);
+  return [...new Set(list)];
+}
+
+const modelEntry = (cfg: Json | undefined, provider: string, model: string): Json | undefined =>
+  ((((cfg?.provider as Json | undefined)?.[provider] as Json | undefined)?.models as Json | undefined)?.[model] as Json | undefined);
+
+export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefined)[]): { file: string; rows: CompactionRow[]; unreadable: boolean } {
+  const file = configFile(env);
+  const raw = readConfig(file);
+  const cfg = raw === "unreadable" ? undefined : raw;
+  const reserved = typeof (cfg?.compaction as Json | undefined)?.reserved === "number" ? ((cfg!.compaction as Json).reserved as number) : OPENCODE_RESERVED;
+  const cat = catalog(env);
+  const rows = compactionModels(cfg, models).map((model): CompactionRow => {
+    const [provider, ...rest] = model.split("/");
+    const id = rest.join("/");
+    const known = cat[provider]?.models?.[id]?.limit;
+    if (!known || !(known.context > 0) || !(known.output > 0)) return { model, state: "unknown" };
+    const want: Limit = { context: known.context, input: COMPACT_AT_TOKENS + reserved, output: known.output };
+    const own = (modelEntry(cfg, provider, id)?.limit as Limit | undefined) ?? undefined;
+    if (own) return { model, state: own.input === want.input ? "set" : "own", limit: own };
+    // only where the window leaves room for the output above 150K: never a compaction on every turn
+    const room = known.context - Math.max(Math.min(known.output, OPENCODE_OUTPUT_CAP), reserved);
+    if (room <= COMPACT_AT_TOKENS || (known.input ?? known.context) <= want.input!) return { model, state: "small" };
+    return { model, state: "missing", limit: want };
+  });
+  return { file, rows, unreadable: raw === "unreadable" };
+}
+
+/** `aihub skills install` for opencode 2.0: the input limit per model so opencode summarises a chat at about 150K tokens. */
+export function ensureCompactionAt150K(env: NodeJS.ProcessEnv, models: (string | undefined)[]): Result {
+  const s = compactionState(env, models);
+  const path = `${s.file} provider.<model>.limit (compact at ~150K)`;
+  const todo = s.rows.filter((r) => r.state === "missing");
+  if (!todo.length) return { action: "unchanged", path };
+  if (s.unreadable) return { action: "skipped", path, reason: `${s.file} has comments or is not plain JSON; add "limit": {"context": ..., "input": ${todo[0].limit!.input}, "output": ...} to ${todo.map((r) => r.model).join(", ")} yourself` };
+  if (trace.dryRun) {
+    trace.plan(`would set the input limit of ${todo.map((r) => r.model).join(", ")} to ${todo[0].limit!.input} in ${s.file}`);
+    return { action: "updated", path };
+  }
+  const existed = existsSync(s.file);
+  const cfg = (readConfig(s.file) as Json | undefined) ?? { $schema: "https://opencode.ai/config.json" };
+  const providers = { ...((cfg.provider as Json | undefined) ?? {}) };
+  for (const r of todo) {
+    const [provider, ...rest] = r.model.split("/");
+    const p = { ...((providers[provider] as Json | undefined) ?? {}) };
+    const ms = { ...((p.models as Json | undefined) ?? {}) };
+    ms[rest.join("/")] = { ...((ms[rest.join("/")] as Json | undefined) ?? {}), limit: r.limit };
+    p.models = ms;
+    providers[provider] = p;
+  }
+  cfg.provider = providers;
+  writeFileSync(s.file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+  return { action: existed ? "updated" : "created", path };
 }

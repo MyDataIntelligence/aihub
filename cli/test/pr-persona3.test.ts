@@ -36,11 +36,13 @@ describe("persona round 3: the PR says what really happened", () => {
   it("1) the block of a branch template keeps its own lines when nobody fills them", async () => {
     const dir = setup();
     const posted: any[] = [];
-    const { ctx } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+    const { ctx, lines } = ctxFor(dir, fakeFetch(routes(posted)).fn);
     expect(await main(["pr", "create", "--target", "staging", "--summary-text", "Adds the export."], ctx, commands)).toBe(0);
     const d: string = posted[0].description;
     expect(d).toMatch(/## Release metadata\n\n(<!--[^>]*-->\n)?- Release:\s*\n- Rollback plan:/);
     expect(d.trimEnd().endsWith("- Rollback plan:")).toBe(true);
+    // the PR is not reported as ready while the block is empty: the answer names it with the command that fills it
+    expect(lines.join("\n")).toContain('required and empty: Release metadata (fill with: aihub pr update --section "Release metadata" --replace-file <file>)');
   });
 
   it("2) a local run of aihub test changed --run is kept for aihub, but never lands in the PR: the test table holds only functional tests (work laptop, 2026-11-30)", async () => {

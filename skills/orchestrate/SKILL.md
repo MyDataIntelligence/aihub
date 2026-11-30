@@ -9,8 +9,8 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
-2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name> --folder <repo folder> --criteria-file <this part's criteria>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`, `fabric:<ws>`); needs another: `--after T1`.
-3. Start the subagents yourself, all in the same message: board, job id, folder or PR, and the whole spec (the user's words, or `contract-<id>.md` you wrote first): never "as the user asked". Criteria and hard requirements word for word, never summarised ("at least six test files"); `jobs start` prints them too. Show `aihub jobs card --id <story>` as it prints, its lines unchanged in a code block, never a summary of it. While jobs run, wait with `aihub wait --id <story>` (or `--board <name>`; it prints the card): never `aihub watch`, never end your turn.
+2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name> --folder <repo folder> --criteria-file <this part's criteria>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`, `fabric:<ws>`); needs another: `--after T1`. Follow-up: its session, same job.
+3. Start the subagents yourself, all in the same message: board, job id, folder or PR, and the whole spec (the user's words, or `contract-<id>.md` you wrote first): never "as the user asked". Criteria and hard requirements word for word, never summarised. Show `aihub jobs card --id <story>` as it prints, its lines unchanged in a code block, never a summary of it. While jobs run, wait with `aihub wait --id <story>` (or `--board <name>`; it prints the card): never `aihub watch`, never end your turn.
 
 | Subagent | For |
 |---|---|
@@ -21,7 +21,7 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 | `aihub-pr-text` | PR text and impact (a file) |
 | `aihub-researcher` | one read-only question |
 
-4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Fabric items that read each other: one `aihub fabric run`.
+4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Asked to push: writer first, tester after. Fabric items that read each other: one `aihub fabric run`.
 5. After every report: show the card as it is; compare its `checked` with the job's criteria (`aihub jobs list --json`), one not met: back to that subagent once; start what may start now. Stale: see If it fails.
 6. Research, one run's diagnosis, a review: yourself. Never read code you hand out.
 7. Your turn ends when every job is done or waits for the user: end with the card.

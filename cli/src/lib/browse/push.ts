@@ -2,7 +2,8 @@ import { resolvePrTemplate } from "../prTemplate.js";
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { getWorkItemTitle } from "../ado.js";
-import { resolveTemplate, templateCandidates } from "../templates.js";
+import { resolveTemplate, splitOverflow, templateCandidates } from "../templates.js";
+import { postOverflow } from "../prGold.js";
 import { describePr, notRunYet } from "../prDescription.js";
 import { noisyLines } from "../prNoise.js";
 import { prTitle } from "../prTitle.js";
@@ -317,14 +318,17 @@ export async function createRemotePr(
   const unproven = !!crit && crit.proven < crit.total;
   // the user chose (criteriaGate asked before the push): a draft, or a normal PR with the criteria table that says what is open
   const draft = !!o.draft;
+  const lang = String(o.team.language ?? "") || undefined;
+  const fit = splitOverflow(d.description, lang);
   const pr = await rc.post<{ pullRequestId: number; title: string }>(`${rc.repoPath()}/pullrequests`, {
     sourceRefName: `refs/heads/${o.branch}`,
     targetRefName: `refs/heads/${o.target}`,
     title,
-    description: d.description,
+    description: fit.description,
     isDraft: draft,
     ...(o.story ? { workItemRefs: [{ id: String(o.story) }] } : {}),
   });
+  if (fit.overflow) await postOverflow(rc, pr.pullRequestId, fit.overflow, lang);
   return {
     id: pr.pullRequestId,
     title: pr.title ?? title,
