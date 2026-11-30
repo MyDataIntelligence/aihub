@@ -97,15 +97,33 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const label = v.id ? `story ${v.id}` : `board ${v.board}`;
   if (!todo.length) return void ctx.out(v.json ? JSON.stringify({ done: true, what: label, failed: false, outcome: "nothing open" }) : `${label}: no open pull request or job to wait for`);
 
+  // a board in the wait: its status card follows every answer, so the user sees the whole board without asking
+  const jobBoard = todo.find((t): t is Extract<Thing, { kind: "job" }> => t.kind === "job")?.board;
+  const card = async () => {
+    if (!jobBoard || v.json) return;
+    const { cardText, view } = await import("../lib/jobs.js");
+    const { teamLanguage } = await import("../lib/language.js");
+    let lang: string | undefined;
+    try {
+      lang = teamLanguage((await import("../lib/team.js")).loadTeam((await import("../lib/git.js")).repoRoot(ctx.cwd)));
+    } catch {
+      lang = undefined;
+    }
+    const now = (ctx.now ?? Date.now)();
+    ctx.out(cardText(view(jobBoard, now), lang, now));
+  };
+
   // ---- one thing: the answer exactly as before --------------------------------------------------------------------------
   if (todo.length === 1) {
     const r = await waitOne(ctx, todo[0], { maxMs, intervalMs, until });
     if (r.reason === "timeout") {
       if (v.json) ctx.out(JSON.stringify({ done: false, what: r.what }));
+      await card();
       throw new WaitAgain(`still waiting: nothing new on ${r.what} after ${Math.round(maxMs / 60000)} min; run the same aihub wait again`);
     }
     if (r.reason === "error") throw new AihubError(`aihub wait stopped: ${r.message}`);
     ctx.out(v.json ? JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message }) : r.message);
+    await card();
     return;
   }
 
@@ -145,9 +163,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       return r;
     }),
   );
-  if (v.first ? answered.length : results.every((r) => r.reason !== "timeout")) return;
+  if (v.first ? answered.length : results.every((r) => r.reason !== "timeout")) return void (await card());
   const open = results.filter((r) => r.reason === "timeout").map((r) => r.what);
   if (v.json) for (const w of open) ctx.out(JSON.stringify({ done: false, what: w }));
+  await card();
   throw new WaitAgain(`still waiting on ${open.join(", ")} after ${Math.round(maxMs / 60000)} min; run the same aihub wait again`);
 }
 

@@ -480,3 +480,53 @@ export function boardText(v: BoardView): string {
   const staleLine = stale.length ? [`stale ${stale.join(", ")}: no update for that long; start each again (aihub-retry) or aihub jobs done --job <job> --failed --reason "...", then go on`] : [];
   return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...staleLine, ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
 }
+
+const CARD_ROWS = 6;
+const SYMBOL: Record<string, string> = { done: "✓", running: "⟳", queued: "…", waiting: "?", failed: "✗", stale: "!" };
+const mins = (s: number | undefined) => (s === undefined ? "" : s < 60 ? `${s}s` : `${Math.round(s / 60)} min`);
+
+/**
+ * The status card of a board for the user, at most 8 lines, in the team language: one head with the counts and the minutes
+ * since the first start, one line per job (what needs the user first, then failed, stale, running, queued, the newest done)
+ * with its repository, title, last line and time, and what comes next. The orchestrator shows it as it is, unasked: when it
+ * starts subagents, when a job is done, fails or waits, and at the end of every turn while jobs run.
+ */
+export function cardText(v: BoardView, lang: string | undefined, now: number): string {
+  const nl = lang === "nl";
+  if (!v.jobs.length) return nl ? `Bord ${v.board}: nog geen taken` : `Board ${v.board}: no jobs yet`;
+  const c = (k: string) => v.counts[k] ?? 0;
+  const total = v.jobs.length;
+  const starts = v.jobs.filter((j) => j.startedAt).map((j) => Date.parse(j.startedAt!));
+  const open = v.jobs.some((j) => j.shown !== "done" && j.shown !== "failed");
+  const end = open ? now : Math.max(...v.jobs.map((j) => Date.parse(j.updatedAt)));
+  const elapsed = starts.length ? Math.max(0, Math.round((end - Math.min(...starts)) / 1000)) : undefined;
+  const parts = nl
+    ? [`${c("done")}/${total} klaar`, c("running") && `${c("running")} bezig`, c("waiting") && `${c("waiting")} wacht op jou`, c("queued") && `${c("queued")} in de rij`, c("failed") && `${c("failed")} mislukt`, c("stale") && `${c("stale")} zonder teken van leven`]
+    : [`${c("done")}/${total} done`, c("running") && `${c("running")} running`, c("waiting") && `${c("waiting")} waiting for you`, c("queued") && `${c("queued")} queued`, c("failed") && `${c("failed")} failed`, c("stale") && `${c("stale")} without a sign of life`];
+  const head = `${nl ? "Bord" : "Board"} ${v.board}: ${parts.filter(Boolean).join(" · ")}${elapsed !== undefined ? ` · ${mins(elapsed)}` : ""}`;
+  const rank: Record<string, number> = { waiting: 0, failed: 1, stale: 2, running: 3, queued: 4, done: 5 };
+  const sorted = [...v.jobs].sort((a, b) => (rank[a.shown] ?? 9) - (rank[b.shown] ?? 9) || (a.shown === "done" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : num(a.id) - num(b.id)));
+  const rows = sorted.slice(0, CARD_ROWS).map((j) => {
+    const repo = j.key?.startsWith("repo:") ? `${j.key.slice(5)}: ` : "";
+    const tail = j.shown === "waiting" ? (j.question?.text ?? j.reason) : j.shown === "queued" ? (j.reason ?? j.last) : (j.last ?? j.reason);
+    const time = j.seconds !== undefined ? ` (${mins(j.seconds)})` : "";
+    return `${SYMBOL[j.shown] ?? "-"} ${j.id} ${repo}${cut(j.task, 40)}${tail ? ` — ${cut(tail, 60)}` : ""}${time}`;
+  });
+  const hidden = total - rows.length;
+  const waiting = v.jobs.filter((j) => j.shown === "waiting");
+  const failed = v.jobs.filter((j) => j.shown === "failed");
+  const stale = v.jobs.filter((j) => j.shown === "stale");
+  const running = v.jobs.filter((j) => j.shown === "running");
+  const queued = v.jobs.filter((j) => j.shown === "queued");
+  const ids = (l: typeof v.jobs) => l.map((j) => j.id).join(", ");
+  const next = waiting.length
+    ? nl ? `${ids(waiting)} wacht op jouw antwoord` : `${ids(waiting)} waits for your answer`
+    : failed.length || stale.length
+      ? nl ? `${ids([...failed, ...stale])} opnieuw (aihub-retry) of als open punt melden` : `${ids([...failed, ...stale])} again (aihub-retry) or report as an open point`
+      : running.length
+        ? nl ? `wachten op ${ids(running)}${queued.length ? `, daarna ${ids(queued)}` : ""}` : `waiting for ${ids(running)}${queued.length ? `, then ${ids(queued)}` : ""}`
+        : queued.length
+          ? nl ? `${ids(queued)} starten` : `start ${ids(queued)}`
+          : nl ? "alles klaar: de resultaten samenvoegen" : "all done: put the results together";
+  return [head, ...rows, `${hidden > 0 ? `(+${hidden}) ` : ""}${nl ? "Volgende" : "Next"}: ${next}`].join("\n");
+}
