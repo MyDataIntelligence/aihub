@@ -62,4 +62,7 @@ guidelines:                      # what the agent follows before and after it wr
     topics: []                   # empty: every topic; or pick, e.g. [python, logging, testing]
     names: {}                    # optional, what your repositories call things, e.g. jsonHelper, userErrorClass (see docs/team-yaml.md)
 
+fabric:
+  branchWhenNoWorkspaceLinked: feature/integration_test   # no Fabric workspace linked to the story's branch: run and test in the workspace of this branch (never a reason to skip Fabric)
+
 # Optional sections (see docs/team-yaml.md in the aihub repository): fabric: (workspaces) and robot: (integration tests).

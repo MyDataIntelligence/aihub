@@ -5,7 +5,7 @@ description: "Looks at, runs, explains, changes and commits Microsoft Fabric ite
 # Fabric: one command per task
 
 ## When
-Anything in a Fabric workspace: look, run, explain a failure, change, commit. Names or ids work; without `--workspace` the branch default from `team.yaml` is used.
+Anything in a Fabric workspace: look, run, explain a failure, change, commit. Names or ids work; without `--workspace` the branch default from `team.yaml` is used; none linked to the branch: the workspace of `fabric.branchWhenNoWorkspaceLinked` (never a reason to skip Fabric).
 
 ## Steps
 Run the ONE command for the task (plain text: no `--json`, `--help` or reference first) and answer from its output:

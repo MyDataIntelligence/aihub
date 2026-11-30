@@ -14,7 +14,7 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 - Link: {{story.url}}
 - Feature-branch: {{branch}}. Doel-branch: {{target}}.
 - Repos: {{repos}}
-- Fabric-workspace van de feature: {{workspace}}. Alleen daar mag je draaien.{{#if wsUnknown}} Nog onbekend: zoek hem zelf op met `aihub fabric workspaces`, of laat `aihub fabric run` hem bij de branch kiezen; alleen dev/test, nooit ACC/PRD.{{/if}}
+- Fabric-workspace van de feature: {{workspace}}. Alleen daar mag je draaien.{{#if wsUnknown}} Nog onbekend: zoek hem zelf op met `aihub fabric workspaces`, of laat `aihub fabric run` hem bij de branch kiezen; alleen dev/test, nooit ACC/PRD.{{/if}}{{#if wsFallback}} Niets gekoppeld aan deze branch: draai en test in de workspace van {{workspace.fallbackBranch}}.{{/if}}{{#if wsNoFallback}} Niets gekoppeld en geen terugvaltak in team.yaml: zoek hem zelf op; vastleggen: `aihub team set fabric.branchWhenNoWorkspaceLinked feature/integration_test`.{{/if}}{{#if wsUnknown}} Een onbekende workspace is nooit een reden om Fabric over te slaan of te vragen.{{/if}}
 - Acceptatiecriteria uit Azure DevOps, elk met Hoe getest en Bewijs:
 {{criteria}}
 - Taken: {{tasks}}

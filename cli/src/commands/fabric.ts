@@ -25,12 +25,13 @@ import {
   type JobInstance,
   type PlanItem,
   waitForJob,
+  branchWhenNoWorkspaceLinked,
   chooseWorkspace,
 } from "../lib/fabric.js";
 import { collectJobLogs, collectRefreshLogs, workspaceRuns } from "../lib/fabric-logs.js";
 import { classifyError } from "../lib/fabric-diag.js";
 import { clampLines, digestJob, formatDigest, WINDOW_BYTES, writeFullLog } from "../lib/fabric-digest.js";
-import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, factsLine, failuresCmd, formatChain, runFacts, resolveBranchWorkspace, livyCmd, notebookTestCmd, rootCause, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
+import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, factsLine, failuresCmd, formatChain, runFacts, resolveBranchWorkspace, NO_WORKSPACE_HINT, livyCmd, notebookTestCmd, rootCause, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
 import { apiCmd, onelakeCmd, queryCmd } from "./fabric-api.js";
 import { itemNames, runItems } from "./fabric-run-many.js";
 import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseColumns, lakehouseHistory, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, udfShow, variablesCmd, workspaceCmd } from "./fabric-extra.js";
@@ -398,7 +399,7 @@ export async function target(s: Setup, client: FabricClient, write: boolean): Pr
     ws = selectWorkspaces(s.list, s.groups, { workspaces: [given] })[0];
     adhoc = !chooseWorkspace(s.list, { workspace: given });
   } else {
-    ws = selectWorkspaces(s.list, s.groups, { branch: s.branch })[0];
+    ws = selectWorkspaces(s.list, s.groups, { branch: s.branch, noWorkspaceBranch: branchWhenNoWorkspaceLinked(s.team) })[0];
     if (!ws) throw noWorkspace(s);
   }
   // refuse ACC/PRD by name before any Fabric call; a bare id is classified after its name is read
@@ -418,7 +419,7 @@ export async function target(s: Setup, client: FabricClient, write: boolean): Pr
 /** No --workspace and team.yaml names none for this branch: one question for the user (exit 3), before any Fabric call. */
 function noWorkspace(s: Setup): AihubError {
   const e = missingSetting("fabric.workspaces", s.list.map((w) => w.name));
-  e.message += "; or pass --workspace <name|id> when the user named one";
+  e.message += `; or pass --workspace <name|id> when the user named one${branchWhenNoWorkspaceLinked(s.team) ? "" : NO_WORKSPACE_HINT}`;
   return e;
 }
 
@@ -488,7 +489,16 @@ function applyTestPlan(root: string, changed: string[], plan: Plan): void {
 async function runStatus(s: Setup, sub: "run" | "status"): Promise<void> {
   const { ctx, v } = s;
   if (sub === "run" && v.cancel) return cancelCmd(s, v.cancel as string);
-  const chosen = selectWorkspaces(s.list, s.groups, { workspaces: v.workspace as string[] | undefined, group: v.workspaces as string | undefined, branch: s.branch });
+  let chosen = selectWorkspaces(s.list, s.groups, { workspaces: v.workspace as string[] | undefined, group: v.workspaces as string | undefined, branch: s.branch, noWorkspaceBranch: branchWhenNoWorkspaceLinked(s.team) });
+  // team.yaml lists none for this branch: the per-branch workspace by name, else the one of the integration test branch
+  if (!chosen.length && !v.workspace && !v.workspaces) {
+    try {
+      await resolveBranchWorkspace(s, makeClient(ctx, v));
+      chosen = selectWorkspaces(s.list, s.groups, { workspaces: v.workspace as string[] | undefined });
+    } catch {
+      /* not found by name either: the question below */
+    }
+  }
   if (!chosen.length) throw noWorkspace(s);
   // refuse before any Fabric call when one of them is not allowed
   if (sub === "run") for (const w of chosen) guardEnv(w, v["allow-env"] as string | undefined);

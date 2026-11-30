@@ -3,7 +3,7 @@ import { getWarm, keepWarmMs, MAX_WARM_LIFETIME_MS, processAlive, reaperStep, re
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AihubError } from "../lib/errors.js";
-import { FabricHttpError, guardEnv, inferEnv, type FabricClient, type FabricItem, type JobInstance } from "../lib/fabric.js";
+import { branchWhenNoWorkspaceLinked, FabricHttpError, guardEnv, inferEnv, type FabricClient, type FabricItem, type JobInstance } from "../lib/fabric.js";
 import { MISSING_SETTING_EXIT } from "../lib/team-guide.js";
 import { heartbeat } from "../lib/jobs.js";
 import { refreshAfterCopy, refreshIfCopiedSince } from "../lib/fabric-sql-refresh.js";
@@ -559,10 +559,20 @@ export function formatChain(chain: Link[], from = 0): string[] {
 export async function resolveBranchWorkspace(s: Setup, client: FabricClient): Promise<void> {
   if (s.v.workspace || !s.branch) return;
   const prefixes = [...(s.prefixes ?? [])];
-  const w = branchWorkspace(await client.workspaces(), s.branch, prefixes, (x) => x.displayName);
-  if (!w) throw new AihubError(`no single workspace named '${prefixes[0] ?? "<prefix>"} ${s.branch.split("/").pop()}' for branch ${s.branch}; pass --workspace, or set fabric.branchWorkspacePrefixes in team.yaml`);
+  const all = await client.workspaces();
+  let w = branchWorkspace(all, s.branch, prefixes, (x) => x.displayName);
+  // no workspace linked to this branch: the workspace of the team's integration test branch (never a reason to skip Fabric)
+  const fallback = branchWhenNoWorkspaceLinked(s.team);
+  if (!w && fallback && fallback !== s.branch) {
+    w = branchWorkspace(all, fallback, prefixes, (x) => x.displayName);
+    if (w) s.ctx.err(`note: no workspace linked to ${s.branch}: using ${w.displayName}, the workspace of ${fallback} (team.yaml fabric.branchWhenNoWorkspaceLinked)`);
+  }
+  if (!w) throw new AihubError(`no single workspace named '${prefixes[0] ?? "<prefix>"} ${s.branch.split("/").pop()}' for branch ${s.branch}; pass --workspace, or set fabric.branchWorkspacePrefixes in team.yaml${fallback ? "" : NO_WORKSPACE_HINT}`);
   s.v.workspace = [w.displayName];
 }
+
+/** Said once when team.yaml has no fallback branch: how to make "no workspace linked" use the integration test branch for good. */
+export const NO_WORKSPACE_HINT = "; to use the integration test branch's workspace whenever none is linked: aihub team set fabric.branchWhenNoWorkspaceLinked feature/integration_test";
 
 /**
  * `aihub fabric branch-workspace [--branch B] [--names-only] [--json]`: the workspace of a feature branch, the one rule other tools ask

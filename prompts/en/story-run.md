@@ -14,7 +14,7 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 - Link: {{story.url}}
 - Feature branch: {{branch}}. Target branch: {{target}}.
 - Repos: {{repos}}
-- Fabric workspace of the feature: {{workspace}}. Run only there.{{#if wsUnknown}} Not known yet: look it up with `aihub fabric workspaces`, or let `aihub fabric run` pick it by the branch; dev/test only, never ACC/PRD.{{/if}}
+- Fabric workspace of the feature: {{workspace}}. Run only there.{{#if wsUnknown}} Not known yet: look it up with `aihub fabric workspaces`, or let `aihub fabric run` pick it by the branch; dev/test only, never ACC/PRD.{{/if}}{{#if wsFallback}} None linked to this branch: run and test in the workspace of {{workspace.fallbackBranch}}.{{/if}}{{#if wsNoFallback}} None linked and no fallback branch in team.yaml: look it up yourself; to make it fixed: `aihub team set fabric.branchWhenNoWorkspaceLinked feature/integration_test`.{{/if}}{{#if wsUnknown}} An unknown workspace is never a reason to skip Fabric or to ask.{{/if}}
 - Acceptance criteria from Azure DevOps, each with how tested and proof:
 {{criteria}}
 - Tasks: {{tasks}}
