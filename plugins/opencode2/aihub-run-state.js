@@ -465,8 +465,9 @@ const continuation = (data) => {
   return m.source === "goal" || m.notice === "restart" || data.description === "Continuing after restart";
 };
 
-/** Handed-off chats whose continuation was admitted: their next execution is interrupted (it may start after the event). */
-const stopNext = new Set();
+/** Handed-off chats whose continuation was admitted: that execution is interrupted when it starts just after the event. */
+const stopNext = new Map();
+const STOP_NEXT_MS = 30_000;
 
 /**
  * One event of opencode 2.0 for the run files of `directory`; `sessions` holds the sessions seen in that folder. `act` sends a
@@ -484,10 +485,15 @@ export function onEvent(directory, sessions, event, act) {
   } else if (!data.sessionID || !sessions.has(data.sessionID)) return;
   // a handed-off chat starts no new work: opencode's goal follow-up or restart resume is stopped (the step it was on is done)
   if (type === "session.synthetic" && act && act.interrupt && continuation(data) && handedOff(data.sessionID, act.env)) {
-    stopNext.add(data.sessionID);
+    stopNext.set(data.sessionID, Date.now());
     return void act.interrupt(data.sessionID);
   }
-  if (type === "session.execution.started" && act && act.interrupt && stopNext.delete(data.sessionID)) return void act.interrupt(data.sessionID);
+  if (type === "session.execution.started" && act && act.interrupt && stopNext.has(data.sessionID)) {
+    const at = stopNext.get(data.sessionID);
+    stopNext.delete(data.sessionID);
+    // later work in that chat is the user's own: never interrupted
+    if (Date.now() - at < STOP_NEXT_MS) return void act.interrupt(data.sessionID);
+  }
   if (type === "session.tool.called") learnJob(data);
   if (type === "permission.asked") {
     update(directory, wait("approval", "opencode"));
