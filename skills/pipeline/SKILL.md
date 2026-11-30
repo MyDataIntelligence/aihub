@@ -14,7 +14,7 @@ A red Fabric run in a CD-filled workspace after a deployment: first `aihub fabri
 2. For a repair, inspect an existing working implementation. Choose the smallest check that answers the open question: an existing test, a temporary probe using the real helper, or one scenario. Match the failing input, runtime, dependency features and identity where relevant. Reproduce the failure and rerun that check after the fix when feasible. Keep tests meaningful. Use a topic branch and PR for protected branches.
 3. Commit the fix with `aihub commit --type fix --subject "handle empty input"`. Add `--push` when ready. Check whether the push already triggered the intended run. Before queuing an expensive run inspect `aihub pipeline run-again --run 123 --plan`: verify repositories, branch, revision, parameters and scope against the request. Record actual checked-out revisions from the run where available. Broaden validation when the remaining question involves several components.
 4. For example, after verifying the latest commit and the original parameters, run `aihub pipeline run-again --run 123 --commit latest`. For a requested replay of the same revision use `--commit same`. Retry transient infrastructure once without code changes.
-5. For "monitor until finished", use `aihub pipeline follow --run 124` with the returned ID. Report changed state, evidence and remaining uncertainty.
+5. After queuing a run or for "monitor until finished": `aihub wait --run 124` (exit 6: again) until it ends; then report outcome and evidence unasked.
 
 ### Write or check YAML ("pas de YAML aan")
 Look first: `aihub pipeline def show --pipeline <name>`, `aihub pipeline trigger show --pipeline <name>`; team conventions under `pipelines:` in team.yaml. Edit the YAML, then validate before every push of YAML:
@@ -28,7 +28,7 @@ New pipelines, authorizing resources, expanding templates: [author](references/a
 ## What the CLI fills
 Run context, log tail, queue result; pipeline lookup by file, repository, branch and the team's required templates. Never ask the user for ids.
 
-Starting a pipeline is no push of yours, whatever its YAML runs; ACC/PRD stages stay refused.
+Starting a pipeline is no push of yours, whatever its YAML runs, story or not; ACC/PRD stages stay refused.
 
 ## If it fails
 After a timeout or stopped watcher, check run status and resume. `validate` prints the server's line and column: fix that line, validate again.

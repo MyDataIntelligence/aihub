@@ -1,16 +1,17 @@
 import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { configHome } from "./configHome.js";
 import { parse } from "yaml";
 import { parseRemote, type AdoRemote } from "./ado.js";
 import { cachedDetections, fabricTokenAtHand } from "./team-detect.js";
 import { effective, questions } from "./team-guide.js";
 import { defaultExec, type Exec, ADO_RESOURCE } from "./auth.js";
-import { CLIENTS, clientDirs, opencodeVersion } from "./clients.js";
+import { CLIENTS, clientDirs, opencodeAgentSource, opencodeVersion } from "./clients.js";
 import type { Ctx } from "./context.js";
 import { originDefaultBranch, remoteUrl, repoRoot, showFile } from "./git.js";
-import { permissionState } from "./opencodePermission.js";
-import { clientHasAgents, compareVersions, installedVersion, subagentModels } from "./install.js";
+import { compactionState, permissionState } from "./opencodePermission.js";
+import { clientHasAgents, compareVersions, COPILOT_CHEAP_MODEL, installedVersion, subagentModels } from "./install.js";
 import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
 import { cliVersion, packRoot } from "./pack.js";
 import { requiredPaths, validateTeam } from "./schema.js";
@@ -209,14 +210,19 @@ export function runChecks(ctx: Ctx): Check[] {
       );
     }
     if (c === "opencode" && agents) {
-      // the models of the aihub agents: a flex tier is refused; not set means every agent runs on the chat's model
+      // the models of the aihub agents: a flex tier is refused; a cheap model equal to the chat's makes every subagent expensive
       const m = subagentModels(ctx.env);
+      const settings = join(configHome(ctx.env), "settings.json");
+      const setCheap = `set "subagentModels": { "cheap": "<provider>/<cheap model>" } in ${settings} (with GitHub Copilot: ${COPILOT_CHEAP_MODEL}), then run 'aihub skills install'`;
+      const sameAsChat = !!m.cheap && (m.cheap === m.chat || m.cheap === m.orchestrator);
       checks.push(
         m.refused?.length
           ? fix("models:opencode", `flex-tier model refused (never used): ${m.refused.join(", ")}`, "set a model without flex: AIHUB_MODEL_CHEAP / AIHUB_MODEL_STRONG / AIHUB_MODEL_ORCHESTRATOR or subagentModels in settings.json")
-          : !m.cheap || !m.orchestrator
-            ? ok("models:opencode", "models of the aihub agents not set: the orchestrator and every subagent run on the chat's model (optional: subagentModels { orchestrator, cheap, strong } in settings.json, for example openai/gpt-5.6-terra and openai/gpt-5.6-luna, then aihub skills install)")
-            : ok("models:opencode", `orchestrator ${m.orchestrator} (opencode 2.0 takes the chat's model from the set's opencode.json, which Run End to End writes; elsewhere choose it in the chat), subagents ${m.cheap}, second try ${m.strong ?? m.orchestrator}`),
+          : !m.cheap
+            ? fix("models:opencode", "no cheap model for the subagents: every subagent runs on the chat's model", setCheap)
+            : sameAsChat
+              ? fix("models:opencode", `the cheap model of the subagents (${m.cheap}) is the chat's model: every subagent runs on it`, setCheap)
+              : ok("models:opencode", `subagents ${m.cheap}${m.cheapIsCopilotDefault ? " (default for GitHub Copilot; subagentModels.cheap in settings.json wins)" : ""}, orchestrator ${m.orchestrator ?? "the chat's model"}, second try ${m.strong ?? m.orchestrator ?? "the chat's model"}`),
       );
     }
     if (c === "opencode" && found.some((p) => p.label === "global")) {
@@ -226,6 +232,19 @@ export function runChecks(ctx: Ctx): Check[] {
           ? ok("permission:opencode", `skills folder may be read without a prompt (${s.file})`)
           : fix("permission:opencode", s.state === "unreadable" ? `${s.file} has comments, aihub cannot edit it` : "opencode will ask before a skill reads its templates (and 'opencode run' rejects that)", s.state === "unreadable" ? `add "permission": {"external_directory": {"${s.pattern}": "allow"}}` : "aihub skills install --client opencode"),
       );
+      if (opencodeAgentSource(ctx.env) === "opencode2") {
+        // opencode 2.0 summarises near the model's window (about 1M): aihub sets about 150K per model
+        const m = subagentModels(ctx.env);
+        const c = compactionState(ctx.env, [m.orchestrator, m.cheap, m.strong]);
+        const by = (st: string) => c.rows.filter((r) => r.state === st).map((r) => r.model);
+        const done = [...by("set"), ...by("own").map((x) => `${x} (own limit)`)];
+        const other = [...by("small").map((x) => `${x} (window too small, left alone)`), ...by("unknown").map((x) => `${x} (not in opencode's model list)`)];
+        checks.push(
+          by("missing").length
+            ? fix("compaction:opencode", `opencode summarises ${by("missing").join(", ")} only near the model's window, not at about 150K tokens`, "aihub skills install --client opencode")
+            : ok("compaction:opencode", done.length || other.length ? `summarised at about 150K tokens: ${[...done, ...other].join(", ") || "none"}` : "no model known yet (set subagentModels or a chat model, then aihub skills install)"),
+        );
+      }
     }
   }
   try {

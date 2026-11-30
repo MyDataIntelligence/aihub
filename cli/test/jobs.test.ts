@@ -6,7 +6,7 @@ import { buildSync } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { addJob, boardText, cardText, heartbeat, MIN_FREE_BYTES, readJob, resetHeartbeat, setState, STALE_FABRIC_MS, STALE_MS, STALE_READ_MS, staleMsFor, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
 import { main } from "../src/router.js";
-import { ctxFor, fakeFetch } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo } from "./helpers.js";
 
 const NOW = Date.parse("2026-11-29T10:00:00Z");
 const BIG: Machine = { cores: 8, freeBytes: 16 * 1024 ** 3 };
@@ -206,10 +206,18 @@ describe("aihub jobs", () => {
     expect(lines.at(-1)).toBe("removed 1 done job(s) from the board demo");
   });
 
-  it("asks which board when there is none", async () => {
-    const { ctx, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
+  it("a subagent in another folder finds the story's board without --id; no board at all says so without asking the user", async () => {
+    const { ctx, lines, errs } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
     expect(await main(["jobs", "list"], ctx)).toBe(1);
-    expect(errs.at(-1)).toContain("which board? --id <story> or --board <name>");
+    expect(errs.at(-1)).toContain("never asks the user for a board or job id");
+    // the orchestrator in a repository adds the job; the subagent runs in a folder outside it (no git, no AIHUB_BOARD)
+    ctx.cwd = makeRepo().dir;
+    expect(await main(["jobs", "add", "--id", "880011", "--task", "story A: build", "--agent", "aihub-repo"], ctx)).toBe(0);
+    ctx.cwd = mkdtempSync(join(tmpdir(), "aihub-jobs-other-"));
+    expect(await main(["jobs", "start", "--job", "T1"], ctx)).toBe(0);
+    expect(lines.at(-1)).toBe("T1 running: story A: build");
+    expect(await main(["jobs", "list", "--id", "880011"], ctx)).toBe(0);
+    expect(lines.at(-1)).toMatch(/^board story 880011: .*1 running/);
   });
 });
 

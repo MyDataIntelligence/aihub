@@ -1,3 +1,7 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 /** An error whose message is shown to the user as-is (one line, with the fix). */
 export class AihubError extends Error {
   constructor(message: string) {
@@ -5,3 +9,34 @@ export class AihubError extends Error {
     this.name = "AihubError";
   }
 }
+
+/**
+ * The same error for the same command in the same folder within 12 hours: said once in full; after that one short line
+ * that it is the same answer again, so the agent stops retrying. A missing team.yaml block: fill it once or go on without
+ * the command. Read and written only when a command fails (one small file in the temp folder).
+ */
+export function repeatedError(cwd: string, command: string, message: string, now: number, file = defaultRepeatFile()): string {
+  const key = `${cwd}|${command}|${message}`;
+  let seen: Record<string, { n: number; first: number }> = {};
+  try {
+    seen = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    /* no earlier errors */
+  }
+  for (const [k, v] of Object.entries(seen)) if (now - v.first > 12 * 3600_000) delete seen[k];
+  const hit = (seen[key] = { n: (seen[key]?.n ?? 0) + 1, first: seen[key]?.first ?? now });
+  try {
+    writeFileSync(file, JSON.stringify(seen), { mode: 0o600 });
+  } catch {
+    /* the note is optional */
+  }
+  if (hit.n < 2) return message;
+  const since = new Date(hit.first).toTimeString().slice(0, 5);
+  const team = /team\.yaml|team setting/.test(message);
+  const first = message.split(/: (?=add|list|set|ask|run)/)[0];
+  return team
+    ? `${first} (said ${hit.n}x since ${since}): running it again gives the same answer; fill it once (see the first time) or go on without \`aihub ${command}\``
+    : `${message} (the same answer ${hit.n}x since ${since}: change the cause first, or go on without it)`;
+}
+
+const defaultRepeatFile = () => join(tmpdir(), "aihub-repeated-errors.json");
