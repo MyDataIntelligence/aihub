@@ -10,8 +10,11 @@
 // Two more, so the CLI finds the right chat and the user hears in time that a new chat saves costs:
 // - <config home>/sessions/last-aihub-call.json: which chat (and its folder) just started an aihub command, so an aihub run in a
 //   sister repository or another worktree reads the size of the chat that started it, not of the folder it runs in;
-// - at the end of a turn above the threshold (settings.json suggestNewChatAtContextTokens, default 150K, 0 = off) one line in
-//   the chat (a synthetic message that starts no model call); again only after the context grew by another 50K.
+// - at the end of a turn above the threshold (settings.json suggestNewChatAtContextTokens, default 150K, 0 = off) the
+//   suggestion, again only after the context grew by another 50K: in the size file (`newChat`, for the bar and the CLI, which
+//   says it at the next natural point). Before opencode 2.4 also one line in the chat (a synthetic message that starts no model
+//   call); opencode 2.4 and later queue such a message in the chat's inbox until the user's next message, and `opencode run`
+//   waits for that inbox forever, so there it stays out of the chat.
 // - <config home>/sessions/said-<session>.json: the user's own corrections and prohibitions in this chat ("geen unit tests"),
 //   verbatim. A summary (compaction) tends to soften them, so after each compaction they go back into the chat word for word,
 //   and `aihub handoff --new-chat` puts them in the handoff.
@@ -74,6 +77,18 @@ function suggestAt(env) {
 
 const kTokens = (n) => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
 
+/**
+ * Whether a line in the chat (a synthetic message without resume) shows at once: true before opencode 2.4 (the 2.0 preview is
+ * 0.0.0-*); 2.4 and later queue it in the inbox until the user's next message (and `opencode run` hangs on it).
+ */
+export function chatLineShows(version) {
+  const m = /^v?(\d+)\.(\d+)\.\d+/.exec(String(version || ""));
+  if (!m) return true;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return !(major > 2 || (major === 2 && minor >= 4));
+}
+
 /** The line in the chat: the user decides; "nieuw gesprek" makes the agent write the handoff (aihub handoff --new-chat). */
 export const suggestion = (contextTokens) =>
   `aihub: this chat is big (${kTokens(contextTokens)} tokens); every turn sends it all again. A new chat saves costs: say "nieuw gesprek" (new chat) and the agent writes the handoff and gives you the line to paste there.`;
@@ -104,7 +119,8 @@ function write(file, size) {
  * The size tracker of one folder: `onEvent` takes opencode 2.0's events; `state.current` is the top-level session that ran last.
  * `env` and `now` are injectable for tests.
  */
-export function tracker(directory, env = process.env, now = () => Date.now(), notify = undefined) {
+export function tracker(directory, env = process.env, now = () => Date.now(), notify = undefined, opts = {}) {
+  const chatLine = opts.chatLine !== false;
   // the folder the chat is in now: "Moved to <folder>" (session.moved) moves the size file with it
   let here = directory;
   let file = sizeFile(directory, env);
@@ -213,9 +229,11 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       s.turns = num(s.turns) + 1;
       const at = suggestAt(env);
       if (at > 0 && s.contextTokens < at) delete s.suggestedAt; // summarised: a new suggestion once it is big again
-      if (notify && at > 0 && s.contextTokens >= at && (s.suggestedAt === undefined || s.contextTokens >= num(s.suggestedAt) + SUGGEST_AGAIN_AFTER)) {
+      if (at > 0 && s.contextTokens < at) delete s.newChat;
+      if (at > 0 && s.contextTokens >= at && (s.suggestedAt === undefined || s.contextTokens >= num(s.suggestedAt) + SUGGEST_AGAIN_AFTER)) {
         s.suggestedAt = s.contextTokens;
-        notify(id, suggestion(s.contextTokens));
+        s.newChat = { contextTokens: s.contextTokens, at: new Date(now()).toISOString(), line: suggestion(s.contextTokens) };
+        if (notify && chatLine) notify(id, suggestion(s.contextTokens));
       }
       save();
     }
@@ -237,7 +255,7 @@ export default {
     // a synthetic message without resume: the user sees it, no model call starts
     const notify = (sessionID, text, description = "aihub: a new chat saves costs") =>
       void Promise.resolve(ctx.session && ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description, resume: false })).catch(() => {});
-    const t = tracker(directory, process.env, () => Date.now(), notify);
+    const t = tracker(directory, process.env, () => Date.now(), notify, { chatLine: chatLineShows(ctx && ctx.app && ctx.app.version) });
     const events = ctx.event.subscribe();
     void (async () => {
       try {

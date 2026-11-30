@@ -144,9 +144,10 @@ export class AdoClient {
       if (trace.verbose) trace.log(`  -> ${res.status}, again`);
       res = await go(send);
     }
-    // 401 in the middle of a long command (pipeline follow, wait): the az token ended or was revoked; a new one, once
-    if (res.status === 401 && this.auth.renew?.()) {
-      if (trace.verbose) trace.log("  -> 401, a new token, again");
+    // 401 in the middle of a long command (pipeline follow, wait): the az token ended or was revoked; a new one, once.
+    // Azure DevOps answers an ended az token with 203 and its sign-in page (seen live), not only with 401.
+    if ((res.status === 401 || res.status === 203) && this.auth.renew?.()) {
+      if (trace.verbose) trace.log(`  -> ${res.status}, a new token, again`);
       auth = await this.auth();
       res = await go(send);
     }

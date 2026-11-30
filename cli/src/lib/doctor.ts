@@ -240,7 +240,10 @@ export function runChecks(ctx: Ctx): Check[] {
         const done = [...by("set"), ...by("own").map((x) => `${x} (own limit)`)];
         const other = [...by("small").map((x) => `${x} (window too small, left alone)`), ...by("unknown").map((x) => `${x} (not in opencode's model list)`)];
         checks.push(
-          by("missing").length
+          by("unknown").length && !c.catalogFound
+            ? // no models.json and no answer from the opencode service: nothing could be set, so not OK
+              fix("compaction:opencode", `opencode's model list could not be read (no models.json, no answer from 'opencode api GET /api/model'): the window of ${by("unknown").join(", ")} is unknown, so no 150K limit is set and opencode summarises only near the model's window`, "start opencode once (opencode service start), then: aihub skills install --client opencode")
+            : by("missing").length
             ? fix("compaction:opencode", `opencode summarises ${by("missing").join(", ")} only near the model's window, not at about 150K tokens`, "aihub skills install --client opencode")
             : ok("compaction:opencode", done.length || other.length ? `summarised at about 150K tokens: ${[...done, ...other].join(", ") || "none"}` : "no model known yet (set subagentModels or a chat model, then aihub skills install)"),
         );

@@ -136,6 +136,30 @@ describe("a chat that waited for the user's answer when the opencode server rest
     expect(stopped).toHaveLength(2);
   });
 
+  it("opencode 2.4: the restart message comes before the event stream; the context hook stops the resume before its model call, once (live 2.4.2)", async () => {
+    const m = await load();
+    const dir = tmp("aihub-work24-");
+    const question = { text: "Welke kleur krijgt het rapport?", choices: [{ label: "rood" }, { label: "blauw" }], kind: "question" };
+    const mem: Mem = { ...newMem(), before: { schema: 1, directory: dir, session: "ses_q", state: "waiting", waitingFor: "input", question } };
+    const stopped: string[] = [];
+    const said: string[] = [];
+    const act = { interrupt: (s: string) => void stopped.push(s), say: (_s: string, t: string) => void said.push(t) };
+    const restart = { type: "synthetic", text: "The server restarted while you were working. Continue from where you left off without repeating completed work.", description: "Continuing after restart", metadata: { notice: "restart" } };
+    const history = [{ type: "user", text: "kies een kleur" }, { type: "assistant" }];
+    // another chat, or this chat without the restart message last: nothing
+    expect(m.stopResumeAtContext(mem, "ses_other", [...history, restart], act)).toBe(false);
+    expect(m.stopResumeAtContext(mem, "ses_q", history, act)).toBe(false);
+    // the resume of the waiting chat: interrupted, the question once more
+    expect(m.stopResumeAtContext(mem, "ses_q", [...history, restart], act)).toBe(true);
+    expect(stopped).toEqual(["ses_q"]);
+    expect(said).toEqual(["aihub: the opencode server restarted while this chat waited for your answer, so nothing was run again. Open question: Welke kleur krijgt het rapport? (rood / blauw). Answer here to go on."]);
+    // once: a second context call, or the restart event arriving late, does nothing more
+    expect(m.stopResumeAtContext(mem, "ses_q", [...history, restart], act)).toBe(false);
+    m.onStatusEvent(dir, mem, { type: "session.synthetic", location: { directory: dir }, data: { sessionID: "ses_q", ...restart } }, () => {}, Date.now(), act);
+    expect(stopped).toEqual(["ses_q"]);
+    expect(said).toHaveLength(1);
+  });
+
   it("'Moved to <worktree>': the status follows the chat to the new folder; 'open dit in VS Code' links that window to the same chat", async () => {
     const m = await load();
     const home = tmp("aihub-home-");
@@ -205,5 +229,48 @@ describe("a chat that waited for the user's answer when the opencode server rest
     t += 60_000;
     ev("session.inbox.enqueued", { sessionID: "ses_top", item: { type: "synthetic", payload: { text: wrap("A goal is now active for this session.").replace("PR for story A", "Release B"), metadata: { source: "goal", goalID: "gol_2" } } } });
     expect(JSON.parse(readFileSync(file, "utf8")).goal).toEqual({ id: "gol_2", text: "Release B with every test green", setAt: "2026-11-30T20:02:00.000Z" });
+  });
+
+  it("opencode 2.4: the goal rpc says reached and cleared; a goal belongs to its chat, another chat in the folder does not inherit it (live 2.4.2)", async () => {
+    const m = await load();
+    const dir = tmp("aihub-goal24-work-");
+    const cfg = tmp("aihub-goal24-cfg-");
+    const env = { AIHUB_CONFIG_HOME: cfg } as NodeJS.ProcessEnv;
+    const mem = newMem();
+    const file = m.agentFile(dir, env);
+    const put = (st: unknown) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(st));
+    };
+    let t = Date.parse("2026-11-30T22:00:00Z");
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, put, t);
+    const goal = (status: string, reason?: string) => ({ id: "g1", objective: "Maak klaar.txt met KLAAR", status, rounds: 0, maxRounds: 50, boot: "b", updatedAt: t, ...(reason ? { reason } : {}) });
+    const read = () => JSON.parse(readFileSync(file, "utf8"));
+    // the order of opencode 2.4.2: rpc changed (active), the goal message through the inbox, the run
+    ev("rpc.opencode.goal.changed", { sessionID: "ses_a", goal: goal("active") });
+    ev("session.inbox.enqueued", { sessionID: "ses_a", item: { type: "synthetic", payload: { text: "A goal is now active for this session.\n<untrusted_objective>\nMaak klaar.txt met KLAAR\n</untrusted_objective>", metadata: { source: "goal", goalID: "g1" } } } });
+    ev("session.execution.started", { sessionID: "ses_a" });
+    expect(read()).toMatchObject({ session: "ses_a", state: "working", goal: { id: "g1", text: "Maak klaar.txt met KLAAR", status: "active", setAt: "2026-11-30T22:00:00.000Z" } });
+    t += 15_000;
+    ev("rpc.opencode.goal.changed", { sessionID: "ses_a", goal: goal("complete", "klaar.txt bestaat met KLAAR") });
+    ev("session.execution.succeeded", { sessionID: "ses_a" });
+    expect(read().goal).toMatchObject({ status: "reached", reachedAt: "2026-11-30T22:00:15.000Z", reason: "klaar.txt bestaat met KLAAR" });
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: cfg, AIHUB_AUTOPILOT: "" };
+    expect(await main(["goal", "show"], c.ctx)).toBe(0);
+    expect(c.lines.at(-1)).toBe("opencode goal reached at 2026-11-30T22:00:15.000Z: Maak klaar.txt met KLAAR (opencode: klaar.txt bestaat met KLAAR); nothing left to do for it (no aihub goal here)");
+    // a new chat in the same folder: no goal of the other chat
+    t += 60_000;
+    ev("session.created", { sessionID: "ses_b" });
+    ev("session.execution.started", { sessionID: "ses_b" });
+    expect(read().session).toBe("ses_b");
+    expect(read().goal).toBeUndefined();
+    expect(await main(["goal", "show"], c.ctx)).toBe(0);
+    expect(c.lines.at(-1)).toMatch(/^no aihub goal here/);
+    // the goal of chat b cleared (/goal clear): gone from the file
+    ev("rpc.opencode.goal.changed", { sessionID: "ses_b", goal: { ...goal("active"), id: "g2" } });
+    expect(read().goal).toMatchObject({ id: "g2", status: "active" });
+    ev("rpc.opencode.goal.changed", { sessionID: "ses_b", goal: null });
+    expect(read().goal).toBeUndefined();
   });
 });

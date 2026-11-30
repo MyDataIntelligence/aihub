@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { spawnSync } from "./proc.js";
 import { join } from "node:path";
 import { clientDirs } from "./clients.js";
 import { configHome } from "./configHome.js";
@@ -161,14 +162,50 @@ export interface CompactionRow {
   limit?: Limit;
 }
 
-/** opencode's model list (models.dev, cached by opencode): the window and output of each provider's models. */
-function catalog(env: NodeJS.ProcessEnv): Record<string, { models?: Record<string, { limit?: Limit }> }> {
+type Catalog = Record<string, { models?: Record<string, { limit?: Limit }> }>;
+
+/** The answer of `opencode api GET /api/model` ({ data: [{ providerID, id, limit }] }) as a catalog. */
+export function catalogFromModelList(text: string): Catalog {
+  const out: Catalog = {};
+  try {
+    const list = (JSON.parse(text) as { data?: { providerID?: string; id?: string; limit?: Limit }[] }).data ?? [];
+    for (const m of list) {
+      if (!m.providerID || !m.id || !m.limit) continue;
+      const p = (out[m.providerID] ??= { models: {} });
+      p.models![m.id] = { limit: m.limit };
+    }
+  } catch {
+    /* not the answer we know: no catalog */
+  }
+  return out;
+}
+
+let askedModelList: string | undefined;
+
+/** opencode 2.4 and later keep their model list in the background service, not in models.json: asked once. */
+function serviceModelList(env: NodeJS.ProcessEnv): string {
+  if (env.AIHUB_OPENCODE_MODEL_LIST !== undefined) return env.AIHUB_OPENCODE_MODEL_LIST; // tests, overrides ("" = none)
+  if (env.AIHUB_OPENCODE_VERSION !== undefined) return ""; // a given version (tests): opencode itself is not asked
+  if (askedModelList === undefined) {
+    const r = spawnSync("opencode", ["api", "GET", "/api/model"], { encoding: "utf8", timeout: 20_000, shell: process.platform === "win32", env });
+    askedModelList = r.status === 0 ? String(r.stdout ?? "") : "";
+  }
+  return askedModelList;
+}
+
+/**
+ * opencode's model list: the window and output of each provider's models. opencode 1.x and the 2.0 preview cache models.dev in
+ * models.json; opencode 2.4 and later do not write that file, so then the running service is asked (`opencode api GET /api/model`).
+ */
+function catalog(env: NodeJS.ProcessEnv): Catalog {
   const base = env.XDG_CACHE_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".cache");
   try {
-    return JSON.parse(readFileSync(join(base, "opencode", "models.json"), "utf8")) as ReturnType<typeof catalog>;
+    const cached = JSON.parse(readFileSync(join(base, "opencode", "models.json"), "utf8")) as Catalog;
+    if (Object.keys(cached).length) return cached;
   } catch {
-    return {};
+    /* no models.json: opencode 2.4 and later */
   }
+  return catalogFromModelList(serviceModelList(env));
 }
 
 /** The models to compact at ~150K: the given ones and the chat's model; with GitHub Copilot among them also Luna and Terra. */
@@ -181,7 +218,7 @@ function compactionModels(cfg: Json | undefined, models: (string | undefined)[])
 const modelEntry = (cfg: Json | undefined, provider: string, model: string): Json | undefined =>
   ((((cfg?.provider as Json | undefined)?.[provider] as Json | undefined)?.models as Json | undefined)?.[model] as Json | undefined);
 
-export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefined)[]): { file: string; rows: CompactionRow[]; unreadable: boolean } {
+export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefined)[]): { file: string; rows: CompactionRow[]; unreadable: boolean; catalogFound: boolean } {
   const file = configFile(env);
   const raw = readConfig(file);
   const cfg = raw === "unreadable" ? undefined : raw;
@@ -190,17 +227,19 @@ export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefi
   const rows = compactionModels(cfg, models).map((model): CompactionRow => {
     const [provider, ...rest] = model.split("/");
     const id = rest.join("/");
+    const own = (modelEntry(cfg, provider, id)?.limit as Limit | undefined) ?? undefined;
+    // set by aihub before: also without opencode's model list at hand
+    if (own && own.input === COMPACT_AT_TOKENS + reserved) return { model, state: "set", limit: own };
     const known = cat[provider]?.models?.[id]?.limit;
     if (!known || !(known.context > 0) || !(known.output > 0)) return { model, state: "unknown" };
     const want: Limit = { context: known.context, input: COMPACT_AT_TOKENS + reserved, output: known.output };
-    const own = (modelEntry(cfg, provider, id)?.limit as Limit | undefined) ?? undefined;
-    if (own) return { model, state: own.input === want.input ? "set" : "own", limit: own };
+    if (own) return { model, state: "own", limit: own };
     // only where the window leaves room for the output above 150K: never a compaction on every turn
     const room = known.context - Math.max(Math.min(known.output, OPENCODE_OUTPUT_CAP), reserved);
     if (room <= COMPACT_AT_TOKENS || (known.input ?? known.context) <= want.input!) return { model, state: "small" };
     return { model, state: "missing", limit: want };
   });
-  return { file, rows, unreadable: raw === "unreadable" };
+  return { file, rows, unreadable: raw === "unreadable", catalogFound: Object.keys(cat).length > 0 };
 }
 
 /** `aihub skills install` for opencode 2.0: the input limit per model so opencode summarises a chat at about 150K tokens. */
