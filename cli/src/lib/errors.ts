@@ -39,4 +39,5 @@ export function repeatedError(cwd: string, command: string, message: string, now
     : `${message} (the same answer ${hit.n}x since ${since}: change the cause first, or go on without it)`;
 }
 
-const defaultRepeatFile = () => join(tmpdir(), "aihub-repeated-errors.json");
+// a test run (vitest) counts in a file of its own process: never in the user's file, never carried into the next run
+const defaultRepeatFile = () => join(tmpdir(), process.env.VITEST ? `aihub-repeated-errors-test-${process.pid}.json` : "aihub-repeated-errors.json");
