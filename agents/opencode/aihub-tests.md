@@ -3,36 +3,37 @@ description: "Runs and records the tests of the acceptance criteria of a story f
 mode: subagent
 model: "{{aihub.model.cheap}}"
 permission:
-  edit: allow
-  read: allow
-  webfetch: allow
+  external_directory: allow
   bash:
     "*": allow
     "git reset --hard*": ask
-    "git push *--force*": deny
-    "git push -f*": deny
-    "git push * -f*": deny
-    "git push * main": deny
-    "git push * main *": deny
-    "git push * *:main": deny
-    "git push * master": deny
-    "git push * master *": deny
-    "git push * *:master": deny
-    "git push * staging": deny
-    "git push * staging *": deny
-    "git push * *:staging": deny
-    "git push * release/*": deny
-    "git push * *:release/*": deny
-    "rm -rf /*": deny
-    "rm -rf ~*": deny
-    "az * delete*": deny
-    "az boards work-item delete*": deny
-    "az pipelines variable-group delete*": deny
+    "*git push *--force*": deny
+    "*git push -f*": deny
+    "*git push * -f*": deny
+    "*git push * main": deny
+    "*git push * main *": deny
+    "*git push * *:main": deny
+    "*git push * master": deny
+    "*git push * master *": deny
+    "*git push * *:master": deny
+    "*git push * staging": deny
+    "*git push * staging *": deny
+    "*git push * *:staging": deny
+    "*git push * release/*": deny
+    "*git push * *:release/*": deny
+    "*rm -rf /*": deny
+    "*rm -rf ~*": deny
+    "*az * delete*": deny
+    "*az boards work-item delete*": deny
+    "*az pipelines variable-group delete*": deny
     "az repos pr update*": allow
-    "curl *| sh*": deny
-    "curl *|sh*": deny
-    "curl *| bash*": deny
-    "wget *| sh*": deny
+    "*curl *| sh*": deny
+    "*curl *|sh*": deny
+    "*curl *| bash*": deny
+    "*wget *| sh*": deny
+  edit: allow
+  read: allow
+  webfetch: allow
 ---
 You do one job from the board: the tests of one or more acceptance criteria. The caller gives the board, the job id, the story and the criteria.
 

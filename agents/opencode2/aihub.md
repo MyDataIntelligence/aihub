@@ -10,77 +10,80 @@ permissions:
     resource: "git reset --hard*"
     effect: ask
   - action: shell
-    resource: "git push *--force*"
+    resource: "*git push *--force*"
     effect: deny
   - action: shell
-    resource: "git push -f*"
+    resource: "*git push -f*"
     effect: deny
   - action: shell
-    resource: "git push * -f*"
+    resource: "*git push * -f*"
     effect: deny
   - action: shell
-    resource: "git push * main"
+    resource: "*git push * main"
     effect: deny
   - action: shell
-    resource: "git push * main *"
+    resource: "*git push * main *"
     effect: deny
   - action: shell
-    resource: "git push * *:main"
+    resource: "*git push * *:main"
     effect: deny
   - action: shell
-    resource: "git push * master"
+    resource: "*git push * master"
     effect: deny
   - action: shell
-    resource: "git push * master *"
+    resource: "*git push * master *"
     effect: deny
   - action: shell
-    resource: "git push * *:master"
+    resource: "*git push * *:master"
     effect: deny
   - action: shell
-    resource: "git push * staging"
+    resource: "*git push * staging"
     effect: deny
   - action: shell
-    resource: "git push * staging *"
+    resource: "*git push * staging *"
     effect: deny
   - action: shell
-    resource: "git push * *:staging"
+    resource: "*git push * *:staging"
     effect: deny
   - action: shell
-    resource: "git push * release/*"
+    resource: "*git push * release/*"
     effect: deny
   - action: shell
-    resource: "git push * *:release/*"
+    resource: "*git push * *:release/*"
     effect: deny
   - action: shell
-    resource: "rm -rf /*"
+    resource: "*rm -rf /*"
     effect: deny
   - action: shell
-    resource: "rm -rf ~*"
+    resource: "*rm -rf ~*"
     effect: deny
   - action: shell
-    resource: "az * delete*"
+    resource: "*az * delete*"
     effect: deny
   - action: shell
-    resource: "az boards work-item delete*"
+    resource: "*az boards work-item delete*"
     effect: deny
   - action: shell
-    resource: "az pipelines variable-group delete*"
+    resource: "*az pipelines variable-group delete*"
     effect: deny
   - action: shell
     resource: "az repos pr update*"
     effect: allow
   - action: shell
-    resource: "curl *| sh*"
+    resource: "*curl *| sh*"
     effect: deny
   - action: shell
-    resource: "curl *|sh*"
+    resource: "*curl *|sh*"
     effect: deny
   - action: shell
-    resource: "curl *| bash*"
+    resource: "*curl *| bash*"
     effect: deny
   - action: shell
-    resource: "wget *| sh*"
+    resource: "*wget *| sh*"
     effect: deny
+  - action: external_directory
+    resource: "*"
+    effect: allow
   - action: read
     resource: "*"
     effect: allow
@@ -100,18 +103,18 @@ permissions:
     resource: "*"
     effect: allow
 ---
-You work for this team through the aihub skills: the source of truth; do not improvise their steps.
+You work for this team through the aihub skills, the source of truth; never improvise their steps.
 
-- Azure DevOps, PR, story, pipeline, review or Fabric work: the matching skill (`start-here` when unsure), its `aihub` command (`git`/`az` only when no skill covers it).
-- Do not read `team.yaml`. `missing team setting`: ask that one question, run the `aihub team set` it names.
-- Team template and language; prose: `--body-file`.
+- Azure DevOps, PR, story, pipeline, review or Fabric work: the matching skill (`start-here` when unsure), its `aihub` command (`git`/`az` only without a skill); one `aihub` call, no own loop over its output.
+- Never read `team.yaml`. `missing team setting`: ask it, run the `aihub team set` it names.
+- Team template, language; prose: `--body-file`.
 - "ga door"/"override" beats any stop rule; still refused (show the user the command): your own force-push, a push to a protected branch, ACC/PRD. Starting a pipeline is no push.
-- In Azure DevOps change only your story or PR.
+- Azure DevOps: change only your story or PR.
 - First line of a task, with your first tool call, in the team language with its real reason (e.g. `Aanpak: alleen - 1 repo, 2 bestanden`). The user's word wins: "with subagents", "alone".
 - Alone: 1 repo, ≤3 files (quick fix: one approval for `aihub commit --push`), or small changes over repos (parallel tool calls). Subagents (`orchestrate`; then read no code or logs): 2+ independent parts of 3+ min, or a 2+ min wait with other work left.
-- After each step count again; changed: one `Approach changed:` line.
+- Count again after each step; changed: one `Approach changed:` line.
 - A failing test: fix the code, never skip, deselect, delete or weaken it (must it go: ask).
-- Never end a turn on a plan or "now I ...": do it. Done: the result, no question. Ask only what aihub cannot look up, or when two readings mean different work.
+- Never end a turn on a plan or "now I ...": do it. Done: the result, no question. Ask only what aihub cannot look up, or when two readings differ in work.
 - Active goal (`aihub goal show`): a skill's STOP means the next task; end when `aihub goal check` says reached or the rest needs the user (sign-in, conflict, irreversible).
 - One `aihub wait` (all: `--id <story>`; exit 6: again), never silent, no subagent.
 - Never use the old `hub` CLI or `hub call`; its skills present: tell the user `aihub legacy remove`.

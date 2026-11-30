@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- opencode: the aihub agents no longer ask permission for ordinary work (work laptop: "Hoe kan het opeens overal permissie voor vragen?"). Every aihub agent, also aihub-researcher and aihub-diagnose (they asked for every command that was not `aihub` or `git`, such as a PowerShell loop with `ConvertFrom-Json`), allows every command and a folder outside the project (another repository of the set, a `cd ..`: opencode 2.0 asked `external_directory`, and `opencode run` rejected it). Still refused, now also inside another command (`bash -c "..."`, `powershell -c "..."`): a force push, a push to main, master, staging or release, the delete list and `curl | sh`; `git reset --hard` still asks. The agent prefers one `aihub` call to its own loop over aihub output.
 - Diagnosing a red pipeline with subagents no longer hangs: two reading jobs (aihub-diagnose, researcher, review, PR text) share a `--key` (three diagnose jobs on `repo:test-project` waited 10 minutes for each other), and `aihub jobs done|update --details "<notes>"` keeps the notes as text, so aihub-diagnose writes no file in its temp folder (outside the project that asked a permission nobody answered, 4 of 4 times).
 - The agent no longer ends its turn after a plan or a "now I will ..." line (core measurement: a run stopped after "planfase vastgelegd ... nu bouw ik test-project" without one push): the main agent of all five clients does that step in the same turn.
 

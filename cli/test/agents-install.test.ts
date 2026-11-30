@@ -180,14 +180,18 @@ describe("aihub skills install: optional agents", () => {
     await run(["skills", "install", "--global", "--client", "opencode"], env);
     for (const name of ["aihub", "aihub-runner"]) {
       const text = readFileSync(join(h, ".config", "opencode", "agent", `${name}.md`), "utf8");
-      expect(text).toContain("permission:\n  edit: allow\n  read: allow\n  webfetch: allow\n  bash:\n    \"*\": allow\n");
+      expect(text).toContain("permission:\n  external_directory: allow\n  bash:\n    \"*\": allow\n");
+      expect(text).toContain("  edit: allow\n  read: allow\n  webfetch: allow\n");
       const rules = [...text.matchAll(/^    "([^"]+)": (\w+)$/gm)].map((m) => [m[1], m[2]] as [string, string]);
       for (const c of ALLOWED) expect(decide(rules, c), `${name}: ${c}`).toBe("allow");
       for (const c of DENIED) expect(decide(rules, c), `${name}: ${c}`).toBe("deny");
       expect(decide(rules, "git reset --hard HEAD~1")).toBe("ask");
     }
-    // the researcher stays on ask
-    expect(readFileSync(join(h, ".config", "opencode", "agent", "aihub-researcher.md"), "utf8")).toContain('"*": ask');
+    // the researcher too: everything allowed, the same dangerous list refused (a compound command asked there, 2026-11-30)
+    const researcher = readFileSync(join(h, ".config", "opencode", "agent", "aihub-researcher.md"), "utf8");
+    const rr = [...researcher.matchAll(/^    "([^"]+)": (\w+)$/gm)].map((m) => [m[1], m[2]] as [string, string]);
+    for (const c of ALLOWED) expect(decide(rr, c), `aihub-researcher: ${c}`).toBe("allow");
+    for (const c of DENIED) expect(decide(rr, c), `aihub-researcher: ${c}`).toBe("deny");
   });
 
   it("every aihub agent says never to use the old hub CLI and points to aihub legacy remove", async () => {
@@ -209,7 +213,7 @@ describe("aihub skills install: optional agents", () => {
     await run(["skills", "install", "--global", "--client", "opencode"], v2);
     const text = readFileSync(join(base, "agents", "aihub.md"), "utf8");
     expect(text).toContain("permissions:\n  - action: shell\n    resource: \"*\"\n    effect: allow");
-    expect(text).toContain('resource: "git push * main"\n    effect: deny');
+    expect(text).toContain('resource: "*git push * main"\n    effect: deny');
     expect(text).not.toContain("permission:\n  bash");
     expect(existsSync(join(base, "agent"))).toBe(false);
     // and back; uninstall finds either folder
