@@ -136,6 +136,30 @@ describe("a chat that waited for the user's answer when the opencode server rest
     expect(stopped).toHaveLength(2);
   });
 
+  it("opencode 2.4: the restart message comes before the event stream; the context hook stops the resume before its model call, once (live 2.4.2)", async () => {
+    const m = await load();
+    const dir = tmp("aihub-work24-");
+    const question = { text: "Welke kleur krijgt het rapport?", choices: [{ label: "rood" }, { label: "blauw" }], kind: "question" };
+    const mem: Mem = { ...newMem(), before: { schema: 1, directory: dir, session: "ses_q", state: "waiting", waitingFor: "input", question } };
+    const stopped: string[] = [];
+    const said: string[] = [];
+    const act = { interrupt: (s: string) => void stopped.push(s), say: (_s: string, t: string) => void said.push(t) };
+    const restart = { type: "synthetic", text: "The server restarted while you were working. Continue from where you left off without repeating completed work.", description: "Continuing after restart", metadata: { notice: "restart" } };
+    const history = [{ type: "user", text: "kies een kleur" }, { type: "assistant" }];
+    // another chat, or this chat without the restart message last: nothing
+    expect(m.stopResumeAtContext(mem, "ses_other", [...history, restart], act)).toBe(false);
+    expect(m.stopResumeAtContext(mem, "ses_q", history, act)).toBe(false);
+    // the resume of the waiting chat: interrupted, the question once more
+    expect(m.stopResumeAtContext(mem, "ses_q", [...history, restart], act)).toBe(true);
+    expect(stopped).toEqual(["ses_q"]);
+    expect(said).toEqual(["aihub: the opencode server restarted while this chat waited for your answer, so nothing was run again. Open question: Welke kleur krijgt het rapport? (rood / blauw). Answer here to go on."]);
+    // once: a second context call, or the restart event arriving late, does nothing more
+    expect(m.stopResumeAtContext(mem, "ses_q", [...history, restart], act)).toBe(false);
+    m.onStatusEvent(dir, mem, { type: "session.synthetic", location: { directory: dir }, data: { sessionID: "ses_q", ...restart } }, () => {}, Date.now(), act);
+    expect(stopped).toEqual(["ses_q"]);
+    expect(said).toHaveLength(1);
+  });
+
   it("'Moved to <worktree>': the status follows the chat to the new folder; 'open dit in VS Code' links that window to the same chat", async () => {
     const m = await load();
     const home = tmp("aihub-home-");

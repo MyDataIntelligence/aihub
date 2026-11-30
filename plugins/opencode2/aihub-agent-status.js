@@ -69,6 +69,25 @@ export function askAgain(question) {
 /** opencode's resume of a chat after a server restart. */
 const restartResume = (data) => (data.metadata && data.metadata.notice === "restart") || data.description === "Continuing after restart";
 
+/**
+ * opencode 2.4 and later write the restart message and start the resume before a plugin's event stream is open, so the
+ * plugin sees neither the message nor the start. The session "context" hook does run before the resume's first model call:
+ * when the chat's last message is opencode's restart message and the file before the restart says this chat waited for the
+ * user's answer, the resume is interrupted and the open question is put back, once. True when it acted.
+ */
+export function stopResumeAtContext(mem, sessionID, messages, act, nowMs = Date.now()) {
+  const before = mem.before;
+  if (!act || !before || before.session !== sessionID || before.state !== "waiting" || before.waitingFor !== "input" || !before.question) return false;
+  const last = Array.isArray(messages) ? messages[messages.length - 1] : undefined;
+  if (!last || last.type !== "synthetic" || !restartResume(last)) return false;
+  mem.before = undefined; // once: the event path below does nothing more for this restart
+  mem.quiet = mem.quiet || new Map();
+  mem.quiet.set(sessionID, nowMs);
+  act.interrupt(sessionID);
+  act.say(sessionID, askAgain(before.question));
+  return true;
+}
+
 export const CHILD_KEEP_MS = 10 * 60 * 1000;
 export const CHILD_MAX = 20;
 
@@ -221,6 +240,23 @@ export default {
       // a synthetic message without resume: the user sees it, no model call starts
       say: (sessionID, text) => void Promise.resolve(ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description: "aihub: open question", resume: false })).catch(() => {}),
     };
+    // opencode 2.4+: the resume after a restart is stopped before its model call (see stopResumeAtContext)
+    if (before && before.state === "waiting" && ctx.session && typeof ctx.session.hook === "function" && typeof ctx.session.context === "function") {
+      try {
+        await ctx.session.hook("context", async (input) => {
+          if (!mem.before || !input || input.sessionID !== mem.before.session) return;
+          let messages;
+          try {
+            messages = await ctx.session.context({ sessionID: input.sessionID });
+          } catch {
+            return;
+          }
+          stopResumeAtContext(mem, input.sessionID, messages, act);
+        });
+      } catch {
+        // no context hook in this opencode: the event path below still works where the event comes in time
+      }
+    }
     const events = ctx.event.subscribe();
     void (async () => {
       try {
