@@ -44,6 +44,24 @@ describe("aihub pipeline def", () => {
     expect(del).toBe(1);
   });
 
+  it("a name used by several pipelines: the one of this repository, else the candidates with id, folder and repository; list pages with a sort order", async () => {
+    const { dir } = makeRepo();
+    const lists: string[] = [];
+    const two = (ownRepo: boolean): Route[] => [
+      { match: /_apis\/build\/definitions\?/, respond: (c) => (lists.push(c.url), c.url.includes("continuationToken=") ? { body: { value: [] } } : { body: { value: [defn(7, "integration"), defn(8, "integration")] }, headers: { "x-ms-continuationtoken": "next" } }) },
+      { match: /_apis\/build\/definitions\/7\?/, respond: () => ({ body: defn(7, "integration", { path: "\\team-a", repository: { name: ownRepo ? "test-repo" : "repo-a" } }) }) },
+      { match: /_apis\/build\/definitions\/8\?/, respond: () => ({ body: defn(8, "integration", { path: "\\team-b", repository: { name: "repo-b" } }) }) },
+    ];
+    const mine = ctxFor(dir, fakeFetch(two(true)).fn);
+    expect(await main(["pipeline", "def", "show", "--pipeline", "integration"], mine.ctx)).toBe(0);
+    expect(mine.lines[0]).toMatch(/^7 +integration/);
+    const other = ctxFor(dir, fakeFetch(two(false)).fn);
+    expect(await main(["pipeline", "def", "show", "--pipeline", "integration"], other.ctx)).toBe(1);
+    expect(other.errs.join(NL)).toContain("pipeline name 'integration' is not unique in project test-project: 7 (folder \\team-a, repository repo-a); 8 (folder \\team-b, repository repo-b); pass the id");
+    // Azure DevOps answers a continuation token without a sort order with 400: every page asks with one
+    expect(lists.every((u) => u.includes("queryOrder=definitionNameAscending"))).toBe(true);
+  });
+
   it("refuses to change a PRD pipeline unless --allow-env prd", async () => {
     const { dir } = makeRepo();
     let del = 0;
@@ -69,6 +87,18 @@ describe("aihub pipeline validate, cancel, artifacts", () => {
     expect(await main(["pipeline", "validate", "--pipeline", "ci", "--file", f], ok.ctx)).toBe(0);
     expect(bodies[0]).toMatchObject({ previewRun: true, yamlOverride: "steps:\n- script: x\n", resources: { repositories: { self: { refName: "refs/heads/main" } } } });
     expect(ok.lines.join(NL)).toContain("the YAML is valid (2 lines");
+    // expand: a long expanded YAML goes to a file, --full prints it
+    const longYaml = Array.from({ length: 400 }, (_, i) => `- script: echo step ${i}`).join(NL);
+    const big = routes([{ method: "POST", match: /_apis\/pipelines\/5\/runs\?/, respond: () => ({ body: { finalYaml: longYaml } }) }]);
+    const ex = ctxFor(dir, fakeFetch(big).fn);
+    expect(await main(["pipeline", "expand", "--pipeline", "ci"], ex.ctx)).toBe(0);
+    const said = ex.lines.join(NL);
+    expect(said).toMatch(/the 400 lines after template expansion are in .*pipeline-expand\.yml/);
+    expect(said).not.toContain("echo step 399");
+    expect(readFileSync(/in (\S+pipeline-expand\.yml)/.exec(said)![1], "utf8")).toContain("echo step 399");
+    const exFull = ctxFor(dir, fakeFetch(big).fn);
+    expect(await main(["pipeline", "expand", "--pipeline", "ci", "--full"], exFull.ctx)).toBe(0);
+    expect(exFull.lines.join(NL)).toContain("echo step 399");
     bad = true;
     const e = ctxFor(dir, fakeFetch(r).fn);
     expect(await main(["pipeline", "validate", "--pipeline", "ci"], e.ctx)).toBe(1);

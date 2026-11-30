@@ -109,6 +109,21 @@ describe("pipeline runs/logs/run", () => {
     expect(lines.join("\n")).toContain("checkout ok");
   });
 
+  it("in the folder of a worktree set (no repository itself): a read runs in a repository of the set and says so", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { dir } = makeRepo();
+    const set = mkdtempSync(join(tmpdir(), "aihub-set-"));
+    writeFileSync(join(set, ".aihub-set.json"), JSON.stringify({ story: 12, branch: "feature/12-export", repos: [{ name: "test-repo", source: dir, path: dir }] }));
+    const { ctx, lines, errs } = ctxFor(set, fakeFetch(routes([[]]).routes).fn);
+    const code = await main(["pipeline", "logs", "--run", "12", "--tail", "2"], ctx, commands);
+    expect(errs).toEqual(["note: set folder: ran in test-repo"]);
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain(">> ##[error]Bash exited with code 1");
+    expect(errs).toEqual(["note: set folder: ran in test-repo"]);
+  });
+
   it("logs of a run link from another project, outside every repository: the link names organisation and project", async () => {
     const { mkdtempSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");

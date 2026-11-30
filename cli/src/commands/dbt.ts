@@ -15,7 +15,7 @@ import { redact } from "../lib/fabric-redact.js";
 export const DBT_USAGE =
   "aihub dbt detect|check [--project <dir>] [--json]\n" +
   "    Project, profile target and adapter, dbt and adapter versions, last run; check finds setup problems (literal secrets, missing adapter, Livy settings).\n" +
-  "aihub dbt <build|run|test|compile|seed|snapshot|show|ls|deps|debug|parse|retry|freshness|docs> [--select <selector>] [--exclude <selector>] [--target <t>] [--state <dir>] [--defer] [--vars <yaml>] [--full-refresh] [--empty] [--threads <n>] [--fail-fast] [--limit <n>] [--inline <sql>] [--resource-type <t>] [--dry-run] [--json]\n" +
+  "aihub dbt <build|run|test|compile|seed|snapshot|show|ls|deps|debug|parse|retry|freshness|docs> [--select <selector>] [--exclude <selector>] [--target <t>] [--state <dir>] [--defer] [--vars <yaml>] [--full-refresh] [--empty] [--threads <n>] [--fail-fast] [--limit <n>] [--inline <sql>] [--resource-type <t>] [--selector <name>] [--dry-run] [--json]\n" +
   "    Runs the local dbt CLI (project .venv first). Compact summary; failures listed. Writes to a Fabric adapter stay behind `aihub fabric dbt run --workspace`.\n" +
   "aihub dbt run-operation <macro> [--args <yaml>] [--dry-run]\n" +
   "aihub dbt failures [--rows <n>] [--max <n>] [--no-sample] [--json]\n" +
@@ -39,6 +39,7 @@ const OPTS = {
   limit: { type: "string" },
   inline: { type: "string" },
   "resource-type": { type: "string" },
+  selector: { type: "string" },
   args: { type: "string" },
   timeout: { type: "string" },
   "dry-run": { type: "boolean" },
@@ -101,9 +102,10 @@ export function verbArgs(verb: string, v: V, macro?: string): string[] {
   const selectable = ["build", "run", "test", "compile", "seed", "snapshot", "show", "ls", "freshness"].includes(verb);
   if (selectable && sel.length) a.push("--select", ...sel);
   if (selectable && exc.length) a.push("--exclude", ...exc);
-  for (const k of ["target", "state", "vars", "resource-type", "inline"] as const) {
+  for (const k of ["target", "state", "vars", "resource-type", "inline", "selector"] as const) {
     const val = v[k];
     if (val === undefined) continue;
+    if (k === "selector" && !selectable) throw new AihubError("--selector (a selector of selectors.yml) works with build, run, test, compile, seed, snapshot, show and ls");
     if (k === "inline" && !["show", "compile"].includes(verb)) throw new AihubError("--inline works with show and compile only");
     if (k === "resource-type" && verb !== "ls") throw new AihubError("--resource-type works with ls only");
     if (k !== "inline" && k !== "vars" && val.trim().startsWith("-")) throw new AihubError(`--${k} must not look like a flag`);

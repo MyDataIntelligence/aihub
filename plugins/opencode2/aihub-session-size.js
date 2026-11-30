@@ -12,6 +12,9 @@
 //   sister repository or another worktree reads the size of the chat that started it, not of the folder it runs in;
 // - at the end of a turn above the threshold (settings.json suggestNewChatAtContextTokens, default 150K, 0 = off) one line in
 //   the chat (a synthetic message that starts no model call); again only after the context grew by another 50K.
+// - <config home>/sessions/said-<session>.json: the user's own corrections and prohibitions in this chat ("geen unit tests"),
+//   verbatim. A summary (compaction) tends to soften them, so after each compaction they go back into the chat word for word,
+//   and `aihub handoff --new-chat` puts them in the handoff.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -38,6 +41,29 @@ export const SUGGEST_AT = 150_000;
 export const SUGGEST_AGAIN_AFTER = 50_000;
 
 export const lastCallFile = (env = process.env) => join(configHome(env), "sessions", "last-aihub-call.json");
+
+export const saidFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `said-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
+export const SAID_MAX = 12;
+
+/**
+ * The user's corrections and prohibitions in one message, verbatim: short sentences with "geen", "nooit", "never", "don't",
+ * "do not", "no more", or "niet ... toevoegen/aanpassen/..." ("kun je aub geen unit test meenemen", "docs niet bijwerken").
+ * Only the user's own lines: a long paste (a log, a conversation) is context, not a rule.
+ */
+export function correctionsIn(text) {
+  const lines = String(text || "").split(/\r?\n/).slice(0, 8);
+  const out = [];
+  for (const sentence of lines.join("\n").split(/(?<=[.!?])\s+|\n/)) {
+    const t = sentence.trim();
+    if (t.length < 6 || t.length > 200) continue;
+    if (/\b(geen|nooit|never|don'?t|do not|no more|niet meer)\b/i.test(t) || /\bniet\b.*\b(toevoegen|aanpassen|wijzigen|bijwerken|meenemen|maken|veranderen|committen|pushen|verwijderen)\b/i.test(t)) out.push(t);
+  }
+  return out;
+}
+
+/** The said lines again after a summary: word for word, so the summary did not soften them. */
+export const saidAgain = (said) =>
+  `aihub: what the user said in this chat, word for word (it still holds after the summary):\n${said.map((l) => `- ${l}`).join("\n")}`;
 
 function suggestAt(env) {
   const v = read(join(configHome(env), "settings.json"))?.suggestNewChatAtContextTokens;
@@ -130,6 +156,16 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       if (!same(where, directory) && !same(where, here)) return;
       ours.add(id);
     } else if (!ours.has(id)) return;
+    if (type === "session.inbox.enqueued" && data.item && data.item.type === "user") {
+      const found = correctionsIn(data.item.payload && data.item.payload.text);
+      if (found.length) {
+        const f = saidFile(id, env);
+        const said = (read(f) || { said: [] }).said;
+        for (const l of found) if (!said.includes(l)) said.push(l);
+        write(f, { sessionID: id, said: said.slice(-SAID_MAX) });
+      }
+      return;
+    }
     if (type === "session.tool.called" && /\baihub\b/.test(String((data.input && (data.input.command || data.input.cmd)) || ""))) {
       // the chat that starts an aihub command: the CLI reads its size, wherever the command runs
       write(lastCallFile(env), { sessionID: id, directory: resolve(String(here)), at: new Date(now()).toISOString() });
@@ -159,6 +195,8 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
     } else if (type === "session.compaction.ended") {
       s.compactions = num(s.compactions) + 1;
       save();
+      const said = (read(saidFile(id, env)) || {}).said;
+      if (notify && Array.isArray(said) && said.length) notify(id, saidAgain(said), "aihub: the user's own words");
     } else if (type === "session.execution.succeeded") {
       s.turns = num(s.turns) + 1;
       const at = suggestAt(env);
@@ -185,8 +223,8 @@ export default {
     const directory = ctx && ctx.location && ctx.location.directory;
     if (!directory) return;
     // a synthetic message without resume: the user sees it, no model call starts
-    const notify = (sessionID, text) =>
-      void Promise.resolve(ctx.session && ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description: "aihub: a new chat saves costs", resume: false })).catch(() => {});
+    const notify = (sessionID, text, description = "aihub: a new chat saves costs") =>
+      void Promise.resolve(ctx.session && ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description, resume: false })).catch(() => {});
     const t = tracker(directory, process.env, () => Date.now(), notify);
     const events = ctx.event.subscribe();
     void (async () => {

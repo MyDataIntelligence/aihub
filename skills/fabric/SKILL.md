@@ -5,7 +5,7 @@ description: "Looks at, runs, explains, changes and commits Microsoft Fabric ite
 # Fabric: one command per task
 
 ## When
-Anything in a Fabric workspace: look, run, explain a failure, change, commit. Names or ids work; without `--workspace` the branch default from `team.yaml` is used.
+Anything in a Fabric workspace: look, run, explain a failure, change, commit. Names or ids work; without `--workspace` the branch default from `team.yaml` is used; none linked to the branch: the workspace of `fabric.branchWhenNoWorkspaceLinked` (never a reason to skip Fabric).
 
 ## Steps
 Run the ONE command for the task (plain text: no `--json`, `--help` or reference first) and answer from its output:
@@ -34,4 +34,4 @@ The error gives the one usage line or a "did you mean". ACC/PRD writes are refus
 
 Never ask the user to look something up in Fabric that aihub can read: you have the same rights (their az login). Only a look-up that really fails (403, not found): say so with the error line and what you tried.
 
-Rules: 0 questions, no ACC/PRD, no deletes.
+Rules: 0 questions, no ACC/PRD; a delete only after the user's "ga door" for it (`--override`).

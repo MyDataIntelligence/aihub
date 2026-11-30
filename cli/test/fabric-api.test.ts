@@ -375,9 +375,9 @@ describe("write commands", () => {
     expect(c.out).toContain("deleted Notebook nb_load");
   });
 
-  it("a variable library is never deleted: item delete and api delete_item refuse it, also with --yes or --dry-run", async () => {
+  it("a variable library is deleted only after the user's override: item delete and api delete_item block it, also with --yes or --dry-run", async () => {
     const del = { method: "DELETE", match: /\/items\/vl-1$/, respond: () => ({ body: {} }) };
-    const text = "Refused: deleting variable libraries is not allowed in aihub; do it in Azure DevOps/Fabric yourself if you really need to.";
+    const text = "Blocked: deleting variable libraries needs the user's go for this one delete. Tell the user what it deletes; after their \"ga door\"/\"override\" run the same command again with --override.";
     for (const extra of [["--yes"], ["--dry-run"], []]) {
       const a = await go([itemsRoute, del], ["item", "delete", "--workspace", "DEV-test-project", "--item", "vl_settings", ...extra]);
       expect(a.code).toBe(1);
@@ -388,6 +388,9 @@ describe("write commands", () => {
     expect(b.code).toBe(1);
     expect(b.errs.join("\n")).toContain(text);
     expect(b.calls.some((c) => c.method === "DELETE")).toBe(false);
+    const c = await go([itemsRoute, del], ["item", "delete", "--workspace", "DEV-test-project", "--item", "vl_settings", "--override", "--yes"]);
+    expect(c.code).toBe(0);
+    expect(c.calls.some((x) => x.method === "DELETE")).toBe(true);
   });
 
   it("job cancel and run --cancel; run --dry-run starts nothing", async () => {
@@ -445,6 +448,12 @@ describe("workspace, capacity, schedules, shortcuts, connections", () => {
     expect(a.out).toContain("cap1 | F2-dev | F2");
     const b = await go([get(/\/connections$/, { value: [{ id: "c1", displayName: "sql-test", connectivityType: "ShareableCloud" }] })], ["connections"]);
     expect(b.out).toContain("sql-test");
+    // every connection of the tenant: one line with the file that holds the list; --full prints it
+    const many = Array.from({ length: 200 }, (_, i) => ({ id: `conn-${i}`, displayName: `sql-test-${i}`, connectivityType: "ShareableCloud" }));
+    const long = await go([get(/\/connections$/, { value: many })], ["connections"]);
+    expect(long.out).toMatch(/^200 connections: the list is in .*fabric-connections\.txt; narrow it with --filter/);
+    expect(long.out.length).toBeLessThan(500);
+    expect((await go([get(/\/connections$/, { value: many })], ["connections", "--full"])).out).toContain("sql-test-199");
     const c = await go([get(/\/gateways$/, { value: [] })], ["gateways"]);
     expect(c.out).toContain("no gateways");
   });

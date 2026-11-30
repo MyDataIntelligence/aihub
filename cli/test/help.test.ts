@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { commands, main } from "../src/router.js";
 import { entries, formatHelp, HELP_MAX_BYTES, subsOf, suggest, USAGES } from "../src/lib/help.js";
@@ -5,7 +7,7 @@ import { entries, formatHelp, HELP_MAX_BYTES, subsOf, suggest, USAGES } from "..
 function ctx() {
   const out: string[] = [];
   const err: string[] = [];
-  return { out, err, ctx: { cwd: ".", env: {}, fetch: fetch, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never };
+  return { out, err, ctx: { cwd: ".", env: { AIHUB_REPEAT_FILE: join(tmpdir(), `aihub-help-test-${process.pid}-${Math.random().toString(36).slice(2)}.json`) }, fetch: fetch, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never };
 }
 
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
@@ -51,6 +53,22 @@ describe("aihub <command> [<sub>] --help", () => {
     const c = ctx();
     await main(["pr", "creat", "--help"], c.ctx);
     expect(c.out[0]).toContain("no subcommand 'creat'; did you mean: create?");
+  });
+
+  it("the subcommands agents looked up most show an example: browse file (the ref syntax), jobs update, policy create (also with a parse error)", async () => {
+    const a = ctx();
+    expect(await main(["browse", "file", "--help"], a.ctx)).toBe(0);
+    expect(a.out.join("\n")).toContain("aihub browse file --project P --repo R --path /file [--ref <branch|tag:T|commit:SHA>]");
+    expect(a.out.join("\n")).toContain("example: aihub browse file --project test-project --repo test-consumer --path /src/app.py --ref commit:<sha>");
+    const b = ctx();
+    await main(["jobs", "update", "--help"], b.ctx);
+    expect(b.out.join("\n")).toContain('example: aihub jobs update --job T1 --note "tests 12/12 green"');
+    const c = ctx();
+    await main(["policy", "create", "--help"], c.ctx);
+    expect(c.out.join("\n")).toContain("flags: min-reviewers --count N");
+    const d = ctx();
+    expect(await main(["policy", "create", "--cout", "2"], d.ctx)).toBe(1);
+    expect(d.err.join("\n")).toContain("example: aihub policy create --type min-reviewers --branch main --count 2");
   });
 
   it("a parse error shows the one usage line of its subcommand", async () => {

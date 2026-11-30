@@ -2,7 +2,7 @@
 
 Only when the user wants to KEEP the lesson ("bewaar", "sla op", "maak er een les van"):
 
-1. `aihub learn change --json > facts.json`, then write `explanation.json` (UTF-8) as the schema reference of this skill (`schema.md`) says, in the style of
+1. `aihub learn change --json --full > facts.json`, then write `explanation.json` (UTF-8) as the schema reference of this skill (`schema.md`) says, in the style of
    `aihub learn level --json`.
 2. `aihub learn validate --file explanation.json --facts facts.json`: it lists every problem at once; fix them all, then validate
    once more.

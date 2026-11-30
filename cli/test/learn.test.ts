@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isTestPath, parseHunks } from "../src/lib/learn.js";
@@ -46,6 +46,19 @@ describe("aihub learn change", () => {
     expect(scale).toMatchObject({ status: "modified", additions: 2, language: "python" });
     expect(scale.hunks[0].added.join("\n")).toContain("raise ValueError");
     expect(f.symbols.map((s: { name: string }) => s.name)).toContain("scale");
+  });
+
+  it("long facts: the hunks go to the file named by fullFacts, the answer keeps the rest; --full prints them", async () => {
+    const dir = world();
+    for (let n = 0; n < 6; n++) write(dir, `app/big_${n}.py`, Array.from({ length: 60 }, (_, i) => `value_${n}_${i} = "a long constant for line ${i}"`).join("\n") + "\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "a big table"]);
+    const r = await go(dir, ["learn", "change", "--json"]);
+    const f = JSON.parse(r.out);
+    expect(f.files.every((x: { hunks?: unknown }) => x.hunks === undefined)).toBe(true);
+    expect(f.symbols.map((s: { name: string }) => s.name)).toContain("scale");
+    expect(JSON.parse(readFileSync(f.fullFacts, "utf8")).files.find((x: { path: string }) => x.path === "app/big_0.py").hunks.length).toBeGreaterThan(0);
+    expect(JSON.parse((await go(dir, ["learn", "change", "--json", "--full"])).out).files[0].hunks).toBeDefined();
   });
 
   it("compares the branch with the team's defaultTarget when there is no PR", async () => {
@@ -128,7 +141,7 @@ describe("aihub learn validate", () => {
   });
 
   it("names every problem: missing parts, a bad quiz index, broken Mermaid", () => {
-    const bad = { ...GOOD, oneSentence: "", diagram: { before: "not mermaid", after: "flowchart LR\n A[x --> B" }, quiz: [{ question: "q", options: ["a", "b"], answerIndex: 5, explanation: "e" }], tellAColleague: ["één"] };
+    const bad = { ...GOOD, oneSentence: "", diagram: { before: "not mermaid", after: "flowchart LR\n A[x --> B" }, quiz: [{ question: "q", options: ["a", "b"], answerIndex: 5, explanation: "e" }], tellAColleague: ["Ã©Ã©n"] };
     const r = validateExplanation(bad);
     expect(r.ok).toBe(false);
     expect(r.errors.join("\n")).toContain("oneSentence is required");

@@ -119,16 +119,19 @@ function readText(dir: string, rel: string, budget: { left: number }): string | 
   }
 }
 
-export async function storyContext(ctx: Ctx, o: { id: number; repos?: string[]; top?: number; json?: boolean }): Promise<string> {
+export async function storyContext(ctx: Ctx, o: { id: number; repos?: string[]; top?: number; json?: boolean; project?: string }): Promise<string> {
   const { root, client } = repoClient(ctx);
   const team = loadTeam(root);
-  const story = await getStory(client, o.id);
+  // the story may live in another project than the repository: --project, else team.yaml workItems.project
+  const storyProject = o.project ?? team.workItems?.project?.trim();
+  const storyClient = storyProject && storyProject.toLowerCase() !== client.remote.project.toLowerCase() ? client.forProject(storyProject) : client;
+  const story = await getStory(storyClient, o.id);
   const sections = fieldsToSections(team, story.fields, parseSections(loadStoryTemplate(root, team)).sections.map((s) => s.heading));
   const ac = sections.find((s) => headingsMatch(s.heading, "Acceptance criteria"))?.body.trim() ?? "";
   const rest = sections.map((s) => `${s.heading}\n${s.body}`).join("\n");
   const keywords = keywordsOf(story.title, rest);
 
-  const wi = await getWorkItem(client, o.id);
+  const wi = await getWorkItem(storyClient, o.id);
   const prIds: number[] = [];
   const linkedBranches = new Set<string>();
   for (const rel of wi.relations) {

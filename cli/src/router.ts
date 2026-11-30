@@ -1,4 +1,7 @@
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Ctx } from "./lib/context.js";
+import { findSet } from "./lib/setInfo.js";
 import { AihubError } from "./lib/errors.js";
 import { cliVersion } from "./lib/pack.js";
 import { setTrace } from "./lib/trace.js";
@@ -219,6 +222,7 @@ export async function main(argv: string[], ctx: Ctx, registry: Record<string, Co
     ctx.err(`aihub: unknown command '${name}'${near.length ? `; did you mean: ${near.join(", ")}?` : ""} (aihub --help lists them all)`);
     return 2;
   }
+  ctx = setFolderCtx(name, rest, ctx);
   // global flags: --verbose logs the real git/REST calls; --dry-run prints the writes it would do and skips them
   const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
   const verbose = rest.includes("--verbose");
@@ -264,4 +268,29 @@ export async function main(argv: string[], ctx: Ctx, registry: Record<string, Co
   } finally {
     setTrace({});
   }
+}
+
+/** Reads that need one repository only for the organisation, the project or the story branch: in a set folder they run in a repository of the set. */
+const SET_READS: Record<string, string[] | "all"> = {
+  story: ["context", "recall", "search", "show", "refine", "template"],
+  pipeline: ["logs", "status", "runs", "def", "trigger", "follow", "show", "log", "poll"],
+  pr: ["explain"],
+  repos: ["list"],
+  robot: ["logs"],
+  wait: "all",
+};
+
+/**
+ * The folder of a worktree set is no repository ("not a git repository"): a read from SET_READS runs in the first repository
+ * of the set and says so in one line. Only set files are read, no process; writes never move.
+ */
+function setFolderCtx(name: string, args: string[], ctx: Ctx): Ctx {
+  const subs = SET_READS[name];
+  if (!subs || (subs !== "all" && !subs.includes(args[0] ?? ""))) return ctx;
+  if (existsSync(join(ctx.cwd, ".git"))) return ctx;
+  const set = findSet(ctx.cwd);
+  if (!set?.repos.length || set.repos.some((r) => resolve(ctx.cwd).toLowerCase().startsWith(resolve(r.path).toLowerCase()))) return ctx;
+  const repo = set.repos[0];
+  ctx.err(`note: set folder: ran in ${repo.name}${set.repos.length > 1 ? ` (of ${set.repos.map((r) => r.name).join(", ")}; another: cd into it)` : ""}`);
+  return { ...ctx, cwd: repo.path };
 }

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { AihubError } from "../lib/errors.js";
+import { LONG_OUTPUT, saveOutput } from "../lib/aihubDir.js";
 import { describe, FabricIdentity, identityJson, loadSpFile, saveSpFile, storeSecret } from "../lib/fabric-auth.js";
 import { FabricClient, FabricHttpError, guardEnv, inferEnv, jobTypeFor } from "../lib/fabric.js";
 import { oneLine, toTable } from "../lib/fabric-ops.js";
@@ -69,7 +70,13 @@ export async function connectionsCmd(s: Setup, what: "connections" | "gateways")
   const rows = await makeClient(s.ctx, s.v).list<{ id: string; displayName?: string; connectivityType?: string; type?: string }>(`/${what}`);
   const f = (s.v.filter as string | undefined)?.toLowerCase();
   const out = rows.filter((r) => !f || `${r.displayName ?? ""} ${r.id}`.toLowerCase().includes(f));
-  emit(s, out, out.length ? toTable([["id", "name", "kind"], ...out.map((r) => [r.id, r.displayName ?? "-", r.connectivityType ?? r.type ?? "-"])]) : `no ${what} visible for this account`);
+  const table = out.length ? toTable([["id", "name", "kind"], ...out.map((r) => [r.id, r.displayName ?? "-", r.connectivityType ?? r.type ?? "-"])]) : `no ${what} visible for this account`;
+  // every connection of the tenant can be tens of thousands of characters: a long list goes to a file, --filter narrows, --full prints all
+  if (!s.v.json && !s.v.full && table.length > LONG_OUTPUT) {
+    const file = saveOutput(s.ctx.cwd, `fabric-${what}.txt`, table);
+    return emit(s, out, `${out.length} ${what}${f ? ` matching '${f}'` : ""}: the list is in ${file}; narrow it with --filter <part of the name>, or --full prints it`);
+  }
+  emit(s, out, table);
 }
 
 // ---- schedules, shortcuts ---------------------------------------------------------------

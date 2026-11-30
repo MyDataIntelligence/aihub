@@ -335,6 +335,20 @@ describe("the options of Run End to End and bugs", () => {
     expect(r.text).not.toContain("Draai niets op Fabric");
     expect(r.text).toContain("zoek hem zelf op met `aihub fabric workspaces`");
     expect(r.text).toContain("nooit ACC/PRD");
+    // no fallback branch in team.yaml: look it up, and how to make it fixed; never a question
+    expect(r.text).toContain("vastleggen: `aihub team set fabric.branchWhenNoWorkspaceLinked feature/integration_test`");
+    expect(r.text).toContain("nooit een reden om Fabric over te slaan of te vragen");
+    // the team's integration test branch: its workspace from team.yaml when one is linked to it, else the branch is named
+    s.teamCfg = { language: "nl", fabric: { branchWhenNoWorkspaceLinked: "feature/integration_test", workspaces: [{ name: "ws-integration", environment: "test", branches: ["feature/integration_test"] }] } } as never;
+    const linked = await renderPrompt(t.ctx, s, "story-run", 101);
+    expect(linked.fabricWorkspace).toBe("ws-integration");
+    expect(linked.text).toContain("Test op Fabric alleen in ws-integration.");
+    s.teamCfg = { language: "nl", fabric: { branchWhenNoWorkspaceLinked: "feature/integration_test" } } as never;
+    const named = await renderPrompt(t.ctx, s, "story-run", 101);
+    expect(named.text).toContain("Niets gekoppeld aan deze branch: draai en test in de workspace van feature/integration_test.");
+    expect(named.text).not.toContain("aihub team set fabric.branchWhenNoWorkspaceLinked");
+    expect(named.text).not.toContain("Draai niets op Fabric");
+    s.teamCfg = { language: "nl" } as never;
     const off = await renderPrompt(t.ctx, s, "story-run", 101, { fabric: false });
     expect(off.text).toContain("Draai niets op Fabric.");
     // started from the home folder: no set, no repository

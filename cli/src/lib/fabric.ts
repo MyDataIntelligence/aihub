@@ -80,13 +80,21 @@ export function mapItems(files: string[]): PlanItem[] {
 const isGuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
 /** Workspace for a request: explicit name/id, else the branch rules, else the first feature, else the first dev workspace. */
-export function chooseWorkspace(list: FabricWorkspace[], opts: { branch?: string; workspace?: string }): FabricWorkspace | undefined {
+/** team.yaml fabric.branchWhenNoWorkspaceLinked: the branch whose workspace is used when none is linked to the story's branch. */
+export function branchWhenNoWorkspaceLinked(team: unknown): string | undefined {
+  const b = (team as { fabric?: { branchWhenNoWorkspaceLinked?: unknown } } | undefined)?.fabric?.branchWhenNoWorkspaceLinked;
+  return typeof b === "string" && b.trim() ? b.trim() : undefined;
+}
+
+export function chooseWorkspace(list: FabricWorkspace[], opts: { branch?: string; workspace?: string; noWorkspaceBranch?: string }): FabricWorkspace | undefined {
   if (opts.workspace) {
     const w = opts.workspace.toLowerCase();
     return list.find((x) => x.name.toLowerCase() === w || x.id?.toLowerCase() === w);
   }
   const byBranch = opts.branch ? list.find((x) => x.branches && anyGlob(x.branches, opts.branch!)) : undefined;
-  return byBranch ?? list.find((x) => x.environment === "feature") ?? list.find((x) => x.environment === "dev");
+  // nothing linked to this branch: the workspace of the team's integration test branch, before any generic feature/dev one
+  const byFallback = !byBranch && opts.noWorkspaceBranch ? list.find((x) => x.branches && anyGlob(x.branches, opts.noWorkspaceBranch!)) : undefined;
+  return byBranch ?? byFallback ?? list.find((x) => x.environment === "feature") ?? list.find((x) => x.environment === "dev");
 }
 
 export interface Plan {
@@ -126,7 +134,7 @@ export function matchingWorkspaces(list: FabricWorkspace[], branch?: string): Fa
 export function selectWorkspaces(
   list: FabricWorkspace[],
   groups: Record<string, string[]>,
-  opts: { workspaces?: string[]; group?: string; branch?: string },
+  opts: { workspaces?: string[]; group?: string; branch?: string; noWorkspaceBranch?: string },
 ): FabricWorkspace[] {
   const names = [...(opts.workspaces ?? [])];
   if (opts.group) {
@@ -135,7 +143,7 @@ export function selectWorkspaces(
     names.push(...groups[key]);
   }
   if (!names.length) {
-    const w = chooseWorkspace(list, { branch: opts.branch });
+    const w = chooseWorkspace(list, { branch: opts.branch, noWorkspaceBranch: opts.noWorkspaceBranch });
     return w ? [w] : [];
   }
   const out: FabricWorkspace[] = [];

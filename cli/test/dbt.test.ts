@@ -178,3 +178,35 @@ describe("aihub dbt check", () => {
     expect(q.find((x) => x.level === "warn")?.what).toContain("'duckdb' is not installed");
   });
 });
+
+describe("dbt in a set: the project with the changes, dbt from a repository of the set", () => {
+  it("several projects: the one holding the change (not the template or shared one); dbt from the .venv of another repo in the set; --selector; node:test files run with node --test", async () => {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { resolveProject, dbtRunner } = await import("../src/lib/dbt-run.js");
+    const { planTests } = await import("../src/lib/testChanged.js");
+    const { ctxFor, fakeFetch, makeRepo, sh, tmp, write } = await import("./helpers.js");
+    const set = tmp("aihub-set-");
+    const { dir: origin } = makeRepo();
+    for (const p of ["project_template", "shared_components", "orders"]) write(origin, `${p}/dbt_project.yml`, `name: ${p}\nprofile: x\n`);
+    sh(origin, ["add", "."]);
+    sh(origin, ["commit", "-m", "projects"]);
+    sh(origin, ["push", "-q", "origin", "HEAD"]);
+    // the work repository inside the set, with this branch's change in one project; dbt only in the central repo's .venv
+    const work = join(set, "work");
+    sh(set, ["clone", "-q", origin, "work"]);
+    write(work, "orders/models/stg_orders.sql", "select 1 as id\n");
+    const win = process.platform === "win32";
+    const dbt = join(set, "central", ".venv", win ? "Scripts" : "bin", win ? "dbt.exe" : "dbt");
+    mkdirSync(join(dbt, ".."), { recursive: true });
+    writeFileSync(dbt, "");
+    writeFileSync(join(set, ".aihub-set.json"), JSON.stringify({ story: 101, branch: "feature/101-x", repos: [{ name: "work", source: "x", path: "work" }, { name: "central", source: "y", path: "central" }] }));
+    const { ctx } = ctxFor(work, fakeFetch([]).fn);
+    const p = resolveProject(ctx);
+    expect(p.info.path).toBe("orders");
+    expect(dbtRunner(ctx, p).bin).toBe(dbt);
+    expect(verbArgs("ls", { selector: "nightly" } as never)).toEqual(["ls", "--selector", "nightly"]);
+    const plan = planTests(".", ["src/sum.js"], ["src/sum.js", "src/sum.test.js"], {}, (f) => (f === "src/sum.test.js" ? 'import test from "node:test";\nimport "./sum.js";\n' : ""));
+    expect(plan.commands).toEqual(["node --test src/sum.test.js"]);
+  });
+});

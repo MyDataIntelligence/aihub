@@ -130,6 +130,23 @@ describe("aihub test changed", () => {
     expect(j.tests.map((t: any) => t.file)).toEqual(["tests/unit/test_discount.py"]);
   });
 
+  it("a branch cut from another feature branch: one note with the facts (its commits, the base it looks like), the plan still runs", async () => {
+    const dir = repo();
+    sh(dir, ["checkout", "-b", "feature/7-other", "main"]);
+    for (const n of [1, 2, 3, 4]) {
+      write(dir, "src/orders/other.py", `def o(): return ${n + 10}\n`);
+      sh(dir, ["commit", "-am", `feat: other ${n}`]);
+    }
+    sh(dir, ["push", "origin", "feature/7-other"]);
+    sh(dir, ["checkout", "-b", "feature/8-mine"]);
+    write(dir, "src/orders/discount.py", "def d(): return 4\n");
+    sh(dir, ["commit", "-am", "feat: change discount"]);
+    const r = await run(dir, ["changed"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("note: 4 of the 5 commits on this branch come from origin/feature/7-other, not from this work; the base looks like feature/7-other instead of main");
+    expect(r.out).toContain("tests/unit/test_discount.py");
+  });
+
   it("--json and --base", async () => {
     const dir = repo();
     write(dir, "src/orders/other.py", "def o(): return 3\n");
@@ -183,6 +200,23 @@ describe("aihub test changed", () => {
     // work that targets another branch: no whole suite
     const other = await run(dir, ["changed", "--base", "feature/5-x"]);
     expect(other.out).not.toMatch(/whole suite \(team/);
+  });
+
+  it("after a change to docs only (markdown) the tests that passed are not run again; a code change runs them", async () => {
+    const team = 'repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n';
+    const dir = repo(team);
+    write(dir, "ok.js", "process.exit(0);\n");
+    write(dir, "src/orders/other.py", "def o(): return 4\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: other"]);
+    expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js tests/unit/test_other.py");
+    write(dir, "README.md", "# Orders\n\nHow to run.\n");
+    write(dir, "docs/handleiding.md", "Stap 1\n");
+    const docs = await run(dir, ["changed", "--run"]);
+    expect(docs.out).toMatch(/not run again: since these tests passed \(\w{7}\) only docs changed \(README\.md, docs\/handleiding\.md\)/);
+    expect(docs.out).not.toContain("running:");
+    write(dir, "src/orders/other.py", "def o(): return 5\n");
+    expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js tests/unit/test_other.py");
   });
 
   it("usage", async () => {

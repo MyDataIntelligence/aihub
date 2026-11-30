@@ -7,7 +7,7 @@ import { progress } from "../src/lib/e2e/run.js";
 import { askExisting } from "../src/lib/existingWorktree.js";
 import { missingSetting } from "../src/lib/team-guide.js";
 import { autopilotOn } from "../src/lib/goal.js";
-import { ctxFor, fakeFetch, makeRepo, tmp } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, sh, tmp } from "./helpers.js";
 
 function inSet() {
   const set = join(tmp("aihub-sets-"), "101-export");
@@ -57,6 +57,18 @@ describe("aihub goal: the goal of a story run in its run state", () => {
     expect(autopilotOn(c.ctx)).toBe(false);
     expect(await main(["goal", "set", "--id", "5", "--text", "PR"], c.ctx)).toBe(0);
     expect(autopilotOn(c.ctx)).toBe(true);
+  });
+
+  it("without --id the story of the branch; no aihub goal at all is a fact (exit 0) that leaves the chat's own goal in charge", async () => {
+    const { dir } = makeRepo();
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_AUTOPILOT: "" };
+    expect(await main(["goal", "show"], c.ctx)).toBe(0);
+    expect(c.lines.at(-1)).toContain("a goal of the chat itself (opencode /goal) still applies");
+    sh(dir, ["checkout", "-b", "feature/880013-export"]);
+    expect(await main(["goal", "set", "--text", "PR with the export"], c.ctx)).toBe(0);
+    expect(await main(["goal", "show"], c.ctx)).toBe(0);
+    expect(c.lines.at(-1)).toBe("story 880013 goal (active): PR with the export");
   });
 
   it("Run End to End sets its own goal; Stop pauses it and a new start resumes it", () => {
