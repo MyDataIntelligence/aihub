@@ -328,3 +328,35 @@ describe("jobs card: the board for the user, unasked", () => {
     expect(lines.join("\n")).toMatch(/^Board card: 1\/1 done · \d+s\n✓ T1 repo-a: repo-a: build — pushed 70e7838 \(\d+s\)\nNext: all done: put the results together$/);
   });
 });
+
+describe("jobs criteria: word for word to the subagent (G10: a summary lost 'at least six test files')", () => {
+  it("add --criteria-file keeps them as written; start prints them; done without --checked says so and the card shows it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const crit = join(dir, "contract-part.md");
+    writeFileSync(crit, "1. At least six test files in tests/orders/.\n2. 24 tests per package, not 24 together.\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "crit", "--task", "orders: tests", "--agent", "aihub-repo", "--criteria-file", crit], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "start", "--board", "crit", "--job", "T1"], ctx)).toBe(0);
+    const started = lines.join("\n");
+    expect(started).toContain("criteria (word for word; meet every one");
+    expect(started).toContain("  1. At least six test files in tests/orders/.");
+    expect(started).toContain("  2. 24 tests per package, not 24 together.");
+    lines.length = 0;
+    expect(await main(["jobs", "done", "--board", "crit", "--job", "T1", "--result", "tests added"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("note: T1 has criteria and no --checked");
+    lines.length = 0;
+    expect(await main(["jobs", "card", "--board", "crit"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("T1 orders: tests — tests added · criteria not checked");
+    expect(await main(["jobs", "update", "--board", "crit", "--job", "T1", "--checked", "1 met (6 files); 2 met (24 per package)"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "list", "--board", "crit", "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines.join("")).jobs[0]).toMatchObject({ criteria: "1. At least six test files in tests/orders/.\n2. 24 tests per package, not 24 together.", checked: "1 met (6 files); 2 met (24 per package)" });
+  });
+
+  it("criteria that are too long are refused with what to do", () => {
+    const b = board();
+    expect(() => addJob(b, { task: "x", criteria: "c".repeat(9000) }, NOW, BIG)).toThrow(/at most 8000: give only this part's criteria/);
+  });
+});
