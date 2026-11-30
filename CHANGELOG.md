@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.1
+
+- The decision rule for subagents follows the measurements: yes for long waits side by side (pipelines, log searches over many runs, several runs at once: about 2.5x faster) and for a big story over several repositories (about 1/3 faster); no for a review (about 2.5x slower), diagnosing one red run (about 25x slower), short parts and Fabric parts on one capacity. A table in the orchestrate skill decides; no other threshold.
+- Branches that aihub makes in a team's repository use only the team's prefixes: new team.yaml key `branches.allowedPrefixes`, default `[feature/, hotfix/, release/]`. `aihub port` and `aihub cherry-pick` make `feature/<source>-from-<repo>` and `feature/<source>-to-<target>` (a hotfix source keeps `hotfix/`) instead of `port/...` and `cherry-pick/...`; a fix branch for a Bug is `feature/<id>-<slug>` instead of `bugfix/...`; the team-pack, guidelines, known-fix and team-rule PRs use `feature/...` instead of `chore/...` and `aihub/...`. A team pattern outside the list is reported by `aihub doctor` and corrected when the branch is made.
+
 ## 2.0.0
 
 - A budget per chat as a % of the monthly GitHub Copilot allowance: `aihub budget set 5%` (or `chatBudgetPercentOfMonthlyCopilot` in `<config home>/settings.json`, default off), `aihub budget` shows "deze chat: 2,1% van je maandtegoed …, grens 5%" and how it is measured. At 80% one warning after a finished step (chat and run state); at 100% the agent finishes the step, aihub writes the handoff and the agent asks; "ga door" is `aihub budget raise` (once more the same step), "zonder grens" `aihub budget off`. Measured as the difference in "used" of the Copilot usage endpoint (`copilot_internal/user`) since the chat's first reading: subagents count, other Copilot use of the account in that time too (the output says so), with opencode 2.0's cost of the session and its subagents as an estimate next to it. No new login: host and token come from opencode's own GitHub Copilot login (or `COPILOT_GITHUB_TOKEN`, VS Code's `github-enterprise.uris`, `gh auth token`), read in memory only. `aihub session status --folder` shows the budget for the bar.

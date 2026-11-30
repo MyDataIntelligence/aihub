@@ -15,8 +15,9 @@ import { PROPOSAL_MARK } from "./team-guide.js";
 import { resolveTemplate } from "./templates.js";
 
 export type Language = "nl" | "en";
-export const PACK_BRANCH = "chore/aihub-team-pack";
-export const GUIDELINES_BRANCH = "chore/aihub-guidelines";
+// feature/: the only prefixes aihub uses in a team's repository are those of branches.allowedPrefixes (feature, hotfix, release)
+export const PACK_BRANCH = "feature/aihub-team-pack";
+export const GUIDELINES_BRANCH = "feature/aihub-guidelines";
 export const STORY_TEMPLATE = ".agents/skills/_shared/assets/story-template.md";
 export const COMMIT_TEMPLATE = ".agents/skills/_shared/assets/commit-template.txt";
 export const PR_TEMPLATE = ".azuredevops/pull_request_template.md";
@@ -242,7 +243,7 @@ function linkHint(root: string, r: InitResult): InitResult {
 
 /**
  * aihub guidelines init: the generic starter guidelines for the topics this repository has (or `only`), each with its
- * instruction; never overwrites a file. A pull request on chore/aihub-guidelines, or with `noPr` only the files.
+ * instruction; never overwrites a file. A pull request on feature/aihub-guidelines, or with `noPr` only the files.
  */
 export async function runGuidelinesInit(ctx: Ctx, o: { repo?: string; noPr?: boolean; language?: string; only?: string[] }): Promise<InitResult> {
   const root = repoRoot(resolve(ctx.cwd, o.repo ?? "."));

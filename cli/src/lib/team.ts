@@ -33,7 +33,8 @@ export interface TeamConfig {
     iterationPath?: string;
     tags?: string[];
   };
-  branches?: { feature?: string; protected?: string[] };
+  /** `allowedPrefixes`: the only prefixes of branches aihub makes (default feature/, hotfix/, release/; lib/branchPrefix.ts) */
+  branches?: { feature?: string; bugfix?: string; allowedPrefixes?: string[]; protected?: string[] };
   commits?: { format?: string; types?: string[]; scope?: string };
   tests?: { command?: string; /** run once in the temporary copy of `browse change verify` before the tests (a venv, pip install -r requirements.txt) */ setup?: string; map?: { source: string | string[]; tests: string | string[] }[]; /** the whole suite, once per commit, only before a PR to these branches */ wholeSuite?: { command: string; beforePrTo?: string[] } };
   cherryPick?: { groups?: Record<string, string[]> };

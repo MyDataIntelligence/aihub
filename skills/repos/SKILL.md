@@ -15,7 +15,7 @@ Run this ONE command, nothing before it (`--from`: a PR number or link, a commit
 aihub cherry-pick --from <pr|sha|story> --to <branch> --summary-text "<1-2 sentences: what and why, in the team language>"
 ```
 
-It cherry-picks in a temp worktree, pushes a branch and opens the PR per target. Repeat `--to`, or `--to-group <name>` (`cherryPick.groups`). Show the PR links. No `git checkout`, `git cherry-pick`, `git log`, `aihub pr create` or `--help` yourself. Example: "cherry-pick PR 42 naar release/1.2" -> `aihub cherry-pick --from 42 --to release/1.2 --summary-text "Zet de fix ook op release 1.2."`
+It cherry-picks in a temp worktree, pushes a `feature/...` branch (hotfix source: `hotfix/...`; only the team's prefixes) and opens the PR per target. Repeat `--to`, or `--to-group <name>` (`cherryPick.groups`). Show the PR links. No `git checkout`, `git cherry-pick`, `git log`, `aihub pr create` or `--help` yourself. Example: "cherry-pick PR 42 naar release/1.2" -> `aihub cherry-pick --from 42 --to release/1.2 --summary-text "Zet de fix ook op release 1.2."`
 
 Own branch behind its target: `aihub branch update` (any git remote; it prints the target and why). The user names a branch ("werk bij vanuit staging"): `aihub branch update --target staging`. The printed target is not what the user meant, or a `hint:` names it: run again at once with `--target <meant>`; never ask.
 

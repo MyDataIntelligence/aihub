@@ -99,7 +99,7 @@ describe("aihub port", () => {
     const out = lines.join("\n");
     expect(errs).toEqual([]);
     expect(code).toBe(0);
-    const branch = `port/${sha.slice(0, 7)}-from-test-project`;
+    const branch = `feature/${sha.slice(0, 7)}-from-test-project`;
     expect(out).toContain(`ok  pushed ${branch}`);
     expect(out).toMatch(/not ported \(outside the path mapping, 1\):\n\s+docs\/notes\.md/);
     expect(branches(w.b.bare)).toContain(branch);
@@ -123,7 +123,7 @@ describe("aihub port", () => {
     const c1 = await main(["port", "--from-repo", "test-project", "--from", sha, "--to-repo", "test-developers", "--map", "dev", "--strict"], strict.ctx, commands);
     expect(c1).toBe(1);
     expect(strict.errs.join("\n")).toMatch(/outside the path mapping and --strict/);
-    expect(branches(w.b.bare).some((b) => b.startsWith("port/"))).toBe(false);
+    expect(branches(w.b.bare).some((b) => /-from-test-project$/.test(b))).toBe(false);
     const ok = ctxFor(w.a.dir, fakeFetch([]).fn);
     expect(await main(["port", "--from-repo", "test-project", "--from", sha, "--to-repo", "test-developers", "--map", "dev", "--json"], ok.ctx, commands)).toBe(0);
     const r = JSON.parse(ok.lines.join(""));
@@ -143,7 +143,7 @@ describe("aihub port", () => {
     expect(code).toBe(1);
     expect(lines.join("\n")).toMatch(/conflict\s+conflict in lib\/app\/a\.py .*nothing pushed/);
     expect(errs.join("\n")).toMatch(/port stopped/);
-    expect(branches(w.b.bare).some((b) => b.startsWith("port/"))).toBe(false);
+    expect(branches(w.b.bare).some((b) => /-from-test-project$/.test(b))).toBe(false);
     expect(sh(w.b.dir, ["worktree", "list"]).split("\n")).toHaveLength(1);
   });
 
@@ -182,7 +182,7 @@ describe("aihub port", () => {
     const code = await main(["port", "--from-repo", "test-project", "--from", "pr:5", "--to-repo", "test-developers", "--path-map", MAP, "--pr", "--body-file", join(w.a.dir, "body.md")], ctx, commands);
     expect(code).toBe(0);
     expect(lines.join("\n")).toContain("PR !31 https://dev.azure.com/ferron-org/test-project/_git/test-developers/pullrequest/31");
-    expect(created.sourceRefName).toBe("refs/heads/port/pr5-from-test-project");
+    expect(created.sourceRefName).toBe("refs/heads/feature/pr5-from-test-project");
     expect(created.targetRefName).toBe("refs/heads/main");
     expect(created.title).toMatch(/^Port pr5 from test-project: /);
     expect(created.description).toContain("Port van de fix.");
@@ -208,7 +208,8 @@ describe("aihub port", () => {
     const { ctx, lines } = ctxFor(join(lonely, "test-project"), fakeFetch([]).fn);
     expect(await main(["port", "--from-repo", "test-project", "--from", sha, "--to-repo", "test-developers", "--path-map", MAP, "--json"], ctx, commands)).toBe(0);
     expect(JSON.parse(lines.join("")).result).toBe("ok");
-    expect(branches(w.b.bare).some((b) => b.startsWith("port/"))).toBe(true);
+    expect(branches(w.b.bare).some((b) => /^feature\/.*-from-/.test(b))).toBe(true);
+    expect(branches(w.b.bare).some((b) => b.startsWith("port/"))).toBe(false);
   });
 });
 

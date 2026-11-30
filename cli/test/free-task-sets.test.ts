@@ -18,7 +18,7 @@ describe("the name of a set", () => {
     expect(setLabel({ story: 0, branch: "x", name: "Mijn set" }, ["feature/a"])).toEqual({ label: "Mijn set", source: "custom" });
     expect(setLabel({ story: 123, storyTitle: "Export orders", branch: "feature/123-export" }, [])).toEqual({ label: "#123 Export orders", source: "story" });
     expect(setLabel({ story: 0, task: { id: "task-fix-login", title: "Fix login" }, branch: "fix/login" }, ["fix/login"])).toEqual({ label: "Fix login", source: "task" });
-    // the bug: cdp_developers on feature/integration_test and cdp_orchestration on staging was called "Staging"
+    // the bug: demo_orders on feature/integration_test and demo_billing on staging was called "Staging"
     expect(setLabel({ story: 0, branch: "staging" }, ["feature/integration_test", "staging"])).toEqual({ label: "integration_test", source: "branch" });
     expect(setLabel({ story: 0, branch: "staging" }, ["staging", "staging"])).toEqual({ label: "staging", source: "base" });
     expect(setLabel({ story: 0, branch: "main" }, ["main", "staging"]).label).toBe("main + staging");

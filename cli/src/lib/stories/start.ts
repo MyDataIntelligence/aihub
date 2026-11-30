@@ -15,6 +15,7 @@ import { parseSections } from "../templates.js";
 import { addArtifactLink, branchArtifact, getWorkItem, prArtifact, repoInfo, slugify } from "../workitems.js";
 import { bumpGeneration, F, me, type Stories } from "./core.js";
 import { templateOf } from "./template.js";
+import { allowedBranch } from "../branchPrefix.js";
 
 /**
  * Start Work, Link to Story and Create fix branch: the existing story flows (aihub story start / open, the story
@@ -79,8 +80,9 @@ export async function storyStart(s: Stories, o: StartOpts): Promise<Record<strin
 // ---- Create fix branch (a Bug) ---------------------------------------------------------------------------------------
 
 export function fixBranchName(s: Stories, id: number, title: string): string {
-  const pattern = (s.teamCfg.branches as { bugfix?: string } | undefined)?.bugfix || "bugfix/{storyId}-{slug}";
-  return pattern.replace(/\{storyId\}/g, String(id)).replace(/\{slug\}/g, slugify(title));
+  // a Bug gets a feature/ branch unless the team names its own (allowed) pattern: never bugfix/ by default
+  const pattern = (s.teamCfg.branches as { bugfix?: string } | undefined)?.bugfix || "feature/{storyId}-{slug}";
+  return allowedBranch(s.teamCfg, pattern.replace(/\{storyId\}/g, String(id)).replace(/\{slug\}/g, slugify(title)));
 }
 
 export async function storyFixBranch(s: Stories, o: { id: number; repo?: string; base?: string }): Promise<Record<string, unknown>> {

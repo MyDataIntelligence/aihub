@@ -46,6 +46,7 @@ workItems:                         # work item settings (required)
 
 branches:                          # branch rules (required)
   feature: "feature/{storyId}-{slug}"   # pattern for feature branches (required)
+  allowedPrefixes: ["feature/", "hotfix/", "release/"]   # the only prefixes of branches aihub makes: story, fix, port, cherry-pick and team PR branches (optional; default these three)
   protected:                            # branches the CLI never pushes to or force-updates (optional)
     - main
     - release/*

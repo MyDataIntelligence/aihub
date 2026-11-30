@@ -1,12 +1,18 @@
 # Orchestrate: when, phases and the contract
 
 ## When a subagent pays off
-All four must be true, else do it yourself:
-- two or more parts that do not need each other's output;
-- each part waits minutes for tests, a pipeline or a Fabric run, or is much work in its own repository (its own repository alone is not enough);
-- never for short reading, searching, log or review parts: measured, subagents were about 2.5x slower for a review and 25x for a diagnosis, and 2.5x faster only for long test suites;
-- the parts share no key (the same repository, pull request, work item or Fabric workspace);
-- the contract is fixed, or the part only reads.
+Measured (situation measurements, opencode 2.0):
+
+| Situation | Subagents |
+|---|---|
+| long waits side by side: pipelines, log searches over many runs, several test or pipeline runs at once | yes, about 2.5x faster |
+| a big story over several repositories, much work in each | yes, about 1/3 faster |
+| a review of one pull request | no, about 2.5x slower |
+| diagnosing one red run | no, about 25x slower |
+| short parts (a few minutes or less), small changes over repositories | no, slower and about 3x the tokens |
+| Fabric parts on one capacity | no: they queue on the same capacity; one `aihub fabric run --item A --item B` |
+
+Besides that the parts need no output of each other, share no key (the same repository, pull request, work item or Fabric workspace), and the contract is fixed or the part only reads. No other threshold: the table decides.
 
 Measured: a subagent takes about 100 s to start (it loads its skills) and a small story over 3 repositories was slower with subagents (189 s against 165 s) at about 3 times the tokens. Small changes over several repositories: one agent, tool calls side by side. The rule is met when it is never slower than one agent. A quick fix (1 repository, 3 files or fewer, the cause known or in one log) never gets a subagent: search and check in one message (log, file, test; then `aihub test changed --run` and `aihub guidelines check` side by side), one approval for `aihub commit --push`.
 

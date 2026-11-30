@@ -34,7 +34,7 @@ export async function teamLearn(ctx: Ctx, o: { rule?: string; json?: boolean }):
   const r = await proposeTeamChange(ctx, {
     file,
     change: (cur) => withRule(cur ?? currentTeamFile(root, file), rule, nl),
-    branch: `aihub/team-rule-${slug}`,
+    branch: `feature/team-rule-${slug}`,
     title: nl ? `Teamregel: ${rule.slice(0, 60)}` : `Team rule: ${rule.slice(0, 60)}`,
     commitMessage: `docs: team rule "${rule.slice(0, 60)}"`,
     summary: nl ? `Voorstel van \`aihub team learn\` voor \`${file}\`: ${rule}` : `Proposal from \`aihub team learn\` for \`${file}\`: ${rule}`,
