@@ -188,4 +188,28 @@ describe("the opencode 2.0 plugin aihub-session-size", () => {
     t.onEvent({ type: "session.execution.started", ...loc(dir), data: { sessionID: "ses_b" } });
     expect(read()).toMatchObject({ sessionID: "ses_b", contextTokens: 0, compactions: 0 });
   });
+
+  it("the cost of this chat's subagents (and theirs) counts for the chat budget; another chat's subagents do not", async () => {
+    const m = await load();
+    const dir = tmp("aihub-set-");
+    const home = tmp("aihub-config-");
+    const t = m.tracker(dir, { AIHUB_CONFIG_HOME: home });
+    const read = () => JSON.parse(readFileSync(t.file, "utf8"));
+    t.onEvent({ type: "session.execution.started", ...loc(dir), data: { sessionID: "ses_a" } });
+    t.onEvent({ type: "session.usage.updated", data: { sessionID: "ses_a", cost: 0.3 } });
+    t.onEvent({ type: "session.created", ...loc(dir), data: { sessionID: "ses_kid", parentID: "ses_a" } });
+    t.onEvent({ type: "session.created", ...loc(dir), data: { sessionID: "ses_grandkid", parentID: "ses_kid" } });
+    t.onEvent({ type: "session.created", ...loc(dir), data: { sessionID: "ses_other_kid", parentID: "ses_other" } });
+    t.onEvent({ type: "session.usage.updated", data: { sessionID: "ses_kid", cost: 0.05 } });
+    t.onEvent({ type: "session.usage.updated", data: { sessionID: "ses_kid", cost: 0.1 } }); // the session's total so far, not an increment
+    t.onEvent({ type: "session.usage.updated", data: { sessionID: "ses_grandkid", cost: 0.02 } });
+    t.onEvent({ type: "session.usage.updated", data: { sessionID: "ses_other_kid", cost: 9 } });
+    t.onEvent({ type: "session.execution.succeeded", data: { sessionID: "ses_a" } });
+    const s = read();
+    expect(s.costUsd).toBe(0.3);
+    expect(s.subagentCostUsd).toBeCloseTo(0.12, 10);
+    // the next chat starts without the old subagents' cost
+    t.onEvent({ type: "session.execution.started", ...loc(dir), data: { sessionID: "ses_b" } });
+    expect(read().subagentCostUsd ?? 0).toBe(0);
+  });
 });

@@ -56,6 +56,8 @@ export interface SessionSize {
   sessionID: string;
   contextTokens: number;
   costUsd: number;
+  /** opencode 2.0: the cost of the subagents of this chat (they count for the budget, not for the context) */
+  subagentCostUsd?: number;
   compactions: number;
   turns: number;
   updatedAt: string;
@@ -82,7 +84,9 @@ export function sessionSize(ctx: Ctx): SessionSize | undefined {
     if (existsSync(f)) {
       try {
         const s = JSON.parse(readFileSync(f, "utf8").replace(/^﻿/, "")) as SessionSize;
-        if (s.sessionID && now - Date.parse(s.updatedAt) < SIZE_FRESH_MS) return s;
+        // the plugin writes a new chat with an empty updatedAt (before its first turn ended): the file's own time counts then
+        const at = Date.parse(s.updatedAt) || statSync(f).mtimeMs;
+        if (s.sessionID && now - at < SIZE_FRESH_MS) return s;
       } catch {
         /* unreadable: no size */
       }
@@ -112,7 +116,7 @@ const toldFile = (ctx: Ctx, s: SessionSize) => join(sessionsDir(ctx.env), `${fol
 
 type Lang = "nl" | "en";
 
-interface Where {
+export interface Where {
   root?: string;
   branch?: string;
   story?: number;
@@ -120,7 +124,7 @@ interface Where {
   lang: Lang;
 }
 
-function where(ctx: Ctx, id?: number): Where {
+export function where(ctx: Ctx, id?: number): Where {
   let root: string | undefined;
   let branch: string | undefined;
   try {
