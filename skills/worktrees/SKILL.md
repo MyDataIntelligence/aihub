@@ -1,6 +1,6 @@
 ---
 name: worktrees
-description: "Manages worktree sets: several repositories on one branch, per story. Use when several repositories must be on one branch or one folder needs a worktree per repository: 'maak een worktree set voor story 123', 'open groep X op branch Y', 'open mijn repos op dezelfde branch', 'werk in worktrees', 'ruim de worktrees op', 'welke branches horen bij story 123', 'deze is mijn nieuwste', 'zet repo-b op branch X', 'wissel de branch van repo-b', 'switch repo-b to X', 'voeg repo-d toe aan deze set', 'haal repo-d uit de set' (the open set changes, the window stays), 'toon al mijn sets en repos', 'waar was ik gebleven', 'open story 123', 'verwijder de set van story 123', 'worktree already exists'."
+description: "Manages worktree sets: several repositories on one branch, per story. Use when several repositories must be on one branch or one folder needs a worktree per repository: 'maak een worktree set voor story 123', 'open dit in VS Code', 'open this in VS Code', 'open groep X op branch Y', 'open mijn repos op dezelfde branch', 'werk in worktrees', 'ruim de worktrees op', 'welke branches horen bij story 123', 'deze is mijn nieuwste', 'zet repo-b op branch X', 'wissel de branch van repo-b', 'switch repo-b to X', 'voeg repo-d toe aan deze set', 'haal repo-d uit de set' (the open set changes, the window stays), 'toon al mijn sets en repos', 'waar was ik gebleven', 'open story 123', 'verwijder de set van story 123', 'worktree already exists'."
 ---
 # Worktree sets
 
@@ -21,8 +21,9 @@ aihub worktree open --group pipeline --branch feature/4711-search
    - "voeg repo-d toe aan deze set": `aihub worktree add --repos repo-d [--branch X]`.
    - "haal repo-d uit de set": `aihub worktree drop --repos repo-d` (work in it: kept and reported).
    - Set file edited by hand: `aihub worktree repair`.
-4. `aihub worktree list`; `--all`: every set and repo on this PC (`look-in add <folder>`); `aihub recent`: what was open last. Inside a set, `commit`, `pr create|update`, `pipeline follow`, `status` take `--all-repos`.
-5. Done and pushed: `aihub worktree remove --story 123` or `--branch <b>`.
+4. "Open dit in VS Code": `aihub open vscode --folder <worktree>` (the window continues this chat; this terminal stays). Never unasked.
+5. `aihub worktree list`; `--all`: every set and repo on this PC (`look-in add <folder>`); `aihub recent`: what was open last. Inside a set, `commit`, `pr create|update`, `pipeline follow`, `status` take `--all-repos`.
+6. Done and pushed: `aihub worktree remove --story 123` or `--branch <b>`.
 
 ## Branches of a story
 `aihub story branches --id 123`: ★ = the branch you work on; `link`, `mark --branch b --status current|old|parked`, `unlink`, `remove`, `place` (`--help`). `aihub story open --id 123`: the story's one set, else the ★ of every repository as a set.
