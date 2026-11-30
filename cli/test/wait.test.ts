@@ -40,6 +40,18 @@ describe("aihub wait: the agent waits in the foreground for an outcome", () => {
     expect(s.errs.join("\n")).toContain("still waiting: nothing new on run 77 after 1 min; run the same aihub wait again");
   });
 
+  it("a run link of another project, outside every repository: the link names organisation and project", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const home = mkdtempSync(join(tmpdir(), "aihub-no-repo-"));
+    const f = fakeFetch([{ match: /build\/builds\/77\?/, respond: () => ({ body: build("completed", "succeeded") }) }]);
+    const c = ctxFor(home, f.fn);
+    c.ctx.sleep = async () => {};
+    expect(await main(["wait", "--run", "https://dev.azure.com/other-org/other-project/_build/results?buildId=77"], c.ctx)).toBe(0);
+    expect(c.lines).toEqual(["run 77 (ci) succeeded on feature/12-export"]);
+    expect(f.calls.every((x) => x.url.includes("/other-org/other-project/_apis/"))).toBe(true);
+  });
+
   it("--json gives done, failed and the outcome", async () => {
     const s = setup([{ match: /build\/builds\/77\?/, respond: () => ({ body: build("completed", "succeeded") }) }]);
     expect(await main(["wait", "--run", "77", "--json"], s.ctx)).toBe(0);
