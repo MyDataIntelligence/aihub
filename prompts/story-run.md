@@ -14,7 +14,7 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 - Link: {{story.url}}
 - Feature-branch: {{branch}}. Doel-branch: {{target}}.
 - Repos: {{repos}}
-- Fabric-workspace van de feature: {{workspace}}. Alleen daar mag je draaien.
+- Fabric-workspace van de feature: {{workspace}}. Alleen daar mag je draaien.{{#if wsUnknown}} Nog onbekend: zoek hem zelf op met `aihub fabric workspaces`, of laat `aihub fabric run` hem bij de branch kiezen; alleen dev/test, nooit ACC/PRD.{{/if}}
 - Acceptatiecriteria uit Azure DevOps, elk met Hoe getest en Bewijs:
 {{criteria}}
 - Taken: {{tasks}}

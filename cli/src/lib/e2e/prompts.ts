@@ -145,8 +145,11 @@ export interface RunOptions {
 
 export function runOptions(given: Partial<Record<keyof RunOptions, unknown>> | undefined, hasWorkspace: boolean): RunOptions {
   const b = (v: unknown, d: boolean) => (v === undefined || v === null || v === "" ? d : v === true || v === "true" || v === "yes" || v === "1");
-  // "plan first" only when the run chose it (the dialog's checkbox): from the chat, or with a goal, the plan never waits for an OK
-  return { planFirst: b(given?.planFirst, false), fabric: b(given?.fabric, hasWorkspace), setActive: b(given?.setActive, false), draft: b(given?.draft, false), anyway: b(given?.anyway, false) };
+  // "plan first" only when the run chose it (the dialog's checkbox): from the chat, or with a goal, the plan never waits for an OK.
+  // Fabric is off only when the user chose it: a workspace aihub could not find (started outside the set) is no ban, the agent
+  // looks it up (work laptop: "the run instruction forbids running on Fabric")
+  void hasWorkspace;
+  return { planFirst: b(given?.planFirst, false), fabric: b(given?.fabric, true), setActive: b(given?.setActive, false), draft: b(given?.draft, false), anyway: b(given?.anyway, false) };
 }
 
 /** `{{#if name}}...{{/if}}`: kept when the value is "true", left out otherwise (a block on its own lines leaves no empty line). */
@@ -184,7 +187,11 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
   const target = defaultTargetFor(s.teamCfg, firstRepo) ?? (s.root ? originDefaultBranch(s.root) : "") ?? "";
   const ws = chooseWorkspace(fabricWorkspaces(s.teamCfg).filter((w) => w.environment !== "acc" && w.environment !== "prd"), { branch });
   // without a workspace in team.yaml a plain phrase, so a sentence around it still reads well
-  const workspace = ws?.name ?? (lang === "nl" ? "de workspace van de featurebranch (team.yaml noemt er geen)" : "the workspace of the feature branch (team.yaml names none)");
+  const workspace =
+    ws?.name ??
+    (lang === "nl"
+      ? "de Fabric-workspace van de featurebranch"
+      : "the Fabric workspace of the feature branch");
   const none = lang === "nl" ? "geen" : "none";
   const criteria = crit?.criteria.length
     ? renderCriteria(crit.criteria, lang)
@@ -216,7 +223,15 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
     tasks: item.tasks.length ? item.tasks.map((t) => `#${t.id} ${t.title}${t.done ? (lang === "nl" ? " (klaar)" : " (done)") : ""}`).join(", ") : none,
     branch,
     target: target || (lang === "nl" ? "de standaardbranch" : "the default branch"),
-    repos: repos || (lang === "nl" ? "de repo van dit venster" : "the repository of this window"),
+    // not started in the story's set: the agent finds the repositories itself (the story's branches and PRs, its set), and asks
+    // only when they cannot be found, with the candidates as choices
+    repos:
+      repos ||
+      (s.root
+        ? lang === "nl" ? "de repo van dit venster" : "the repository of this window"
+        : lang === "nl"
+          ? `nog onbekend (dit venster is geen repo): zoek ze zelf op met \`aihub story context --id ${id}\` (branches en PR's van de story) en \`aihub status\` in de set van de story; vraag pas als het niet te bepalen is, met de gevonden kandidaten als keuze`
+          : `not known yet (this window is no repository): look them up with \`aihub story context --id ${id}\` (the story's branches and PRs) and \`aihub status\` in the story's set; ask only when they cannot be found, with the candidates as choices`),
     set: set ?? none,
     workspace,
     "team.fabric.featureWorkspace": workspace,
@@ -240,7 +255,7 @@ export async function renderPrompt(ctx: Ctx, s: Stories, action: Action, id: num
   // an active goal: no plan stop unless the user chose "plan first" for this run (then the plan waits for an OK)
   const goalOn = run.goal?.state === "active";
   const options = runOptions({ ...(goalOn ? { planFirst: false } : {}), ...run.options, ...given }, hasWs);
-  const flags = { ...options, noFabric: !options.fabric, askChoice: !options.draft && !options.anyway };
+  const flags = { ...options, noFabric: !options.fabric, wsUnknown: options.fabric && !hasWs, askChoice: !options.draft && !options.anyway };
   const f = fill(conditionals(body, flags), values);
   return {
     action,
