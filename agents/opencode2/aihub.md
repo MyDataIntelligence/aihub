@@ -53,34 +53,34 @@ permissions:
     effect: deny
   - action: shell
     resource: "*rm -rf /*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*rm -rf ~*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*az * delete*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*az boards work-item delete*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*az pipelines variable-group delete*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "az repos pr update*"
     effect: allow
   - action: shell
     resource: "*curl *| sh*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*curl *|sh*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*curl *| bash*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*wget *| sh*"
-    effect: deny
+    effect: ask
   - action: external_directory
     resource: "*"
     effect: allow

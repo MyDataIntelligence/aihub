@@ -72,6 +72,7 @@ const OPTIONS = {
   "message-file": { type: "string" },
   "params-file": { type: "string" },
   "allow-env": { type: "string" },
+  override: { type: "boolean" },
   "check-workspace": { type: "boolean" },
   "dry-run": { type: "boolean" },
   session: { type: "string" },
@@ -955,7 +956,7 @@ async function itemDelete(s: Setup): Promise<void> {
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, true);
   const it = await itemArg(s, client, t.id);
-  if (isVariableLibrary(it.type)) refuseDelete("variable libraries");
+  if (isVariableLibrary(it.type)) refuseDelete("variable libraries", s.v.override);
   if (s.v["dry-run"]) {
     dryRun(s, [`delete ${it.type} '${it.displayName}' (id ${it.id}) from ${where(t)}`]);
     return;

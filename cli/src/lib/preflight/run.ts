@@ -688,9 +688,9 @@ async function resolveWorkspace(ctx: Ctx, p: Prepared, o: PreflightOpts, deps: P
   const env: Env = listedEnv ?? (own && own.id === w.id && inferEnv(w.displayName) === "dev" ? "feature" : classify(team, w.displayName));
   if (env === "acc" || env === "prd") throw new AihubError(`workspace '${w.displayName}' is ${env.toUpperCase()}: preflight never reads or writes ACC or PRD`);
   if (o.level === "apply") {
-    if (env === "test") throw new AihubError(`workspace '${w.displayName}' is TEST: --apply only writes to the feature workspace of your branch; the CD deploys test`);
+    if (env === "test" && !o.force) throw new AihubError(`workspace '${w.displayName}' is TEST: --apply writes to the feature workspace of your branch, the CD deploys test. Blocked: after the user's "ga door"/"override" for this run, again with --force`);
     const refused = p.cfg.apply.refuseWorkspaces.find((g) => globMatch(g.toLowerCase(), w!.displayName.toLowerCase()));
-    if (refused) throw new AihubError(`workspace '${w.displayName}' matches preflight.apply.refuseWorkspaces '${refused}': --apply refuses it`);
+    if (refused && !o.force) throw new AihubError(`workspace '${w.displayName}' matches preflight.apply.refuseWorkspaces '${refused}'. Blocked: after the user's "ga door"/"override" for this run, again with --force`);
     const listed = fabricWorkspaces(team).find((x) => x.name.toLowerCase() === w!.displayName.toLowerCase());
     const isOwn = own && own.id === w.id;
     const featureForBranch = listed?.environment === "feature" && (listed.branches ?? []).some((g) => globMatch(g, p.branch));

@@ -32,4 +32,4 @@ Organisation, project, repository, team and the default branch from the remote a
 ## If it fails
 403: the account lacks the permission or, for Test Plans, the license. Not signed in: `aihub doctor`. ACC and PRD (names with acc, prd) are refused unless `--allow-env` and the developer asked. `team set` names the schema problem: fix that value only.
 
-Rules: never print or log secret values; secrets never go into `team.yaml`. Never delete what you did not create; deleting a work item is refused (the user does it in Azure DevOps). Prose goes in files; `--json` when you parse.
+Rules: never print or log secret values; secrets never go into `team.yaml`. A delete (work item, variable group) is blocked: tell the user what it deletes; after their "ga door" for that one delete, `--override --yes`. Prose goes in files; `--json` when you parse.

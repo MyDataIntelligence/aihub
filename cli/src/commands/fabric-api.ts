@@ -60,7 +60,7 @@ export async function apiCmd(s: Setup, pos: string[]): Promise<void> {
   if (url.includes("{item}")) {
     if (!t) throw new AihubError(`${row.name} needs a workspace`);
     const it = await itemArg(s, client, t.id);
-    if (row.method === "DELETE" && /\/items\/\{item\}$/.test(row.url) && isVariableLibrary(it.type)) refuseDelete("variable libraries");
+    if (row.method === "DELETE" && /\/items\/\{item\}$/.test(row.url) && isVariableLibrary(it.type)) refuseDelete("variable libraries", s.v.override);
     url = url.replace("{item}", it.id);
   }
   if (t) url = url.replace("{ws}", t.id);

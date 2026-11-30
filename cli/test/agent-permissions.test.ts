@@ -73,6 +73,9 @@ const REFUSED = [
   "git push origin release/2.0",
   "bash -c \"git push --force origin feature/x\"",
   "powershell -NoProfile -Command \"git push -f origin feature/x\"",
+];
+// every other risky command is a block the user decides on (opencode asks), never a hard no (2026-11-30)
+const ASKED = [
   "cmd /c \"az boards work-item delete --id 4088 --yes\"",
   "az pipelines variable-group delete --id 7",
   "rm -rf ~/projects",
@@ -84,8 +87,12 @@ describe("opencode agent permissions: everything allowed, only the dangerous ref
     for (const c of ALLOWED) expect(verdict(rules, "shell", c), c).toBe("allow");
   });
 
-  it.each(ALL)("%s: a force push, a push to a protected branch and a delete are refused, also hidden inside another command", (_f, rules) => {
+  it.each(ALL)("%s: only a force push and a push to a protected branch are refused, also hidden inside another command", (_f, rules) => {
     for (const c of REFUSED) expect(verdict(rules, "shell", c), c).toBe("deny");
+  });
+
+  it.each(ALL)("%s: a delete, rm -rf or curl | sh asks the user (the override for that one command), never a hard no", (_f, rules) => {
+    for (const c of ASKED) expect(verdict(rules, "shell", c), c).toBe("ask");
   });
 
   it.each(ALL)("%s: a folder outside the project (another repository of the set) is no question either", (_f, rules) => {
