@@ -140,6 +140,32 @@ describe("aihub guidelines check: the changed lines of the branch, the team's li
     expect(errs.join("\n")).toContain("guideline violations on the changed lines");
   });
 
+  it("small output: the rules in full once, then one line (--full prints them again); a test switched off on staging is not this branch's", async () => {
+    const dir = world();
+    withStub(dir);
+    sh(dir, ["switch", "-q", "-c", "staging"]);
+    write(dir, "tests/test_orders.py", "import pytest\n\n@pytest.mark.skip\ndef test_x():\n    assert True\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-qm", "skip on staging"]);
+    sh(dir, ["push", "-q", "origin", "staging"]);
+    sh(dir, ["switch", "-q", "-c", "feature/4713-orderexport", "origin/staging"]);
+    write(dir, "src/etl/orders.py", "def export():\n    return 4\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    const check = async (...extra: string[]) => {
+      lines.length = 0;
+      expect(await main(["guidelines", "check", ...extra], ctx, commands)).toBe(0);
+      return lines.join("\n");
+    };
+    const first = await check();
+    expect(first).toContain("against staging");
+    expect(first).toContain("Use snake_case for column names. (src/etl/AGENTS.md:3)");
+    expect(first).not.toContain("switch tests off");
+    const second = await check();
+    expect(second).not.toContain("Use snake_case for column names.");
+    expect(second).toMatch(/against the same \d+ rules as before \(all of them again: aihub guidelines check --full\)/);
+    expect(await check("--full")).toContain("Use snake_case for column names. (src/etl/AGENTS.md:3)");
+  });
+
   it("clean changes: exit 0; --json carries the files, findings and rules", async () => {
     const dir = world();
     withStub(dir);
