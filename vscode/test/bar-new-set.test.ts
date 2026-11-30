@@ -95,10 +95,10 @@ describe("New Set… / Open as Set…: the questions; the work is aihub.bar.open
   });
 
   it("after the set is made: Set: n repos with each branch, and every ticked repository that is not in it with its reason", () => {
-    const res = { repos: [{ repo: "cdp_developers", ok: true, branch: "feature/integration_test" }, { repo: "cdp_orchestration", ok: true, branch: "staging" }, { repo: "cdp_central_repo", ok: false, branch: "feature/integratie-test", error: "the branch is checked out in C:/x" }] };
-    const s = setSummary(["cdp_developers", "cdp_orchestration", "cdp_central_repo", "repo-gone"], res);
-    expect(s.text).toBe("Set: 2 repos — cdp_developers (feature/integration_test), cdp_orchestration (staging)");
-    expect(s.missing).toEqual([{ repo: "cdp_central_repo", why: "the branch is checked out in C:/x" }, { repo: "repo-gone", why: "aihub gave no answer for it, so it is not in the set" }]);
+    const res = { repos: [{ repo: "demo_orders", ok: true, branch: "feature/integration_test" }, { repo: "demo_billing", ok: true, branch: "staging" }, { repo: "demo_shipping", ok: false, branch: "feature/integratie-test", error: "the branch is checked out in C:/x" }] };
+    const s = setSummary(["demo_orders", "demo_billing", "demo_shipping", "repo-gone"], res);
+    expect(s.text).toBe("Set: 2 repos — demo_orders (feature/integration_test), demo_billing (staging)");
+    expect(s.missing).toEqual([{ repo: "demo_shipping", why: "the branch is checked out in C:/x" }, { repo: "repo-gone", why: "aihub gave no answer for it, so it is not in the set" }]);
   });
   it("a failure aihub reported is not said twice (the message before the window opened named it, with its fix)", () => {
     const res = { repos: [{ repo: "demo_central", ok: true, branch: "feature/new_thing", state: "created" }, { repo: "demo_third", ok: false, branch: "staging", state: "failed", error: "C:/w/demo_third exists and is not a worktree on this branch" }] };
