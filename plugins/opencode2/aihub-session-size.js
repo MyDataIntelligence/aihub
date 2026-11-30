@@ -16,7 +16,7 @@
 //   verbatim. A summary (compaction) tends to soften them, so after each compaction they go back into the chat word for word,
 //   and `aihub handoff --new-chat` puts them in the handoff.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -31,6 +31,8 @@ export function folderKey(directory) {
 export const configHome = (env = process.env) => env.AIHUB_CONFIG_HOME || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "aihub");
 
 export const sizeFile = (directory, env = process.env) => join(configHome(env), "sessions", `${folderKey(directory)}.json`);
+/** The budget of the chat in a folder (`aihub budget`, read by the bar): it moves with the chat ("Moved to"). */
+export const budgetFile = (directory, env = process.env) => join(configHome(env), "sessions", `${folderKey(directory)}.budget.json`);
 
 /** Within a turn the size is written again each time the context passes another multiple of this many tokens. */
 export const STEP_WRITE = 10_000;
@@ -144,6 +146,16 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
     const to = type === "session.moved" && data.location && data.location.directory;
     if (to && ours.has(id)) {
       if (same(to, here)) return;
+      // the chat's budget (its first reading, warnings) goes along; another chat's budget in the old folder stays
+      const budget = read(budgetFile(here, env));
+      if (budget && budget.sessionID === id) {
+        write(budgetFile(to, env), budget);
+        try {
+          unlinkSync(budgetFile(here, env));
+        } catch {
+          // gone already
+        }
+      }
       here = to;
       file = sizeFile(to, env);
       if (state.current && state.current.sessionID === id) {

@@ -149,6 +149,16 @@ describe("a chat that waited for the user's answer when the opencode server rest
     ev("form.created", wt, { form: { sessionID: "ses_top", fields: [{ description: "Which branch?", options: [] }] } });
     expect(out.map((s) => [s.directory === home ? "home" : "worktree", s.state])).toEqual([["home", "working"], ["home", "done"], ["worktree", "working"], ["worktree", "waiting"]]);
     expect(out[1]).toMatchObject({ last: `moved to ${wt}`, movedTo: wt });
+    // the chat's size and its budget (the bar shows both) move along; the CLI then reads them with the new folder's key
+    const sizePlugin = (await import(pathToFileURL(join(dirname(plugin), "aihub-session-size.js")).href)) as { tracker: (d: string, env: NodeJS.ProcessEnv) => { onEvent: (e: unknown) => void; file: string }; budgetFile: (d: string, env: NodeJS.ProcessEnv) => string };
+    const sizeEnv = { AIHUB_CONFIG_HOME: tmp("aihub-cfg-size-") } as NodeJS.ProcessEnv;
+    const t = sizePlugin.tracker(home, sizeEnv);
+    t.onEvent({ type: "session.execution.started", location: { directory: home }, data: { sessionID: "ses_top" } });
+    writeFileSync(sizePlugin.budgetFile(home, sizeEnv), JSON.stringify({ sessionID: "ses_top", limit: 5, step: 5, base: { used: 10, total: 300, quota: "premium", at: 1 } }));
+    t.onEvent({ type: "session.moved", location: { directory: home }, data: { sessionID: "ses_top", location: { directory: wt } } });
+    expect(JSON.parse(readFileSync(t.file, "utf8"))).toMatchObject({ sessionID: "ses_top", directory: wt });
+    expect(JSON.parse(readFileSync(sizePlugin.budgetFile(wt, sizeEnv), "utf8"))).toMatchObject({ sessionID: "ses_top", limit: 5, base: { used: 10 } });
+    expect(() => readFileSync(sizePlugin.budgetFile(home, sizeEnv), "utf8")).toThrow();
     // the agent runs `aihub open vscode` in the worktree: the link names this chat, VS Code gets the folder
     const cfg = tmp("aihub-cfg-");
     mkdirSync(join(cfg, "sessions"), { recursive: true });
