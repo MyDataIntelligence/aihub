@@ -179,15 +179,6 @@ export function importGuidelines(source: string, dir: string, o: { force?: boole
     res.written.push(rel);
     if (repo && !res.repos.includes(repo)) res.repos.push(repo);
   }
-  // a Ruff config of the package (hulpmiddelen/tools) next to the guidelines, so a personal linter can use it
-  for (const [name, content] of files) {
-    if (!/(^|\/)ruff[^/]*\.toml$/i.test(name)) continue;
-    const target = join(res.dir, basename(name));
-    if (existsSync(target) && !o.force) continue;
-    mkdirSync(res.dir, { recursive: true });
-    writeFileSync(target, content());
-    res.written.push(basename(name));
-  }
   if (!res.written.length && !res.skipped.length) throw new AihubError(`no .github/guidelines or .github/instructions files found in '${source}'`);
   return res;
 }

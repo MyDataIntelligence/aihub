@@ -82,11 +82,11 @@ describe("personal guidelines: a folder outside the repository, from the user's 
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(["guidelines", "import", src, "--to", personal], ctx)).toBe(0);
     const out = lines.join("\n");
-    expect(out).toContain("imported 5 file(s)");
+    expect(out).toContain("imported 4 file(s)");
     expect(out).toContain("(per repository: test-repo, other-repo)");
     expect(existsSync(join(personal, "test-repo/.github/guidelines/python.md"))).toBe(true);
     expect(existsSync(join(personal, "test-repo/AGENTS.md"))).toBe(false);
-    expect(existsSync(join(personal, "ruff-personal.toml"))).toBe(true);
+    expect(existsSync(join(personal, "ruff-personal.toml"))).toBe(false); // a Ruff config is made per repository with gen_ruff_fragment --standalone
     expect(personalSettings(ctx.env)?.dir.replace(/\\/g, "/")).toBe(personal.replace(/\\/g, "/"));
     // the user's own edit stays; --force overwrites
     writeFileSync(join(personal, "test-repo/.github/guidelines/python.md"), "## Rules\n\n- my own rule\n");
