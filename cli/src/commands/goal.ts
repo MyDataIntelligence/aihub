@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
+import { repoRoot } from "../lib/git.js";
+import { agentStatusFile } from "./session.js";
 import { goalStory, isTaskId, openJobs, parseGoalId, reachedByWork, readGoal, taskCheck, writeGoal, type Goal, type GoalCriterion } from "../lib/goal.js";
 
 const USAGE =
@@ -35,7 +37,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   } catch (e) {
     // show/check with no aihub goal here is a fact, not an error: the chat's own goal (opencode /goal) may be the goal
     if ((sub !== "show" && sub !== "check") || !/^no goal here/.test((e as Error).message)) throw e;
-    return void ctx.out(v.json ? JSON.stringify({ id: null, goal: null, autopilot: false }) : "no aihub goal here (no story on this branch, no goal set); a goal of the chat itself (opencode /goal) still applies: follow it");
+    const oc = opencodeGoal(ctx);
+    if (v.json) return void ctx.out(JSON.stringify({ id: null, goal: null, autopilot: false, ...(oc ? { opencodeGoal: oc } : {}) }));
+    return void ctx.out(
+      oc
+        ? `opencode goal: ${oc.text || "(no text)"}, active since ${oc.setAt}${oc.lastFollowUpAt ? `, last follow-up ${oc.lastFollowUpAt}` : ""} (opencode itself decides when it is reached; no aihub goal here)`
+        : "no aihub goal here (no story on this branch, no goal set); a goal of the chat itself (opencode /goal) still applies: follow it",
+    );
   }
   const what = isTaskId(id) ? `task ${id}` : `story ${id}`;
   const now = new Date((ctx.now ?? Date.now)()).toISOString();
@@ -92,4 +100,23 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return { ...cur, state: sub === "done" ? "done" : sub === "pause" ? "paused" : "active" };
   });
   ctx.out(show(g));
+}
+
+/** The opencode goal (`/goal`) of the chat in this folder, as the opencode 2.0 plugin notes it in the folder's agent status. */
+function opencodeGoal(ctx: Ctx): { id?: string; text: string; setAt: string; lastFollowUpAt?: string } | undefined {
+  const folders = [ctx.cwd];
+  try {
+    folders.unshift(repoRoot(ctx.cwd));
+  } catch {
+    /* not in a repository: this folder only */
+  }
+  for (const f of folders) {
+    try {
+      const s = JSON.parse(readFileSync(agentStatusFile(ctx.env, f), "utf8").replace(/^\uFEFF/, "")) as { goal?: { id?: string; text: string; setAt: string; lastFollowUpAt?: string } };
+      if (s.goal?.setAt) return s.goal;
+    } catch {
+      /* no status for this folder */
+    }
+  }
+  return undefined;
 }

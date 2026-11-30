@@ -41,6 +41,22 @@ function questionOf(data) {
   return { text, choices, kind: "question" };
 }
 
+/**
+ * opencode's own goal of a chat (`/goal`): opencode puts it in a synthetic message (metadata source "goal", goalID) when it is
+ * set ("A goal is now active for this session") and at every follow-up ("Continue working toward the active goal"), the goal
+ * itself between <untrusted_objective> tags. opencode sends no event when the goal is reached or cleared: the file says when
+ * it was set and when opencode last pushed it on.
+ */
+export function goalOf(data, nowIso, before) {
+  const m = data.metadata || {};
+  if (m.source !== "goal") return undefined;
+  const text = oneLine((/<untrusted_objective>([\s\S]*?)<\/untrusted_objective>/.exec(String(data.text ?? "")) || [])[1], 300);
+  const id = m.goalID ? String(m.goalID) : undefined;
+  const same = before && before.id === id;
+  const set = /^\s*A goal is now active/i.test(String(data.text ?? ""));
+  return { ...(id ? { id } : {}), text: text || (same ? before.text : ""), setAt: same && !set ? before.setAt : nowIso, lastFollowUpAt: set ? undefined : nowIso };
+}
+
 /** A resume that was interrupted: its execution may start just after the restart event; later work is the user's. */
 export const QUIET_MS = 30_000;
 
@@ -122,6 +138,15 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
     if (nowMs - at < QUIET_MS) return void act.interrupt(id); // the resume itself: the chat keeps waiting for the answer
   }
   const now = new Date(nowMs).toISOString();
+  if (type === "session.synthetic" && mem.top.has(id)) {
+    const g = goalOf(data, now, mem.goal);
+    if (g) {
+      mem.goal = JSON.parse(JSON.stringify(g)); // without undefined fields
+      if (mem.current) mem.current = { ...mem.current, goal: mem.goal, updatedAt: now };
+      mem.sig = "";
+      return emit(mem.where || directory, mem, put, nowMs);
+    }
+  }
   if (type === "session.created") {
     if (data.parentID) {
       mem.parent.set(id, data.parentID);
@@ -162,13 +187,13 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
   const here = mem.where || directory;
   const next = stateOf(type, data, { schema: 1, directory: here, session: id, updatedAt: now }, mem.last[id]);
   if (!next) return;
-  mem.current = next;
+  mem.current = mem.goal ? { ...next, goal: mem.goal } : next;
   return emit(here, mem, put, nowMs);
 }
 
 function emit(directory, mem, put, nowMs) {
   const children = childrenNow(mem, nowMs);
-  const cur = mem.current || { schema: 1, directory, session: topOf(mem, children[0] ? children[0].session : ""), state: "working", updatedAt: new Date(nowMs).toISOString() };
+  const cur = mem.current || { schema: 1, directory, session: topOf(mem, children[0] ? children[0].session : ""), state: "working", updatedAt: new Date(nowMs).toISOString(), ...(mem.goal ? { goal: mem.goal } : {}) };
   const sig = JSON.stringify([cur.state, cur.waitingFor, cur.question && cur.question.text, cur.error, children.map((k) => [k.session, k.state, k.question && k.question.text, k.error])]);
   if (sig === mem.sig) return;
   mem.sig = sig;

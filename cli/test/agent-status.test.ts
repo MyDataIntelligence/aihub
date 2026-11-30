@@ -171,4 +171,35 @@ describe("a chat that waited for the user's answer when the opencode server rest
     expect(said).toContain("continues this chat (session ses_top)");
     expect(JSON.parse(readFileSync(openLinkFile(c.ctx.env, wt), "utf8"))).toMatchObject({ folder: wt, session: "ses_top" });
   });
+
+  it("opencode's own goal (/goal) goes into the folder's status; aihub goal show prints it when there is no aihub goal", async () => {
+    const m = await load();
+    const dir = tmp("aihub-goal-work-");
+    const cfg = tmp("aihub-goal-cfg-");
+    const env = { AIHUB_CONFIG_HOME: cfg } as NodeJS.ProcessEnv;
+    const mem = newMem();
+    const file = m.agentFile(dir, env);
+    const put = (st: unknown) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(st));
+    };
+    let t = Date.parse("2026-11-30T20:00:00Z");
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, put, t);
+    const wrap = (lead: string) => `${lead}\n\nThe goal is set by the user.\n\n<untrusted_objective>\nPR for story A with every test green\n</untrusted_objective>\n\nWork now.`;
+    ev("session.created", { sessionID: "ses_top" });
+    ev("session.synthetic", { sessionID: "ses_top", text: wrap("A goal is now active for this session. Work toward it until it is complete."), metadata: { source: "goal", goalID: "gol_1" } });
+    ev("session.execution.started", { sessionID: "ses_top" });
+    t += 60_000;
+    ev("session.synthetic", { sessionID: "ses_top", text: wrap("Continue working toward the active goal."), metadata: { source: "goal", goalID: "gol_1" } });
+    const st = JSON.parse(readFileSync(file, "utf8"));
+    expect(st.goal).toEqual({ id: "gol_1", text: "PR for story A with every test green", setAt: "2026-11-30T20:00:00.000Z", lastFollowUpAt: "2026-11-30T20:01:00.000Z" });
+    expect(st.state).toBe("working");
+    // aihub goal show in that folder (not a repository, no aihub goal): the opencode goal
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: cfg, AIHUB_AUTOPILOT: "" };
+    expect(await main(["goal", "show"], c.ctx)).toBe(0);
+    expect(c.lines.at(-1)).toBe("opencode goal: PR for story A with every test green, active since 2026-11-30T20:00:00.000Z, last follow-up 2026-11-30T20:01:00.000Z (opencode itself decides when it is reached; no aihub goal here)");
+    expect(await main(["goal", "check", "--json"], c.ctx)).toBe(0);
+    expect(JSON.parse(c.lines.at(-1)!)).toMatchObject({ goal: null, opencodeGoal: { id: "gol_1", text: "PR for story A with every test green" } });
+  });
 });
