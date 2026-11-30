@@ -107,6 +107,18 @@ describe("worktree set: --all-repos", () => {
     const s = makeSet();
     const r = await run(s.a, ["status"]);
     expect(r.out).toContain("Set: story-5 with repo-a, repo-b");
+    // the real folders, so the agent never types a path of its own (kern6: an invented path left the set and stopped the run)
+    expect(r.out).toContain(`Repository folders (use these paths as they are, never type or change one): repo-a = ${s.a}; repo-b = ${s.b}`);
+  });
+
+  it("status in the set folder itself (no repository) names the repositories and their folders", async () => {
+    const s = makeSet();
+    const r = await run(s.folder, ["status"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("story-5, 2 repository(ies) on feature/5-set-demo");
+    expect(r.out).toContain(`repo-a = ${s.a}; repo-b = ${s.b}`);
+    const j = JSON.parse((await run(s.folder, ["status", "--json"])).out);
+    expect(j.set.repos.map((x: { path: string }) => x.path)).toEqual([s.a, s.b]);
   });
 });
 

@@ -1,7 +1,9 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { resume } from "../lib/resume.js";
-import { formatStatus, getStatus } from "../lib/status.js";
+import { formatStatus, getStatus, setFoldersLine } from "../lib/status.js";
+import { findSet } from "../lib/setInfo.js";
+import { AihubError } from "../lib/errors.js";
 
 /** aihub status [--json]: where this branch stands and the next step. --resume: the same from the local journal, without network (after a compaction or in a new chat). */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -9,6 +11,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (v.resume) {
     const r = resume(ctx);
     ctx.out(v.json ? JSON.stringify({ branch: r.branch, story: r.story, last: r.last, done: r.done, rest: r.rest, next: r.next, dirty: r.dirty, unpushed: r.unpushed, note: r.note }) : r.text);
+    return;
+  }
+  // the folder of a set (not a repository itself): name its repositories and their folders, the agent works in those
+  const set = findSet(ctx.cwd);
+  if (set && !set.repos.some((r) => ctx.cwd.toLowerCase().startsWith(r.path.toLowerCase()))) {
+    const paths = Object.fromEntries(set.repos.map((r) => [r.name, r.path]));
+    if (v.json) return void ctx.out(JSON.stringify({ set: { folder: set.folder, story: set.story, branch: set.branch, group: set.group, repos: set.repos } }));
+    if (!set.repos.length) throw new AihubError(`the set in ${set.folder} has no repository folder left: aihub worktree repair`);
+    ctx.out(`Set folder ${set.folder}: ${set.story ? `story-${set.story}` : (set.group ?? set.branch)}, ${set.repos.length} repository(ies) on ${set.branch}`);
+    ctx.out(setFoldersLine(paths));
+    ctx.out(`Status per repository: aihub status --all-repos (run in one of them), or cd <folder> && aihub status`);
     return;
   }
   const s = await getStatus(ctx);
