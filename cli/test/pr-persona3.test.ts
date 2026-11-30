@@ -45,6 +45,21 @@ describe("persona round 3: the PR says what really happened", () => {
     expect(lines.join("\n")).toContain('required and empty: Release metadata (fill with: aihub pr update --section "Release metadata" --replace-file <file>)');
   });
 
+  it("1b) an empty section marked optional / optioneel is never reported as required and empty (live check 2.0.5)", async () => {
+    const dir = setup();
+    // the template is read from the target branch
+    sh(dir, ["checkout", "main"]);
+    write(dir, ".azuredevops/pull_request_template.md", "## Summary\n\n## Changes\n\n## Tests\n\n## Afspraken met de klant\n\n## Migratie (optioneel)\n\n## Notes (optional)\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "chore: optional sections"]);
+    sh(dir, ["push", "origin", "main"]);
+    sh(dir, ["checkout", "feature/export"]);
+    const { ctx, lines } = ctxFor(dir, fakeFetch(routes([])).fn);
+    expect(await main(["pr", "create", "--target", "main", "--summary-text", "Adds the export.", "--dry-run", "--json"], ctx, commands)).toBe(0);
+    const out = JSON.parse(lines.find((l) => l.startsWith("{")) ?? "{}");
+    expect(out.requiredEmpty).toEqual(["Afspraken met de klant"]);
+  });
+
   it("2) a local run of aihub test changed --run is kept for aihub, but never lands in the PR: the test table holds only functional tests (work laptop, 2026-11-30)", async () => {
     const dir = setup();
     const { ctx } = ctxFor(dir, fakeFetch(routes([])).fn);
