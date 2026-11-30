@@ -5,7 +5,9 @@ import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { findProfiles, findProjects, routeOf, type DbtProject, type ProfileTarget, type Route } from "./fabric-dbt.js";
 import { redact } from "./fabric-redact.js";
-import { repoRoot } from "./git.js";
+import { git, mergeBase, originDefaultBranch, repoRoot } from "./git.js";
+import { setFolderOf } from "./e2e/state.js";
+import { readSetFile } from "./setFile.js";
 
 /** Local dbt: find the project, find the CLI (project venv first), run it without a shell and read its output. */
 export const READ_VERBS = ["test", "compile", "show", "ls", "deps", "debug", "parse", "freshness", "docs"] as const;
@@ -72,6 +74,31 @@ export interface Project {
   info: DbtProject;
 }
 
+/** Another project's dbt: the repositories of the set this folder is in (dbt often lives in the `.venv` of the central repo). */
+function setRepoDirs(cwd: string): string[] {
+  const set = setFolderOf(cwd);
+  if (!set) return [];
+  return [set, ...(readSetFile(set)?.top.repos ?? []).map((r) => r.path).filter((p): p is string => !!p).map((p) => resolve(set, p))];
+}
+
+/** Files this branch changed (committed since the default branch, uncommitted, untracked), relative to the repository. */
+function changedHere(root: string): string[] {
+  const out = new Set<string>();
+  const add = (s: string) => s.split("\n").filter(Boolean).forEach((f) => out.add(f.replace(/\\/g, "/")));
+  try {
+    const base = mergeBase(root, originDefaultBranch(root) || "main");
+    if (base) add(git(root, ["diff", "--name-only", base], { allowFail: true }));
+    add(git(root, ["diff", "--name-only", "HEAD"], { allowFail: true }));
+    add(git(root, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }));
+  } catch {
+    /* no git: nothing changed */
+  }
+  return [...out];
+}
+
+/** A project that only holds a template or shared components for other projects: never the one meant when there is a choice. */
+const TEMPLATE_PROJECT = /(^|[\/_-])(project[_-]?template|templates?|sjabloon|shared[_-]?components?|shared)([\/_-]|$)/i;
+
 /** The dbt project: --project, else the one the working folder is in, else the only one in the repository. */
 export function resolveProject(ctx: Ctx, projectArg?: string): Project {
   let root = ctx.cwd;
@@ -96,6 +123,13 @@ export function resolveProject(ctx: Ctx, projectArg?: string): Project {
   }
   if (projects.length === 1) return { root, dir: resolve(root, projects[0].path), info: projects[0] };
   if (!projects.length) throw new AihubError("no dbt project (dbt_project.yml) found in this repository");
+  // several: the one holding this branch's changes; a template or shared-components project only when nothing else is left
+  const changed = changedHere(root);
+  const inside = (p: DbtProject) => changed.some((f) => p.path === "." || f === p.path || f.startsWith(`${p.path.replace(/\\/g, "/")}/`));
+  const real = projects.filter((p) => !TEMPLATE_PROJECT.test(p.path));
+  const touched = real.filter(inside);
+  const pick = touched.length === 1 ? touched[0] : real.length === 1 ? real[0] : undefined;
+  if (pick) return { root, dir: resolve(root, pick.path), info: pick };
   throw new AihubError(`several dbt projects: pass --project <folder> (${projects.map((p) => p.path).join(", ")})`);
 }
 
@@ -108,7 +142,7 @@ export interface Runner {
 
 /** A runner bound to one project: dbt with --project-dir, the project's `.env` and no tracking. */
 export function dbtRunner(ctx: Ctx, p: Project): Runner {
-  const bin = locateDbt([p.dir, p.root]);
+  const bin = locateDbt([p.dir, p.root, ...setRepoDirs(ctx.cwd)]);
   const spawn = ctx.spawn ?? spawnWith(ctx.env, dotEnv(p.dir));
   return {
     bin,
