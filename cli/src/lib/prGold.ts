@@ -273,6 +273,8 @@ export interface TestsAddOpts {
   detailsFile?: string;
   /** a status and a link without what was checked and what came out (only when the user wants it) */
   asIs?: boolean;
+  /** a unit-test or lint row, only when the user asks for it */
+  unit?: boolean;
   json?: boolean;
 }
 
@@ -280,7 +282,15 @@ export interface TestsAddOpts {
 export const NEEDS_FACTS =
   'a test result says what was checked and what really came out: add --checked "<what>" --actual "<real numbers or values>" (and --expected "<what should>"; --details-file q.md for the query and its outcome). A status and a link alone are not a test result; --as-is only when the user wants that.';
 
+/** A unit-test or lint run: never a row in the PR's test table (only functional tests the team really did), unless --unit. */
+export const UNIT_OR_LINT = /\b(pytest|py\.?test|unit ?tests?|unittest|vitest|jest|mocha|ruff|mypy|flake8|pylint|eslint|tsc|lint(ing)?|yamllint|yaml[- ]?valid\w*|black|isort|prettier)\b/i;
+
 export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
+  const said = [o.name, o.checked].filter(Boolean).join(" ");
+  if (!o.unit && UNIT_OR_LINT.test(said))
+    throw new AihubError(
+      `"${said.slice(0, 80)}" is a unit-test or lint run: the PR's test table holds only functional tests the team really did (a pipeline or Robot run, a Fabric job, a query or check by hand, with its evidence). Leave it out; no functional test yet: the table says "not run yet". Only when the user asks for this row: --unit.`,
+    );
   const given = [o.fromRun, o.fromRobot, o.fromFabricJob, o.link].filter(Boolean);
   if (given.length !== 1) throw new AihubError("pass exactly one of --from-run <build id>, --from-robot <build id>, --from-fabric-job <workspace>/<item>/<job> or --link <url> --name <test>");
   if (o.link && !o.name?.trim()) throw new AihubError("--link needs --name \"<test>\"");

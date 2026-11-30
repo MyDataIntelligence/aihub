@@ -43,7 +43,7 @@ describe("persona round 3: the PR says what really happened", () => {
     expect(d.trimEnd().endsWith("- Rollback plan:")).toBe(true);
   });
 
-  it("2) a local run of aihub test changed --run is kept and lands in the test table of pr create, labelled as local", async () => {
+  it("2) a local run of aihub test changed --run is kept for aihub, but never lands in the PR: the test table holds only functional tests (work laptop, 2026-11-30)", async () => {
     const dir = setup();
     const { ctx } = ctxFor(dir, fakeFetch(routes([])).fn);
     // the runner prints a pytest summary; the counts are read from it
@@ -55,9 +55,8 @@ describe("persona round 3: the PR says what really happened", () => {
     const { ctx: c2 } = ctxFor(dir, fakeFetch(routes(posted)).fn);
     expect(await main(["pr", "create", "--target", "staging", "--summary-text", "Adds the export."], c2, commands)).toBe(0);
     const d: string = posted[0].description;
-    expect(d).toContain("| Test | What was checked | Expected | Actual | Evidence |");
-    expect(d).toMatch(/\| 3 passed \| local, `[^`]+`, \d\d-\d\d \d\d:\d\d, commit [0-9a-f]{7}, \d+s \|/);
-    expect(d).not.toMatch(/Not run yet/);
+    expect(d).not.toMatch(/pytest|3 passed|local, `/);
+    expect(d).toMatch(/Not run yet/);
   });
 
   it("2) a local run that names a criterion proves it in the criteria table (labelled local)", () => {
