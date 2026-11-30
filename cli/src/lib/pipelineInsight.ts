@@ -217,17 +217,11 @@ interface Def {
   id: number;
   name: string;
   process?: { yamlFilename?: string; type?: number };
-  repository?: { id?: string; type?: string; defaultBranch?: string };
+  repository?: { id?: string; name?: string; type?: string; defaultBranch?: string };
   triggers?: { triggerType?: string; branchFilters?: string[]; schedules?: unknown[] }[];
 }
 
-async function defOf(c: AdoClient, ref: string): Promise<Def> {
-  if (/^\d+$/.test(ref)) return c.get<Def>(`build/definitions/${ref}`);
-  const defs = await c.list<Def>("build/definitions", { name: ref });
-  const hit = defs.filter((d) => d.name.toLowerCase() === ref.toLowerCase());
-  if (hit.length !== 1) throw new AihubError(hit.length ? `pipeline name '${ref}' is not unique; use the id` : `pipeline '${ref}' not found; see: aihub pipeline def list`);
-  return c.get<Def>(`build/definitions/${hit[0].id}`);
-}
+const defOf = async (c: AdoClient, ref: string): Promise<Def> => (await import("./pipelineAdmin.js")).resolveDefinition<Def>(c, ref);
 
 async function yamlOf(c: AdoClient, d: Def, branch?: string): Promise<any> {
   if (!d.process?.yamlFilename || d.repository?.type !== "TfsGit" || !d.repository.id) return undefined;

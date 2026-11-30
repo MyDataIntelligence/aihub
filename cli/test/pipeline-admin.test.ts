@@ -44,6 +44,24 @@ describe("aihub pipeline def", () => {
     expect(del).toBe(1);
   });
 
+  it("a name used by several pipelines: the one of this repository, else the candidates with id, folder and repository; list pages with a sort order", async () => {
+    const { dir } = makeRepo();
+    const lists: string[] = [];
+    const two = (ownRepo: boolean): Route[] => [
+      { match: /_apis\/build\/definitions\?/, respond: (c) => (lists.push(c.url), c.url.includes("continuationToken=") ? { body: { value: [] } } : { body: { value: [defn(7, "integration"), defn(8, "integration")] }, headers: { "x-ms-continuationtoken": "next" } }) },
+      { match: /_apis\/build\/definitions\/7\?/, respond: () => ({ body: defn(7, "integration", { path: "\\team-a", repository: { name: ownRepo ? "test-repo" : "repo-a" } }) }) },
+      { match: /_apis\/build\/definitions\/8\?/, respond: () => ({ body: defn(8, "integration", { path: "\\team-b", repository: { name: "repo-b" } }) }) },
+    ];
+    const mine = ctxFor(dir, fakeFetch(two(true)).fn);
+    expect(await main(["pipeline", "def", "show", "--pipeline", "integration"], mine.ctx)).toBe(0);
+    expect(mine.lines[0]).toMatch(/^7 +integration/);
+    const other = ctxFor(dir, fakeFetch(two(false)).fn);
+    expect(await main(["pipeline", "def", "show", "--pipeline", "integration"], other.ctx)).toBe(1);
+    expect(other.errs.join(NL)).toContain("pipeline name 'integration' is not unique in project test-project: 7 (folder \\team-a, repository repo-a); 8 (folder \\team-b, repository repo-b); pass the id");
+    // Azure DevOps answers a continuation token without a sort order with 400: every page asks with one
+    expect(lists.every((u) => u.includes("queryOrder=definitionNameAscending"))).toBe(true);
+  });
+
   it("refuses to change a PRD pipeline unless --allow-env prd", async () => {
     const { dir } = makeRepo();
     let del = 0;
