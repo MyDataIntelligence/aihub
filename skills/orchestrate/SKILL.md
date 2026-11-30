@@ -10,7 +10,7 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
 2. Every part on the board first: `aihub jobs add --id <story> --task "<part: what, max 40>" --agent <subagent> --key repo:<name> --folder <repo folder>` (no story: `--board <name>`; `pr:<id>`, `workitem:<id>`, `fabric:<ws>`); needs another: `--after T1`.
-3. Start the subagents yourself, all in the same message: board, job id, folder or PR, and the whole spec (the user's words, or `contract-<id>.md` you wrote first): never "as the user asked". While jobs run, wait with `aihub wait --id <story>` (or `--board <name>`): never `aihub watch`, never end your turn.
+3. Start the subagents yourself, all in the same message: board, job id, folder or PR, and the whole spec (the user's words, or `contract-<id>.md` you wrote first): never "as the user asked". Show `aihub jobs card --id <story>` as it prints, its lines unchanged in a code block, never a summary of it. While jobs run, wait with `aihub wait --id <story>` (or `--board <name>`; it prints the card): never `aihub watch`, never end your turn.
 
 | Subagent | For |
 |---|---|
@@ -22,9 +22,12 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 | `aihub-researcher` | one read-only question |
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Fabric items that read each other: one `aihub fabric run`.
-5. After every report: `aihub jobs list --id <story>`, show the table, start what may start now. Stale: `aihub-retry`, or mark it failed and go on.
+5. After every report: show the card as it is, start what may start now. Stale: `aihub-retry`, or mark it failed and go on.
 6. A red run, cause unclear: one `aihub-diagnose` per log source ([diagnose](../pipeline/references/diagnose.md)).
-7. Your turn ends when every job is done or waits for the user; then one line on what they do.
+7. Your turn ends when every job is done or waits for the user: end with the card.
+
+## To the user
+Only facts: a commit, PR number, test result, run id, or the card. Never "I let it finish", "not confirmed yet", "still running" without them: look first (`git log -1`, `aihub jobs card`). "Why so slow?": the card, and per running job its last line and since when. Nothing unasked: no extra check subagent, no whole suite after a commit or push (only when asked or team.yaml `tests.wholeSuite`).
 
 ## What the CLI fills
 Job ids, the key check, the brakes: a job stays queued with the reason.

@@ -136,7 +136,11 @@ describe("aihub wait with several things: side by side, one line per outcome", (
     const code = await main(["wait", "--id", "123"], s.ctx);
     expect(s.errs.join("\n")).toBe("");
     expect(code).toBe(0);
+    const card = s.lines.pop()!;
     expect([...s.lines].sort()).toEqual(["PR !5: no checks or build policies, ready for review", "PR !6 (other-repo): no checks or build policies, ready for review", "job T1 (build repo-a) done: pushed"]);
+    // the board's status card follows, so the user sees the whole board without asking
+    expect(card).toMatch(/^Board story 123: 1\/1 done/);
+    expect(card).toContain("✓ T1 build repo-a — pushed");
     // the completed PR 7 is not followed; PR 6 is read in its own repository
     expect(s.lines.join("\n")).not.toContain("!7");
   });

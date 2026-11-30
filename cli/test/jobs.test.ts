@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { addJob, boardText, heartbeat, MIN_FREE_BYTES, readJob, resetHeartbeat, setState, STALE_FABRIC_MS, STALE_MS, STALE_READ_MS, staleMsFor, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
+import { addJob, boardText, cardText, heartbeat, MIN_FREE_BYTES, readJob, resetHeartbeat, setState, STALE_FABRIC_MS, STALE_MS, STALE_READ_MS, staleMsFor, view, whyNot, type Board, type Machine } from "../src/lib/jobs.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch } from "./helpers.js";
 
@@ -289,3 +289,42 @@ describe("jobs board: reading jobs share a key", () => {
   });
 });
 
+
+describe("jobs card: the board for the user, unasked", () => {
+  it("at most 8 lines in the team language: counts and minutes, what needs the user first, the repository, the last fact, what comes next", () => {
+    const b = board();
+    addJob(b, { task: "orders module", agent: "aihub-repo", key: "repo:test-project" }, NOW, BIG);
+    addJob(b, { task: "PR text", agent: "aihub-pr-text" }, NOW, BIG);
+    addJob(b, { task: "billing module", agent: "aihub-repo", key: "repo:test-developers" }, NOW, BIG);
+    for (let i = 4; i <= 9; i++) addJob(b, { task: `part ${i}`, agent: "aihub-repo" }, NOW, BIG);
+    setState(b, "T1", "running", {}, NOW, BIG);
+    setState(b, "T1", undefined, { last: "tests 136/136 green" }, NOW + 60_000, BIG);
+    setState(b, "T2", "running", {}, NOW, BIG);
+    setState(b, "T2", "done", { last: "pr.md written" }, NOW + 120_000, BIG);
+    setState(b, "T3", "running", {}, NOW, BIG);
+    setState(b, "T3", "waiting", { question: { text: "Which branch: main or staging?", kind: "question" } }, NOW + 30_000, BIG);
+    const nl = cardText(view(b, NOW + 14 * 60_000), "nl", NOW + 14 * 60_000).split("\n");
+    expect(nl.length).toBeLessThanOrEqual(8);
+    expect(nl[0]).toBe("Bord test: 1/9 klaar · 1 bezig · 1 wacht op jou · 6 in de rij · 14 min");
+    expect(nl[1]).toBe("? T3 test-developers: billing module — Which branch: main or staging? (14 min)");
+    expect(nl[2]).toBe("⟳ T1 test-project: orders module — tests 136/136 green (14 min)");
+    expect(nl.at(-1)).toBe("(+3) Volgende: T3 wacht op jouw antwoord");
+    const en = cardText(view(b, NOW + 14 * 60_000), "en", NOW + 14 * 60_000);
+    expect(en.split("\n")[0]).toBe("Board test: 1/9 done · 1 running · 1 waiting for you · 6 queued · 14 min");
+  });
+
+  it("all done: the time of the board, and the next step is putting the results together; update --note is --last", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "card", "--task", "repo-a: build", "--key", "repo:repo-a", "--start"], ctx)).toBe(0);
+    expect(await main(["jobs", "update", "--board", "card", "--job", "T1", "--note", "pushed 70e7838"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "card", "--board", "card"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("⟳ T1 repo-a: repo-a: build — pushed 70e7838");
+    expect(await main(["jobs", "done", "--board", "card", "--job", "T1", "--result", "pushed 70e7838"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "card", "--board", "card"], ctx)).toBe(0);
+    expect(lines.join("\n")).toMatch(/^Board card: 1\/1 done · \d+s\n✓ T1 repo-a: repo-a: build — pushed 70e7838 \(\d+s\)\nNext: all done: put the results together$/);
+  });
+});
