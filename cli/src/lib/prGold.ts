@@ -36,7 +36,10 @@ export async function prCopy(ctx: Ctx, o: { from: string; to: string; json?: boo
   let skipped = 0;
   for (const t of await getThreads(client, from.pullRequestId, undefined, true)) {
     const [first, ...replies] = t.comments;
-    if (!first || first.text.startsWith(own)) continue; // aihub's own overflow comment: the description above has it again
+    if (!first) continue;
+    // aihub's own overflow comment: skipped only when the description above was split again here (then it has a new one);
+    // otherwise it holds the rest of the shortened description and goes along
+    if (overflow && first.text.startsWith(own)) continue;
     if (have.has(first.text)) {
       skipped++;
       continue;
