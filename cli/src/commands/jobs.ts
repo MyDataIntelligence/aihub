@@ -84,6 +84,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     json: { type: "boolean" },
   });
   if (!sub || !["add", "start", "update", "done", "list", "card", "clear", "answer"].includes(sub)) throw new AihubError(`usage: ${JOBS_USAGE}`);
+  // --id T3 --job 123 (the two swapped): a job id is T<n>, a story id a number; swap them and say so once
+  const isJobId = (x: unknown) => typeof x === "string" && /^T\d+$/i.test(x.trim());
+  if (isJobId(v.id)) {
+    if (v.job === undefined || isJobId(v.job)) throw new AihubError(`--id is the story (a number), --job the job: aihub jobs ${sub} --id <story> --job ${(v.id as string).trim()}`);
+    [v.id, v.job] = [v.job, (v.id as string).trim()];
+    ctx.err(`note: --id and --job were swapped; read as --id ${v.id} --job ${v.job}`);
+  }
   const board = boardFor(ctx, { id: v.id, board: v.board });
   const now = (ctx.now ?? Date.now)();
   const say = (c: Change, what: string) => {
