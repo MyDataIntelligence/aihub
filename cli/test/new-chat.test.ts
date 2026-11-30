@@ -220,6 +220,29 @@ describe("the new-chat suggestion comes in time, for the right chat", () => {
   });
 });
 
+describe("the user's own corrections survive a summary and a handoff", () => {
+  it("'geen unit test' is kept verbatim: back in the chat after a compaction, and in the handoff for the new chat", async () => {
+    const m = (await import(pathToFileURL(plugin).href)) as { tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number, notify?: (s: string, t: string) => void) => { onEvent: (e: unknown) => void } };
+    const dir = storyRepo();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]));
+    const env = { AIHUB_CONFIG_HOME: ctx.env.AIHUB_CONFIG_HOME! };
+    const said: string[] = [];
+    const t = m.tracker(dir, env, () => Date.now(), (_s, text) => void said.push(text));
+    const at = { location: { directory: dir } };
+    const user = (text: string) => t.onEvent({ type: "session.inbox.enqueued", ...at, data: { sessionID: "ses_a", inboxID: "in_1", item: { type: "user", payload: { text }, delivery: "steer" } } });
+    t.onEvent({ type: "session.execution.started", ...at, data: { sessionID: "ses_a" } });
+    user("Bouw de integratietest voor de export. Geen unit tests toevoegen.");
+    user("de pipeline werkt niet, kijk even"); // no rule
+    user("kun je aub geen unit-testmodule meenemen? docs/source niet bijwerken");
+    t.onEvent({ type: "session.compaction.ended", ...at, data: { sessionID: "ses_a", reason: "auto", text: "Geen grote set nieuwe unit tests" } });
+    expect(said).toEqual(["aihub: what the user said in this chat, word for word (it still holds after the summary):\n- Geen unit tests toevoegen.\n- kun je aub geen unit-testmodule meenemen?\n- docs/source niet bijwerken"]);
+
+    expect(await main(["handoff", "--new-chat"], ctx)).toBe(0);
+    const text = readFileSync(/^\((.*)\)$/.exec(lines[1])![1], "utf8");
+    expect(text).toContain("De gebruiker zei (letterlijk, geldt nog):\n  - Geen unit tests toevoegen.\n  - kun je aub geen unit-testmodule meenemen?");
+  });
+});
+
 describe("the opencode 2.0 plugin aihub-session-size", () => {
   type Tracker = { onEvent: (e: unknown) => void; file: string };
   const load = async () => (await import(pathToFileURL(plugin).href)) as { default: { id: string; setup: unknown }; tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number) => Tracker; folderKey: (d: string) => string };
