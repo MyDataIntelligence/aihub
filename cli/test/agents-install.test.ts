@@ -87,6 +87,28 @@ describe("aihub skills install: optional agents", () => {
     expect(subagentModels(own).refused).toEqual(["openai/gpt-5.6-luna-flex"]);
   });
 
+  it("with GitHub Copilot as opencode's provider the subagents get Luna, the user's own cheap model wins, and doctor warns when cheap is the chat's model", async () => {
+    const { h, env } = fakeHome();
+    const v2 = { ...env, AIHUB_OPENCODE_VERSION: "2.0.0" };
+    mkdirSync(join(h, ".local", "share", "opencode"), { recursive: true });
+    writeFileSync(join(h, ".local", "share", "opencode", "auth.json"), JSON.stringify({ "github-copilot": { type: "oauth" } }));
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], v2)).code).toBe(0);
+    const oc2 = join(h, ".config", "opencode", "agents");
+    expect(readFileSync(join(oc2, "aihub-repo.md"), "utf8")).toMatch(/^model: "github-copilot\/gpt-6-luna"$/m);
+    expect(readFileSync(join(oc2, "aihub.md"), "utf8")).not.toMatch(/^model:/m);
+    const models = async (e: NodeJS.ProcessEnv) => {
+      const r = await run(["doctor", "--json"], e);
+      return (JSON.parse(r.lines.join("\n")) as { checks: { name: string; status: string; detail: string }[] }).checks.find((c) => c.name === "models:opencode")!;
+    };
+    expect(await models(v2)).toMatchObject({ status: "OK", detail: expect.stringContaining("github-copilot/gpt-6-luna (default for GitHub Copilot") });
+    // the user's own choice stays, and a cheap model equal to the chat's model is a warning
+    writeFileSync(join(h, ".config", "opencode", "opencode.json"), JSON.stringify({ model: "github-copilot/gpt-6.1-terra" }));
+    const own = { ...v2, AIHUB_MODEL_CHEAP: "github-copilot/gpt-6.1-terra" };
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], own)).code).toBe(0);
+    expect(readFileSync(join(oc2, "aihub-repo.md"), "utf8")).toMatch(/^model: "github-copilot\/gpt-6.1-terra"$/m);
+    expect(await models(own)).toMatchObject({ status: "FIX", detail: expect.stringContaining("is the chat's model") });
+  });
+
   it("accepts --client copilot as an alias for github-copilot", async () => {
     const { h, env } = fakeHome();
     await run(["skills", "install", "--global", "--client", "copilot"], env);
