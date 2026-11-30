@@ -3,12 +3,14 @@ import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { repoClient, type Ctx } from "./context.js";
+import { type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { git, mergeBase, originDefaultBranch, repoRoot } from "./git.js";
+import { currentBranch, git, mergeBase, originDefaultBranch, repoRoot } from "./git.js";
+import { targetFor } from "./baseBranch.js";
+import { repoNameOf } from "./branch.js";
 import { anyGlob } from "./glob.js";
 import { dbtPlans, type DbtPlan, type DbtTestsConfig } from "./dbt-changed.js";
-import { defaultTargetFor, loadTeam } from "./team.js";
+import { loadTeam } from "./team.js";
 
 /**
  * `aihub test changed`: the tests that belong to what this branch changed, so the agent never runs the whole suite
@@ -161,13 +163,15 @@ export interface TestChangedOpts {
 /** The branch this work targets and its merge base: --base, the team's default target for the repository, origin's default branch. */
 export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target: string; base: string; team: ReturnType<typeof loadTeam> } {
   const team = loadTeam(root);
-  let repoName = "";
+  // the target of this branch's PR, found as pr create and guidelines check find it: team.yaml, else the branch point
+  // (staging for a branch cut from staging, never main by default: that diff is the whole suite)
+  let branch = "";
   try {
-    repoName = repoClient(ctx).client.remote.repo;
+    branch = currentBranch(root);
   } catch {
-    /* no Azure DevOps remote: the target comes from origin's default branch */
+    /* detached HEAD: origin's default branch */
   }
-  const target = baseArg ?? (repoName ? defaultTargetFor(team, repoName) : undefined) ?? (originDefaultBranch(root) || "main");
+  const target = baseArg ?? (branch ? targetFor(ctx, root, branch, team, repoNameOf(root))?.target : undefined) ?? (originDefaultBranch(root) || "main");
   const base = mergeBase(root, target);
   if (!base) throw new AihubError(`no merge base with '${target}' (git fetch, or pass --base <branch>)`);
   return { target, base, team };

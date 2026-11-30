@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { aihubDir } from "./aihubDir.js";
 import { configHome } from "./configHome.js";
@@ -7,7 +7,7 @@ import type { Ctx } from "./context.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
-import { autopilotOn, readGoal } from "./goal.js";
+import { autopilotOn, goalStory, readGoal, writeGoal, type GoalId } from "./goal.js";
 import { boardFor, boardText, view } from "./jobs.js";
 import { readJournal } from "./journal.js";
 import { resume } from "./resume.js";
@@ -75,23 +75,45 @@ const sessionsDir = (env: NodeJS.ProcessEnv) => join(configHome(env), "sessions"
 /** A size older than this is of a chat that is not running any more (the plugin writes after every turn). */
 export const SIZE_FRESH_MS = 2 * 3600_000;
 
-/** The size of the chat that runs in this folder or a folder above it (opencode may run in the set folder, aihub in a repo). */
+/** The plugin notes which chat just started an aihub command; younger than this it is the chat of this run. */
+export const LAST_CALL_FRESH_MS = 60_000;
+
+function readSize(f: string, now: number): SessionSize | undefined {
+  try {
+    const s = JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, "")) as SessionSize;
+    // the plugin writes a new chat with an empty updatedAt (before its first turn ended): the file's own time counts then
+    const at = Date.parse(s.updatedAt) || statSync(f).mtimeMs;
+    if (s.sessionID && now - at < SIZE_FRESH_MS) return s;
+  } catch {
+    /* unreadable: no size */
+  }
+  return undefined;
+}
+
+/** The size of the chat that started this aihub run (it may run in a sister repository or another worktree). */
+function sizeOfCaller(ctx: Ctx, now: number): SessionSize | undefined {
+  try {
+    const call = JSON.parse(readFileSync(join(sessionsDir(ctx.env), "last-aihub-call.json"), "utf8")) as { sessionID?: string; directory?: string; at?: string };
+    if (!call.sessionID || !call.directory || !(now - Date.parse(call.at ?? "") < LAST_CALL_FRESH_MS)) return undefined;
+    const s = readSize(join(sessionsDir(ctx.env), `${folderKey(call.directory)}.json`), now);
+    return s?.sessionID === call.sessionID ? s : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The size of the chat of this run: the chat that just started it (the plugin's note), else the chat that runs in this folder
+ * or a folder above it (opencode may run in the set folder, aihub in a repo).
+ */
 export function sessionSize(ctx: Ctx): SessionSize | undefined {
   const now = (ctx.now ?? Date.now)();
+  const caller = sizeOfCaller(ctx, now);
+  if (caller) return caller;
   let d = resolve(ctx.cwd);
   for (let i = 0; i < 8; i++) {
     const f = join(sessionsDir(ctx.env), `${folderKey(d)}.json`);
-    if (existsSync(f)) {
-      try {
-        const s = JSON.parse(readFileSync(f, "utf8").replace(/^﻿/, "")) as SessionSize;
-        // the plugin writes a new chat with an empty updatedAt (before its first turn ended): the file's own time counts then
-        const at = Date.parse(s.updatedAt) || statSync(f).mtimeMs;
-        if (s.sessionID && now - at < SIZE_FRESH_MS) return s;
-      } catch {
-        /* unreadable: no size */
-      }
-      return undefined;
-    }
+    if (existsSync(f)) return readSize(f, now);
     const up = dirname(d);
     if (up === d) break;
     d = up;
@@ -158,6 +180,13 @@ export function handoffFile(ctx: Ctx, w: Where): string {
   return join(configHome(ctx.env), "handoff", `${folderKey(ctx.cwd)}.md`);
 }
 
+/** A copy per story (else per branch) in the user's config folder: a new chat in another set or worktree of it finds it there. */
+export function sharedHandoffFile(ctx: Ctx, w: Where): string | undefined {
+  if (w.story) return join(configHome(ctx.env), "handoff", `story-${w.story}.md`);
+  if (w.branch) return join(configHome(ctx.env), "handoff", `branch-${safe(w.branch)}.md`);
+  return undefined;
+}
+
 const T = {
   nl: {
     title: "Overdracht", story: "story", branch: "branch", folder: "map", goal: "Doel", active: "actief", paused: "gepauzeerd", reached: "bereikt",
@@ -166,6 +195,7 @@ const T = {
     big: (size: string) => `Nieuw gesprek: dit gesprek is groot (${size}). Een nieuw gesprek scheelt kosten. Plak daar:`,
     tokens: (n: string) => `${n} tokens`, euro: (n: string) => `ongeveer €${n}`, comp: (n: number) => `${n} keer samengevat`,
     written: "Overdracht",
+    goalPaused: (cmd: string) => `Doel gepauzeerd voor het nieuwe gesprek; daar weer aanzetten: ${cmd}`,
   },
   en: {
     title: "Handoff", story: "story", branch: "branch", folder: "folder", goal: "Goal", active: "active", paused: "paused", reached: "reached",
@@ -174,6 +204,7 @@ const T = {
     big: (size: string) => `New chat: this chat is big (${size}). A new chat saves costs. Paste there:`,
     tokens: (n: string) => `${n} tokens`, euro: (n: string) => `about €${n}`, comp: (n: number) => `summarised ${n} times`,
     written: "Handoff",
+    goalPaused: (cmd: string) => `Goal paused for the new chat; switch it on there: ${cmd}`,
   },
 };
 
@@ -235,7 +266,55 @@ export function writeHandoff(ctx: Ctx, o: { id?: number; text?: string } = {}): 
   const file = handoffFile(ctx, w);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text, "utf8");
+  const copy = sharedHandoffFile(ctx, w);
+  if (copy) {
+    try {
+      mkdirSync(dirname(copy), { recursive: true });
+      writeFileSync(copy, text, "utf8");
+    } catch {
+      /* the copy is a convenience */
+    }
+  }
   return { file, line, text };
+}
+
+/** The marker the opencode 2.0 plugin reads: this chat was handed off, so its goal and restart continuations are stopped. */
+export const handedOffFile = (env: NodeJS.ProcessEnv, sessionID: string) => join(sessionsDir(env), `handed-off-${safe(sessionID)}.json`);
+
+export interface HandOver extends Handoff {
+  /** the goal that was active and is now paused (the new chat resumes it) */
+  pausedGoal?: GoalId;
+  /** the chat that was handed off, when the plugin told its size */
+  sessionID?: string;
+}
+
+/**
+ * The user goes on in a new chat: the handoff, the active goal paused (else the old chat goes on by itself next to the new one)
+ * and the old chat marked as handed off for the plugin. Soft: the old chat finishes its step and starts no new work.
+ */
+export function handOver(ctx: Ctx, o: { id?: number; text?: string } = {}): HandOver {
+  let pausedGoal: GoalId | undefined;
+  try {
+    const id = goalStory(ctx, o.id);
+    if (readGoal(ctx, id)?.state === "active") {
+      writeGoal(ctx, id, (g) => g && { ...g, state: "paused" });
+      pausedGoal = id;
+    }
+  } catch {
+    /* no goal here */
+  }
+  const h = writeHandoff(ctx, o);
+  if (pausedGoal !== undefined) {
+    const t = T[where(ctx, o.id).lang];
+    appendFileSync(h.file, `${t.goalPaused(`aihub goal resume --id ${pausedGoal}`)}\n`, "utf8");
+  }
+  const sessionID = sessionSize(ctx)?.sessionID;
+  if (sessionID) {
+    const f = handedOffFile(ctx.env, sessionID);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ sessionID, at: new Date((ctx.now ?? Date.now)()).toISOString(), handoff: h.file }) + "\n", "utf8");
+  }
+  return { ...h, pausedGoal, sessionID };
 }
 
 /** A handoff is for the next chat: one older than this is history, not the state. */
@@ -244,11 +323,21 @@ export const HANDOFF_FRESH_MS = 7 * 24 * 3600_000;
 /** `aihub resume`: the handoff (when there is a recent one) and what is true now, in few tokens. */
 export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; handoff?: string; now?: string; text: string } {
   const w = where(ctx, o.id);
-  const file = handoffFile(ctx, w);
   const nowMs = (ctx.now ?? Date.now)();
+  // the handoff of this set or worktree, else the newest of the story's (or branch's) shared copy: written in another set
+  const age = (f: string | undefined) => {
+    try {
+      return f && existsSync(f) ? nowMs - statSync(f).mtimeMs : Infinity;
+    } catch {
+      return Infinity;
+    }
+  };
+  const local = handoffFile(ctx, w);
+  const shared = sharedHandoffFile(ctx, w);
+  const file = age(shared) < age(local) ? shared! : local;
   let handoff: string | undefined;
   try {
-    if (existsSync(file) && nowMs - statSync(file).mtimeMs < HANDOFF_FRESH_MS) handoff = readFileSync(file, "utf8").trim();
+    if (age(file) < HANDOFF_FRESH_MS) handoff = readFileSync(file, "utf8").trim();
   } catch {
     /* unreadable: no handoff */
   }
