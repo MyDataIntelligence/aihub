@@ -33,7 +33,11 @@ describe("parseSources", () => {
       { kind: "commit", sha: "abc1234" },
     ]);
     expect(() => parseSources("nonsense!")).toThrow(/not a PR/);
-    expect(pickBranchName("pr42", "release/1.2")).toBe("cherry-pick/pr42-to-release-1.2");
+    // only the team's prefixes: feature/ by default, the type of a hotfix source, never cherry-pick/
+    expect(pickBranchName("pr42", "release/1.2")).toBe("feature/pr42-to-release-1.2");
+    expect(pickBranchName("pr42", "release/1.2", {}, "hotfix/77-crash")).toBe("hotfix/pr42-to-release-1.2");
+    expect(pickBranchName("pr42", "main", {}, "release/1.2")).toBe("feature/pr42-to-main");
+    expect(pickBranchName("pr42", "main", { branches: { allowedPrefixes: ["topic"] } })).toBe("topic/pr42-to-main");
   });
 });
 
@@ -66,7 +70,8 @@ describe("cherry-pick", () => {
     expect(out).toMatch(/release\/1\.3\s+conflict\s+conflict in README\.md/);
     expect(errs.join("\n")).toMatch(/1 of 2 target\(s\) need attention \(release\/1\.3\)/);
     const bs = remoteBranches(bare);
-    expect(bs.some((b) => b.startsWith("cherry-pick/") && b.endsWith("-to-release-1.2"))).toBe(true);
+    expect(bs.some((b) => b.startsWith("feature/") && b.endsWith("-to-release-1.2"))).toBe(true);
+    expect(bs.some((b) => b.startsWith("cherry-pick/"))).toBe(false);
     expect(bs.some((b) => b.endsWith("-to-release-1.3"))).toBe(false);
     // the user's checkout is untouched and no temp worktree is left behind
     expect(sh(dir, ["rev-parse", "HEAD"])).toBe(headBefore);
@@ -92,7 +97,7 @@ describe("cherry-pick", () => {
     expect(lines.join("\n")).toMatch(/release\/1\.2\s+ok.*PR !77/);
     const post = f.calls.find((c) => c.method === "POST")!;
     expect(post.body.targetRefName).toBe("refs/heads/release/1.2");
-    expect(post.body.sourceRefName).toMatch(/^refs\/heads\/cherry-pick\/.*-to-release-1\.2$/);
+    expect(post.body.sourceRefName).toMatch(/^refs\/heads\/feature\/.*-to-release-1\.2$/);
     expect(post.body.description).toContain("Pick naar release.");
     expect(post.body.description).toContain("fix: main change");
   });

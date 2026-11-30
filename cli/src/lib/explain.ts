@@ -15,7 +15,7 @@ export const EXPLAIN: Record<string, string[]> = {
     "aihub init: reads the git remote (organization/project/repository) and the default branch.",
     "1. Proposes team.yaml, story and commit templates, and a PR template only when none exists where Azure DevOps looks.",
     "2. Never overwrites a file; existing ones are reported as skipped.",
-    "3. Creates branch chore/aihub-team-pack, commits, pushes and opens a PR (REST POST). --no-pr only writes the files.",
+    "3. Creates branch feature/aihub-team-pack, commits, pushes and opens a PR (REST POST). --no-pr only writes the files.",
     "Skills and slash commands are not written to the repository unless --into-repo.",
   ],
   skills: [

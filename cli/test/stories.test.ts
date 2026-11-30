@@ -331,11 +331,18 @@ describe("story browser new and link", () => {
     expect(t.written.map((c) => c.body[0].value.url)).toEqual(["vstfs:///Git/Ref/p1%2Fr1%2FGBfeature%2F101-export", "vstfs:///Git/PullRequestId/p1%2Fr1%2F56"]);
   });
 
-  it("a fix branch is bugfix/<id>-<slug>, unless team.yaml names a pattern; a draft file reads as sections", () => {
+  it("a fix branch is feature/<id>-<slug> (only the team's prefixes), unless team.yaml names an allowed pattern; a draft file reads as sections", () => {
     const t = setup();
     const s = t.s();
-    expect(fixBranchName(s, 301, "Totals are wrong!")).toBe("bugfix/301-totals-are-wrong");
+    expect(fixBranchName(s, 301, "Totals are wrong!")).toBe("feature/301-totals-are-wrong");
+    // a pattern with an allowed prefix is used as it is
+    s.teamCfg = { branches: { bugfix: "hotfix/{storyId}" } as never };
+    expect(fixBranchName(s, 301, "x")).toBe("hotfix/301");
+    // a prefix outside branches.allowedPrefixes becomes feature/
     s.teamCfg = { branches: { bugfix: "fix/{storyId}" } as never };
+    expect(fixBranchName(s, 301, "x")).toBe("feature/301");
+    // a team that allows fix/ keeps it
+    s.teamCfg = { branches: { bugfix: "fix/{storyId}", allowedPrefixes: ["feature/", "fix/"] } as never };
     expect(fixBranchName(s, 301, "x")).toBe("fix/301");
     const f = join(tmp(), "draft.md");
     writeFileSync(f, "## Description\n\nA\n\n## Acceptance criteria\n\n- [ ] B\n");

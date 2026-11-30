@@ -33,7 +33,7 @@ describe("aihub story start", () => {
   it("uses the branch pattern and states of team.yaml and reuses an existing branch", async () => {
     const parent = newParent();
     const { dir } = makeNamedRepo(parent, "test-repo");
-    write(dir, ".agents/skills/_shared/references/team.yaml", "branches:\n  feature: 'story/{storyId}_{slug}'\nworkItems:\n  states:\n    active: In Progress\n");
+    write(dir, ".agents/skills/_shared/references/team.yaml", "branches:\n  feature: 'story/{storyId}_{slug}'\n  allowedPrefixes: ['story/', 'hotfix/']\nworkItems:\n  states:\n    active: In Progress\n");
     sh(dir, ["add", "."]);
     sh(dir, ["commit", "-m", "team"]);
     sh(dir, ["push", "origin", "main"]);

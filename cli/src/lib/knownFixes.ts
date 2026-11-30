@@ -118,7 +118,7 @@ export async function fixRemember(ctx: Ctx, o: { error?: string; fix?: string; w
   const r: ProposalResult = await proposeTeamChange(ctx, {
     file: KNOWN_FIXES,
     change: (cur) => withEntry(cur, { error, fix, who, date }, nl),
-    branch: `aihub/known-fix-${sig}`,
+    branch: `feature/known-fix-${sig}`,
     title: nl ? `Bekende fix: ${error.slice(0, 60)}` : `Known fix: ${error.slice(0, 60)}`,
     commitMessage: `docs: known fix for "${error.slice(0, 60)}"`,
     summary: nl ? `Voorstel van \`aihub fix remember\`: de fout \`${error}\` en hoe hij is opgelost. Controleer of de oplossing algemeen genoeg is voor het team.` : `Proposal from \`aihub fix remember\`: the error \`${error}\` and how it was fixed. Check that the fix is general enough for the team.`,

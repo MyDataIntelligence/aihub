@@ -90,6 +90,7 @@ pipelines:                                                      # pipelines to f
 | `pullRequest` | PR template path, title pattern and the text for empty sections. |
 | `workItems` | Story type, story template and the states `aihub story start` (`states.active`, default Active) and `aihub story finish` (`states.finished`, default Done) set. |
 | `branches` | Feature branch pattern and protected branches. |
+| `branches.allowedPrefixes` | The only prefixes of the branches aihub makes in the team's repositories: story and fix branches, port and cherry-pick branches, team-pack and team-rule PRs. Default `[feature/, hotfix/, release/]`. A port or cherry-pick branch is `feature/...`, or the type of its source branch (`hotfix/` stays `hotfix/`); never `port/`, `cherry-pick/`, `bugfix/`, `chore/` or `aihub/`. `aihub doctor` reports a `branches.feature` or `branches.bugfix` pattern outside the list. |
 | `cherryPick.groups` | Named sets of target branches for `aihub cherry-pick --to <group>`. |
 | `pipelines` | Pipelines to follow per repository. |
 | `guidelines` | Optional list of repository files (for example `docs/CONTRIBUTING.md`) the generic skills tell the agent to read first; `aihub doctor` checks they exist. As a map: `files`, `linters`, and the error handling, logging and reuse standard below. |
@@ -351,4 +352,4 @@ crossRepo:                               # settings for `aihub port` and `aihub 
 | `crossRepo.testResources` | Source repository, glob list and optional target directory prefix for the same command. |
 | `.agents/skills/_shared/references/known-fixes.md` | Errors the team fixed before (heading = error line, body = fix). Created by `aihub fix remember` through a pull request, read by `aihub fix known` and the pipeline-fix skill. `aihub team learn` appends rules to the first file under `guidelines:` (else `team-knowledge.md` next to it) the same way. |
 
-`aihub port` writes a new branch `port/<source>-from-<repo>` in the target repository (a conflict pushes nothing); `aihub crossrepo impact --from <pr|sha>` shows which files a change reaches in the other repositories (read-only); `aihub crossrepo status|link-prs --story N` follow a story over several repositories. See the `cross-repo` skill.
+`aihub port` writes a new branch `feature/<source>-from-<repo>` (a hotfix source keeps `hotfix/`) in the target repository (a conflict pushes nothing); `aihub crossrepo impact --from <pr|sha>` shows which files a change reaches in the other repositories (read-only); `aihub crossrepo status|link-prs --story N` follow a story over several repositories. See the `cross-repo` skill.

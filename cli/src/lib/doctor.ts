@@ -15,6 +15,7 @@ import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
 import { cliVersion, packRoot } from "./pack.js";
 import { requiredPaths, validateTeam } from "./schema.js";
 import { defaultTargetFor, loadTeam, readUtf8, TEAM_FILE } from "./team.js";
+import { allowedPrefixes, disallowedPatterns, prefixFor } from "./branchPrefix.js";
 import { resolveTemplate } from "./templates.js";
 import { routeLine, sqlRouteSetting } from "./fabric-sql-route.js";
 import { legacyFootprint, LEGACY_FIX } from "./legacy.js";
@@ -124,6 +125,16 @@ export function runChecks(ctx: Ctx): Check[] {
       const lang = String(team.language ?? "").toLowerCase();
       if (lang !== "nl" && lang !== "en")
         checks.push(fix("team:language", "no language in team.yaml: English is used for stories, PR text, prompts and empty sections", "add language: nl for Dutch (or en): aihub team set language nl"));
+      // the branches aihub makes take only the team's prefixes (branches.allowedPrefixes, default feature/ hotfix/ release/)
+      const bad = disallowedPatterns(team);
+      if (bad.length)
+        checks.push(
+          fix(
+            "team:branches",
+            `${bad.map((b) => `${b.key} "${b.pattern}"`).join(", ")} makes branches outside branches.allowedPrefixes (${allowedPrefixes(team).join(", ")}); aihub uses ${prefixFor(team)} instead`,
+            `change the pattern (aihub team set ${bad[0].key} "${prefixFor(team)}{storyId}-{slug}") or add its prefix to branches.allowedPrefixes`,
+          ),
+        );
     }
     // which route `aihub fabric sql` takes on this PC (lakehouse data through the SQL endpoint or Livy): only for a team with Fabric
     if ((team as { fabric?: unknown }).fabric || ctx.env.AIHUB_FABRIC_SQL_ROUTE) checks.push(ok("fabric-sql-route", routeLine(sqlRouteSetting(team, ctx.env), ctx.env, (ctx.now ?? Date.now)())));

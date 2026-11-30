@@ -499,7 +499,7 @@ export const BAR_COMMANDS = {
   storyDraft: "aihub.bar.storyDraft",
   /** `{ id, set? }` or `{ id, repo, branch }` -> `{ linked:[{repo,branch,added}], prs:[{repo,id,added}] }` */
   storyLink: "aihub.bar.storyLink",
-  /** `{ id, repo?, base? }` -> bugfix/<id>-<slug> from the base, pushed and linked */
+  /** `{ id, repo?, base? }` -> feature/<id>-<slug> (the team's allowed prefixes) from the base, pushed and linked */
   storyFixBranch: "aihub.bar.storyFixBranch",
   /** forget the remembered failures (after az login or a CLI update) */
   storyRetryNow: "aihub.bar.storyRetryNow",

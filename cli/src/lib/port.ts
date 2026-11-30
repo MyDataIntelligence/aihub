@@ -11,6 +11,7 @@ import { fetchBranch, git, gitRaw, originDefaultBranch, showFile, withTempWorktr
 import { commitList } from "./pr.js";
 import { compose, DEFAULT_EMPTY, emptyFor, resolveTemplate } from "./templates.js";
 import { defaultTargetFor, loadTeam, readUtf8, type TeamConfig } from "./team.js";
+import { prefixFor } from "./branchPrefix.js";
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -107,7 +108,8 @@ export function resolveMaps(team: TeamConfig, o: Pick<PortOpts, "pathMaps" | "ma
   return maps;
 }
 
-export const portBranchName = (label: string, fromRepo: string) => `port/${slug(label)}-from-${slug(fromRepo)}`;
+/** `feature/<label>-from-<repo>`; a hotfix source keeps hotfix/. Never port/: only the team's prefixes (branches.allowedPrefixes). */
+export const portBranchName = (label: string, fromRepo: string, team?: TeamConfig, source?: string) => `${prefixFor(team, source)}${slug(label)}-from-${slug(fromRepo)}`;
 
 /** Story sources become the story's merged PRs of repository A (a story may span several repositories). */
 async function expandStories(base: AdoClient, repoA: string, sources: Source[]): Promise<Source[]> {
@@ -137,7 +139,7 @@ export async function port(ctx: Ctx, o: PortOpts): Promise<PortResult> {
     const src = await resolveSources(a.client, a.root, sources);
     if (!src.commits.length) throw new AihubError("nothing to port: the source has no commits");
     const label = src.label;
-    const res = await portInto(a, b, team, src.commits, label, target, maps, o);
+    const res = await portInto(a, b, team, src.commits, label, target, maps, o, src.sourceBranch);
     if (res.result === "ok" && o.pr) {
       const prIds = sources.filter((s): s is { kind: "pr"; id: number } => s.kind === "pr").map((s) => s.id);
       res.pr = await createPortPr(a, b, team, { label, target, branch: res.branch!, commits: src.commits, story: src.story, prIds, bodyFile: o.bodyFile, unmapped: res.unmapped });
@@ -158,11 +160,12 @@ async function portInto(
   target: string,
   maps: PathMapping[],
   o: PortOpts,
+  source?: string,
 ): Promise<PortResult> {
   const res: PortResult = { result: "ok", detail: "", target, files: [], unmapped: [] };
   const done = (r: Partial<PortResult>): PortResult => ({ ...res, ...r });
   if (!fetchBranch(b.root, target)) return done({ result: "failed", detail: `branch '${target}' not found on origin of ${b.name}` });
-  const branch = portBranchName(label, a.name);
+  const branch = portBranchName(label, a.name, team, source);
   const unmapped = new Set<string>();
   const files: { from: string; to: string }[] = [];
   const outcome = await withTempWorktree(b.root, `origin/${target}`, async (wt): Promise<PortResult> => {
