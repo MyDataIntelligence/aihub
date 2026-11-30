@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { BrowseError } from "../browse/core.js";
 import { configHome } from "../configHome.js";
 import type { Ctx } from "../context.js";
-import { chooseWorkspace, fabricWorkspaces } from "../fabric.js";
+import { branchWhenNoWorkspaceLinked, chooseWorkspace, fabricWorkspaces } from "../fabric.js";
 import { originDefaultBranch } from "../git.js";
 import { promptsRoot } from "../pack.js";
 import { readSetFile, repoBranch } from "../setFile.js";
@@ -185,7 +185,7 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
   const repos = top && top.story === id ? top.repos.map((r) => `${r.name} (${repoBranch(top, r)}) in ${r.path}`).join(", ") : [...new Set(item.local.branches.map((b) => b.repo))].join(", ");
   const firstRepo = top?.repos[0]?.name ?? s.root?.split(/[\\/]/).pop() ?? "";
   const target = defaultTargetFor(s.teamCfg, firstRepo) ?? (s.root ? originDefaultBranch(s.root) : "") ?? "";
-  const ws = chooseWorkspace(fabricWorkspaces(s.teamCfg).filter((w) => w.environment !== "acc" && w.environment !== "prd"), { branch });
+  const ws = chooseWorkspace(fabricWorkspaces(s.teamCfg).filter((w) => w.environment !== "acc" && w.environment !== "prd"), { branch, noWorkspaceBranch: branchWhenNoWorkspaceLinked(s.teamCfg) });
   // without a workspace in team.yaml a plain phrase, so a sentence around it still reads well
   const workspace =
     ws?.name ??
@@ -239,6 +239,8 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
     limits: limitsText(lang, ws?.name),
     "workspace.known": ws ? "true" : "",
     "workspace.name": ws?.name ?? "",
+    // no workspace linked to the story's branch: the team's integration test branch (team.yaml), never a reason to skip Fabric
+    "workspace.fallbackBranch": branchWhenNoWorkspaceLinked(s.teamCfg) ?? "",
   };
 }
 
@@ -255,7 +257,7 @@ export async function renderPrompt(ctx: Ctx, s: Stories, action: Action, id: num
   // an active goal: no plan stop unless the user chose "plan first" for this run (then the plan waits for an OK)
   const goalOn = run.goal?.state === "active";
   const options = runOptions({ ...(goalOn ? { planFirst: false } : {}), ...run.options, ...given }, hasWs);
-  const flags = { ...options, noFabric: !options.fabric, wsUnknown: options.fabric && !hasWs, askChoice: !options.draft && !options.anyway };
+  const flags = { ...options, noFabric: !options.fabric, wsUnknown: options.fabric && !hasWs, wsFallback: options.fabric && !hasWs && !!values["workspace.fallbackBranch"], wsNoFallback: options.fabric && !hasWs && !values["workspace.fallbackBranch"], askChoice: !options.draft && !options.anyway };
   const f = fill(conditionals(body, flags), values);
   return {
     action,
