@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { commands, main } from "../src/router.js";
 import { entries, formatHelp, HELP_MAX_BYTES, subsOf, suggest, USAGES } from "../src/lib/help.js";
@@ -5,7 +7,7 @@ import { entries, formatHelp, HELP_MAX_BYTES, subsOf, suggest, USAGES } from "..
 function ctx() {
   const out: string[] = [];
   const err: string[] = [];
-  return { out, err, ctx: { cwd: ".", env: {}, fetch: fetch, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never };
+  return { out, err, ctx: { cwd: ".", env: { AIHUB_REPEAT_FILE: join(tmpdir(), `aihub-help-test-${process.pid}-${Math.random().toString(36).slice(2)}.json`) }, fetch: fetch, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never };
 }
 
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
