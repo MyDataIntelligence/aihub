@@ -7,10 +7,10 @@ import { parseRemote, type AdoRemote } from "./ado.js";
 import { cachedDetections, fabricTokenAtHand } from "./team-detect.js";
 import { effective, questions } from "./team-guide.js";
 import { defaultExec, type Exec, ADO_RESOURCE } from "./auth.js";
-import { CLIENTS, clientDirs, opencodeVersion } from "./clients.js";
+import { CLIENTS, clientDirs, opencodeAgentSource, opencodeVersion } from "./clients.js";
 import type { Ctx } from "./context.js";
 import { originDefaultBranch, remoteUrl, repoRoot, showFile } from "./git.js";
-import { permissionState } from "./opencodePermission.js";
+import { compactionState, permissionState } from "./opencodePermission.js";
 import { clientHasAgents, compareVersions, COPILOT_CHEAP_MODEL, installedVersion, subagentModels } from "./install.js";
 import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
 import { cliVersion, packRoot } from "./pack.js";
@@ -232,6 +232,19 @@ export function runChecks(ctx: Ctx): Check[] {
           ? ok("permission:opencode", `skills folder may be read without a prompt (${s.file})`)
           : fix("permission:opencode", s.state === "unreadable" ? `${s.file} has comments, aihub cannot edit it` : "opencode will ask before a skill reads its templates (and 'opencode run' rejects that)", s.state === "unreadable" ? `add "permission": {"external_directory": {"${s.pattern}": "allow"}}` : "aihub skills install --client opencode"),
       );
+      if (opencodeAgentSource(ctx.env) === "opencode2") {
+        // opencode 2.0 summarises near the model's window (about 1M): aihub sets about 150K per model
+        const m = subagentModels(ctx.env);
+        const c = compactionState(ctx.env, [m.orchestrator, m.cheap, m.strong]);
+        const by = (st: string) => c.rows.filter((r) => r.state === st).map((r) => r.model);
+        const done = [...by("set"), ...by("own").map((x) => `${x} (own limit)`)];
+        const other = [...by("small").map((x) => `${x} (window too small, left alone)`), ...by("unknown").map((x) => `${x} (not in opencode's model list)`)];
+        checks.push(
+          by("missing").length
+            ? fix("compaction:opencode", `opencode summarises ${by("missing").join(", ")} only near the model's window, not at about 150K tokens`, "aihub skills install --client opencode")
+            : ok("compaction:opencode", done.length || other.length ? `summarised at about 150K tokens: ${[...done, ...other].join(", ") || "none"}` : "no model known yet (set subagentModels or a chat model, then aihub skills install)"),
+        );
+      }
     }
   }
   try {
