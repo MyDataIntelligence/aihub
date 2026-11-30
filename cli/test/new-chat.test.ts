@@ -151,6 +151,43 @@ describe("the suggestion at a natural point", () => {
   });
 });
 
+describe("the new-chat suggestion comes in time, for the right chat", () => {
+  it("a turn that ends above 150K says so in the chat once, again only after 50K more; aihub in a sister repo reads the size of the chat that started it; a new set of the story finds the handoff", async () => {
+    const m = (await import(pathToFileURL(plugin).href)) as { tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number, notify?: (s: string, t: string) => void) => { onEvent: (e: unknown) => void } };
+    const chatFolder = tmp("aihub-set-"); // opencode runs here
+    const dir = storyRepo(); // aihub runs here: another folder, not below the chat's
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]));
+    const env = { AIHUB_CONFIG_HOME: ctx.env.AIHUB_CONFIG_HOME! };
+    const said: string[] = [];
+    const t = m.tracker(chatFolder, env, () => Date.now(), (_s, text) => void said.push(text));
+    const at = { location: { directory: chatFolder } };
+    const turn = (context: number) => {
+      t.onEvent({ type: "session.step.ended", ...at, data: { sessionID: "ses_a", tokens: { input: context, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } });
+      t.onEvent({ type: "session.execution.succeeded", ...at, data: { sessionID: "ses_a" } });
+    };
+    t.onEvent({ type: "session.execution.started", ...at, data: { sessionID: "ses_a" } });
+    turn(90_000);
+    turn(160_000);
+    turn(190_000);
+    expect(said).toEqual([expect.stringMatching(/^aihub: this chat is big \(160K tokens\).*say "nieuw gesprek"/)]);
+    turn(215_000);
+    expect(said).toHaveLength(2);
+
+    // the chat starts aihub in a repository outside its folder: the CLI takes that chat's size
+    t.onEvent({ type: "session.tool.called", ...at, data: { sessionID: "ses_a", tool: "shell", input: { command: "aihub commit --type fix" } } });
+    const hint = newChatHint(ctx);
+    expect(hint[0]).toMatch(/^Nieuw gesprek: dit gesprek is groot \(215K tokens\)/);
+
+    // the new chat runs in a new worktree of the same story (another folder): aihub resume finds the handoff
+    const other = storyRepo();
+    const b = ctxFor(other, fakeFetch([]));
+    b.ctx.env.AIHUB_CONFIG_HOME = env.AIHUB_CONFIG_HOME;
+    expect(await main(["resume", "--id", "4711"], b.ctx)).toBe(0);
+    expect(b.lines.join("\n")).toMatch(/^# Overdracht story 4711/);
+    expect(lines.length).toBe(0);
+  });
+});
+
 describe("the opencode 2.0 plugin aihub-session-size", () => {
   type Tracker = { onEvent: (e: unknown) => void; file: string };
   const load = async () => (await import(pathToFileURL(plugin).href)) as { default: { id: string; setup: unknown }; tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number) => Tracker; folderKey: (d: string) => string };

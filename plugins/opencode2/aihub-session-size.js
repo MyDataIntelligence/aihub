@@ -6,7 +6,12 @@
 // One small JSON file per folder in the user's aihub config folder (<config home>/sessions/<key>.json, never in a work folder,
 // so no editor sees a change): written when a turn ends, after a compaction, when the context passed another 10K tokens within
 // a turn, and when another top-level session of this folder starts. Subagent
-// sessions (with a parent) are not counted. No process is started, no network is used, nothing else is read or written.
+// sessions (with a parent) are not counted. No process is started, no network is used.
+// Two more, so the CLI finds the right chat and the user hears in time that a new chat saves costs:
+// - <config home>/sessions/last-aihub-call.json: which chat (and its folder) just started an aihub command, so an aihub run in a
+//   sister repository or another worktree reads the size of the chat that started it, not of the folder it runs in;
+// - at the end of a turn above the threshold (settings.json suggestNewChatAtContextTokens, default 150K, 0 = off) one line in
+//   the chat (a synthetic message that starts no model call); again only after the context grew by another 50K.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -26,6 +31,24 @@ export const sizeFile = (directory, env = process.env) => join(configHome(env), 
 
 /** Within a turn the size is written again each time the context passes another multiple of this many tokens. */
 export const STEP_WRITE = 10_000;
+
+/** The CLI's default (cli/src/lib/newChat.ts DEFAULT_THRESHOLDS); settings.json suggestNewChatAtContextTokens overrides it. */
+export const SUGGEST_AT = 150_000;
+/** After a suggestion the next one comes only when the context grew by this many tokens. */
+export const SUGGEST_AGAIN_AFTER = 50_000;
+
+export const lastCallFile = (env = process.env) => join(configHome(env), "sessions", "last-aihub-call.json");
+
+function suggestAt(env) {
+  const v = read(join(configHome(env), "settings.json"))?.suggestNewChatAtContextTokens;
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : SUGGEST_AT;
+}
+
+const kTokens = (n) => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
+
+/** The line in the chat: the user decides; "nieuw gesprek" makes the agent write the handoff (aihub handoff --new-chat). */
+export const suggestion = (contextTokens) =>
+  `aihub: this chat is big (${kTokens(contextTokens)} tokens); every turn sends it all again. A new chat saves costs: say "nieuw gesprek" (new chat) and the agent writes the handoff and gives you the line to paste there.`;
 
 const same = (a, b) => typeof a === "string" && typeof b === "string" && a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -53,7 +76,7 @@ function write(file, size) {
  * The size tracker of one folder: `onEvent` takes opencode 2.0's events; `state.current` is the top-level session that ran last.
  * `env` and `now` are injectable for tests.
  */
-export function tracker(directory, env = process.env, now = () => Date.now()) {
+export function tracker(directory, env = process.env, now = () => Date.now(), notify = undefined) {
   const file = sizeFile(directory, env);
   const ours = new Set(); // sessions of this folder
   const children = new Set(); // subagent sessions: their context is not counted, their cost is
@@ -94,6 +117,11 @@ export function tracker(directory, env = process.env, now = () => Date.now()) {
       if (!same(where, directory)) return;
       ours.add(id);
     } else if (!ours.has(id)) return;
+    if (type === "session.tool.called" && /\baihub\b/.test(String((data.input && (data.input.command || data.input.cmd)) || ""))) {
+      // the chat that starts an aihub command: the CLI reads its size, wherever the command runs
+      write(lastCallFile(env), { sessionID: id, directory: resolve(String(directory)), at: new Date(now()).toISOString() });
+      return;
+    }
     if (type === "session.execution.started") {
       if (!state.current || state.current.sessionID !== id) {
         state.current = fresh(id);
@@ -120,6 +148,12 @@ export function tracker(directory, env = process.env, now = () => Date.now()) {
       save();
     } else if (type === "session.execution.succeeded") {
       s.turns = num(s.turns) + 1;
+      const at = suggestAt(env);
+      if (at > 0 && s.contextTokens < at) delete s.suggestedAt; // summarised: a new suggestion once it is big again
+      if (notify && at > 0 && s.contextTokens >= at && (s.suggestedAt === undefined || s.contextTokens >= num(s.suggestedAt) + SUGGEST_AGAIN_AFTER)) {
+        s.suggestedAt = s.contextTokens;
+        notify(id, suggestion(s.contextTokens));
+      }
       save();
     }
   };
@@ -131,7 +165,10 @@ export default {
   setup: async (ctx) => {
     const directory = ctx && ctx.location && ctx.location.directory;
     if (!directory) return;
-    const t = tracker(directory);
+    // a synthetic message without resume: the user sees it, no model call starts
+    const notify = (sessionID, text) =>
+      void Promise.resolve(ctx.session && ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description: "aihub: a new chat saves costs", resume: false })).catch(() => {});
+    const t = tracker(directory, process.env, () => Date.now(), notify);
     const events = ctx.event.subscribe();
     void (async () => {
       try {
