@@ -34,4 +34,4 @@ The error gives the one usage line or a "did you mean". ACC/PRD writes are refus
 
 Never ask the user to look something up in Fabric that aihub can read: you have the same rights (their az login). Only a look-up that really fails (403, not found): say so with the error line and what you tried.
 
-Rules: 0 questions, no ACC/PRD, no deletes.
+Rules: 0 questions, no ACC/PRD; a delete only after the user's "ga door" for it (`--override`).

@@ -14,6 +14,8 @@ export const COMMON_FLAGS = {
   json: { type: "boolean" },
   "dry-run": { type: "boolean" },
   yes: { type: "boolean" },
+  // the user's go for one blocked action (a delete of a work item or variable library); never for ACC/PRD
+  override: { type: "boolean" },
   project: { type: "string" },
   top: { type: "string" },
   filter: { type: "string" },

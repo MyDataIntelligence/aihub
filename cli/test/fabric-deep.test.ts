@@ -346,7 +346,7 @@ describe("sql", () => {
   });
   it("refuses writes before any call, foreign hosts, and items without a SQL endpoint", async () => {
     const w = await go(routes, ["sql", "--workspace", "DEV-test-project", "--item", "wh_test", "--query", "drop table t"]);
-    expect(w.errs[0]).toContain("Refused");
+    expect(w.errs[0]).toContain("Blocked");
     expect(w.calls).toHaveLength(0);
     const h = await go([items, get(/warehouses\/wh-1$/, { properties: { connectionString: "evil.example.com" } })], ["sql", "--workspace", "DEV-test-project", "--item", "wh_test", "--query", "select 1"], { setup: (c) => (c.sql = async () => ({ columns: [], rows: [] })) });
     expect(h.errs[0]).toContain("only *.fabric");
@@ -467,8 +467,12 @@ describe("sql route: the SQL endpoint, or Livy where the endpoint cannot be reac
     expect(JSON.parse(yes.out).result).toMatchObject({ route: "livy", rows: [[1]] });
     expect(yes.calls.at(-1)!.method).toBe("DELETE");
     const write = await go([accItems, ...accLivy], ["sql", "--workspace", "ACC-test-project", "--item", "lh_acc", "--type", "Lakehouse", "--query", "drop table t", "--yes"], { env });
-    expect(write.errs.join(" ")).toContain("Refused");
+    expect(write.errs.join(" ")).toContain("Blocked");
     expect(write.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+    // ACC/PRD stays hard: the user's override does not reach it
+    const over = await go([accItems, ...accLivy], ["sql", "--workspace", "ACC-test-project", "--item", "lh_acc", "--type", "Lakehouse", "--query", "drop table t", "--yes", "--override"], { env });
+    expect(over.errs.join(" ")).toContain("is ACC; removing data there is never done, also not with --override");
+    expect(over.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
   });
 });
 
@@ -610,7 +614,7 @@ describe("no-delete guard: add and change, never remove", () => {
       "-- just a comment\nDELETE\nFROM t",
       "/* c */ dRoP tAbLe t",
     ];
-    for (const q of bad) expect(() => sqlNoDeleteGuard(q), q).toThrow(/Refused|one statement/);
+    for (const q of bad) expect(() => sqlNoDeleteGuard(q), q).toThrow(/Blocked|one statement/);
   });
   it("PySpark: no delete, drop, overwrite or file removal", () => {
     expect(pysparkDeleteRefusals('spark.read.table("t").show()')).toEqual([]);
@@ -655,9 +659,14 @@ describe("fabric sql that changes data", () => {
   it("a refused statement among several: nothing runs at all", async () => {
     const w = world();
     const r = await go(w.routes, ["sql", "--workspace", "DEV-test-project", "--item", "lh_test", "--query", "insert into t values (1)", "--query", "delete from t"], { env: { AIHUB_CONFIG_HOME: tmp() } });
-    expect(r.errs.join(" ")).toContain("Refused: fabric sql never removes data or tables; it contains DELETE");
+    expect(r.errs.join(" ")).toContain("Blocked: fabric sql removes no data or tables without the user's go; it contains DELETE");
+    expect(r.errs.join(" ")).toContain("run it again with --override");
     expect(w.st.statements).toEqual([]);
     expect(r.calls.some((c) => /livyapi/.test(c.url))).toBe(false);
+    // after the user's override for this statement: it runs
+    const o = await go(w.routes, ["sql", "--workspace", "DEV-test-project", "--item", "lh_test", "--query", "delete from t", "--override"], { env: { AIHUB_CONFIG_HOME: tmp() } });
+    expect(o.errs.join(" ")).not.toContain("Blocked");
+    expect(w.st.statements).toEqual(["delete from t"]);
   });
   it("a warehouse is changed through its SQL endpoint, not read-only, with the rows affected", async () => {
     const seen: any[] = [];
