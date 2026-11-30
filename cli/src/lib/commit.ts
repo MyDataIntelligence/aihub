@@ -86,6 +86,14 @@ const firstLines = (text: string, n = 3) =>
     .filter(Boolean)
     .slice(0, n)
     .join(" | ");
+/** A hook failed in a linked worktree with git errors in its output: git's GIT_DIR / GIT_INDEX_FILE leaked into the hook's tests. */
+export function worktreeGitEnv(root: string, output: string): boolean {
+  if (!/GIT_DIR|GIT_INDEX_FILE|not a git repository|index\.lock|fatal: (bad object|ambiguous argument|unable to|could not)|worktree/i.test(output)) return false;
+  const dir = git(root, ["rev-parse", "--absolute-git-dir"], { allowFail: true }).trim();
+  const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { allowFail: true }).trim();
+  return !!dir && !!common && resolve(dir) !== resolve(common);
+}
+
 /** A push the remote refused (not a hook): behind, no rights, no network. */
 const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read from remote|Could not resolve host|TF\d{6}/i;
 
@@ -132,7 +140,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
     if (!pushHooks.length || REMOTE_REFUSAL.test(output)) throw new AihubError(`${lead}; not pushed: ${firstLines(output) || "git push failed"}`);
     throw new AihubError(
-      formatHookFailure({ what: "push", stages: pushHooks, digest: digestHookOutput(output), changedByHooks: [], seconds: secs(ms), again: againCommand({ ...o, push: true }), fullOutputFile: saveHookOutput(root, output), lead }),
+      formatHookFailure({ what: "push", stages: pushHooks, digest: digestHookOutput(output), changedByHooks: [], seconds: secs(ms), again: againCommand({ ...o, push: true }), fullOutputFile: saveHookOutput(root, output), lead, worktreeGitEnv: worktreeGitEnv(root, output) }),
     );
   };
 
@@ -184,7 +192,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     if (r.status !== 0) {
       // keep what the hooks fixed, so the next attempt starts from it
       if (changed.length) git(root, ["add", "--", ...changed], { allowFail: true });
-      throw new AihubError(formatHookFailure({ what: "commit", stages: hooks, digest, changedByHooks: changed, seconds: secs(Date.now() - t0), again: againCommand(o), fullOutputFile: saveHookOutput(root, output) }));
+      throw new AihubError(formatHookFailure({ what: "commit", stages: hooks, digest, changedByHooks: changed, seconds: secs(Date.now() - t0), again: againCommand(o), fullOutputFile: saveHookOutput(root, output), worktreeGitEnv: worktreeGitEnv(root, output) }));
     }
   }
   const commitMs = Date.now() - t0;
