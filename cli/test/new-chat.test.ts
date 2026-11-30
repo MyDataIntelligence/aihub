@@ -95,6 +95,38 @@ describe("aihub handoff --new-chat and aihub resume", () => {
   });
 });
 
+describe("going on in a new chat stops the old chat softly", () => {
+  it("'handoff --to nieuwe sessie' is the new chat: the goal is paused, and the plugin stops opencode's goal follow-up and restart resume of that chat only", async () => {
+    const dir = storyRepo();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]));
+    const home = ctx.env.AIHUB_CONFIG_HOME!;
+    size(home, dir, { sessionID: "ses_old", contextTokens: 400_000 });
+    expect(await main(["goal", "set", "--id", "4711", "--text", "PR with every criterion proven"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["handoff", "--to", "nieuwe sessie"], ctx)).toBe(0);
+    expect(lines[0]).toBe('Ga verder met story 4711: draai eerst "aihub resume --id 4711" en ga door met de volgende stap.');
+    expect(lines[2]).toMatch(/handed off and its goal is paused: finish the step you are on.*start no new work/);
+    lines.length = 0;
+    await main(["goal", "show", "--id", "4711"], ctx);
+    expect(lines[0]).toMatch(/goal \(paused\)/);
+    lines.length = 0;
+    expect(await main(["resume", "--id", "4711"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("Doel gepauzeerd voor het nieuwe gesprek; daar weer aanzetten: aihub goal resume --id 4711");
+
+    const m = (await import(pathToFileURL(join(repo, "plugins", "opencode2", "aihub-run-state.js")).href)) as { onEvent: (d: string, s: Set<string>, e: unknown, a: unknown) => void };
+    const stopped: string[] = [];
+    const act = { send: () => {}, later: () => {}, interrupt: (id: string) => void stopped.push(id), env: ctx.env };
+    const seen = new Set(["ses_old", "ses_new"]);
+    const goalFollowUp = (sessionID: string) => ({ type: "session.synthetic", data: { sessionID, text: "Continue working toward the active goal.", metadata: { source: "goal" } } });
+    m.onEvent(dir, seen, goalFollowUp("ses_old"), act);
+    m.onEvent(dir, seen, { type: "session.execution.started", data: { sessionID: "ses_old" } }, act);
+    m.onEvent(dir, seen, { type: "session.synthetic", data: { sessionID: "ses_old", description: "Continuing after restart", metadata: { notice: "restart" } } }, act);
+    m.onEvent(dir, seen, goalFollowUp("ses_new"), act); // the new chat goes on
+    m.onEvent(dir, seen, { type: "session.execution.started", data: { sessionID: "ses_new" } }, act);
+    expect(stopped).toEqual(["ses_old", "ses_old", "ses_old"]);
+  });
+});
+
 describe("the suggestion at a natural point", () => {
   it("a big chat gets one suggestion after a commit, in the team language, once per threshold", async () => {
     const dir = storyRepo();

@@ -50,6 +50,24 @@ describe("digestHookOutput", () => {
   });
 });
 
+describe("aihub commit: the hooks run with the project's own virtual environment", () => {
+  it("a .venv in the repository comes first on PATH (and VIRTUAL_ENV), so the hook runs the project's tools", async () => {
+    const { dir } = setup();
+    const bin = process.platform === "win32" ? "Scripts" : "bin";
+    write(dir, `.venv/${bin}/probe-tool`, "#!/bin/sh\necho project-venv\n");
+    chmodSync(join(dir, ".venv", bin, "probe-tool"), 0o755);
+    hook(dir, "pre-commit", 'echo "$VIRTUAL_ENV" > .git/hook-env.txt; probe-tool >> .git/hook-env.txt');
+    write(dir, "src/a.py", "x = 1\n");
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(COMMIT, ctx)).toBe(0);
+    const seen = readFileSync(join(dir, ".git", "hook-env.txt"), "utf8").trim().split(/\r?\n/);
+    expect(seen[0]).toBe(join(dir, ".venv"));
+    expect(seen[1]).toBe("project-venv");
+    // the virtual environment itself is never committed
+    expect(sh(dir, ["show", "--name-only", "--format=", "HEAD"])).not.toContain(".venv");
+  });
+});
+
 describe("aihub commit: a hook that stops the commit or the push", () => {
   it("says which check failed, its lines and the three choices; nothing is committed", async () => {
     const { dir } = setup();

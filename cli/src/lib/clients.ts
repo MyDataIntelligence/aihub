@@ -1,7 +1,48 @@
 import { spawnSync } from "./proc.js";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+/** opencode's data folder (opencode 2.0 and 1.x): `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode` (also on Windows). */
+export function opencodeData(env: NodeJS.ProcessEnv): string | undefined {
+  if (env.XDG_DATA_HOME) return join(env.XDG_DATA_HOME, "opencode");
+  const home = env.USERPROFILE || env.HOME;
+  return home ? join(home, ".local", "share", "opencode") : undefined;
+}
+
+/**
+ * Does opencode have a GitHub Copilot login? opencode 2.0 keeps logins in `opencode.db` (table `credential`), 1.x in `auth.json`.
+ * Only the provider name is looked at, never the token.
+ */
+export function opencodeHasCopilotLogin(env: NodeJS.ProcessEnv): boolean {
+  const data = opencodeData(env);
+  if (!data) return false;
+  try {
+    const auth = JSON.parse(readFileSync(join(data, "auth.json"), "utf8")) as Record<string, unknown>;
+    if (auth["github-copilot"] || auth["github-copilot-enterprise"]) return true;
+  } catch {
+    /* no 1.x login file */
+  }
+  const db = join(data, "opencode.db");
+  if (!existsSync(db)) return false;
+  const warn = process.emitWarning;
+  try {
+    // node:sqlite (Node 22.5+) is experimental: its warning would land in the agent's output
+    process.emitWarning = (() => undefined) as typeof process.emitWarning;
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: new (p: string, o: { readOnly: boolean }) => { prepare(q: string): { all(): unknown[] }; close(): void } };
+    const conn = new DatabaseSync(db, { readOnly: true });
+    try {
+      return conn.prepare("SELECT 1 FROM credential WHERE integration_id IN ('github-copilot', 'github-copilot-enterprise') LIMIT 1").all().length > 0;
+    } finally {
+      conn.close();
+    }
+  } catch {
+    return false;
+  } finally {
+    process.emitWarning = warn;
+  }
+}
 
 export type Client = "opencode" | "github-copilot" | "codex" | "claude";
 export const CLIENTS: Client[] = ["opencode", "github-copilot", "codex", "claude"];

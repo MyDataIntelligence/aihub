@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { aihubDir } from "./aihubDir.js";
 import { configHome } from "./configHome.js";
@@ -7,7 +7,7 @@ import type { Ctx } from "./context.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
-import { autopilotOn, readGoal } from "./goal.js";
+import { autopilotOn, goalStory, readGoal, writeGoal, type GoalId } from "./goal.js";
 import { boardFor, boardText, view } from "./jobs.js";
 import { readJournal } from "./journal.js";
 import { resume } from "./resume.js";
@@ -195,6 +195,7 @@ const T = {
     big: (size: string) => `Nieuw gesprek: dit gesprek is groot (${size}). Een nieuw gesprek scheelt kosten. Plak daar:`,
     tokens: (n: string) => `${n} tokens`, euro: (n: string) => `ongeveer €${n}`, comp: (n: number) => `${n} keer samengevat`,
     written: "Overdracht",
+    goalPaused: (cmd: string) => `Doel gepauzeerd voor het nieuwe gesprek; daar weer aanzetten: ${cmd}`,
   },
   en: {
     title: "Handoff", story: "story", branch: "branch", folder: "folder", goal: "Goal", active: "active", paused: "paused", reached: "reached",
@@ -203,6 +204,7 @@ const T = {
     big: (size: string) => `New chat: this chat is big (${size}). A new chat saves costs. Paste there:`,
     tokens: (n: string) => `${n} tokens`, euro: (n: string) => `about €${n}`, comp: (n: number) => `summarised ${n} times`,
     written: "Handoff",
+    goalPaused: (cmd: string) => `Goal paused for the new chat; switch it on there: ${cmd}`,
   },
 };
 
@@ -274,6 +276,45 @@ export function writeHandoff(ctx: Ctx, o: { id?: number; text?: string } = {}): 
     }
   }
   return { file, line, text };
+}
+
+/** The marker the opencode 2.0 plugin reads: this chat was handed off, so its goal and restart continuations are stopped. */
+export const handedOffFile = (env: NodeJS.ProcessEnv, sessionID: string) => join(sessionsDir(env), `handed-off-${safe(sessionID)}.json`);
+
+export interface HandOver extends Handoff {
+  /** the goal that was active and is now paused (the new chat resumes it) */
+  pausedGoal?: GoalId;
+  /** the chat that was handed off, when the plugin told its size */
+  sessionID?: string;
+}
+
+/**
+ * The user goes on in a new chat: the handoff, the active goal paused (else the old chat goes on by itself next to the new one)
+ * and the old chat marked as handed off for the plugin. Soft: the old chat finishes its step and starts no new work.
+ */
+export function handOver(ctx: Ctx, o: { id?: number; text?: string } = {}): HandOver {
+  let pausedGoal: GoalId | undefined;
+  try {
+    const id = goalStory(ctx, o.id);
+    if (readGoal(ctx, id)?.state === "active") {
+      writeGoal(ctx, id, (g) => g && { ...g, state: "paused" });
+      pausedGoal = id;
+    }
+  } catch {
+    /* no goal here */
+  }
+  const h = writeHandoff(ctx, o);
+  if (pausedGoal !== undefined) {
+    const t = T[where(ctx, o.id).lang];
+    appendFileSync(h.file, `${t.goalPaused(`aihub goal resume --id ${pausedGoal}`)}\n`, "utf8");
+  }
+  const sessionID = sessionSize(ctx)?.sessionID;
+  if (sessionID) {
+    const f = handedOffFile(ctx.env, sessionID);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ sessionID, at: new Date((ctx.now ?? Date.now)()).toISOString(), handoff: h.file }) + "\n", "utf8");
+  }
+  return { ...h, pausedGoal, sessionID };
 }
 
 /** A handoff is for the next chat: one older than this is history, not the state. */

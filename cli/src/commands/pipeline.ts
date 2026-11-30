@@ -4,7 +4,7 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { loadTeam } from "../lib/team.js";
-import { parseRunRef, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRunMany, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
+import { parseRunRef, runLinkPlace, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRunMany, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
 import { ensureProtocol } from "../lib/open.js";
 import { startWatch } from "../lib/watch.js";
 import { pipelineList, pipelineLog, pipelinePoll, pipelineRunAgain, pipelineShow } from "../lib/pipelineView.js";
@@ -42,7 +42,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const sel = { pr: v.pr, branch: v.branch, run: v.run && !/^\d+$/.test(v.run) ? parseRunRef(v.run) : num(v.run, "--run"), definition: v.definition, top: num(v.top, "--top") };
   const repoDir = v["repo-dir"]?.[0];
   // --project (and --org): a run outside every repository of this PC
-  const place = { repoDir, project: v.project, org: v.org };
+  // a run link names its organisation and project: it works outside a repository and for a run of another project
+  const link = v.run ? runLinkPlace(v.run) : {};
+  const place = { repoDir, project: v.project ?? link.project, org: v.org ?? link.org };
   const needRun = () => {
     if (!sel.run) throw new AihubError(`aihub pipeline ${sub} needs --run <id> (see 'aihub pipeline list')`);
     return sel.run;
@@ -56,10 +58,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "follow") return pipelineFollow(ctx, { ...sel, timeout: v.timeout });
   if (sub === "status") return void ctx.out(await pipelineStatus(ctx, { ...sel, json: v.json }));
   if (sub === "runs") return void ctx.out(await pipelineRuns(ctx, { ...sel, json: v.json }));
-  if (sub === "logs" && v.failed) return void ctx.out(await pipelineFailed(ctx, { run: v.run, tail: num(v.tail, "--tail"), json: v.json }, loadTeam(repoRoot(ctx.cwd)).branches?.protected ?? []));
+  if (sub === "logs" && v.failed) return void ctx.out(await pipelineFailed(ctx, { run: v.run, tail: num(v.tail, "--tail"), json: v.json, project: place.project, org: place.org }, protectedOfTeam(ctx.cwd)));
   if (sub === "logs") {
     if (!sel.run) throw new AihubError("aihub pipeline logs needs --run <id> (see 'aihub pipeline runs')");
-    return void ctx.out(await pipelineLogs(ctx, { run: sel.run, step: v.step, search: v.search, tail: num(v.tail, "--tail"), json: v.json }));
+    return void ctx.out(await pipelineLogs(ctx, { run: sel.run, step: v.step, search: v.search, tail: num(v.tail, "--tail"), json: v.json, project: place.project, org: place.org }));
   }
   if (sub === "run" && (v.name?.length ?? 0) > 1) return void ctx.out(await pipelineRunMany(ctx, { names: v.name!, branch: v.branch, paramsFile: v["params-file"], json: v.json }));
   if (sub === "run") return void ctx.out(await pipelineRun(ctx, { name: v.name?.[0], branch: v.branch, paramsFile: v["params-file"], json: v.json }));
@@ -71,7 +73,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (sub === "retry") {
     if (!sel.run) throw new AihubError("aihub pipeline retry needs --run <id> (see 'aihub pipeline runs')");
-    return void ctx.out(await pipelineRetry(ctx, { run: sel.run, stage: v.stage, json: v.json, project: v.project, org: v.org }));
+    return void ctx.out(await pipelineRetry(ctx, { run: sel.run, stage: v.stage, json: v.json, project: place.project, org: place.org }));
   }
   throw new AihubError("usage: aihub pipeline follow|status|runs|logs|run|rerun|retry|list|show|log|poll|run-again [flags]");
+}
+
+/** The team's protected branches; outside a repository (a run link from anywhere) only the defaults. */
+function protectedOfTeam(cwd: string): string[] {
+  try {
+    return loadTeam(repoRoot(cwd)).branches?.protected ?? [];
+  } catch {
+    return [];
+  }
 }
