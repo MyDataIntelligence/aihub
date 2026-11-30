@@ -257,4 +257,35 @@ describe("jobs board: the notes of a job", () => {
     expect(await main(["jobs", "clear", "--board", "diag"], ctx)).toBe(0);
     expect(existsSync(j.details)).toBe(false);
   });
+  it("done --details keeps notes given as text, so a subagent never writes a file outside the project (D3: that asked a permission nobody answered)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir };
+    expect(await main(["jobs", "add", "--board", "diag", "--task", "diagnose job 2", "--agent", "aihub-diagnose", "--start"], ctx)).toBe(0);
+    expect(await main(["jobs", "done", "--board", "diag", "--job", "T1", "--result", "a typo in the step (zeker)", "--details", "ran: aihub pipeline logs --failed --run 472\n\nline 12: Error: unknown option"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["jobs", "list", "--board", "diag", "--json"], ctx)).toBe(0);
+    const j = JSON.parse(lines.join("")).jobs[0];
+    expect(j.details.startsWith(dir)).toBe(true);
+    expect(readFileSync(j.details, "utf8")).toBe("ran: aihub pipeline logs --failed --run 472\n\nline 12: Error: unknown option");
+  });
 });
+
+describe("jobs board: reading jobs share a key", () => {
+  it("three aihub-diagnose jobs on repo:test-project run at once; a writer still waits for them, and they for a writer", () => {
+    const b = board();
+    // a subagent starts its own job (aihub jobs start = setState running)
+    for (const n of [1, 2, 3]) {
+      const { job } = addJob(b, { task: `diagnose job ${n}`, agent: "aihub-diagnose", key: "repo:test-project" }, NOW, BIG);
+      expect(setState(b, job.id, "running", {}, NOW, BIG).started).toBe(true);
+    }
+    addJob(b, { task: "fix test-project", agent: "aihub-repo", key: "repo:test-project" }, NOW, BIG);
+    expect(setState(b, "T4", "running", {}, NOW, BIG).held).toBe("repo:test-project is busy with T1");
+    const c = board();
+    addJob(c, { task: "fix test-project", agent: "aihub-repo", key: "repo:test-project" }, NOW, BIG);
+    setState(c, "T1", "running", {}, NOW, BIG);
+    addJob(c, { task: "diagnose job 1", agent: "aihub-diagnose", key: "repo:test-project" }, NOW, BIG);
+    expect(setState(c, "T2", "running", {}, NOW, BIG).held).toBe("repo:test-project is busy with T1");
+  });
+});
+

@@ -122,14 +122,17 @@ const jobFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.json`);
 const detailsFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.details.md`);
 
 /** Copies the notes of a job beside its file (at most DETAILS_MAX) and returns where they are. */
-function keepDetails(b: Board, id: string, from: string): string {
+function keepDetails(b: Board, id: string, from: string | undefined, inline?: string): string {
   let text: string;
-  try {
-    text = readFileSync(from, "utf8");
-  } catch (e) {
-    throw new AihubError(`--details-file ${from}: ${(e as Error).message}`);
+  if (inline !== undefined) text = inline.replace(/\\n/g, "\n");
+  else {
+    try {
+      text = readFileSync(from as string, "utf8");
+    } catch (e) {
+      throw new AihubError(`--details-file ${from}: ${(e as Error).message}; or give the notes as text with --details "<notes>" (no file needed)`);
+    }
   }
-  if (text.length > DETAILS_MAX) text = `${text.slice(0, DETAILS_MAX)}\n\n(cut at ${DETAILS_MAX / 1024} KB; the rest is in ${from})\n`;
+  if (text.length > DETAILS_MAX) text = `${text.slice(0, DETAILS_MAX)}\n\n(cut at ${DETAILS_MAX / 1024} KB${from ? `; the rest is in ${from}` : ""})\n`;
   const to = detailsFile(b, id);
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, text, "utf8");
@@ -247,8 +250,10 @@ export function whyNot(job: Job, all: Job[], m: Machine, throttle: Throttle | un
   const open = (job.after ?? []).filter((a) => all.find((x) => x.id === a)?.state !== "done");
   if (open.length) return `after ${open.join(", ")}`;
   const running = all.filter((x) => x.id !== job.id && x.state === "running" && !isStale(x, now));
+  // two reading jobs (diagnose, research, review, PR text) share a key safely: only a writer holds it
+  const reads = (j: Job) => LIGHT_AGENTS.includes(j.agent ?? "");
   if (job.key) {
-    const holder = running.find((x) => x.key === job.key);
+    const holder = running.find((x) => x.key === job.key && !(reads(x) && reads(job)));
     if (holder) return `${job.key} is busy with ${holder.id}`;
   }
   if (m.freeBytes < MIN_FREE_BYTES) return `low memory: ${(m.freeBytes / 1024 ** 3).toFixed(1)} GB free`;
@@ -312,6 +317,8 @@ export interface UpdateOpts {
   question?: JobQuestion;
   /** a file with the subagent's notes: copied beside the job file (the subagent's own copy may be temporary) */
   detailsFile?: string;
+  /** the notes as text (`--details`): aihub writes them beside the job, so a subagent never writes a file outside the project (that asked a permission nobody answered) */
+  details?: string;
   /** the rev the writer read; when the job has a newer one, nothing is written and the writer is told what changed */
   rev?: number;
   /** the job of the writer (AIHUB_JOB of a subagent): it may change only that job; absent = the orchestrator or the user */
@@ -360,7 +367,8 @@ function applyChange(b: Board, id: string, old: Job, state: JobState | undefined
   if (o.session !== undefined) next.session = o.session || undefined;
   if (o.question !== undefined) next.question = o.question;
   if (o.reason !== undefined) next.reason = o.reason || undefined;
-  if (o.detailsFile !== undefined) next.details = keepDetails(b, id, o.detailsFile);
+  if (o.details !== undefined) next.details = keepDetails(b, id, undefined, o.details);
+  else if (o.detailsFile !== undefined) next.details = keepDetails(b, id, o.detailsFile);
   let change: Change = { job: next };
   if (state === "running" && old.state !== "running") {
     const why = whyNot(next, readJobs(b), m, readThrottle(b, now), now);
