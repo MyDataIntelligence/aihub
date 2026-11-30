@@ -56,6 +56,10 @@ export interface Job {
   reason?: string;
   /** what is still to do */
   todo?: string;
+  /** the acceptance criteria and hard requirements of this part, word for word from the story, the contract or the user (never a summary): `jobs start` prints them */
+  criteria?: string;
+  /** the subagent's word per criterion at done ("1 met; 2 met; 3 not met: only 5 test files") */
+  checked?: string;
   link?: string;
   /** where the work runs, so a click can open it: the opencode session id of the subagent, or a terminal name */
   session?: string;
@@ -277,6 +281,8 @@ export interface AddOpts {
   todo?: string;
   session?: string;
   start?: boolean;
+  /** the criteria word for word (`--criteria` or `--criteria-file`) */
+  criteria?: string;
 }
 
 export interface Change {
@@ -297,7 +303,9 @@ export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachi
   // the folder is checked here, once: a subagent then gets it from `jobs start` and never types a long path (a garbled one hung)
   const folder = o.folder ? resolve(o.folder) : undefined;
   if (folder && !existsSync(folder)) throw new AihubError(`--folder ${o.folder} does not exist; give the repository folder of the set (aihub status lists them)`);
-  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, ...(folder ? { folder } : {}), after: o.after?.length ? o.after : undefined, todo: o.todo, session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
+  const criteria = o.criteria?.trim() || undefined;
+  if (criteria && criteria.length > CRITERIA_MAX) throw new AihubError(`--criteria has ${criteria.length} characters, at most ${CRITERIA_MAX}: give only this part's criteria, word for word, or point to the contract (--criteria-file contract-<id>.md with only this part's section)`);
+  const base: Omit<Job, "id"> = { schema: 1, task, agent: o.agent, key: o.key, ...(folder ? { folder } : {}), after: o.after?.length ? o.after : undefined, todo: o.todo, ...(criteria ? { criteria } : {}), session: o.session, state: "queued", createdAt: iso(now), updatedAt: iso(now), attempts: 0, staleAfterMs: staleMsFor({ key: o.key, agent: o.agent }) };
   const id = claimId(b, o.job, base);
   const job: Job = { ...base, id, rev: 1 };
   // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it
@@ -317,6 +325,8 @@ export interface UpdateOpts {
   question?: JobQuestion;
   /** a file with the subagent's notes: copied beside the job file (the subagent's own copy may be temporary) */
   detailsFile?: string;
+  /** at done: the subagent's word per criterion */
+  checked?: string;
   /** the notes as text (`--details`): aihub writes them beside the job, so a subagent never writes a file outside the project (that asked a permission nobody answered) */
   details?: string;
   /** the rev the writer read; when the job has a newer one, nothing is written and the writer is told what changed */
@@ -367,6 +377,7 @@ function applyChange(b: Board, id: string, old: Job, state: JobState | undefined
   if (o.session !== undefined) next.session = o.session || undefined;
   if (o.question !== undefined) next.question = o.question;
   if (o.reason !== undefined) next.reason = o.reason || undefined;
+  if (o.checked !== undefined) next.checked = o.checked.replace(/\s+/g, " ").trim().slice(0, 1000) || undefined;
   if (o.details !== undefined) next.details = keepDetails(b, id, undefined, o.details);
   else if (o.detailsFile !== undefined) next.details = keepDetails(b, id, o.detailsFile);
   let change: Change = { job: next };
@@ -481,6 +492,15 @@ export function boardText(v: BoardView): string {
   return [head, ...lines, ...(hidden > 0 ? [`(+${hidden} more done)`] : []), ...staleLine, ...(todo.length ? [`still to do: ${todo.join("; ")}`] : [])].join("\n");
 }
 
+export const CRITERIA_MAX = 8000;
+
+/** What `jobs start` and `jobs done` say about a job's criteria: printed word for word, never summarised. */
+export function criteriaLines(j: Job, at: "start" | "done"): string[] {
+  if (!j.criteria) return [];
+  if (at === "start") return ["criteria (word for word; meet every one, numbers and names exactly; at done say per criterion: --checked \"1 met; 2 not met: <why>\"):", ...j.criteria.split(/\r?\n/).map((l) => `  ${l}`)];
+  return j.checked ? [] : [`note: ${j.id} has criteria and no --checked: say per criterion whether it is met (aihub jobs update --job ${j.id} --checked "1 met; 2 met"), the orchestrator compares them`];
+}
+
 const CARD_ROWS = 6;
 const SYMBOL: Record<string, string> = { done: "✓", running: "⟳", queued: "…", waiting: "?", failed: "✗", stale: "!" };
 const mins = (s: number | undefined) => (s === undefined ? "" : s < 60 ? `${s}s` : `${Math.round(s / 60)} min`);
@@ -508,9 +528,10 @@ export function cardText(v: BoardView, lang: string | undefined, now: number): s
   const sorted = [...v.jobs].sort((a, b) => (rank[a.shown] ?? 9) - (rank[b.shown] ?? 9) || (a.shown === "done" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : num(a.id) - num(b.id)));
   const rows = sorted.slice(0, CARD_ROWS).map((j) => {
     const repo = j.key?.startsWith("repo:") ? `${j.key.slice(5)}: ` : "";
-    const tail = j.shown === "waiting" ? (j.question?.text ?? j.reason) : j.shown === "queued" ? (j.reason ?? j.last) : (j.last ?? j.reason);
+    const unchecked = j.shown === "done" && j.criteria && !j.checked ? (nl ? " · criteria niet nagelopen" : " · criteria not checked") : "";
+    const tail = (j.shown === "waiting" ? (j.question?.text ?? j.reason) : j.shown === "queued" ? (j.reason ?? j.last) : (j.last ?? j.reason)) ?? "";
     const time = j.seconds !== undefined ? ` (${mins(j.seconds)})` : "";
-    return `${SYMBOL[j.shown] ?? "-"} ${j.id} ${repo}${cut(j.task, 40)}${tail ? ` — ${cut(tail, 60)}` : ""}${time}`;
+    return `${SYMBOL[j.shown] ?? "-"} ${j.id} ${repo}${cut(j.task, 40)}${tail ? ` — ${cut(tail, 60)}` : ""}${unchecked}${time}`;
   });
   const hidden = total - rows.length;
   const waiting = v.jobs.filter((j) => j.shown === "waiting");

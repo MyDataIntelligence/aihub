@@ -4,11 +4,23 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { readFileSync } from "node:fs";
-import { addJob, boardFor, boardText, cardText, clearDone, JOB_STATES, readJob, setState, view, type Change, type JobQuestion, type JobState } from "../lib/jobs.js";
+import { addJob, boardFor, boardText, cardText, clearDone, criteriaLines, CRITERIA_MAX, JOB_STATES, readJob, setState, view, type Change, type JobQuestion, type JobState } from "../lib/jobs.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { teamLanguage } from "../lib/language.js";
 import { loadTeam } from "../lib/team.js";
 import { repoRoot } from "../lib/git.js";
+
+/** --criteria-file: the part's criteria word for word (a contract section, the story's criteria); never summarised. */
+function readCriteria(file: string): string {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  } catch (e) {
+    throw new AihubError(`--criteria-file ${file}: ${(e as Error).message}; or give them as text with --criteria "<word for word>"`);
+  }
+  if (text.length > CRITERIA_MAX) throw new AihubError(`--criteria-file ${file} has ${text.length} characters, at most ${CRITERIA_MAX}: put only this part's criteria in it`);
+  return text;
+}
 
 /** The team language for the card (nl or en); outside a repository, or without a team: English. */
 function cardLanguage(cwd: string): string | undefined {
@@ -20,7 +32,7 @@ function cardLanguage(cwd: string): string | undefined {
 }
 
 export const JOBS_USAGE =
-  'aihub jobs add --id <story>|--board <name> --task "<short unique title, max 40>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>|fabric:<workspace>] [--after T1,T2] [--folder <repo folder>] [--todo "..."] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] [--rev n] | done --job T1 [--result "<one line>"] [--link url] [--failed] [--details "<notes>" | --details-file <notes.md>] [--rev n] | answer --job T1 (--choice <n> | --text-file <file>) [--json] | card | list [--json] | clear\n' +
+  'aihub jobs add --id <story>|--board <name> --task "<short unique title, max 40>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>|fabric:<workspace>] [--after T1,T2] [--folder <repo folder>] [--todo "..."] [--criteria "<word for word>" | --criteria-file <f>] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] [--rev n] | done --job T1 [--result "<one line>"] [--link url] [--failed] [--checked "1 met; 2 not met: <why>"] [--details "<notes>" | --details-file <notes.md>] [--rev n] | answer --job T1 (--choice <n> | --text-file <file>) [--json] | card | list [--json] | clear\n' +
   "    card: the status card for the user (at most 8 lines, team language): show it as it is when subagents start, when a job is done, fails or waits, and at the end of every turn while jobs run. update --note \"<fact>\" (= --last): a subagent's progress, e.g. \"tests 136/136 green\", \"pushed 70e7838\".\n" +
   "    The jobs board of the orchestrator and its subagents: one file per job, safe when they write at the same time. A job with --key holds it while it runs (two reading jobs, e.g. aihub-diagnose, share it). start (or --state running) keeps a job queued with the reason when its key is busy, a job in --after is not done, memory is low, the cores are busy, or a model limit (429) was hit in the last 10 minutes. waiting = it waits for the user. --details (text) or --details-file keeps the subagent's notes beside the job (jobs list --json: details); the result stays one line. --job defaults to AIHUB_JOB, the board to AIHUB_BOARD. A running job is stale after 5 min without an update for a reading job (researcher, review, PR text), 30 min for a Fabric job (key fabric:<workspace>; fabric run --wait, Livy and aihub wait keep it fresh every minute), else 15 min. Every write raises the job's rev; --rev n refuses the write when the job changed since you read rev n. With AIHUB_JOB set (a subagent) only that job can be changed and clear is refused; reading works for everyone.";
 
@@ -62,6 +74,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     details: { type: "string" },
     rev: { type: "string" },
     note: { type: "string" },
+    criteria: { type: "string" },
+    "criteria-file": { type: "string" },
+    checked: { type: "string" },
     folder: { type: "string" },
     json: { type: "boolean" },
   });
@@ -83,24 +98,32 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const rev = v.rev === undefined ? undefined : Number(v.rev);
   if (rev !== undefined && (!Number.isInteger(rev) || rev < 0)) throw new AihubError("--rev is the rev you read (a whole number, aihub jobs list --json shows it)");
   if (sub === "add") {
-    const c = addJob(board, { task: v.task ?? "", folder: v.folder as string | undefined, job: v.job, agent: v.agent, key: v.key, after: list(v.after), todo: v.todo, session: v.session, start: v.start }, now);
+    const criteria = v["criteria-file"] ? readCriteria(v["criteria-file"] as string) : (v.criteria as string | undefined);
+    const c = addJob(board, { task: v.task ?? "", folder: v.folder as string | undefined, job: v.job, agent: v.agent, key: v.key, after: list(v.after), todo: v.todo, session: v.session, start: v.start, criteria }, now);
     if (c.held && !c.started && c.job.state === "queued" && c.held.includes("starts")) return ctx.out(v.json ? JSON.stringify({ job: c.job, started: false, note: c.held }) : `${c.job.id} ${c.held}`);
     return say(c, c.started ? "added and running" : "added");
   }
   const job = v.job ?? ctx.env.AIHUB_JOB;
   if (!job) throw new AihubError("which job? --job T1 (or set AIHUB_JOB)");
-  if (sub === "start") return say(setState(board, job, "running", { agent: v.agent, session: v.session, rev, by }, now), "running");
+  if (sub === "start") {
+    const c = setState(board, job, "running", { agent: v.agent, session: v.session, rev, by }, now);
+    say(c, "running");
+    if (!v.json && !c.held) for (const l of criteriaLines(c.job, "start")) ctx.out(l);
+    return;
+  }
   if (sub === "answer") return answerJob(ctx, board, job, v, now);
   if (sub === "done") {
-    const c = setState(board, job, v.failed ? "failed" : "done", { last: v.result, link: v.link, reason: v.reason, detailsFile: v["details-file"], details: v.details as string | undefined, rev, by }, now);
-    return say(c, v.failed ? "failed" : "done");
+    const c = setState(board, job, v.failed ? "failed" : "done", { last: v.result, link: v.link, reason: v.reason, detailsFile: v["details-file"], details: v.details as string | undefined, checked: v.checked as string | undefined, rev, by }, now);
+    say(c, v.failed ? "failed" : "done");
+    if (!v.json && !v.failed) for (const l of criteriaLines(c.job, "done")) ctx.out(l);
+    return;
   }
   const state = v.state as JobState | undefined;
   if (state && !JOB_STATES.includes(state)) throw new AihubError(`--state must be one of ${JOB_STATES.join(", ")}`);
   if (state === "done") throw new AihubError("a finished job: aihub jobs done --job " + job);
   const question = questionOf(v.question, v.choices, v.kind);
   if (question && state && state !== "waiting") throw new AihubError("--question goes with --state waiting (the job waits for the answer)");
-  say(setState(board, job, question ? "waiting" : state, { last: v.last ?? v.note, reason: v.reason ?? (question ? question.text : undefined), todo: v.todo, link: v.link, agent: v.agent, session: v.session, question, detailsFile: v["details-file"], details: v.details as string | undefined, rev, by }, now), question ? "waiting" : state ?? "updated");
+  say(setState(board, job, question ? "waiting" : state, { last: v.last ?? v.note, reason: v.reason ?? (question ? question.text : undefined), todo: v.todo, link: v.link, agent: v.agent, session: v.session, question, detailsFile: v["details-file"], details: v.details as string | undefined, checked: v.checked as string | undefined, rev, by }, now), question ? "waiting" : state ?? "updated");
 }
 
 /** --question "text" [--choices "a|b"] [--kind question|permission|chat]: what the user must answer. */

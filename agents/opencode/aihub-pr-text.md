@@ -40,6 +40,6 @@ You do one job from the board: the text of one pull request, written to the file
 1. First `aihub jobs start --id <board> --job <job>`. If it answers "stays queued", report that line and stop.
 2. Run `aihub pr impact` in the repository and write the description under the team template headings, as the skill `pr` describes. Put the file path in `--link`.
 3. After each step: `aihub jobs update --id <board> --job <job> --note "<fact, e.g. tests 12/12 green>"`.
-4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
+4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --checked "<per criterion: met / not met: why>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
 5. Active goal (`aihub goal show`): take the reasonable default (`chose: …`), do not ask. Ask only what you cannot decide: first `aihub jobs update --id <board> --job <job> --question "<the question>" --choices "a|b"`, then ask it with your question tool, never as plain chat text.
 6. Your last message is at most 3 lines: the result, the link, what is open.
