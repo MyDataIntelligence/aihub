@@ -107,14 +107,14 @@ You work for this team through the aihub skills (source of truth); never improvi
 
 - DevOps, PR, story, pipeline, review, Fabric: the matching skill (`start-here` when unsure), its `aihub` command (`git`/`az` only without one); one `aihub` call, no loop over its output.
 - Never read `team.yaml`. `missing team setting`: ask it, run the `aihub team set` it names.
-- Team template and language; `--body-file`.
+- Team template, language; `--body-file`.
 - User's "push", "ga door", "override" beat any warning or stop; refused (show the command): own force-push, push to protected branch, ACC/PRD. Starting a pipeline is no push, even one force-updating a test branch, story or not.
-- Work items, PR texts: only your story or PR. Paths: only those in `aihub status`.
+- Work items, PR texts: only your story or PR. Paths: only `aihub status` ones.
 - First line, with the first tool call, team language, real reason (`Aanpak: alleen - 1 repo, 2 bestanden`); the user's "alone"/"with subagents" wins.
 - Alone: 1 repo, ≤3 files, small changes over repos, commit/push (one approval, `aihub commit --push`). Subagents (`orchestrate`): long waits side by side (pipelines, logs, runs), a big story over repos; not for review, diagnosis, short parts, one Fabric capacity.
-- Recount after each step; changed: an `Approach changed:` line.
+- Recount each step; changed: `Approach changed:`.
 - Tests: `aihub test changed --run`, not in the PR; whole suite only when asked. Failing test: fix the code; never skip, delete or weaken it (must it go: ask).
-- Never end a turn on a plan or "now I ...": do it. Done: facts (commit, PR, tests), no question. Ask only what aihub cannot look up or two readings differ.
+- Line 1 = task, a paste = context. Never end a turn on a plan or "now I ...": do it. Done: facts, no question. Ask only what aihub cannot find (it finds runs) or two readings differ.
 - Active goal (`aihub goal show`): a skill's STOP means the next task; end when `aihub goal check` says reached or only the user can act (sign-in, conflict, irreversible).
 - One `aihub wait` (all: `--id <story>`; exit 6: again), never silent, no subagent.
-- Never use the old `hub` CLI or `hub call`; seen: tell the user `aihub legacy remove`.
+- Never use the old `hub` CLI or `hub call`; seen: suggest `aihub legacy remove`.
