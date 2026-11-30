@@ -218,7 +218,7 @@ function compactionModels(cfg: Json | undefined, models: (string | undefined)[])
 const modelEntry = (cfg: Json | undefined, provider: string, model: string): Json | undefined =>
   ((((cfg?.provider as Json | undefined)?.[provider] as Json | undefined)?.models as Json | undefined)?.[model] as Json | undefined);
 
-export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefined)[]): { file: string; rows: CompactionRow[]; unreadable: boolean } {
+export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefined)[]): { file: string; rows: CompactionRow[]; unreadable: boolean; catalogFound: boolean } {
   const file = configFile(env);
   const raw = readConfig(file);
   const cfg = raw === "unreadable" ? undefined : raw;
@@ -227,17 +227,19 @@ export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefi
   const rows = compactionModels(cfg, models).map((model): CompactionRow => {
     const [provider, ...rest] = model.split("/");
     const id = rest.join("/");
+    const own = (modelEntry(cfg, provider, id)?.limit as Limit | undefined) ?? undefined;
+    // set by aihub before: also without opencode's model list at hand
+    if (own && own.input === COMPACT_AT_TOKENS + reserved) return { model, state: "set", limit: own };
     const known = cat[provider]?.models?.[id]?.limit;
     if (!known || !(known.context > 0) || !(known.output > 0)) return { model, state: "unknown" };
     const want: Limit = { context: known.context, input: COMPACT_AT_TOKENS + reserved, output: known.output };
-    const own = (modelEntry(cfg, provider, id)?.limit as Limit | undefined) ?? undefined;
-    if (own) return { model, state: own.input === want.input ? "set" : "own", limit: own };
+    if (own) return { model, state: "own", limit: own };
     // only where the window leaves room for the output above 150K: never a compaction on every turn
     const room = known.context - Math.max(Math.min(known.output, OPENCODE_OUTPUT_CAP), reserved);
     if (room <= COMPACT_AT_TOKENS || (known.input ?? known.context) <= want.input!) return { model, state: "small" };
     return { model, state: "missing", limit: want };
   });
-  return { file, rows, unreadable: raw === "unreadable" };
+  return { file, rows, unreadable: raw === "unreadable", catalogFound: Object.keys(cat).length > 0 };
 }
 
 /** `aihub skills install` for opencode 2.0: the input limit per model so opencode summarises a chat at about 150K tokens. */
