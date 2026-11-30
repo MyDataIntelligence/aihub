@@ -155,7 +155,7 @@ describe("a pipeline whose YAML pushes with --force-with-lease is started: that 
     const { join } = await import("node:path");
     const agent = readFileSync(join(__dirname, "..", "..", "agents", "opencode2", "aihub.md"), "utf8").replace(/\r\n/g, "\n");
     expect(agent).toContain("Starting a pipeline is no push.");
-    expect(agent).toMatch(/resource: "git push \*--force\*"\n\s+effect: deny/);
+    expect(agent).toMatch(/resource: "\*git push \*--force\*"\n\s+effect: deny/);
     expect(readFileSync(join(__dirname, "..", "..", "skills", "pipeline", "SKILL.md"), "utf8")).toContain("Starting a pipeline is no push of yours, whatever its YAML runs; ACC/PRD stages stay refused.");
   });
 });
