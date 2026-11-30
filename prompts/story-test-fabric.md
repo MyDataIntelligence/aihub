@@ -14,7 +14,7 @@ Test story #{{story.id}} per criterium in de workspace van de featurebranch.
 - de workspace van de featurebranch: {{workspace}}
 
 ## Doe
-1. Zoek de workspace: {{workspace}}.{{#if wsUnknown}} Nog onbekend: `aihub fabric workspaces`, of laat `aihub fabric run` hem bij de branch kiezen; alleen dev/test, nooit ACC/PRD.{{/if}} Bestaat die niet: stop en meld het.
+1. Zoek de workspace: {{workspace}}.{{#if wsUnknown}} Nog onbekend: `aihub fabric workspaces`, of laat `aihub fabric run` hem bij de branch kiezen; alleen dev/test, nooit ACC/PRD.{{/if}}{{#if wsFallback}} Niets gekoppeld aan deze branch: draai en test in de workspace van {{workspace.fallbackBranch}}.{{/if}}{{#if wsNoFallback}} Niets gekoppeld en geen terugvaltak in team.yaml: zoek hem zelf op; vastleggen: `aihub team set fabric.branchWhenNoWorkspaceLinked feature/integration_test`.{{/if}}{{#if wsUnknown}} Een onbekende workspace is nooit een reden om Fabric over te slaan of te vragen.{{/if}} Bestaat die niet: stop en meld het.
 2. Synchroniseer de branch {{branch}} en draai wat "Hoe getest" noemt (`aihub fabric run`, `aihub fabric sql`): onafhankelijke items in één `aihub fabric run --item A --item B --wait`, alleen een stap die het resultaat van een andere nodig heeft daarna. Na een copy ververst aihub de SQL-endpoint zelf: geen refresh-notebook.
 3. Voer per criterium de check uit: query met verwachte uitkomst, of de run.
 4. Leg per criterium vast: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<uitkomst>"`.

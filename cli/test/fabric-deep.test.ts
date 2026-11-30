@@ -327,6 +327,13 @@ describe("failures: root cause chain", () => {
   it("needs a single workspace for the branch", async () => {
     const r = await go([get(/\/v1\/workspaces$/, { value: [{ id: "1", displayName: "x" }] })], ["failures", "--branch", "feature/12-export"]);
     expect(r.errs[0]).toContain("no single workspace named 'team data");
+    expect(r.errs[0]).toContain("aihub team set fabric.branchWhenNoWorkspaceLinked feature/integration_test");
+  });
+  it("none linked to the branch: the workspace of team.yaml's integration test branch, said in one note", async () => {
+    const dir = repo({ ".agents/skills/_shared/references/team.yaml": TEAM.replace("fabric:\n", "fabric:\n  branchWhenNoWorkspaceLinked: feature/integration_test\n") });
+    const r = await go([get(/\/v1\/workspaces$/, { value: [{ id: "1", displayName: "x" }, { id: "2", displayName: "Team Data integration_test" }] })], ["failures", "--branch", "feature/12-export"], { dir });
+    expect(r.errs.join("\n")).toContain("no workspace linked to feature/12-export: using Team Data integration_test, the workspace of feature/integration_test");
+    expect(r.errs.join("\n")).not.toContain("no single workspace named");
   });
 });
 
