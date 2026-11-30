@@ -109,6 +109,20 @@ describe("AdoClient", () => {
     expect(calls.map((x) => (x.headers as Record<string, string>).Authorization)).toEqual(["Bearer tok1", "Bearer tok2", "Bearer tok3"]);
   });
 
+  it("an ended az token that Azure DevOps answers with its 203 sign-in page is renewed once (live check 2.0.5)", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "aihub-auth-")), "tok.json");
+    const t = 1_000_000;
+    let n = 0;
+    const exec = () => JSON.stringify({ accessToken: `tok${++n}`, expires_on: (t + 3_600_000) / 1000 });
+    const auth = makeAuth({ env: {}, exec, cacheFile: file, now: () => t });
+    const { fn, calls } = fakeFetch([
+      { match: /builds\/77/, respond: (c) => ((c.headers as Record<string, string>).Authorization === "Bearer tok1" ? { status: 203, text: "<html>sign in</html>" } : { body: { id: 77 } }) },
+    ]);
+    const c = new AdoClient(remote, auth, fn);
+    expect(await c.get("build/builds/77")).toMatchObject({ id: 77 });
+    expect(calls.map((x) => (x.headers as Record<string, string>).Authorization)).toEqual(["Bearer tok1", "Bearer tok2"]);
+  });
+
   it("reports 404 in one line", async () => {
     const { fn } = fakeFetch([{ match: /./, respond: () => ({ status: 404, body: { message: "TF401019: The Git repository does not exist" } }) }]);
     const c = new AdoClient(remote, async () => "Basic x", fn);
