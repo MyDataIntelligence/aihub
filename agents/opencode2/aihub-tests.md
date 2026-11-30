@@ -10,77 +10,80 @@ permissions:
     resource: "git reset --hard*"
     effect: ask
   - action: shell
-    resource: "git push *--force*"
+    resource: "*git push *--force*"
     effect: deny
   - action: shell
-    resource: "git push -f*"
+    resource: "*git push -f*"
     effect: deny
   - action: shell
-    resource: "git push * -f*"
+    resource: "*git push * -f*"
     effect: deny
   - action: shell
-    resource: "git push * main"
+    resource: "*git push * main"
     effect: deny
   - action: shell
-    resource: "git push * main *"
+    resource: "*git push * main *"
     effect: deny
   - action: shell
-    resource: "git push * *:main"
+    resource: "*git push * *:main"
     effect: deny
   - action: shell
-    resource: "git push * master"
+    resource: "*git push * master"
     effect: deny
   - action: shell
-    resource: "git push * master *"
+    resource: "*git push * master *"
     effect: deny
   - action: shell
-    resource: "git push * *:master"
+    resource: "*git push * *:master"
     effect: deny
   - action: shell
-    resource: "git push * staging"
+    resource: "*git push * staging"
     effect: deny
   - action: shell
-    resource: "git push * staging *"
+    resource: "*git push * staging *"
     effect: deny
   - action: shell
-    resource: "git push * *:staging"
+    resource: "*git push * *:staging"
     effect: deny
   - action: shell
-    resource: "git push * release/*"
+    resource: "*git push * release/*"
     effect: deny
   - action: shell
-    resource: "git push * *:release/*"
+    resource: "*git push * *:release/*"
     effect: deny
   - action: shell
-    resource: "rm -rf /*"
+    resource: "*rm -rf /*"
     effect: deny
   - action: shell
-    resource: "rm -rf ~*"
+    resource: "*rm -rf ~*"
     effect: deny
   - action: shell
-    resource: "az * delete*"
+    resource: "*az * delete*"
     effect: deny
   - action: shell
-    resource: "az boards work-item delete*"
+    resource: "*az boards work-item delete*"
     effect: deny
   - action: shell
-    resource: "az pipelines variable-group delete*"
+    resource: "*az pipelines variable-group delete*"
     effect: deny
   - action: shell
     resource: "az repos pr update*"
     effect: allow
   - action: shell
-    resource: "curl *| sh*"
+    resource: "*curl *| sh*"
     effect: deny
   - action: shell
-    resource: "curl *|sh*"
+    resource: "*curl *|sh*"
     effect: deny
   - action: shell
-    resource: "curl *| bash*"
+    resource: "*curl *| bash*"
     effect: deny
   - action: shell
-    resource: "wget *| sh*"
+    resource: "*wget *| sh*"
     effect: deny
+  - action: external_directory
+    resource: "*"
+    effect: allow
   - action: read
     resource: "*"
     effect: allow
