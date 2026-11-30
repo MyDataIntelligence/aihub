@@ -2,7 +2,7 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
-## Unreleased
+## 1.17.3
 
 - A generic starter set of guidelines: `aihub init` (and later `aihub guidelines init [--only python,logging,...]`, as its own pull request) writes the topics the repository's files call for, in Dutch or English: maintaining-guidance, python, logging, testing, azure-pipelines-yaml and pull-requests, each a `.github/guidelines/<topic>.md` with `## Rules` first and an instruction that selects its files and links to it (pull-requests through AGENTS.md). No team, repository or helper names: what only the team knows is a `TODO:` or comes from team.yaml (the logger). Python no longer gets an empty skeleton; other file types still do. Never overwrites a file.
 - `aihub pr create --work-item` makes sure its PR is linked to the story: Azure DevOps dropped the link of one of three PRs that `pr create --all-repos` made at the same moment (core measurement), silently. The link is checked after the PR is made and added on the work item when it is missing (tried again on a conflict); still missing is said in the answer. `--all-repos` names a PR that could not be cross-linked instead of leaving it out.
