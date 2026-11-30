@@ -7,6 +7,8 @@ Pipelines and their templates.
 
 ## Rules
 
+- What a user chooses per run is a runtime parameter at the top of the pipeline (not a variable), with the usual case as default.
+- A parameter's `displayName` says what and where, with an example to fill in (`Branch to test (e.g. feature/123-orders)`).
 - Every template starts with a `parameters:` list; each parameter has a `name` and a `type`, and `values:` for a fixed set of choices.
 - A required parameter has no default (not `''`), and a parameter the template does not use is removed.
 - Pass data into a template through parameters, never through a stage variable or a job name the caller happens to define.
