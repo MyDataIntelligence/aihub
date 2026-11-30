@@ -190,7 +190,7 @@ describe("error handling, logging and reuse: in guidelines show, and as notes in
 
   it("show without team.yaml: the repository's own logger and the import line the files use, the default levels and message style", () => {
     const dir = loggerWorld();
-    const r = collectGuidelines(dir, ["scripts/load_orders.py"], {});
+    const r = collectGuidelines(dir, ["scripts/load_orders.py"], { guidelines: { builtin: { enabled: false } } } as never); // the logger found without team.yaml; the builtin set (on without team.yaml) has its own tests
     expect(r.codeRules.logger).toEqual({
       module: "scripts/configs/logging_config.py",
       importLine: "from scripts.configs.logging_config import get_logger",
