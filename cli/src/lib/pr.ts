@@ -361,7 +361,19 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
   if (fit.overflow) changed.push(`description over 4000 characters, the rest is in a PR comment: ${await (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang)}`);
   const url = client.prUrl(pr.pullRequestId);
-  return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed }) : `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})`;
+  // a check that failed on the old description (a PR-validation pipeline reads it) does not run again by itself
+  let rerun: string[] = [];
+  if (patch.description !== undefined) {
+    try {
+      const { evaluations } = await import("./policy.js");
+      rerun = (await evaluations(client, pr.pullRequestId)).filter((p) => p.status === "rejected" || p.status === "broken").map((p) => p.name);
+    } catch {
+      /* the checks are a convenience */
+    }
+  }
+  if (o.json) return JSON.stringify({ id: pr.pullRequestId, url, changed, ...(rerun.length ? { failedBeforeUpdate: rerun } : {}) });
+  const again = rerun.length ? `\n${rerun.join(", ")} failed on the old description: run it again with 'aihub pr requeue --pr ${pr.pullRequestId}'` : "";
+  return `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${again}`;
 }
 
 export { git };

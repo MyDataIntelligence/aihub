@@ -4,12 +4,54 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { fallbackKindOf, editSection, overflowTitle, parseSections, splitOverflow } from "./templates.js";
 import { resolvePr } from "./pr.js";
+import { getThreads } from "./comments.js";
 import { loadTeam, readUtf8 } from "./team.js";
 
 /**
  * The "gold standard" PR helpers: a detail comment as a CLOSED thread linked from a section (`aihub pr comment`), and an honest
  * row in the PR test table from a real run (`aihub pr tests add`).
  */
+
+// ---- pr copy ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * `aihub pr copy --from A --to B`: the work moved to a new PR (a new branch or set). B gets A's description (shortened, the
+ * rest in one closed comment, as `pr update`) and every comment thread of A, also the resolved ones, as they are: the first
+ * comment starts the thread, the others are its replies, with the thread's status. Copying again adds only what is new (a
+ * thread whose first comment B has already).
+ */
+export async function prCopy(ctx: Ctx, o: { from: string; to: string; json?: boolean }): Promise<string> {
+  const { root, client } = repoClient(ctx);
+  const from = await resolvePr(ctx, client, root, o.from);
+  const to = await resolvePr(ctx, client, root, o.to);
+  if (from.pullRequestId === to.pullRequestId) throw new AihubError("--from and --to are the same pull request");
+  const lang = teamLanguage(loadTeam(root), undefined, from.description ?? "");
+  const fit = splitOverflow(from.description ?? "", lang);
+  await client.patch(`${client.repoPath()}/pullrequests/${to.pullRequestId}`, { description: fit.description });
+  const overflow = fit.overflow ? await postOverflow(client, to.pullRequestId, fit.overflow, lang) : undefined;
+  const path = (id: number) => `${client.repoPath()}/pullrequests/${id}/threads`;
+  const have = new Set((await client.list<{ comments?: { content?: string }[] }>(path(to.pullRequestId)).catch(() => [])).map((t) => (t.comments?.[0]?.content ?? "").trim()));
+  const own = `**${overflowTitle(lang)}**`;
+  let copied = 0;
+  let skipped = 0;
+  for (const t of await getThreads(client, from.pullRequestId, undefined, true)) {
+    const [first, ...replies] = t.comments;
+    if (!first) continue;
+    // aihub's own overflow comment: skipped only when the description above was split again here (then it has a new one);
+    // otherwise it holds the rest of the shortened description and goes along
+    if (overflow && first.text.startsWith(own)) continue;
+    if (have.has(first.text)) {
+      skipped++;
+      continue;
+    }
+    const thread = await client.post<{ id: number }>(path(to.pullRequestId), { comments: [{ parentCommentId: 0, content: first.text, commentType: 1 }], status: t.status || "active" });
+    for (const r of replies) await client.post(`${path(to.pullRequestId)}/${thread.id}/comments`, { parentCommentId: 1, content: r.text, commentType: 1 });
+    copied++;
+  }
+  const url = client.prUrl(to.pullRequestId);
+  if (o.json) return JSON.stringify({ from: from.pullRequestId, to: to.pullRequestId, url, threads: copied, alreadyThere: skipped, ...(overflow ? { overflow } : {}) });
+  return `PR !${to.pullRequestId} has the description of PR !${from.pullRequestId} and ${copied} comment thread(s)${skipped ? ` (${skipped} were there already)` : ""}: ${url}${overflow ? `; the description was over 4000 characters, the rest is in a PR comment: ${overflow}` : ""}`;
+}
 
 // ---- pr comment --------------------------------------------------------------------------------------------------------
 

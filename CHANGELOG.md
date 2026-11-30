@@ -2,6 +2,15 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.3
+
+- Continue the same chat in VS Code: `aihub open vscode [--folder <dir>]` opens VS Code on the folder and records which opencode chat belongs to it; the opencode 2.0 plugins follow "Moved to" (`session.moved`), so the status, the chat size and the budget move to the new folder (#594). The VS Code side is in PyCharm Git 1.0.2.
+- New `aihub pr copy --from A --to B`: PR B gets A's description (shortened as in `pr update` when too long) and every comment thread as it is (replies as replies, with the thread status); when A's description was already shortened, its "Volledige beschrijving"/"Full description" comment goes along; copying again adds nothing twice (#588, #599).
+- A usage answer (a wrong flag or subcommand) never counts as a repeated error (#590).
+- The `aihub-repo` subagent works on the branch of its folder, no branch of its own; the built-in `pull-requests` guideline: a new layout of documents starts with the outline, written only after the OK (#592).
+- Built-in guidelines for function size, defaults, runtime parameters, displayNames and shared templates (#584).
+- `pipeline validate` on a template says so in one sentence; no DEP0190 warning in `aihub fabric`; `pr update` names a check that failed on the old text with `aihub pr requeue`; `fabric sql` with INFORMATION_SCHEMA points to `fabric lakehouse columns` (#582).
+
 ## 2.0.2
 
 - A pull request description over 4000 characters no longer fails: the longest sections are cut at a line, the rest goes into one PR comment "Volledige beschrijving"/"Full description" that the description points to, and an update replaces that comment (#511). Required sections left empty are named; headings match on whole words only (#535).

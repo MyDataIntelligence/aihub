@@ -204,7 +204,7 @@ export const USAGES: Record<string, Load> = {
   update: async () => "aihub update [--check]   (newer CLI from npm, then the skills)",
   explain: async () => "aihub explain pr|comments|init|skills|...   (what one aihub command does underneath)",
   repos: async () => "aihub repos list [--filter text] [--root <folder>] [--json] | local [--root <folder>] [--all] [--json] | prefer [<name> <folder> | <name> --remove] | ado [--refresh] [--root <folder>] [--json] | clone --repos <project/name>[,...] [--root <folder>] [--json]",
-  open: async () => "aihub open --event <id> | --last | --url aihub://open?event=<id> [--print]   (back to the session a watch event belongs to)",
+  open: async () => "aihub open --event <id> | --last | --url aihub://open?event=<id> [--print]   (back to the session a watch event belongs to) | aihub open vscode [--folder <dir>]   (this chat in a VS Code window on that folder; only when the user asks)",
   commit: async () => (await import("../commands/commit.js")).COMMIT_USAGE,
   boards: async () => (await import("../commands/boards.js")).USAGE,
   testplan: async () => "aihub testplan plans | suites --plan P | cases --plan P --suite S | points --plan P --suite S | outcome --plan P --suite S --point N --to passed|failed | runs [--build B] | results --run N | create-plan --name n | create-suite --plan P --name n [--parent S] | create-case --plan P --suite S --title t",

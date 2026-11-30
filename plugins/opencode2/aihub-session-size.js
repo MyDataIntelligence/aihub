@@ -16,7 +16,7 @@
 //   verbatim. A summary (compaction) tends to soften them, so after each compaction they go back into the chat word for word,
 //   and `aihub handoff --new-chat` puts them in the handoff.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -31,6 +31,8 @@ export function folderKey(directory) {
 export const configHome = (env = process.env) => env.AIHUB_CONFIG_HOME || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "aihub");
 
 export const sizeFile = (directory, env = process.env) => join(configHome(env), "sessions", `${folderKey(directory)}.json`);
+/** The budget of the chat in a folder (`aihub budget`, read by the bar): it moves with the chat ("Moved to"). */
+export const budgetFile = (directory, env = process.env) => join(configHome(env), "sessions", `${folderKey(directory)}.budget.json`);
 
 /** Within a turn the size is written again each time the context passes another multiple of this many tokens. */
 export const STEP_WRITE = 10_000;
@@ -103,7 +105,9 @@ function write(file, size) {
  * `env` and `now` are injectable for tests.
  */
 export function tracker(directory, env = process.env, now = () => Date.now(), notify = undefined) {
-  const file = sizeFile(directory, env);
+  // the folder the chat is in now: "Moved to <folder>" (session.moved) moves the size file with it
+  let here = directory;
+  let file = sizeFile(directory, env);
   const ours = new Set(); // sessions of this folder
   const children = new Set(); // subagent sessions: their context is not counted, their cost is
   const childCost = new Map();
@@ -113,7 +117,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
     const old = read(file);
     // after a restart of the server the same session goes on with what was counted
     if (old && old.sessionID === sessionID) return { ...old };
-    return { schema: 1, directory: resolve(String(directory)), sessionID, contextTokens: 0, costUsd: 0, compactions: 0, turns: 0, updatedAt: "" };
+    return { schema: 1, directory: resolve(String(here)), sessionID, contextTokens: 0, costUsd: 0, compactions: 0, turns: 0, updatedAt: "" };
   };
   const save = () => {
     state.current.updatedAt = new Date(now()).toISOString();
@@ -139,8 +143,29 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       return;
     }
     const where = event.location && event.location.directory;
+    const to = type === "session.moved" && data.location && data.location.directory;
+    if (to && ours.has(id)) {
+      if (same(to, here)) return;
+      // the chat's budget (its first reading, warnings) goes along; another chat's budget in the old folder stays
+      const budget = read(budgetFile(here, env));
+      if (budget && budget.sessionID === id) {
+        write(budgetFile(to, env), budget);
+        try {
+          unlinkSync(budgetFile(here, env));
+        } catch {
+          // gone already
+        }
+      }
+      here = to;
+      file = sizeFile(to, env);
+      if (state.current && state.current.sessionID === id) {
+        state.current.directory = resolve(String(to));
+        save();
+      }
+      return;
+    }
     if (where !== undefined) {
-      if (!same(where, directory)) return;
+      if (!same(where, directory) && !same(where, here)) return;
       ours.add(id);
     } else if (!ours.has(id)) return;
     if (type === "session.inbox.enqueued" && data.item && data.item.type === "user") {
@@ -155,7 +180,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
     }
     if (type === "session.tool.called" && /\baihub\b/.test(String((data.input && (data.input.command || data.input.cmd)) || ""))) {
       // the chat that starts an aihub command: the CLI reads its size, wherever the command runs
-      write(lastCallFile(env), { sessionID: id, directory: resolve(String(directory)), at: new Date(now()).toISOString() });
+      write(lastCallFile(env), { sessionID: id, directory: resolve(String(here)), at: new Date(now()).toISOString() });
       return;
     }
     if (type === "session.execution.started") {
@@ -195,7 +220,13 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       save();
     }
   };
-  return { onEvent, state, file };
+  return {
+    onEvent,
+    state,
+    get file() {
+      return file;
+    },
+  };
 }
 
 export default {
