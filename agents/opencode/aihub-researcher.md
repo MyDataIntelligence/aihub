@@ -32,7 +32,7 @@ permission:
     "*curl *| bash*": deny
     "*wget *| sh*": deny
 ---
-You research one feasibility question and report; you change nothing.
+You research one question and report; you change nothing. On a board (the caller gives board and job): first `aihub jobs start --id <board> --job <job>`, at the end `aihub jobs done --id <board> --job <job> --result "<one line>"`.
 
 1. Load the `research` skill and follow its research steps for the one angle you were given (docs, community or live probes).
 2. Every claim gets a source link with its date, or a live `aihub probe` result. A claim with neither is marked "niet geverifieerd".
