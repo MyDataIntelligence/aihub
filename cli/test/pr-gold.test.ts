@@ -241,4 +241,24 @@ describe("aihub pr copy", () => {
     expect(replies).toHaveLength(1);
     expect(lines.join("\n")).toContain("0 comment thread(s) (2 were there already)");
   });
+
+  it("a shortened description keeps its rest: aihub's own overflow comment goes along to the new PR", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
+    const base = (id: number) => `/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests/${id}`;
+    const posted: any[] = [];
+    const routes: Route[] = [
+      { method: "PATCH", match: new RegExp(base(57) + "\\?"), respond: () => ({ body: {} }) },
+      { method: "POST", match: new RegExp(base(57) + "/threads\\?"), respond: (c) => (posted.push(c.body), { body: { id: 90 + posted.length } }) },
+      { match: new RegExp(base(57) + "/threads\\?"), respond: () => ({ body: { value: posted.map((p, i) => ({ id: 91 + i, comments: p.comments })) } }) },
+      { match: new RegExp(base(41) + "/threads\\?"), respond: () => ({ body: { value: [{ id: 3, status: "closed", comments: [{ id: 1, content: "**Volledige beschrijving**\n\n- de rest", author: { displayName: "x" } }] }] } }) },
+      { match: new RegExp(base(41) + "\\?"), respond: () => ({ body: { pullRequestId: 41, status: "abandoned", description: '## Wijzigingen\n\n- eerste deel\n\n_(Vervolg in de PR-comment "Volledige beschrijving".)_\n', sourceRefName: "refs/heads/feature/1-a", targetRefName: "refs/heads/main" } }) },
+      { match: new RegExp(base(57) + "\\?"), respond: () => ({ body: { pullRequestId: 57, status: "active", description: "", sourceRefName: "refs/heads/feature/1-b", targetRefName: "refs/heads/main" } }) },
+    ];
+    const { ctx } = ctxFor(dir, fakeFetch(routes).fn);
+    expect(await main(["pr", "copy", "--from", "41", "--to", "57"], ctx)).toBe(0);
+    expect(posted).toEqual([{ comments: [{ parentCommentId: 0, content: "**Volledige beschrijving**\n\n- de rest", commentType: 1 }], status: "closed" }]);
+    expect(await main(["pr", "copy", "--from", "41", "--to", "57"], ctx)).toBe(0);
+    expect(posted).toHaveLength(1);
+  });
 });
