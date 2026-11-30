@@ -19,6 +19,8 @@ through the team logger (never `print()` in new code), every error message says 
 extend an existing file or function before you add a new file. `guidelines check` lists deviations as notes: fix each one, or
 name it in your report with the reason.
 
+Personal guidelines (a folder outside the repository, in the user's aihub settings) come along with `guidelines show` and `check` by themselves; the user takes a package in with `aihub guidelines import <folder|zip>`.
+
 `aihub guidelines lint`: the guidance files themselves (dead links, an `applyTo` that fits nothing, rules over several
 lines); run it when the user changes them.
 

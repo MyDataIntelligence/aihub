@@ -1,11 +1,12 @@
 import { spawnSync } from "./proc.js";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { chooseTarget } from "./branch.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, repoRoot } from "./git.js";
 import { loadTeam, type TeamConfig } from "./team.js";
+import { personalBases, personalGuidelineFiles, personalInstructions, personalSettings, repoNameOf, type PersonalSettings } from "./personalGuidelines.js";
 
 /**
  * The rules that apply to a set of files, collected from the places agents and editors already read:
@@ -24,6 +25,8 @@ export interface GuidelineSource {
   appliesTo: string[];
   /** a linked guideline: the file that links to it */
   via?: string;
+  /** a personal guideline (outside the repository): where it is on disk */
+  abs?: string;
 }
 export interface GuidelineRule {
   text: string;
@@ -44,6 +47,8 @@ export interface GuidelinesResult {
   rules: GuidelineRule[];
   /** sources whose rules did not all fit in the budget: read the rest there */
   more: { path: string; hidden: number }[];
+  /** personal guidelines left out because the repository has one with the same name (the repository wins) */
+  overruled?: { path: string; by: string }[];
   /** error handling, logging and reuse: from team.yaml, else the defaults; always given */
   codeRules: CodeRules;
 }
@@ -503,10 +508,10 @@ function toRepoPath(root: string, cwd: string, p: string): string {
 }
 
 /** Collects the sources and rules for `paths` (repository-relative), nearest AGENTS.md first, de-duplicated. */
-export function collectGuidelines(root: string, paths: string[], team: TeamConfig = loadTeam(root)): GuidelinesResult {
+export function collectGuidelines(root: string, paths: string[], team: TeamConfig = loadTeam(root), personal?: PersonalSettings): GuidelinesResult {
   const sources = new Map<string, GuidelineSource>();
-  const add = (path: string, kind: GuidelineSource["kind"], file: string, via?: string) => {
-    const s = sources.get(path) ?? { path, kind, appliesTo: [], ...(via ? { via } : {}) };
+  const add = (path: string, kind: GuidelineSource["kind"], file: string, via?: string, abs?: string) => {
+    const s = sources.get(path) ?? { path, kind, appliesTo: [], ...(via ? { via } : {}), ...(abs ? { abs } : {}) };
     if (!s.appliesTo.includes(file)) s.appliesTo.push(file);
     sources.set(path, s);
   };
@@ -539,11 +544,12 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
     const p = norm(g.path);
     if (existsSync(join(root, p))) for (const f of paths) if (!g.applyTo.length || g.applyTo.some((x) => globMatches(x, f))) add(p, "team.yaml", f);
   }
+  const overruled = personal ? addPersonal(root, paths, personal, sources, add) : [];
   const seen = new Set<string>();
   const bySource = new Map<string, GuidelineRule[]>();
   for (const s of sources.values()) {
     const own: GuidelineRule[] = [];
-    for (const r of rulesOf(read(join(root, s.path)) ?? "", s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" })) {
+    for (const r of rulesOf(read(s.abs ?? join(root, s.path)) ?? "", s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" })) {
       // "Read and follow [x](x.md)": its rules are in the list already, the pointer itself says nothing more
       const pointsTo = linksOf(r.text, s.path).filter((t) => sources.get(t)?.kind === "guideline");
       if (pointsTo.length && r.text.replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/[\s.:,;]+/g, " ").trim().split(" ").length <= 6) continue;
@@ -564,7 +570,59 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
     rules.push(...rs.slice(0, cap));
     if (rs.length > cap) more.push({ path, hidden: rs.length - cap });
   }
-  return { paths, sources: [...sources.values()], rules, more, codeRules: codeRulesFor(root, paths, team) };
+  return { paths, sources: [...sources.values()], rules, more, ...(overruled.length ? { overruled } : {}), codeRules: codeRulesFor(root, paths, team) };
+}
+
+/** A link target inside a personal base, or undefined when it leaves the base. */
+const insideBase = (base: string, target: string): string | undefined => {
+  const abs = resolve(base, target);
+  const rel = relative(base, abs);
+  return rel.startsWith("..") || isAbsolute(rel) ? undefined : abs;
+};
+
+/**
+ * The personal guidelines for `paths`: per base (the repository's own subfolder first, then the general one) the
+ * instructions whose applyTo (relative to the repository root) fits, and the guidelines they link to. A personal guideline
+ * with the name of one the repository has is left out: the repository wins.
+ */
+function addPersonal(
+  root: string,
+  paths: string[],
+  personal: PersonalSettings,
+  sources: Map<string, GuidelineSource>,
+  add: (path: string, kind: GuidelineSource["kind"], file: string, via?: string, abs?: string) => void,
+): { path: string; by: string }[] {
+  const repoGuides = new Map<string, string>();
+  const gdir = join(root, ".github", "guidelines");
+  if (existsSync(gdir)) for (const n of readdirSync(gdir)) repoGuides.set(n.toLowerCase(), `.github/guidelines/${n}`);
+  for (const s of sources.values()) if (s.kind === "guideline" || s.kind === "team.yaml") repoGuides.set(s.path.split("/").pop()!.toLowerCase(), s.path);
+  const taken = new Set<string>();
+  const overruled: { path: string; by: string }[] = [];
+  for (const b of personalBases(personal, repoNameOf(root))) {
+    for (const rel of personalInstructions(b.abs)) {
+      const abs = join(b.abs, rel);
+      const label = `${b.label}/${rel}`;
+      const text = read(abs) ?? "";
+      const globs = applyToOf(text);
+      const fits = paths.filter((f) => !globs.length || globs.some((g) => globMatches(g, f)));
+      if (!fits.length) continue;
+      for (const f of fits) add(label, "instructions", f, undefined, abs);
+      for (const target of linksOf(text, rel)) {
+        const tabs = insideBase(b.abs, target);
+        if (!tabs || !existsSync(tabs)) continue;
+        const name = target.split("/").pop()!.toLowerCase();
+        const tlabel = `${b.label}/${target}`;
+        if (repoGuides.has(name)) {
+          if (!overruled.some((o) => o.path === tlabel)) overruled.push({ path: tlabel, by: repoGuides.get(name)! });
+          continue;
+        }
+        if (taken.has(name) && !sources.has(tlabel)) continue; // the repository's own personal subfolder wins over the general one
+        taken.add(name);
+        for (const f of fits) add(tlabel, "guideline", f, label, tabs);
+      }
+    }
+  }
+  return overruled;
 }
 
 /** The compact text: per source the files it applies to (when not all) and its rules; then error handling, logging and reuse. */
@@ -579,8 +637,9 @@ export function formatGuidelines(r: GuidelinesResult): string {
     lines.push(`[${s.path}]${s.via ? ` (via ${s.via})` : ""}${scope}`);
     for (const x of own) lines.push(`- ${x.text} (${x.source.slice(s.path.length + 1)})`);
     const hidden = r.more.find((m) => m.path === s.path);
-    if (hidden) lines.push(`- … ${hidden.hidden} more rule(s) in ${s.path}: read them there when they concern your change`);
+    if (hidden) lines.push(`- … ${hidden.hidden} more rule(s) in ${s.abs ?? s.path}: read them there when they concern your change`);
   }
+  for (const o of r.overruled ?? []) lines.push(`(${o.path} left out: the repository has its own ${o.by}, which wins)`);
   return [...lines, ...code].join("\n");
 }
 
@@ -588,7 +647,7 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean })
   if (!o.paths.length) throw new AihubError("usage: aihub guidelines show --paths <file>[,<file>...] [--json]");
   const root = repoRoot(ctx.cwd);
   const paths = [...new Set(o.paths.map((p) => toRepoPath(root, ctx.cwd, p)))];
-  const r = collectGuidelines(root, paths);
+  const r = collectGuidelines(root, paths, loadTeam(root), personalSettings(ctx.env));
   return o.json ? JSON.stringify(r) : formatGuidelines(r);
 }
 
@@ -756,11 +815,28 @@ const WORDS_MAX = 600;
  * file that does not exist, and in a guideline file: no `## Rules` section, a rule over several lines, rules in a table, a
  * check marker that is no regex, more than about 600 words.
  */
-export function lintGuidelines(root: string, team: TeamConfig = loadTeam(root)): Finding[] {
+export function lintGuidelines(root: string, team: TeamConfig = loadTeam(root), personal?: PersonalSettings): Finding[] {
   const out: Finding[] = [];
   const tracked = git(root, ["ls-files", "-z"], { allowFail: true }).split("\0").filter(Boolean);
   const linkers: string[] = tracked.filter((f) => /(^|\/)AGENTS\.md$/.test(f) || f === ".github/copilot-instructions.md" || /^\.github\/instructions\/[^/]+\.instructions\.md$/.test(f));
   const guides = new Set<string>(guidelineFilePaths(team).map(norm));
+  // personal guidelines: label -> file on disk; the applyTo check only for the repository's own subfolder
+  const personalGuides = new Map<string, string>();
+  if (personal) {
+    for (const b of personalBases(personal, repoNameOf(root))) {
+      for (const rel of personalInstructions(b.abs)) {
+        const label = `${b.label}/${rel}`;
+        const text = read(join(b.abs, rel)) ?? "";
+        const globs = applyToOf(text);
+        if (b.label !== "personal" && globs.length && !tracked.some((t) => globs.some((g) => globMatches(g, t)))) out.push({ source: "guidelines", file: label, message: `applyTo ${globs.join(",")} fits no file in this repository: the rules never reach an agent` });
+        for (const target of linksOf(text, rel)) {
+          const tabs = insideBase(b.abs, target);
+          if (!tabs || !existsSync(tabs)) out.push({ source: "guidelines", file: label, message: `the link to ${target} goes nowhere` });
+        }
+      }
+      for (const g of personalGuidelineFiles(b.abs)) personalGuides.set(`${b.label}/${g}`, join(b.abs, g));
+    }
+  }
   for (const f of linkers) {
     const text = read(join(root, f)) ?? "";
     if (f.endsWith(".instructions.md")) {
@@ -772,8 +848,9 @@ export function lintGuidelines(root: string, team: TeamConfig = loadTeam(root)):
       else if (f.endsWith(".instructions.md") || target.startsWith(".github/guidelines/")) guides.add(target);
     }
   }
-  for (const g of guides) {
-    const text = read(join(root, g));
+  const allGuides = [...[...guides].map((g) => [g, join(root, g)] as const), ...personalGuides];
+  for (const [g, gabs] of allGuides) {
+    const text = read(gabs);
     if (text === undefined) continue;
     const lines = text.replace(/\r\n/g, "\n").split("\n");
     const section = rulesSection(lines);
@@ -817,7 +894,7 @@ export function lintGuidelines(root: string, team: TeamConfig = loadTeam(root)):
 
 export function guidelinesLint(ctx: Ctx, o: { json?: boolean }): { text: string; code: number } {
   const root = repoRoot(ctx.cwd);
-  const found = lintGuidelines(root);
+  const found = lintGuidelines(root, loadTeam(root), personalSettings(ctx.env));
   if (o.json) return { text: JSON.stringify({ problems: found }), code: found.length ? 1 : 0 };
   if (!found.length) return { text: "The guidance files read well: every link works, every applyTo fits a file, the rules are one line each.", code: 0 };
   return { text: [`${found.length} problem(s) in the guidance files:`, ...found.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`)].join("\n"), code: 1 };
@@ -861,7 +938,11 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const team = loadTeam(root);
   const findings: Finding[] = [];
   const skipped: CheckResult["skipped"] = [];
-  for (const l of guidelinesSettings(team).linters) {
+  const personal = personalSettings(ctx.env);
+  const teamLinters = guidelinesSettings(team).linters;
+  // the user's own linters (settings.json) beside the team's; the team's wins on the same name
+  const linters = [...teamLinters, ...(personal?.linters ?? []).filter((l) => !teamLinters.some((t) => t.name === l.name))];
+  for (const l of linters) {
     const mine = files.filter((f) => l.files.some((g) => globMatches(g, f)) && existsSync(join(root, f)));
     if (!mine.length) continue;
     const cmd = l.command.includes("{files}") ? l.command.replace("{files}", mine.map(quote).join(" ")) : `${l.command} ${mine.map(quote).join(" ")}`;
@@ -874,7 +955,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
     }
     findings.push(...parseLinterOutput(l.name, out, root).filter((f) => mine.includes(f.file)).filter(onChanged));
   }
-  const collected = files.length ? collectGuidelines(root, files, team) : undefined;
+  const collected = files.length ? collectGuidelines(root, files, team, personal) : undefined;
   const rules = collected?.rules ?? [];
   const codeRules = collected?.codeRules ?? codeRulesSettings(team);
   const added = git(root, ["diff", "--name-only", "--diff-filter=A", mb], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean);

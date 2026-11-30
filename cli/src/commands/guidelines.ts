@@ -3,8 +3,9 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { guidelinesCheck, guidelinesLint, guidelinesShow } from "../lib/guidelines.js";
 import { reportInit, runGuidelinesInit } from "../lib/init.js";
+import { importGuidelines, personalSettings, savePersonalDir } from "../lib/personalGuidelines.js";
 
-export const USAGE = "usage: aihub guidelines show --paths <file>[,<file>...] [--json] | guidelines check [--base <branch>] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr]";
+export const USAGE = "usage: aihub guidelines show --paths <file>[,<file>...] [--json] | guidelines check [--base <branch>] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr] | guidelines import <folder|zip> [--to <personal folder>] [--force]";
 
 /** Exit code 1 after the findings were printed: the check found violations on the changed lines. */
 class Violations extends AihubError {
@@ -18,7 +19,7 @@ class Violations extends AihubError {
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  const p = parse(rest, { paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, repo: { type: "string" } }, true);
+  const p = parse(rest, { paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, repo: { type: "string" }, to: { type: "string" }, force: { type: "boolean" } }, true);
   if (sub === "show") {
     const paths = [...(p.values.paths ?? []), ...p.positionals].flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean);
     return void ctx.out(guidelinesShow(ctx, { paths, json: p.values.json }));
@@ -49,6 +50,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const only = String(p.values.only ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     const r = await runGuidelinesInit(ctx, { repo: p.values.repo as string | undefined, noPr: !!p.values["no-pr"], language: p.values.language as string | undefined, only: only.length ? only : undefined });
     for (const l of reportInit(r)) ctx.out(l);
+    return;
+  }
+  if (sub === "import") {
+    const source = p.positionals[0];
+    if (!source) throw new AihubError("usage: aihub guidelines import <folder|zip> [--to <personal folder>] [--force]");
+    const current = personalSettings(ctx.env)?.dir;
+    const to = (p.values.to as string | undefined) ?? current;
+    if (!to) throw new AihubError("no personal guidelines folder yet: pass --to <folder> (for example --to ~/guidelines); aihub remembers it in its settings");
+    const r = importGuidelines(source, to, { force: !!p.values.force });
+    const lines = [`imported ${r.written.length} file(s) into ${r.dir}${r.repos.length ? ` (per repository: ${r.repos.join(", ")})` : ""}`];
+    for (const w of r.written) lines.push(`  ${w}`);
+    for (const k of r.skipped) lines.push(`skipped  ${k.path} (${k.reason})`);
+    if (!current || p.values.to) lines.push(`personal guidelines folder set in ${savePersonalDir(ctx.env, r.dir)}`);
+    lines.push("these rules now come with aihub guidelines show/check in those repositories, beside the repository's own (the repository wins on the same file name); check them: aihub guidelines lint");
+    for (const l of lines) ctx.out(l);
     return;
   }
   if (sub === "lint") {

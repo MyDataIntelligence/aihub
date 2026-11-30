@@ -20,6 +20,34 @@ guidelines:
 The generic skills tell the agent to read these files before writing code or text. `aihub doctor` reports a listed
 file that does not exist.
 
+## Personal guidelines (only for you, outside the repository)
+
+Rules you want for yourself without putting them in the team's repositories live in a folder on your own PC, named in
+your aihub settings (`<config home>/settings.json`, never in `team.yaml`):
+
+```json
+{
+  "personalGuidelines": {
+    "dir": "C:/Users/me/my-guidelines",
+    "linters": [{ "name": "ruff-personal", "command": "python -m ruff check --output-format=concise --no-cache --config \"{dir}/ruff-<repo>.toml\" {files}", "files": ["**/*.py"] }]
+  }
+}
+```
+
+- The folder has the layout of a repository: `guidelines/*.md` and `instructions/*.instructions.md` (also under `.github/`).
+  A subfolder named after a repository (`<dir>/<repo>/.github/...`) holds the set for that repository only; the rest applies
+  to every repository. `applyTo` is relative to the repository root.
+- `aihub guidelines show` and `check` (and so every subagent's contract) add these rules to the repository's own; on the same
+  guideline file name the repository wins, and `show` says so. Check markers (`<!-- check: ... -->`) work from here too.
+- `linters` run in `aihub guidelines check` beside the team's (`{dir}` is the folder, `{files}` the changed files); the
+  team's linter wins on the same name.
+- `aihub guidelines import <folder|zip> [--to <dir>] [--force]` puts a guidelines package (`.../<repo>/.github/guidelines|instructions/...`)
+  into the folder per repository and remembers the folder; it keeps your own edits unless `--force`.
+- `aihub guidelines lint` checks the personal files too.
+- GitHub Copilot without aihub: add the folder in VS Code's `chat.instructionsFilesLocations` (an object of folder -> true;
+  absolute paths and `~` work), for example `"<dir>/<repo>/.github/instructions": true` in the workspace settings of that
+  repository.
+
 ## Team-specific skills
 
 Put them in the repository under `.agents/skills/<name>/SKILL.md`. Clients read the repository skills next to the

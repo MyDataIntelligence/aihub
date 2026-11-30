@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `aihub update` sh
 
 ## Unreleased
 
+- Personal guidelines outside the repository: `personalGuidelines.dir` in the user's aihub settings (`settings.json`, never team.yaml) names a folder with the layout of a repository (`guidelines/`, `instructions/`, also under `.github/`), with an optional subfolder per repository. `aihub guidelines show/check/lint` and so every subagent contract merge them with the repository's own (on the same guideline name the repository wins and `show` says so); check markers work from there. `personalGuidelines.linters` adds linters with an own command (`{dir}` for the folder), for example Ruff with a personal ruff.toml. New `aihub guidelines import <folder|zip> [--to <dir>] [--force]` takes a guidelines package into that folder per repository and remembers the folder.
 - The agent no longer ends its turn after a plan or a "now I will ..." line (core measurement: a run stopped after "planfase vastgelegd ... nu bouw ik test-project" without one push): the main agent of all five clients does that step in the same turn.
 
 ## 1.17.3
