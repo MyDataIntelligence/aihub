@@ -2,6 +2,15 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.6
+
+- opencode 2.4: without `~/.cache/opencode/models.json` the model windows come from `opencode api GET /api/model`, so `aihub skills install` sets the ~150K compaction limit; `aihub doctor` gives no OK without the model list and says what to do (#615).
+- The opencode goal per chat from opencode's goal event (`rpc.opencode.goal.changed`): active, paused, reached (with opencode's reason) or cleared; a new chat in the same folder does not inherit it; `goal show` says "reached at ..." or "paused since" (#617).
+- opencode 2.4: a chat that waited for the user's answer is not resumed after a server restart; the plugin stops the resume in the session context hook before its first model call (#619).
+- opencode 2.4: the new-chat suggestion is no longer put in the chat (it waited in the inbox and `opencode run` never ended); it goes to the size file for the bar and the CLI says it at the next natural point (#621).
+- An optional section (`(optioneel)`/`(optional)`) is never reported as required and empty (#611).
+- An az token that Azure DevOps answers with its 203 sign-in page is renewed like a 401 (#613).
+
 ## 2.0.5
 
 - The opencode 2.0 plugin also records the chat's goal (`/goal`) from a goal message admitted through the chat's inbox (`session.inbox.enqueued`), not only from a `session.synthetic` event: `aihub goal show|check` print it in both cases (#607).
