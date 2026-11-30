@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { spawnSync } from "./proc.js";
 import { join } from "node:path";
 import { clientDirs } from "./clients.js";
 import { configHome } from "./configHome.js";
@@ -161,14 +162,50 @@ export interface CompactionRow {
   limit?: Limit;
 }
 
-/** opencode's model list (models.dev, cached by opencode): the window and output of each provider's models. */
-function catalog(env: NodeJS.ProcessEnv): Record<string, { models?: Record<string, { limit?: Limit }> }> {
+type Catalog = Record<string, { models?: Record<string, { limit?: Limit }> }>;
+
+/** The answer of `opencode api GET /api/model` ({ data: [{ providerID, id, limit }] }) as a catalog. */
+export function catalogFromModelList(text: string): Catalog {
+  const out: Catalog = {};
+  try {
+    const list = (JSON.parse(text) as { data?: { providerID?: string; id?: string; limit?: Limit }[] }).data ?? [];
+    for (const m of list) {
+      if (!m.providerID || !m.id || !m.limit) continue;
+      const p = (out[m.providerID] ??= { models: {} });
+      p.models![m.id] = { limit: m.limit };
+    }
+  } catch {
+    /* not the answer we know: no catalog */
+  }
+  return out;
+}
+
+let askedModelList: string | undefined;
+
+/** opencode 2.4 and later keep their model list in the background service, not in models.json: asked once. */
+function serviceModelList(env: NodeJS.ProcessEnv): string {
+  if (env.AIHUB_OPENCODE_MODEL_LIST !== undefined) return env.AIHUB_OPENCODE_MODEL_LIST; // tests, overrides ("" = none)
+  if (env.AIHUB_OPENCODE_VERSION !== undefined) return ""; // a given version (tests): opencode itself is not asked
+  if (askedModelList === undefined) {
+    const r = spawnSync("opencode", ["api", "GET", "/api/model"], { encoding: "utf8", timeout: 20_000, shell: process.platform === "win32", env });
+    askedModelList = r.status === 0 ? String(r.stdout ?? "") : "";
+  }
+  return askedModelList;
+}
+
+/**
+ * opencode's model list: the window and output of each provider's models. opencode 1.x and the 2.0 preview cache models.dev in
+ * models.json; opencode 2.4 and later do not write that file, so then the running service is asked (`opencode api GET /api/model`).
+ */
+function catalog(env: NodeJS.ProcessEnv): Catalog {
   const base = env.XDG_CACHE_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".cache");
   try {
-    return JSON.parse(readFileSync(join(base, "opencode", "models.json"), "utf8")) as ReturnType<typeof catalog>;
+    const cached = JSON.parse(readFileSync(join(base, "opencode", "models.json"), "utf8")) as Catalog;
+    if (Object.keys(cached).length) return cached;
   } catch {
-    return {};
+    /* no models.json: opencode 2.4 and later */
   }
+  return catalogFromModelList(serviceModelList(env));
 }
 
 /** The models to compact at ~150K: the given ones and the chat's model; with GitHub Copilot among them also Luna and Terra. */
