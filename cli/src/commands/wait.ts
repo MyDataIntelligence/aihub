@@ -15,7 +15,7 @@ class WaitAgain extends AihubError {
 
 /** One thing to wait for. */
 type Thing =
-  | { kind: "run"; target: RunTarget }
+  | { kind: "run"; target: RunTarget; place?: { org?: string; project?: string } }
   | { kind: "pr"; pr: number; repo?: string }
   | { kind: "branch"; branch: string }
   | { kind: "job"; board: Board; id: string; task: string };
@@ -71,10 +71,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (!watch.UNTILS.includes(until)) throw new AihubError(`--until must be one of ${watch.UNTILS.join(", ")}`);
 
   const wr = await import("../lib/watchRun.js");
-  const { parseRunRef } = await import("../lib/pipeline.js");
+  const { parseRunRef, runLinkPlace } = await import("../lib/pipeline.js");
   const { parsePrRef } = await import("../lib/pr.js");
   const things: Thing[] = [
-    ...runs.map((r): Thing => ({ kind: "run", target: { kind: "run", build: parseRunRef(r) } })),
+    ...runs.map((r): Thing => ({ kind: "run", target: { kind: "run", build: parseRunRef(r) }, place: runLinkPlace(r) })),
     ...robots.map((r): Thing => ({ kind: "run", target: { kind: "robot", build: parseRunRef(r) } })),
     ...fabric.map((f): Thing => ({ kind: "run", target: wr.parseFabricJob(f) })),
     ...prs.map((p): Thing => ({ kind: "pr", pr: parsePrRef(p) })),
@@ -155,7 +155,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   };
   const results = await Promise.all(
     todo.map(async (t) => {
-      const r = await waitOne(wctx, t, { maxMs, intervalMs, until, stop: () => stopped });
+      let r: Result;
+      try {
+        r = await waitOne(wctx, t, { maxMs, intervalMs, until, stop: () => stopped });
+      } catch (e) {
+        // one pull request this account cannot read (another project, no access) never stops the wait for the others
+        if (t.kind !== "pr" || !(await import("../lib/crossRepo.js")).cannotRead(e)) throw e;
+        ctx.err(`warning: PR !${t.pr}${t.repo ? ` (${t.repo})` : ""} cannot be read (another project or no access): skipped`);
+        return { what: `PR !${t.pr}`, reason: "stopped" as const, message: "", failed: false };
+      }
       if (r.reason === "timeout" || r.reason === "stopped") return r;
       if (stopped) return { ...r, reason: "stopped" as const };
       answered.push(r);
@@ -187,7 +195,9 @@ async function storyThings(ctx: Ctx, ref: string): Promise<Thing[]> {
   const { storyPrs } = await import("../lib/crossRepo.js");
   const { boardFor, readJobs } = await import("../lib/jobs.js");
   const { client } = repoClient(ctx);
-  const prs = (await storyPrs(client, story)).filter((p) => p.status === "active");
+  const unreachable: number[] = [];
+  const prs = (await storyPrs(client, story, { unreachable })).filter((p) => p.status === "active");
+  for (const id of unreachable) ctx.err(`warning: PR !${id} linked to story ${story} cannot be read (another project or no access): skipped`);
   const board = boardFor(ctx, { id: String(story) });
   const jobs = readJobs(board).filter((j) => j.state === "queued" || j.state === "running" || j.state === "waiting");
   return [
@@ -219,6 +229,16 @@ async function waitOne(ctx: Ctx, t: Thing, o: { maxMs: number; intervalMs: numbe
       await sleep(o.intervalMs);
       if (o.stop?.()) return { what, reason: "stopped", message: what, failed: false };
     }
+  }
+
+  // a run link of any project (it names organisation and project): no repository needed
+  if (t.kind === "run" && t.place?.project) {
+    const wr = await import("../lib/watchRun.js");
+    const what = wr.targetLabel(t.target);
+    const client = await (await import("../lib/pipelineView.js")).runClient(ctx, { project: t.place.project, org: t.place.org });
+    const r = await wr.runTargetWatch(ctx, { id: "wait", notify: false, timeoutMs: o.maxMs, intervalMs: o.intervalMs, started: (ctx.now ?? Date.now)(), until: "done", target: t.target }, { record: false, stop: o.stop, client });
+    if (r.reason === "timeout" || r.reason === "stopped") return { what, reason: r.reason, message: what, failed: false };
+    return { what, reason: r.reason === "failed" ? "failed" : "done", message: r.outcome ?? what, failed: r.reason === "failed" };
   }
 
   const { repoClient } = await import("../lib/context.js");

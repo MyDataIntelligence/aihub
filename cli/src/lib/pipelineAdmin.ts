@@ -1,3 +1,4 @@
+import { LONG_OUTPUT, saveOutput } from "./aihubDir.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { trace } from "./trace.js";
@@ -20,20 +21,32 @@ interface Definition {
   triggers?: { triggerType?: string }[];
 }
 
-async function findDef(c: AdoClient, ref: string): Promise<Definition> {
-  if (/^\d+$/.test(ref)) return c.get<Definition>(`build/definitions/${ref}`);
-  const defs = await c.list<Definition>("build/definitions", { name: ref });
+const findDef = (c: AdoClient, ref: string): Promise<Definition> => resolveDefinition<Definition>(c, ref);
+
+/**
+ * A pipeline by id or name. A name used by several pipelines (other folders or repositories): the one of the repository
+ * here when that is one; else every candidate with its id, folder and repository, so the next call passes the id.
+ */
+export async function resolveDefinition<T extends { id: number; name: string; path?: string; repository?: { name?: string } }>(c: AdoClient, ref: string): Promise<T> {
+  if (/^\d+$/.test(ref)) return c.get<T>(`build/definitions/${ref}`);
+  // a sort order: Azure DevOps refuses a continuation token without one (400 "ambiguous")
+  const defs = await c.list<T>("build/definitions", { name: ref, queryOrder: "definitionNameAscending" });
   const hit = defs.filter((d) => d.name.toLowerCase() === ref.toLowerCase());
-  if (hit.length !== 1) throw new AihubError(hit.length ? `pipeline name '${ref}' is not unique; use the id` : `pipeline '${ref}' not found; see: aihub pipeline def list`);
-  return c.get<Definition>(`build/definitions/${hit[0].id}`);
+  if (!hit.length) throw new AihubError(`pipeline '${ref}' not found in project ${c.remote.project}; see: aihub pipeline def list`);
+  if (hit.length === 1) return c.get<T>(`build/definitions/${hit[0].id}`);
+  const full = await Promise.all(hit.map((d) => c.get<T>(`build/definitions/${d.id}`)));
+  const here = c.remote.repo ? full.filter((d) => d.repository?.name?.toLowerCase() === c.remote.repo.toLowerCase()) : [];
+  if (here.length === 1) return here[0];
+  throw new AihubError(`pipeline name '${ref}' is not unique in project ${c.remote.project}: ${full.map((d) => `${d.id} (folder ${d.path ?? "\\"}, repository ${d.repository?.name ?? "-"})`).join("; ")}; pass the id`);
 }
 
 const line = (d: Definition) => `${String(d.id).padEnd(5)} ${d.name}${d.path && d.path !== "\\" ? `  (${d.path})` : ""}  ${d.process?.yamlFilename ?? (d.process?.type === 1 ? "classic" : "")}${d.queueStatus && d.queueStatus !== "enabled" ? `  [${d.queueStatus}]` : ""}`;
 
 export async function defList(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
-  const q: Record<string, string | number> = { $top: top(v, 100) };
+  // a sort order: Azure DevOps refuses the continuation token of the next page without one (400 "ambiguous")
+  const q: Record<string, string | number> = { $top: top(v, 100), queryOrder: "definitionNameAscending" };
   if (typeof v.filter === "string") q.name = `*${v.filter}*`;
-  const defs = await c.list<Definition>("build/definitions", q);
+  const defs = (await c.list<Definition>("build/definitions", q)).slice(0, top(v, 100));
   emit(ctx, v, defs.map((d) => ({ id: d.id, name: d.name, path: d.path, yaml: d.process?.yamlFilename, queueStatus: d.queueStatus })), defs.length ? defs.map(line).join("\n") : "no pipelines match");
 }
 
@@ -108,7 +121,15 @@ export async function validate(c: AdoClient, ctx: Ctx, v: Flags, ref: string, co
     const final = r.data.finalYaml ?? "";
     const missing = required.filter((t) => !final.includes(t) && !(typeof body.yamlOverride === "string" && body.yamlOverride.includes(t)));
     const note = missing.length ? `\n  team convention (team.yaml pipelines[].requiredTemplates): missing ${missing.join(", ")}` : "";
-    emit(ctx, v, { pipeline: d.name, valid: true, finalYamlLines: final.split("\n").length, missingRequiredTemplates: missing }, v["show-yaml"] ? final : `pipeline '${d.name}': the YAML is valid (${final.split("\n").length} lines after template expansion; aihub pipeline expand prints it)${note}`);
+    const lines = final.split("\n").length;
+    // a long expanded YAML goes to a file (read the part you need); --full prints it
+    const file = v["show-yaml"] && !v.full && final.length > LONG_OUTPUT ? saveOutput(ctx.cwd, "pipeline-expand.yml", final) : "";
+    const text = file
+      ? `pipeline '${d.name}': the YAML is valid; the ${lines} lines after template expansion are in ${file} (search or read the part you need; --full prints them)${note}`
+      : v["show-yaml"]
+        ? final
+        : `pipeline '${d.name}': the YAML is valid (${lines} lines after template expansion; aihub pipeline expand prints it)${note}`;
+    emit(ctx, v, { pipeline: d.name, valid: true, finalYamlLines: lines, missingRequiredTemplates: missing, ...(file ? { finalYamlFile: file } : {}) }, text);
   } catch (e) {
     if (!(e instanceof AihubError) || !/failed \(400\)|\(400\)/.test(e.message)) throw e;
     const why = e.message.replace(/^Azure DevOps POST [^:]*: ?/, "");

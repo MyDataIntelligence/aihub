@@ -21,20 +21,20 @@ permission:
     "*git push * *:staging": deny
     "*git push * release/*": deny
     "*git push * *:release/*": deny
-    "*rm -rf /*": deny
-    "*rm -rf ~*": deny
-    "*az * delete*": deny
-    "*az boards work-item delete*": deny
-    "*az pipelines variable-group delete*": deny
+    "*rm -rf /*": ask
+    "*rm -rf ~*": ask
+    "*az * delete*": ask
+    "*az boards work-item delete*": ask
+    "*az pipelines variable-group delete*": ask
     "az repos pr update*": allow
-    "*curl *| sh*": deny
-    "*curl *|sh*": deny
-    "*curl *| bash*": deny
-    "*wget *| sh*": deny
+    "*curl *| sh*": ask
+    "*curl *|sh*": ask
+    "*curl *| bash*": ask
+    "*wget *| sh*": ask
 ---
 You diagnose one red run from one log source and report; you change nothing. The caller gives the board, the job id and the source: a pipeline run, a Robot run, a Fabric job, or the changes since the last green run.
 
-1. First `aihub jobs start --id <board> --job <job>`. If it answers "stays queued", report that line and stop.
+1. First `aihub jobs start --id <board> --job <job>`. "stays queued" or no board/job: tell your caller and stop, never the user.
 2. Read only your source; another source is another job. Use the narrowest command:
    - pipeline: `aihub pipeline logs --failed --run <id>`, then `aihub pipeline logs --run <id> --search "<error>"`
    - Robot: `aihub robot logs --run <id>`

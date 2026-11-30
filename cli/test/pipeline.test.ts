@@ -109,6 +109,43 @@ describe("pipeline runs/logs/run", () => {
     expect(lines.join("\n")).toContain("checkout ok");
   });
 
+  it("in the folder of a worktree set (no repository itself): a read runs in a repository of the set and says so", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { dir } = makeRepo();
+    const set = mkdtempSync(join(tmpdir(), "aihub-set-"));
+    writeFileSync(join(set, ".aihub-set.json"), JSON.stringify({ story: 12, branch: "feature/12-export", repos: [{ name: "test-repo", source: dir, path: dir }] }));
+    const { ctx, lines, errs } = ctxFor(set, fakeFetch(routes([[]]).routes).fn);
+    const code = await main(["pipeline", "logs", "--run", "12", "--tail", "2"], ctx, commands);
+    expect(errs).toEqual(["note: set folder: ran in test-repo"]);
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain(">> ##[error]Bash exited with code 1");
+    expect(errs).toEqual(["note: set folder: ran in test-repo"]);
+  });
+
+  it("logs of a run link from another project, outside every repository: the link names organisation and project", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const home = mkdtempSync(join(tmpdir(), "aihub-no-repo-"));
+    const f = fakeFetch(routes([[]]).routes);
+    const { ctx, lines, errs } = ctxFor(home, f.fn);
+    const link = "https://dev.azure.com/other-org/other-project/_build/results?buildId=12&view=logs";
+    const first = await main(["pipeline", "logs", "--run", link, "--tail", "2"], ctx, commands);
+    expect(errs).toEqual([]);
+    expect(first).toBe(0);
+    expect(lines.join("\n")).toContain(">> ##[error]Bash exited with code 1");
+    expect(f.calls.every((c) => c.url.includes("/other-org/other-project/_apis/"))).toBe(true);
+    const failed = await main(["pipeline", "logs", "--failed", "--run", link], ctx, commands);
+    expect(errs).toEqual([]);
+    expect(failed).toBe(0);
+    expect(f.calls.every((c) => c.url.includes("/other-org/other-project/_apis/"))).toBe(true);
+    // a bare id outside a repository: what to pass instead of "not a git repository"
+    expect(await main(["pipeline", "logs", "--run", "12"], ctx, commands)).toBe(1);
+    expect(errs.join("\n")).toContain("this folder is no repository: pass the run link (it names the project) or --project <name>");
+  });
+
   it("queues a run with parameters from a file", async () => {
     const r = routes([[]]);
     r.routes.push({ method: "POST", match: /build\/builds\?/, respond: () => ({ body: { id: 99 } }) });
@@ -154,9 +191,10 @@ describe("a pipeline whose YAML pushes with --force-with-lease is started: that 
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const agent = readFileSync(join(__dirname, "..", "..", "agents", "opencode2", "aihub.md"), "utf8").replace(/\r\n/g, "\n");
-    expect(agent).toContain("Starting a pipeline is no push.");
+    expect(agent).toContain("Starting a pipeline is no push, even one force-updating a test branch, story or not.");
+    expect(readFileSync(join(__dirname, "..", "..", "agents", "opencode2", "aihub-tests.md"), "utf8")).toContain("Starting a pipeline or run is never a push, even one force-updating a test branch.");
     expect(agent).toMatch(/resource: "\*git push \*--force\*"\n\s+effect: deny/);
-    expect(readFileSync(join(__dirname, "..", "..", "skills", "pipeline", "SKILL.md"), "utf8")).toContain("Starting a pipeline is no push of yours, whatever its YAML runs; ACC/PRD stages stay refused.");
+    expect(readFileSync(join(__dirname, "..", "..", "skills", "pipeline", "SKILL.md"), "utf8")).toContain("Starting a pipeline is no push of yours, whatever its YAML runs, story or not; ACC/PRD stages stay refused.");
   });
 });
 

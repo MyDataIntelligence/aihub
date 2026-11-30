@@ -1,10 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
+import { currentBranch, workItemFromBranch } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
+import { boardFor } from "./jobs.js";
 import { readSetFile } from "./setFile.js";
 
 /**
@@ -85,9 +87,20 @@ export function goalStory(ctx: Ctx, id?: GoalId, text?: string): GoalId {
   if (here.length === 1) return here[0].id;
   const task = setTaskId(ctx);
   if (task) return task;
+  const story = storyOfBranch(ctx);
+  if (story) return story;
   if (text) return taskIdOf(text);
   if (active.length > 1 || here.length > 1) throw new AihubError(`several goals here (${here.map((x) => x.id).join(", ")}): pass --id`);
   throw new AihubError("no goal here: set one with aihub goal set --text \"<what is done when it is reached>\" (or --id <story>)");
+}
+
+/** The story of the current branch (`feature/123-x`), if any. */
+function storyOfBranch(ctx: Ctx): number | undefined {
+  try {
+    return workItemFromBranch(currentBranch(ctx.cwd));
+  } catch {
+    return undefined; // not in a repository, or detached
+  }
 }
 
 /** The free task of the set this runs in (its set file), if it is one. */
@@ -147,7 +160,7 @@ const OPEN_JOB = new Set(["queued", "running", "stale", "waiting", "failed"]);
 
 /** Open tasks on the board of a story (`.aihub-jobs-<id>/` next to its run state) or of a free task (`--board <task id>`). */
 export function openJobs(ctx: Ctx, id: GoalId): number {
-  const dir = isTaskId(id) ? join(configHome(ctx.env), "jobs", id) : join(dirname(stateFile(ctx, id, "run")), `.aihub-jobs-${id}`);
+  const dir = boardFor(ctx, isTaskId(id) ? { board: id } : { id: String(id) }).dir;
   if (!existsSync(dir)) return 0;
   let n = 0;
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".json") && !x.startsWith("_"))) {

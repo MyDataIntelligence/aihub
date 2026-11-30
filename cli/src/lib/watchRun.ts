@@ -1,3 +1,4 @@
+import type { AdoClient } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { makeClient } from "../commands/fabric.js";
@@ -38,6 +39,8 @@ export interface RunWatchDeps {
   fabricJob?: (t: Extract<RunTarget, { kind: "fabric" }>) => Promise<{ status: string; failure?: string }>;
   /** `aihub wait --first`: another thing already answered; stop after the current poll. */
   stop?: () => boolean;
+  /** a run of another project (a run link): its client; no repository needed */
+  client?: AdoClient;
 }
 
 interface Outcome {
@@ -60,7 +63,7 @@ async function fabricStatus(ctx: Ctx, t: Extract<RunTarget, { kind: "fabric" }>)
 export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDeps = {}): Promise<{ reason: string; outcome?: string }> {
   const target = spec.target;
   if (!target) throw new AihubError("this watch has no run to follow");
-  const { root, client } = repoClient(ctx);
+  const { root, client } = deps.client ? { root: ctx.cwd, client: deps.client } : repoClient(ctx);
   const now = ctx.now ?? Date.now;
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const notifier = deps.notifier ?? osNotify;

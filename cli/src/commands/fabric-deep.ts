@@ -3,7 +3,7 @@ import { getWarm, keepWarmMs, MAX_WARM_LIFETIME_MS, processAlive, reaperStep, re
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AihubError } from "../lib/errors.js";
-import { FabricHttpError, guardEnv, inferEnv, type FabricClient, type FabricItem, type JobInstance } from "../lib/fabric.js";
+import { branchWhenNoWorkspaceLinked, FabricHttpError, guardEnv, inferEnv, type FabricClient, type FabricItem, type JobInstance } from "../lib/fabric.js";
 import { MISSING_SETTING_EXIT } from "../lib/team-guide.js";
 import { heartbeat } from "../lib/jobs.js";
 import { refreshAfterCopy, refreshIfCopiedSince } from "../lib/fabric-sql-refresh.js";
@@ -230,13 +230,17 @@ export async function livyCmd(s: Setup, sub: string | undefined): Promise<void> 
   if (!kind) throw new AihubError(`--kind must be sql or pyspark (got '${k.slice(0, 40)}')`);
   const t = await target(s, client, true);
   const lh = await client.resolveItem(t.id, need(s.v, "lakehouse", "name|id"), "Lakehouse");
-  const refusals = codeRefusals(codes.join("\n"), { id: t.id, name: t.ws.name }, await client.workspaces());
+  // ACC/PRD stays refused; an unknown workspace is a block the user can override for this run (--override)
+  const refusals = codeRefusals(codes.join("\n"), { id: t.id, name: t.ws.name }, await client.workspaces()).filter((r) => !s.v.override || /ACC and PRD/.test(r));
   if (refusals.length) throw new AihubError(`Blocked before the run: ${refusals.join(" ")} Nothing was run.`);
-  // never removes data or tables: SQL through the no-delete guard, PySpark through the same rule as far as code can be read
-  if (kind === "sql") codes.forEach((c, i) => (codes[i] = sqlNoDeleteGuard(c).sql));
+  // removes no data or tables without the user's go: SQL through the no-delete guard, PySpark through the same rule as far as
+  // code can be read; the user's override never reaches an ACC or PRD workspace
+  const stage = inferEnv(t.ws.name);
+  const override = !!s.v.override && stage !== "acc" && stage !== "prd";
+  if (kind === "sql") codes.forEach((c, i) => (codes[i] = sqlNoDeleteGuard(c, override).sql));
   else {
-    const del = codes.flatMap(pysparkDeleteRefusals);
-    if (del.length) throw new AihubError(`Refused: ${del[0]}. Nothing was run.`);
+    const del = override ? [] : codes.flatMap(pysparkDeleteRefusals);
+    if (del.length) throw new AihubError(`Blocked: ${del[0]}. Nothing was run.`);
   }
   if (s.v["dry-run"]) return dryRun(s, codes.map((c) => `run a ${kind} statement in ${lh.displayName} (${where(t)}): ${oneLine(c, 80)}`));
   const max = num(s, "top", 100);
@@ -559,10 +563,20 @@ export function formatChain(chain: Link[], from = 0): string[] {
 export async function resolveBranchWorkspace(s: Setup, client: FabricClient): Promise<void> {
   if (s.v.workspace || !s.branch) return;
   const prefixes = [...(s.prefixes ?? [])];
-  const w = branchWorkspace(await client.workspaces(), s.branch, prefixes, (x) => x.displayName);
-  if (!w) throw new AihubError(`no single workspace named '${prefixes[0] ?? "<prefix>"} ${s.branch.split("/").pop()}' for branch ${s.branch}; pass --workspace, or set fabric.branchWorkspacePrefixes in team.yaml`);
+  const all = await client.workspaces();
+  let w = branchWorkspace(all, s.branch, prefixes, (x) => x.displayName);
+  // no workspace linked to this branch: the workspace of the team's integration test branch (never a reason to skip Fabric)
+  const fallback = branchWhenNoWorkspaceLinked(s.team);
+  if (!w && fallback && fallback !== s.branch) {
+    w = branchWorkspace(all, fallback, prefixes, (x) => x.displayName);
+    if (w) s.ctx.err(`note: no workspace linked to ${s.branch}: using ${w.displayName}, the workspace of ${fallback} (team.yaml fabric.branchWhenNoWorkspaceLinked)`);
+  }
+  if (!w) throw new AihubError(`no single workspace named '${prefixes[0] ?? "<prefix>"} ${s.branch.split("/").pop()}' for branch ${s.branch}; pass --workspace, or set fabric.branchWorkspacePrefixes in team.yaml${fallback ? "" : NO_WORKSPACE_HINT}`);
   s.v.workspace = [w.displayName];
 }
+
+/** Said once when team.yaml has no fallback branch: how to make "no workspace linked" use the integration test branch for good. */
+export const NO_WORKSPACE_HINT = "; to use the integration test branch's workspace whenever none is linked: aihub team set fabric.branchWhenNoWorkspaceLinked feature/integration_test";
 
 /**
  * `aihub fabric branch-workspace [--branch B] [--names-only] [--json]`: the workspace of a feature branch, the one rule other tools ask
@@ -683,13 +697,21 @@ async function tediousQuery(ep: { host: string; port: number; database: string }
 export async function sqlCmd(s: Setup): Promise<void> {
   // statements may read, add and change data, never remove it (lib/fabric-diag.ts sqlNoDeleteGuard)
   const raw = s.v.queryList ? (s.v.queryList as string[]) : s.v.query ? [s.v.query as string] : s.v["query-file"] ? splitStatements(readFileSync(s.v["query-file"] as string, "utf8")) : [];
-  const guarded = (raw.length ? raw : [""]).map((q) => sqlNoDeleteGuard(q));
+  const guarded = (raw.length ? raw : [""]).map((q) => sqlNoDeleteGuard(q, !!s.v.override));
   const queries = guarded.map((g) => g.sql);
   const writes = guarded.some((g) => g.writes);
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, false);
   // a statement that changes data in ACC or PRD: the facts first, then the user's yes (also when reading there was confirmed before)
   const stage = inferEnv(t.ws.name);
+  // the user's override never reaches ACC/PRD: there a statement that removes data stays refused
+  if (s.v.override && (stage === "acc" || stage === "prd")) {
+    try {
+      raw.forEach((q) => sqlNoDeleteGuard(q));
+    } catch {
+      throw new AihubError(`Refused: '${t.ws.name}' is ${stage.toUpperCase()}; removing data there is never done, also not with --override. Nothing was run.`);
+    }
+  }
   if (writes && stage !== "dev" && !s.v.yes)
     throw new ConfirmNeeded(
       `Confirm first: ${guarded.filter((g) => g.writes).length} statement(s) change data in '${t.ws.name}' (${stage.toUpperCase()}): ${guarded.filter((g) => g.writes).map((g) => oneLine(g.sql, 80)).join(" | ")}. Nothing removes data (that is refused anyway). Ask the user; after a yes run the same command with --yes. Nothing was run.`,

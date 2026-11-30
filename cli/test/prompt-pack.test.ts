@@ -78,6 +78,11 @@ describe("a prompt is never empty", () => {
     // the list has no story: no raw placeholder in a summary
     for (const p of l.prompts) expect(`${p.goal} ${p.reads} ${p.produces}`, p.action).not.toContain("{{");
     expect(l.prompts.find((p) => p.action === "story-run")!.goal).toBe("Een groene pull request naar de doelbranch met alle acceptatiecriteria bewezen.");
+    // criteria first when the user asks or there are none; the test kind follows the story; what was added comes from git
+    const run = l.prompts.find((p) => p.action === "story-run")!.text;
+    expect(run).toMatch(/vraag ik eerst de criteria .*wacht op mijn akkoord; geen schrijvend werk/);
+    expect(run).toContain("geen extra unit tests tenzij ik erom vraag");
+    expect(run).toContain("`git diff {{target}}...HEAD --stat` per repo, nooit uit je geheugen");
     s.teamCfg = { language: "nl", repositories: [{ name: "", defaultTarget: "staging" }] } as never;
     expect(listPrompts(t.ctx, s).prompts.find((p) => p.action === "story-run")!.goal).toContain("naar staging");
   });

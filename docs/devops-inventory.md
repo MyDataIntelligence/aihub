@@ -136,7 +136,7 @@ Column **Old Hub** names the legacy tool (`-` = the old Hub did not have it). Co
 | Refine a story | workitem_refine_round, workitem_prepare_refinement | PATCH | `aihub story refine` | exists |
 | Change state | workitem_set_state, workitem_undo_state | PATCH | `aihub workitem state` | exists |
 | Update any field (title, area, iteration, assigned to, priority, custom) | workitem_update | PATCH | `aihub workitem update --field name=value` | built |
-| Delete / restore (recycle bin) | - | DELETE `workitems/{id}` | refused: `aihub workitem delete` never deletes (2026-11-29) | refused |
+| Delete / restore (recycle bin) | - | DELETE `workitems/{id}` | blocked: `aihub workitem delete --override --yes` after the user's go for that one delete (2026-11-30) | built |
 | Comments: add, list | workitem_add_comment, workitem_list_comments | `workItems/{id}/comments` | `aihub workitem comment|comments` | built |
 | History (revisions) | workitem_history | `workItems/{id}/revisions` | `aihub workitem history` | built |
 | Links and relations: parent/child, related, predecessor, PR, branch, commit | workitem_link, workitem_unlink, story_link | PATCH relations | `aihub workitem link|unlink` (`story link` exists for branches) | built |

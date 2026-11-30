@@ -2,6 +2,24 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.2
+
+- A pull request description over 4000 characters no longer fails: the longest sections are cut at a line, the rest goes into one PR comment "Volledige beschrijving"/"Full description" that the description points to, and an update replaces that comment (#511). Required sections left empty are named; headings match on whole words only (#535).
+- Functional proof per criterion, no unit tests unless the user or the story asks; Run End to End proposes criteria first when there are none or when asked and waits for the OK; an end-to-end or integration story gets only its scenario in the existing integration test (#518, #558).
+- `aihub test changed` compares with the branch point, not main (#514); it does not run the same tests again after a docs-only change (#568) and says when commits of another branch come along (#552). Commit hooks run with the project's `.venv` first on PATH (#547); a hook failing on git errors in a worktree names the GIT_DIR leak (#568).
+- `aihub handoff --to "nieuwe sessie"` (or `--new-chat`) pauses the goal and tells the old chat to finish its step and start nothing new; the handoff says how to switch the goal on again (#516). Above 150K tokens a line at every turn end says that a new chat saves costs (#521). The user's own corrections survive a compaction and a handoff verbatim (#566).
+- opencode 2.0 compacts a chat at about 150K tokens: `aihub skills install` sets the input limit per model (the aihub agents' models, the chat's model, with GitHub Copilot also Luna and Terra), never over a limit the user set; `aihub doctor` reports it (#548).
+- With GitHub Copilot as opencode's provider the cheap subagents get `github-copilot/gpt-6-luna` when nothing is set; `aihub doctor` warns when the cheap model is the chat's model (#512).
+- The opencode 2.0 plugin no longer resumes a chat that waited for an answer after a server restart; it puts the open question back in the chat (#523).
+- Long answers become a short summary plus the file with everything (`--full` shows it all) (#572); the same error again is one short line (#537); the guideline rules come once per session, then one line (#543).
+- Every block can be overridden by the user ("ga door"/"override" for that action) except ACC/PRD, an own force push and a push to a protected branch (#562). Starting a pipeline is never a push (#510).
+- Subagents only for long waits or a big story over several repositories (#542); they never ask the user board questions and update the board only on a state change (#539); they find the story's board from any folder (#529); the working-folder hint works in every shell, also Windows PowerShell 5.1 (#533); swapped `--id`/`--job` are read right (#550).
+- The main agent: the first line of a message is the task, a paste is context; aihub finds runs itself (#564); only the repositories the user or the story names, plain answers (#554).
+- Azure DevOps: an ending or refused az token is renewed in a long command (#531); a run link names its project and `wait --run <link>` works outside a repository (#545, #578); `pipeline def list` pages correctly and a pipeline name several pipelines share picks this repository's (#578); `story context` reads a story of another project (#580); an unreadable linked PR is a warning in `aihub wait` (#526).
+- `aihub goal` finds the story from the branch; no aihub goal is a fact, not an error; `pr explain` without `--pr` (#561).
+- Fabric: with no workspace linked to the story's branch, the workspace of the team's integration test branch is used (team.yaml `fabric.branchWhenNoWorkspaceLinked`) (#556).
+- dbt from the set's repositories, the project with the changes, `--selector`; `node:test` files run with `node --test` (#570). Read commands work in a set folder (#576). Help examples for the most looked-up subcommands (#574). `aihub port` makes a `feature/` branch (#528).
+
 ## 2.0.1
 
 - The decision rule for subagents follows the measurements: yes for long waits side by side (pipelines, log searches over many runs, several runs at once: about 2.5x faster) and for a big story over several repositories (about 1/3 faster); no for a review (about 2.5x slower), diagnosing one red run (about 25x slower), short parts and Fabric parts on one capacity. A table in the orchestrate skill decides; no other threshold.

@@ -4,8 +4,12 @@ import { confirmDelete, devopsClient, flags, need } from "../lib/devops.js";
 import { posInt } from "../lib/cliargs.js";
 import { policyCreate, policyDelete, policyList, policyShow, policyTypesCmd, policyUpdate } from "../lib/policyAdmin.js";
 
-export const USAGE =
-  "aihub policy types | list [--branch B] [--type T] [--all-repos] | show --id N | create --type <min-reviewers|build|work-item-linking|comment-resolution|required-reviewers|merge-strategy|status> (--branch B|--branch-prefix P|--default-branch) [flags] | update --id N [flags] | delete --id N --yes";
+export const USAGE = [
+  "aihub policy types | list [--branch B] [--type T] [--all-repos] | show --id N",
+  "aihub policy create --type <min-reviewers|build|work-item-linking|comment-resolution|required-reviewers|merge-strategy|status> (--branch B|--branch-prefix P|--default-branch) [flags]",
+  "    flags: min-reviewers --count N; build --pipeline P [--manual true]; required-reviewers --reviewers a,b [--path /p]; merge-strategy --allow-squash true|false; status --status-name N; any type: --optional|--blocking, --disabled",
+  "aihub policy update --id N [flags] | delete --id N --yes",
+].join("\n");
 
 /** Branch policies: list, show, create, update, delete (types are looked up by name, never by id). */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {

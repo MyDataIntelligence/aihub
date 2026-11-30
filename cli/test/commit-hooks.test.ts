@@ -50,6 +50,24 @@ describe("digestHookOutput", () => {
   });
 });
 
+describe("aihub commit: the hooks run with the project's own virtual environment", () => {
+  it("a .venv in the repository comes first on PATH (and VIRTUAL_ENV), so the hook runs the project's tools", async () => {
+    const { dir } = setup();
+    const bin = process.platform === "win32" ? "Scripts" : "bin";
+    write(dir, `.venv/${bin}/probe-tool`, "#!/bin/sh\necho project-venv\n");
+    chmodSync(join(dir, ".venv", bin, "probe-tool"), 0o755);
+    hook(dir, "pre-commit", 'echo "$VIRTUAL_ENV" > .git/hook-env.txt; probe-tool >> .git/hook-env.txt');
+    write(dir, "src/a.py", "x = 1\n");
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(COMMIT, ctx)).toBe(0);
+    const seen = readFileSync(join(dir, ".git", "hook-env.txt"), "utf8").trim().split(/\r?\n/);
+    expect(seen[0]).toBe(join(dir, ".venv"));
+    expect(seen[1]).toBe("project-venv");
+    // the virtual environment itself is never committed
+    expect(sh(dir, ["show", "--name-only", "--format=", "HEAD"])).not.toContain(".venv");
+  });
+});
+
 describe("aihub commit: a hook that stops the commit or the push", () => {
   it("says which check failed, its lines and the three choices; nothing is committed", async () => {
     const { dir } = setup();
@@ -68,6 +86,22 @@ describe("aihub commit: a hook that stops the commit or the push", () => {
     expect(sh(dir, ["rev-parse", "HEAD"])).toBe(before);
     const file = /full output: (.+)$/m.exec(text)?.[1] ?? "";
     expect(existsSync(file) && readFileSync(file, "utf8")).toContain("- hook id: ruff");
+  });
+
+  it("a hook with git errors in a worktree: one line says git's GIT_DIR reaches the hook's tests", async () => {
+    const { dir } = setup();
+    const wt = `${dir}-wt`;
+    sh(dir, ["worktree", "add", "-b", "feature/78-wt", wt]);
+    hook(dir, "pre-commit", 'echo "tests/test_repo.py:9: fatal: not a git repository (or any of the parent directories): .git" >&2\nexit 1');
+    write(wt, "src/a.py", "x = 1\n");
+    const { ctx, errs } = ctxFor(wt, fakeFetch([]).fn);
+    expect(await main(COMMIT, ctx)).toBe(1);
+    expect(errs.join("\n")).toContain("note: this is a git worktree, and git gives its hooks GIT_DIR and GIT_INDEX_FILE");
+    // the same failure in the main clone: no such note
+    write(dir, "src/a.py", "x = 1\n");
+    const main2 = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(COMMIT, main2.ctx)).toBe(1);
+    expect(main2.errs.join("\n")).not.toContain("git worktree");
   });
 
   it("a hook without a table: the error lines it printed", async () => {

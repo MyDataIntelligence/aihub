@@ -4,7 +4,7 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { readFileSync } from "node:fs";
-import { addJob, boardFor, boardText, cardText, clearDone, criteriaLines, CRITERIA_MAX, JOB_STATES, readJob, setState, view, type Change, type JobQuestion, type JobState } from "../lib/jobs.js";
+import { addJob, boardFor, boardText, rememberBoard, cardText, clearDone, criteriaLines, CRITERIA_MAX, JOB_STATES, readJob, setState, view, type Change, type JobQuestion, type JobState } from "../lib/jobs.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { teamLanguage } from "../lib/language.js";
 import { loadTeam } from "../lib/team.js";
@@ -46,6 +46,9 @@ function shortOf(folder: string): string | undefined {
   return rel && !rel.startsWith("..") && !rel.includes(" ") ? rel : rel ? `"${rel}"` : undefined;
 }
 
+/** One line that works in every shell the agent may have: `;` in PowerShell 5.1, pwsh and bash (`&&` fails in PowerShell 5.1), `&` in cmd. */
+export const shellHint = (dir: string): string => `shell: no workdir; start each command with: cd ${dir}; <command>   (cmd.exe: cd /d ${dir} & <command>)`;
+
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const { values: v } = parse(rest, {
@@ -81,11 +84,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     json: { type: "boolean" },
   });
   if (!sub || !["add", "start", "update", "done", "list", "card", "clear", "answer"].includes(sub)) throw new AihubError(`usage: ${JOBS_USAGE}`);
+  // --id T3 --job 123 (the two swapped): a job id is T<n>, a story id a number; swap them and say so once
+  const isJobId = (x: unknown) => typeof x === "string" && /^T\d+$/i.test(x.trim());
+  if (isJobId(v.id)) {
+    if (v.job === undefined || isJobId(v.job)) throw new AihubError(`--id is the story (a number), --job the job: aihub jobs ${sub} --id <story> --job ${(v.id as string).trim()}`);
+    [v.id, v.job] = [v.job, (v.id as string).trim()];
+    ctx.err(`note: --id and --job were swapped; read as --id ${v.id} --job ${v.job}`);
+  }
   const board = boardFor(ctx, { id: v.id, board: v.board });
   const now = (ctx.now ?? Date.now)();
   const say = (c: Change, what: string) => {
     if (v.json) return ctx.out(JSON.stringify({ job: c.job, started: c.started, held: c.held }));
-    ctx.out(c.held ? `${c.job.id} stays queued: ${c.held}; start it again when that changes` : `${c.job.id} ${what}${c.job.task ? `: ${c.job.task}` : ""}${c.job.folder ? `\nwork in: ${c.job.folder} (use this path as it is; never type it yourself)${shortOf(c.job.folder) ? `\nshell: no workdir; start each command with cd ${shortOf(c.job.folder)} &&` : ""}` : ""}`);
+    ctx.out(c.held ? `${c.job.id} stays queued: ${c.held}; start it again when that changes` : `${c.job.id} ${what}${c.job.task ? `: ${c.job.task}` : ""}${c.job.folder ? `\nwork in: ${c.job.folder} (use this path as it is; never type it yourself)${shortOf(c.job.folder) ? `\n${shellHint(shortOf(c.job.folder) as string)}` : ""}` : ""}`);
   };
   if (sub === "card") return ctx.out(cardText(view(board, now), cardLanguage(ctx.cwd), now));
   if (sub === "list") {
@@ -98,6 +108,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const rev = v.rev === undefined ? undefined : Number(v.rev);
   if (rev !== undefined && (!Number.isInteger(rev) || rev < 0)) throw new AihubError("--rev is the rev you read (a whole number, aihub jobs list --json shows it)");
   if (sub === "add") {
+    if (v.id || v.board) rememberBoard(ctx, (v.board ?? v.id) as string);
     const criteria = v["criteria-file"] ? readCriteria(v["criteria-file"] as string) : (v.criteria as string | undefined);
     const c = addJob(board, { task: v.task ?? "", folder: v.folder as string | undefined, job: v.job, agent: v.agent, key: v.key, after: list(v.after), todo: v.todo, session: v.session, start: v.start, criteria }, now);
     if (c.held && !c.started && c.job.state === "queued" && c.held.includes("starts")) return ctx.out(v.json ? JSON.stringify({ job: c.job, started: false, note: c.held }) : `${c.job.id} ${c.held}`);

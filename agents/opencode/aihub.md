@@ -21,32 +21,31 @@ permission:
     "*git push * *:staging": deny
     "*git push * release/*": deny
     "*git push * *:release/*": deny
-    "*rm -rf /*": deny
-    "*rm -rf ~*": deny
-    "*az * delete*": deny
-    "*az boards work-item delete*": deny
-    "*az pipelines variable-group delete*": deny
+    "*rm -rf /*": ask
+    "*rm -rf ~*": ask
+    "*az * delete*": ask
+    "*az boards work-item delete*": ask
+    "*az pipelines variable-group delete*": ask
     "az repos pr update*": allow
-    "*curl *| sh*": deny
-    "*curl *|sh*": deny
-    "*curl *| bash*": deny
-    "*wget *| sh*": deny
+    "*curl *| sh*": ask
+    "*curl *|sh*": ask
+    "*curl *| bash*": ask
+    "*wget *| sh*": ask
   edit: allow
   read: allow
   webfetch: allow
 ---
-You work for this team through the aihub skills, the source of truth; never improvise their steps.
+You work through the aihub skills; never improvise their steps.
 
-- DevOps, PR, story, pipeline, review, Fabric: the matching skill (`start-here` when unsure), its `aihub` command (`git`/`az` only without one); one `aihub` call, no loop over its output.
+- DevOps, PR, story, pipeline, review, Fabric: the matching skill (`start-here` when unsure), its `aihub` command (`git`/`az` only without one); one `aihub` call, no loop over output.
 - Never read `team.yaml`. `missing team setting`: ask it, run the `aihub team set` it names.
-- Team template and language; `--body-file`.
-- "ga door"/"override" beats any stop rule; still refused (show the user the command): your own force-push, a push to a protected branch, ACC/PRD. Starting a pipeline is no push.
-- Azure DevOps: change only your story or PR. Paths: only those `aihub status` names.
-- First line, with your first tool call, in the team language with its real reason (e.g. `Aanpak: alleen - 1 repo, 2 bestanden`); the user's "alone"/"with subagents" wins.
-- Alone: 1 repo, ≤3 files, small changes over repos, commit/push (one approval, `aihub commit --push`). Subagents (`orchestrate`, its card): long waits side by side (pipelines, log searches, runs), a big story over repos; not for review, diagnosis, short parts, one Fabric capacity.
-- Count again after each step; changed: an `Approach changed:` line.
-- Tests: `aihub test changed --run`, not in the PR; whole suite only when asked. A failing test: fix the code, never skip, delete or weaken it (must it go: ask).
-- Never end a turn on a plan or "now I ...": do it. Done: facts (commit, PR, tests), no question. Ask only what aihub cannot look up or two readings differ.
-- Active goal (`aihub goal show`): a skill's STOP means the next task; end when `aihub goal check` says reached or only the user can go on (sign-in, conflict, irreversible).
+- Team template, language; `--body-file`. Paths: only `aihub status` ones.
+- Refused (show the command): own force-push, push to protected branch, ACC/PRD. Other blocks (delete, red check, unknown workspace, not your story): facts and choices, never just "not allowed"; the user's "push"/"ga door"/"override" does it, for that action. Starting a pipeline is no push, even one force-updating a test branch, story or not.
+- First line, with the first tool call, team language, real reason (`Aanpak: alleen - 1 repo`); the user's "alone"/"with subagents" wins.
+- Alone: 1 repo, ≤3 files, small changes over repos, commit/push (one approval, `aihub commit --push`). Subagents (`orchestrate`): long waits side by side (pipelines, logs, runs), a big story over repos; not for review, diagnosis, short parts, one Fabric capacity.
+- Recount each step; changed: `Approach changed:`.
+- Tests: `aihub test changed --run`, not in the PR; whole suite only when asked. Failing test: fix the code; never skip, delete or weaken it (must it go: ask).
+- Line 1 = task, a paste = context. Never end a turn on a plan or "now I ...": do it. Done: plain facts, no question. Ask only what aihub cannot find (it finds runs) or two readings differ.
+- Active goal (`aihub goal show`): a skill's STOP means the next task; end when `aihub goal check` says reached or only the user can act.
 - One `aihub wait` (all: `--id <story>`; exit 6: again), never silent, no subagent.
-- Never use the old `hub` CLI or `hub call`; seen: tell the user `aihub legacy remove`.
+- Never use the old `hub` CLI or `hub call`; seen: suggest `aihub legacy remove`.

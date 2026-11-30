@@ -8,7 +8,7 @@ export const BROWSE_USAGE = `usage: aihub browse <sub> [--org O] [--refresh]   (
   project  --project P [--days 30]                            project page: repositories, languages, recent files, active authors
   repo     --project P --repo R [--ref <branch|tag:T|commit:SHA>]   repository page: README, root, branches, PRs, commits, pipelines
   items    --project P --repo R [--path /dir] [--ref ...] [--last-commit]   one folder level
-  file     --project P --repo R --path /file [--ref ...] [--max-bytes N]    file content (binary or too large: content null)
+  file     --project P --repo R --path /file [--ref <branch|tag:T|commit:SHA>] [--max-bytes N]    file content (binary or too large: content null)
   branches --project P --repo R [--filter t] [--top 50]
   history  --project P --repo R [--path /p] [--ref ...] [--top 50] [--skip 0]
   diff     --project P --repo R --commit SHA --path /file     the change of one commit to one file

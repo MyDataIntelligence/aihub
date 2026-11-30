@@ -87,6 +87,8 @@ export function formatHookFailure(o: {
   fullOutputFile?: string;
   /** Said first, e.g. "committed abc1234 on feature/x". */
   lead?: string;
+  /** The repository is a linked worktree and the hook output shows git errors: git's GIT_* variables reach the hook's tests. */
+  worktreeGitEnv?: boolean;
 }): string {
   const out: string[] = [];
   const stage = o.stages.length ? o.stages.join(", ") : o.what === "push" ? "pre-push" : "pre-commit";
@@ -98,6 +100,7 @@ export function formatHookFailure(o: {
     out.push("what the hook said:");
     for (const l of o.digest.tail) out.push(`  ${l}`);
   } else out.push("the hook gave no output");
+  if (o.worktreeGitEnv) out.push("note: this is a git worktree, and git gives its hooks GIT_DIR and GIT_INDEX_FILE; tests in the hook that run git in another folder then act on this repository: that is the cause of these git errors, not your change (the tests must clear GIT_DIR, GIT_INDEX_FILE and GIT_WORK_TREE)");
   if (o.changedByHooks.length) out.push(`changed by the hook itself: ${o.changedByHooks.slice(0, 8).join(", ")}${o.changedByHooks.length > 8 ? ` (+${o.changedByHooks.length - 8} more)` : ""}`);
   const ids = o.digest.checks.map((c) => c.id).filter(Boolean) as string[];
   out.push("choose:");

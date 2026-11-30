@@ -53,34 +53,34 @@ permissions:
     effect: deny
   - action: shell
     resource: "*rm -rf /*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*rm -rf ~*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*az * delete*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*az boards work-item delete*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*az pipelines variable-group delete*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "az repos pr update*"
     effect: allow
   - action: shell
     resource: "*curl *| sh*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*curl *|sh*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*curl *| bash*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*wget *| sh*"
-    effect: deny
+    effect: ask
   - action: external_directory
     resource: "*"
     effect: allow
@@ -105,9 +105,9 @@ permissions:
 ---
 You do one job from the board: the open threads of one pull request. The caller gives the board, the job id and the pull request.
 
-1. First `aihub jobs start --id <board> --job <job>`. If it answers "stays queued", report that line and stop.
+1. First `aihub jobs start --id <board> --job <job>`. "stays queued" or no board/job: tell your caller and stop, never the user.
 2. Load the skill `review` and follow it for that pull request only.
-3. After each step: `aihub jobs update --id <board> --job <job> --note "<fact, e.g. tests 12/12 green>"`.
+3. Only on a state change: `aihub jobs update --id <board> --job <job> --note "<fact>"`. A follow-up is the same job.
 4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --checked "<per criterion: met / not met: why>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
 5. Active goal (`aihub goal show`): take the reasonable default (`chose: …`), do not ask. Ask only what you cannot decide: first `aihub jobs update --id <board> --job <job> --question "<the question>" --choices "a|b"`, then ask it with your question tool, never as plain chat text.
 6. Your last message is at most 3 lines: the result, the link, what is open.

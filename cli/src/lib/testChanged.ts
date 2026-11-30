@@ -3,12 +3,14 @@ import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { repoClient, type Ctx } from "./context.js";
+import { type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { git, mergeBase, originDefaultBranch, repoRoot } from "./git.js";
+import { currentBranch, git, mergeBase, originDefaultBranch, repoRoot } from "./git.js";
+import { targetFor } from "./baseBranch.js";
+import { repoNameOf } from "./branch.js";
 import { anyGlob } from "./glob.js";
 import { dbtPlans, type DbtPlan, type DbtTestsConfig } from "./dbt-changed.js";
-import { defaultTargetFor, loadTeam } from "./team.js";
+import { loadTeam } from "./team.js";
 
 /**
  * `aihub test changed`: the tests that belong to what this branch changed, so the agent never runs the whole suite
@@ -44,6 +46,8 @@ const JS_TEST = /\.(test|spec)\.[cm]?[jt]sx?$/i;
 const isTest = (p: string): boolean => PY_TEST.test(p) || JS_TEST.test(p) || /(^|\/)__tests__\//.test(p);
 const CONFIG = /\.(ya?ml|json|sql|toml)$/i;
 const CODE = /\.(py|[cm]?[jt]sx?)$/i;
+/** A file no test belongs to (markdown, text, images): changing only these never needs the tests again. */
+export const isDocOnly = (p: string): boolean => !isTest(p) && !CODE.test(p) && !CONFIG.test(p) && !/(^|\/)(Dockerfile|Makefile|requirements[^/]*\.txt|\.pre-commit-config\.yaml)$/i.test(p);
 const arr = (v: string | string[] | undefined): string[] => (Array.isArray(v) ? v : v ? [v] : []);
 
 const stem = (p: string): string => {
@@ -109,17 +113,19 @@ export function planTests(
     if (!any) unmapped.push(f);
   }
   const tests = [...found].map(([file, forSet]) => ({ file, for: [...forSet].sort() })).sort((a, b) => a.file.localeCompare(b.file));
-  return { tests, unmapped, commands: commandsFor(tests.map((t) => t.file), cfg.command) };
+  // a JS test written for node's own runner (node:test) runs with `node --test`, never with vitest
+  return { tests, unmapped, commands: commandsFor(tests.map((t) => t.file), cfg.command, (f) => /['"]node:test['"]/.test(read(f))) };
 }
 
 const q = (p: string) => (/[\s"']/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p);
 
-export function commandsFor(files: string[], template?: string): string[] {
+export function commandsFor(files: string[], template?: string, nodeTest: (file: string) => boolean = () => false): string[] {
   if (!files.length) return [];
   if (template) return [template.replace(/\{tests\}/g, files.map(q).join(" "))];
   const py = files.filter((f) => /\.py$/i.test(f));
-  const js = files.filter((f) => !/\.py$/i.test(f));
-  return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(js.length ? [`npx vitest run ${js.map(q).join(" ")}`] : [])];
+  const node = files.filter((f) => !/\.py$/i.test(f) && nodeTest(f));
+  const js = files.filter((f) => !/\.py$/i.test(f) && !node.includes(f));
+  return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(node.length ? [`node --test ${node.map(q).join(" ")}`] : []), ...(js.length ? [`npx vitest run ${js.map(q).join(" ")}`] : [])];
 }
 
 /** Test runners a repository's own pre-commit hook starts: aihub commit triggers it, so the agent does not run them again. */
@@ -159,15 +165,40 @@ export interface TestChangedOpts {
 }
 
 /** The branch this work targets and its merge base: --base, the team's default target for the repository, origin's default branch. */
+/**
+ * A branch cut from another feature branch (by hand: `git worktree add -b x <path> HEAD` while HEAD was someone else's
+ * branch) carries that branch's commits, so its diff against the target is that branch's work too. The fact, once per
+ * call, never a stop: "N commits of origin/<other>; the base looks like <other>". Silent for 3 commits or fewer.
+ */
+export function foreignCommits(root: string, base: string, branch: string, target: string): string | undefined {
+  const count = Number(git(root, ["rev-list", "--count", `${base}..HEAD`], { allowFail: true }).trim()) || 0;
+  if (count <= 3) return undefined;
+  const oldest = git(root, ["rev-list", "--reverse", `${base}..HEAD`], { allowFail: true }).split("\n")[0]?.trim();
+  if (!oldest) return undefined;
+  const own = new Set([`origin/${branch}`, `origin/${target}`, "origin/HEAD", "origin"]);
+  const other = git(root, ["for-each-ref", "--format=%(refname:short)", "--contains", oldest, "refs/remotes/origin"], { allowFail: true })
+    .split("\n")
+    .map((r) => r.trim())
+    .find((r) => r && !own.has(r));
+  if (!other) return undefined;
+  const shared = git(root, ["merge-base", "HEAD", other], { allowFail: true }).trim();
+  const n = shared ? Number(git(root, ["rev-list", "--count", `${base}..${shared}`], { allowFail: true }).trim()) || 0 : 0;
+  if (!n) return undefined;
+  const name = other.replace(/^origin\//, "");
+  return `note: ${n} of the ${count} commits on this branch come from ${other}, not from this work; the base looks like ${name} instead of ${target}. Only this work: a new branch from ${target} (aihub worktree open --repos <repo> --branch <new branch> --from ${target}) and cherry-pick your own commits`;
+}
+
 export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target: string; base: string; team: ReturnType<typeof loadTeam> } {
   const team = loadTeam(root);
-  let repoName = "";
+  // the target of this branch's PR, found as pr create and guidelines check find it: team.yaml, else the branch point
+  // (staging for a branch cut from staging, never main by default: that diff is the whole suite)
+  let branch = "";
   try {
-    repoName = repoClient(ctx).client.remote.repo;
+    branch = currentBranch(root);
   } catch {
-    /* no Azure DevOps remote: the target comes from origin's default branch */
+    /* detached HEAD: origin's default branch */
   }
-  const target = baseArg ?? (repoName ? defaultTargetFor(team, repoName) : undefined) ?? (originDefaultBranch(root) || "main");
+  const target = baseArg ?? (branch ? targetFor(ctx, root, branch, team, repoNameOf(root))?.target : undefined) ?? (originDefaultBranch(root) || "main");
   const base = mergeBase(root, target);
   if (!base) throw new AihubError(`no merge base with '${target}' (git fetch, or pass --base <branch>)`);
   return { target, base, team };
@@ -189,6 +220,8 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const lines: string[] = [];
   if (!o.json) {
     lines.push(`changed vs ${target} (merge base ${result.base}): ${changed.length} file(s)`);
+    const foreign = foreignCommits(root, base, git(root, ["branch", "--show-current"], { allowFail: true }).trim(), target);
+    if (foreign) lines.push(foreign);
     if (plan.tests.length) {
       lines.push(`tests to run (${plan.tests.length}):`, ...plan.tests.map((t) => `  ${t.file}  (for ${t.for.join(", ")})`));
       lines.push(...plan.commands.map((c) => `command: ${c}`));
@@ -213,6 +246,19 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const hook = testsInCommitHook(root);
   if (hook && !o.json) lines.push(`note: the repository's pre-commit hook runs tests itself (${hook}); aihub commit starts it, so do not run them again by hand`);
   const runs: LocalRun[] = [];
+  // the same tests passed before and since then only docs changed (markdown, text): not again
+  if (o.run && runnable.length) {
+    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
+    const last = branch ? localRuns(root, branch).filter((r) => r.exit === 0 && runnable.includes(r.command)).pop() : undefined;
+    if (last?.head && runnable.every((c) => localRuns(root, branch).some((r) => r.command === c && r.exit === 0 && r.head === last.head))) {
+      const since = changedFiles(root, last.head);
+      if (since.length && since.every(isDocOnly)) {
+        if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "only docs changed since the tests passed", since });
+        lines.push(`not run again: since these tests passed (${last.head.slice(0, 7)}) only docs changed (${since.slice(0, 5).join(", ")}${since.length > 5 ? ", ..." : ""})`);
+        return lines.join("\n");
+      }
+    }
+  }
   if (o.run && runnable.length) {
     // each outcome is kept on this PC (lib/localTests.ts) for aihub itself (tests.wholeSuite once per commit); never in the PR
     const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
