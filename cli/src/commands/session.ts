@@ -5,6 +5,7 @@ import { configHome } from "../lib/configHome.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import type { JobQuestion } from "../lib/jobs.js";
+import { budgetFile } from "../lib/budget.js";
 import { folderKey } from "../lib/newChat.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { answerValue } from "./jobs.js";
@@ -48,6 +49,16 @@ function readStatus(env: NodeJS.ProcessEnv, folder: string): AgentStatus | undef
   }
 }
 
+/** The budget note of the chat in `folder` (`<config home>/sessions/<key>.budget.json`), when a budget is set. */
+function readBudgetNote(env: NodeJS.ProcessEnv, folder: string): { level: string; limit: number; chatPercent?: number; monthPercent?: number; at: string } | undefined {
+  try {
+    const b = JSON.parse(readFileSync(budgetFile(env, folder), "utf8")) as { limit: number; state?: { level: string; chatPercent?: number; monthPercent?: number; at: string } };
+    return b.state ? { ...b.state, limit: b.limit } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * aihub session status --folder <dir>: what the agent of that folder is doing (working, waiting with its question, done, error).
  * aihub session answer --folder <dir> (--choice <n> | --text-file <file>): answers what it waits for, in its own session (a form
@@ -60,12 +71,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const folder = resolve(v.folder ?? ctx.cwd);
   const st = readStatus(ctx.env, folder);
   if (sub === "status") {
-    if (v.json) return void ctx.out(JSON.stringify(st ?? { schema: 1, directory: folder, state: null }));
-    if (!st) return void ctx.out("no agent status for this folder");
+    // the chat budget of the folder (no request: what the last reading of the chat noted), so the bar can show it next to the status
+    const budget = readBudgetNote(ctx.env, folder);
+    if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}) }));
+    const budgetLine = budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : [];
+    if (!st) return void ctx.out(["no agent status for this folder", ...budgetLine].join("\n"));
     const kids = (st.children ?? []).filter((k) => k.state === "running" || k.state === "waiting");
     const head = `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`;
     const lines = kids.map((k) => `  ${k.state} ${k.agent ?? "subagent"}${k.title ? ` - ${k.title}` : ""}${k.question ? `: ${k.question.text} (aihub session answer --session ${k.session})` : ""}`);
-    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines].join("\n"));
+    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...budgetLine].join("\n"));
   }
   try {
     if (!st?.session) throw new AihubError(`no agent session known for ${folder} (the opencode 2.0 plugin writes it once the agent works there)`);

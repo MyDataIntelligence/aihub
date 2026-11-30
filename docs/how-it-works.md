@@ -68,3 +68,36 @@ It is never a stop: who goes on, goes on. With an active goal (`aihub goal`) the
   prints the last 30 to 40 lines of a failed step (`--tail` for more). opencode 2.0 has no compaction threshold in tokens (only `compaction.buffer`, which depends on
   the model's window), so aihub does not change opencode's config: the new-chat suggestion at 150K is the earlier "compact at about
   150K". Pruning old tool outputs (`"compaction": { "prune": true }` in your opencode config) is your choice; aihub does not set it.
+
+## A budget per chat (% of the monthly GitHub Copilot allowance)
+
+"This chat at most 5%": `aihub budget set 5%` (or "budget 5%" in the first request), or for every chat
+`"chatBudgetPercentOfMonthlyCopilot": 5` in `<config home>/settings.json` (default off). `aihub budget` shows where the chat stands:
+
+```
+deze chat: 2,1% van je maandtegoed (21,0 van 1000 premium requests), grens 5,0% · maand: 12,1% gebruikt, reset 2026-12-01 · methode: verschil in 'used' van het Copilot-usage-endpoint sinds het begin van deze chat; ander Copilot-gebruik in die tijd telt mee
+```
+
+- **At 80%** of the limit, after a finished step (any aihub command that changes something; never after `--json`): one line in the
+  chat, `budget: {state: "warning", ...}` in a story's run state, and the folder's budget file
+  (`<config home>/sessions/<key>.budget.json`, field `state`), which `aihub session status --folder <dir> [--json]` shows for the bar
+  without a request. **At 100%**: the agent finishes the step it is in, aihub writes the handoff (`aihub handoff --new-chat`) and the agent
+  asks whether it may go on. "ga door" is `aihub budget raise` (the limit once more by the same step, 5% -> 10%); "ga door zonder
+  grens" is `aihub budget off` (for this chat). A story run then waits for the user (`waitingBy: "budget"`): the run-state plugin
+  sends no follow-up, also with an active goal.
+- **How it is measured**: the Copilot usage endpoint (`GET https://api.<host>/copilot_internal/user`, what VS Code's Copilot status
+  reads) gives the month's allowance and what is used (credits, else premium requests, else chat on a free plan). A chat's use is
+  the difference in "used" between the chat's first reading (its first aihub command; `budget set` reads at once) and now. So
+  subagents count with their chat, and so does every other Copilot use of the same account in that time (another chat, the
+  editor): the number is an upper bound for the chat, not exact. opencode 2.0's own cost of the session and its subagents
+  (plugin `aihub-session-size`, the provider's list price) is shown next to it as an estimate (1 credit = $0.01) when it is above 0,
+  and it measures when the endpoint cannot be read at that moment (credits only, against the allowance of the chat's first reading).
+- **Host and sign-in, without a new login**: the host is `AIHUB_COPILOT_USAGE_URL`, else `copilotEnterpriseHost` in the aihub
+  settings, else the host of opencode's own GitHub Copilot login, else VS Code's `github-enterprise.uris` (first entry) or
+  `github-enterprise.uri`, else github.com. The token is `AIHUB_COPILOT_TOKEN`, else `COPILOT_GITHUB_TOKEN`, else opencode's own
+  GitHub Copilot login for that host (opencode 2.0: `opencode.db`, table `credential`, read-only and in memory, needs Node 22.5+;
+  opencode 1.x: `auth.json`; opencode sends this same token to `copilot_internal/user` itself), else the GitHub CLI's sign-in
+  (`gh auth token --hostname <host>`). The token goes only into the request header: never stored, logged or printed;
+  `aihub budget` names where the host and the sign-in came from. One request per reading, kept `copilotUsageCacheSeconds` (120)
+  seconds; a failure 10 minutes. A chat is opencode 2.0's session (the `aihub-session-size` plugin); other clients: from `aihub budget set`
+  on, per folder.

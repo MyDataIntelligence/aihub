@@ -43,6 +43,10 @@ the live lines of `status --resume` (`null` outside a repository). `handoff --ne
 the line to paste into the new chat and the handoff itself. A story's run state (`.aihub-run-<id>.json`) gets
 `newChat: {at, contextTokens, costEuro, compactions, line, handoff}` when aihub suggested a new chat while its goal was active.
 
+## `aihub budget --json`
+
+`{budget: {sessionID, limit, step, off?, base?: {used, total, quota, at}, warned?, reached?, state?: {level, chatPercent?, monthPercent?, at}} | null, state: {limit, off, chatPercent?, chatUsed?, monthPercent?, usage?: {quota, total, used, resetAt, url, at, hostSource, tokenSource}, why?, since?, measuredBy?: "endpoint"|"opencode", opencodeCostUsd?, method} | null}`. `level` is `ok`, `warning`, `reached`, `off` or `unmeasured`; `aihub session status --folder <dir> --json` adds `budget: {level, limit, chatPercent?, monthPercent?, at}` when the chat of that folder has a budget (no request). A story's run state gets `budget: {state: "warning"|"reached", limit, chatPercent, monthPercent, at, line?, handoff?}`; at "reached" also `waiting: true, waitingFor: "input", waitingBy: "budget"`.
+
 ## `aihub watch events [--limit N] [--since <30s|5m|2h>] [--json]`
 
 The events that `aihub watch --pr` and `aihub watch --mine` recorded (store `$AIHUB_HOME/events`, default `~/.aihub/events`), newest first, default limit 20. `--since` needs a unit. Array of:
