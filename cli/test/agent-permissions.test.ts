@@ -99,6 +99,12 @@ describe("opencode agent permissions: everything allowed, only the dangerous ref
     expect(verdict(rules, "external_directory", "C:/Users/test-user/sets/4088/test-developers/*")).toBe("allow");
   });
 
+  it("the main agent: three hard refusals, every other block is facts and choices, done after the user's go for that action", () => {
+    const body = readFileSync(join(AGENTS, "opencode2", "aihub.md"), "utf8").replace(/\r\n/g, "\n");
+    expect(body).toContain("Refused (show the command): own force-push, push to protected branch, ACC/PRD.");
+    expect(body).toContain('Other blocks (delete, red check, unknown workspace, not your story): facts and choices, never just "not allowed"; the user\'s "push"/"ga door"/"override" does it, for that action.');
+  });
+
   it("only `git reset --hard` still asks", () => {
     for (const [f, rules] of ALL) expect(verdict(rules, "shell", "git reset --hard origin/feature/x"), f).toBe("ask");
   });
