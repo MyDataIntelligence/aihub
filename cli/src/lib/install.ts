@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync
 import { trace } from "./trace.js";
 import { configHome } from "./configHome.js";
 import { dirname, join } from "node:path";
-import { ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
+import { ensureCompactionAt150K, ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
 import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, type AgentSource, type Client } from "./clients.js";
 import { cliVersion, listFiles, packRoot, readPackFile, sha256, stamp } from "./pack.js";
 import { RETIRED_SKILLS, sweepRetired } from "./retiredSkills.js";
@@ -236,6 +236,10 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
       if (d.agents.other && Object.keys(readManifest(d.agents.other).files).length) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
     }
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [ensureSkillsPermission(env)] });
+    if (c === "opencode" && opts.global && opencodeAgentSource(env) === "opencode2") {
+      const m = subagentModels(env);
+      out.push({ client: c, dir: "compaction", results: [ensureCompactionAt150K(env, [m.orchestrator, m.cheap, m.strong])] });
+    }
     if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: installEntries(opencodePluginDir(d.skills), pluginEntries(version, opencodeAgentSource(env)), version) });
   }
   return out;
