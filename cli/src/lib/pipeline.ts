@@ -230,8 +230,8 @@ export async function pipelineRuns(ctx: Ctx, o: SelectOpts & { json?: boolean })
   ].join("\n");
 }
 
-export async function pipelineLogs(ctx: Ctx, o: { run: number; step?: string; search?: string; tail?: number; json?: boolean }): Promise<string> {
-  const { client } = repoClient(ctx);
+export async function pipelineLogs(ctx: Ctx, o: { run: number; step?: string; search?: string; tail?: number; json?: boolean; project?: string; org?: string }): Promise<string> {
+  const { client } = await runClientFor(ctx, o);
   const t = await client.get<{ records?: TimelineRecord[] }>(`build/builds/${o.run}/timeline`);
   const tasks = (t.records ?? []).filter((r) => r.type === "Task" && r.log?.id);
   const rank = (r: TimelineRecord) => (r.result === "failed" ? 0 : r.result === "canceled" ? 1 : 2);
@@ -261,6 +261,26 @@ export async function pipelineLogs(ctx: Ctx, o: { run: number; step?: string; se
 }
 
 /** A run id from a number or a build link (`...?buildId=123`, `.../results?buildId=123&view=logs`). */
+/** Organisation and project of a run link (dev.azure.com/<org>/<project>/_build/... or <org>.visualstudio.com/<project>/_build/...); empty for an id. */
+export function runLinkPlace(s: string): { org?: string; project?: string } {
+  const m = /^https?:\/\/(?:dev\.azure\.com\/([^/]+)|([^./]+)\.visualstudio\.com)\/([^/]+)\/_build/i.exec(s.trim());
+  return m ? { org: decodeURIComponent(m[1] ?? m[2]), project: decodeURIComponent(m[3]) } : {};
+}
+
+/**
+ * The client for one run: its own project (a run link from another project, or --project) without a repository; else the
+ * repository of this folder. Outside a repository without either: what to pass instead of "not a git repository".
+ */
+async function runClientFor(ctx: Ctx, o: { project?: string; org?: string }): Promise<{ client: AdoClient; root?: string }> {
+  if (o.project) return { client: await (await import("./pipelineView.js")).runClient(ctx, { project: o.project, org: o.org }) };
+  try {
+    return repoClient(ctx);
+  } catch (e) {
+    if (!/not a git repository/i.test((e as Error).message)) throw e;
+    throw new AihubError("this folder is no repository: pass the run link (it names the project) or --project <name> [--org <org>], or run it in the repository");
+  }
+}
+
 export function parseRunRef(s: string): number {
   const m = /^\d+$/.test(s.trim()) ? s.trim() : /[?&]buildId=(\d+)/.exec(s)?.[1];
   const n = Number(m);
@@ -293,12 +313,12 @@ export function errorLines(log: string, max = 3): string[] {
  * the branch, whether it is protected and how many runs in a row are red. These are facts for the reader, never an order to
  * stop: the user decides whether the work goes on.
  */
-export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number; json?: boolean }, protectedPatterns: string[] = []): Promise<string> {
-  const { client, root } = repoClient(ctx);
+export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number; json?: boolean; project?: string; org?: string }, protectedPatterns: string[] = []): Promise<string> {
+  const { client, root } = o.run ? await runClientFor(ctx, o) : repoClient(ctx);
   let build: Build | undefined;
   if (o.run) build = await client.get<Build>(`build/builds/${parseRunRef(o.run)}`);
   else {
-    const { builds } = await selectBuilds(client, root, {});
+    const { builds } = await selectBuilds(client, root!, {});
     build = builds.find((b) => b.status === "completed" && b.result === "failed");
     if (!build) return "no failed run on this branch";
   }
@@ -314,7 +334,7 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   const rounds = red || 1;
   const head = `run ${build.id} ${stateOf(build)} on ${branch || "(unknown branch)"}; protected: ${isProt ? "yes" : "no"}; red runs in a row: ${rounds}`;
   const note = isProt ? "note: protected branch; a fix goes through a pull request from a topic branch." : "";
-  const logs = await pipelineLogs(ctx, { run: build.id, tail: o.tail });
+  const logs = await pipelineLogs(ctx, { run: build.id, tail: o.tail, project: o.project, org: o.org });
   // the cause in the words of the log, first: quote it, do not paraphrase it
   const errors = errorLines(logs);
   if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, errors, logs });
@@ -405,7 +425,7 @@ export async function pipelineRunMany(ctx: Ctx, o: { names: string[]; branch?: s
 
 /** Re-runs the failed stage(s) of a finished run (or the named one); a run without stages is queued again as a new run. */
 export async function pipelineRetry(ctx: Ctx, o: { run: number; stage?: string; json?: boolean; project?: string; org?: string }): Promise<string> {
-  const client = o.project ? await (await import("./pipelineView.js")).runClient(ctx, { project: o.project, org: o.org }) : repoClient(ctx).client;
+  const { client } = await runClientFor(ctx, o);
   const t = await client.get<{ records?: (TimelineRecord & { identifier?: string })[] }>(`build/builds/${o.run}/timeline`);
   const stages = (t.records ?? []).filter((r) => r.type === "Stage");
   if (!stages.length) {

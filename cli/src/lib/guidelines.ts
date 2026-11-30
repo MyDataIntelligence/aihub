@@ -6,6 +6,7 @@ import { chooseTarget } from "./branch.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, repoRoot } from "./git.js";
+import { aihubDir, ensureDir } from "./aihubDir.js";
 import { loadTeam, TEAM_FILE, type TeamConfig } from "./team.js";
 import { builtinGuidelines, builtinRuffConfig, builtinSettings } from "./builtinGuidelines.js";
 
@@ -865,7 +866,7 @@ export interface CheckResult {
   codeRules: CodeRules;
 }
 
-export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boolean }): Promise<{ text: string; code: number }> {
+export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boolean; full?: boolean }): Promise<{ text: string; code: number; mergeBase: string }> {
   const root = repoRoot(ctx.cwd);
   const branch = (() => {
     try {
@@ -923,7 +924,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const notes = [...codeNotes(root, { files: present, added: lines, newFiles, base: mb, rules: codeRules }), ...ruleCheckNotes(root, collected?.rules ?? [], present, lines, newFiles)];
   const res: CheckResult = { base: target, baseReason: reason, files, findings, skipped, rules, notes, codeRules };
   const code = findings.length ? 1 : 0;
-  if (o.json) return { text: JSON.stringify(res), code };
+  if (o.json) return { text: JSON.stringify(res), code, mergeBase: mb };
   const out: string[] = [`${files.length} changed file(s) against ${target} (${reason}).`];
   if (findings.length) {
     out.push(`${findings.length} violation(s) on changed lines:`);
@@ -935,8 +936,37 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
     for (const n of notes) out.push(`- ${n.source}: ${n.file}${n.line ? `:${n.line}` : ""}: ${n.message}`);
   }
   if (rules.length) {
-    out.push("Check the changed lines against these rules yourself:");
-    for (const r of rules) out.push(`- ${r.text} (${r.source})`);
+    // the same rules in full once per session (8 hours): after that one line, so ten checks do not put them in the context ten times
+    const shown = rulesShown(root, rules, ctx.now?.() ?? Date.now(), !!o.full);
+    if (shown) out.push(`Check the changed lines against the same ${rules.length} rules as before (all of them again: aihub guidelines check --full).`);
+    else {
+      out.push("Check the changed lines against these rules yourself:");
+      for (const r of rules) out.push(`- ${r.text} (${r.source})`);
+    }
   }
-  return { text: out.join("\n"), code };
+  return { text: out.join("\n"), code, mergeBase: mb };
+}
+
+const RULES_SESSION_MS = 8 * 60 * 60 * 1000;
+
+/** True when this worktree printed the same rules within the session; else it records them as printed now. */
+function rulesShown(root: string, rules: GuidelineRule[], now: number, full: boolean): boolean {
+  const key = rules.map((r) => `${r.text}\u0000${r.source}`).join("\n");
+  try {
+    const file = aihubDir(root, "guidelines-shown.json");
+    let seen: Record<string, { key: string; at: number }> = {};
+    try {
+      seen = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      /* first check here */
+    }
+    const last = seen[root];
+    if (!full && last?.key === key && now - last.at < RULES_SESSION_MS) return true;
+    seen[root] = { key, at: now };
+    ensureDir(dirname(file));
+    writeFileSync(file, JSON.stringify(seen), "utf8");
+  } catch {
+    /* no git dir to remember it in: print them */
+  }
+  return false;
 }

@@ -115,6 +115,21 @@ describe("aihub test changed", () => {
     expect(r.out).toContain("no test found for: src/orders/brand_new.py");
   });
 
+  it("without a target in team.yaml the base is the branch point (staging), not main: only this branch's own change", async () => {
+    const dir = repo("repositories:\n  - name: test-repo\n");
+    sh(dir, ["checkout", "-b", "staging", "main"]);
+    write(dir, "src/orders/other.py", "def o(): return 2\n");
+    sh(dir, ["commit", "-am", "feat: other on staging"]);
+    sh(dir, ["push", "origin", "staging"]);
+    sh(dir, ["checkout", "-b", "feature/6-y", "origin/staging"]);
+    write(dir, "src/orders/discount.py", "def d(): return 3\n");
+    sh(dir, ["commit", "-am", "feat: change discount"]);
+    const r = await run(dir, ["changed", "--json"]);
+    const j = JSON.parse(r.out);
+    expect(j.baseRef).toBe("staging");
+    expect(j.tests.map((t: any) => t.file)).toEqual(["tests/unit/test_discount.py"]);
+  });
+
   it("--json and --base", async () => {
     const dir = repo();
     write(dir, "src/orders/other.py", "def o(): return 3\n");

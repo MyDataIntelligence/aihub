@@ -23,7 +23,7 @@ import {
   git,
 } from "./git.js";
 import { resolvePrTemplate } from "./prTemplate.js";
-import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, checkDescriptionLength, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
+import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, splitOverflow, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes } from "./notes.js";
 import { loadTeam, readUtf8 } from "./team.js";
 import { prTitle } from "./prTitle.js";
@@ -149,6 +149,12 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   if (note) summary = [summary, note].filter(Boolean).join("; ");
   const warn = impactWarning(root, mergeBase(root, target), team, description);
   if (warn) summary = [summary, warn].filter(Boolean).join("; ");
+  // over the Azure DevOps cap: shortened, the rest goes to one PR comment once the PR exists
+  const lang = teamLanguage(team, tpl?.content);
+  const fit = splitOverflow(description, lang);
+  description = fit.description;
+  const postRest = async (id: number) => (fit.overflow ? `description over 4000 characters, the rest is in a PR comment: ${await (await import("./prGold.js")).postOverflow(client, id, fit.overflow, lang)}` : undefined);
+  if (fit.overflow && o.dryRun) summary = [summary, "description over 4000 characters: the rest would go to a PR comment"].join("; ");
 
   if (o.dryRun) {
     return o.json
@@ -161,6 +167,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     if (o.title) upd.title = o.title;
     if (o.draft !== undefined) upd.isDraft = o.draft;
     await client.patch(`${client.repoPath()}/pullrequests/${existing.pullRequestId}`, upd);
+    const rest = await postRest(existing.pullRequestId);
+    if (rest) summary = [summary, rest].join("; ");
     return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", summary, requiredEmpty }, `PR !${existing.pullRequestId} updated`, client, summary);
   }
 
@@ -175,7 +183,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   });
   // the story link: Azure DevOps can drop it when several PRs link the same story at once (--all-repos); checked, else added
   const linkNote = wi ? await ensureStoryLink(client, created, wi, ctx.sleep) : undefined;
-  const after = [...(linkNote ? [linkNote] : []), ...(await runAfterCreate(ctx, team, created.pullRequestId, wi, target))];
+  const rest = await postRest(created.pullRequestId);
+  const after = [...(linkNote ? [linkNote] : []), ...(rest ? [rest] : []), ...(await runAfterCreate(ctx, team, created.pullRequestId, wi, target))];
   return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after, requiredEmpty }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : ""));
 }
 
@@ -338,9 +347,11 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   if (changed.length) {
     // the block of the target's branch template stays last, also in a PR made before this rule (it gets its marker now)
     description = tplOfTarget?.blockHeadings?.length ? markLast(description, tplOfTarget.blockHeadings) : keepMarkedLast(description);
-    checkDescriptionLength(description);
-    patch.description = description;
   }
+  // over the Azure DevOps cap: shortened, the rest goes to one PR comment (posted after the patch)
+  const lang = teamLanguage(loadTeam(root), tplOfTarget?.content, description);
+  const fit = changed.length ? splitOverflow(description, lang) : { description };
+  if (changed.length) patch.description = fit.description;
   if (o.title) (patch.title = o.title), changed.push("title");
   if (o.draft !== undefined) (patch.isDraft = o.draft), changed.push(o.draft ? "draft" : "ready");
   if (o.target) (patch.targetRefName = branchRef(o.target)), changed.push(`target ${shortBranch(branchRef(o.target))}`);
@@ -348,6 +359,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   if (!changed.length) throw new AihubError("nothing to update: pass --body-file, --section, --title, --draft or --target");
 
   await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
+  if (fit.overflow) changed.push(`description over 4000 characters, the rest is in a PR comment: ${await (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang)}`);
   const url = client.prUrl(pr.pullRequestId);
   return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed }) : `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})`;
 }

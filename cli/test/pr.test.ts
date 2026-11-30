@@ -199,13 +199,33 @@ describe("aihub pr update", () => {
     expect(lines[0]).toContain("PR !42 updated");
   });
 
-  it("rejects oversized evidence before patching the pull request", async () => {
+  it("shortens a description over 4000 characters and puts the rest in one PR comment, replaced on the next update", async () => {
     const { dir } = setup();
-    const { fn, calls } = fakeFetch([{ match: /pullrequests\/42/, respond: () => ({ body: existing }) }]);
-    const { ctx, errs } = ctxFor(dir, fn);
-    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", "x".repeat(4000)], ctx)).toBe(1);
-    expect(errs.join(" ")).toMatch(/exceeds 4000/);
-    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+    const long = Array.from({ length: 120 }, (_, i) => `- Stap ${i}: de selector kiest model ${i} en de run is groen.`).join("\n");
+    let thread: any;
+    const { fn, calls } = fakeFetch([
+      { match: /pullrequests\/42\/threads/, respond: () => ({ body: { value: thread ? [thread] : [] } }) },
+      { method: "POST", match: /pullrequests\/42\/threads/, respond: (c) => ((thread = { id: 7, comments: [{ id: 1, content: c.body.comments[0].content }] }), { body: { id: 7 } }) },
+      { method: "PATCH", match: /pullrequests\/42\/threads\/7\/comments\/1/, respond: () => ({ body: {} }) },
+      { match: /pullrequests\/42/, respond: () => ({ body: existing }) },
+      { method: "PATCH", match: /pullrequests\/42\?/, respond: () => ({ body: {} }) },
+    ]);
+    const { ctx, lines, errs } = ctxFor(dir, fn);
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", long], ctx)).toBe(0);
+    expect(errs).toEqual([]);
+    const desc: string = calls.find((c) => c.method === "PATCH" && /pullrequests\/42\?/.test(c.url))!.body.description;
+    expect(desc.length).toBeLessThanOrEqual(4000);
+    expect(desc).toContain("Eerste.");
+    expect(desc).toContain('_(Vervolg in de PR-comment "Volledige beschrijving".)_');
+    const posted: string = calls.find((c) => c.method === "POST")!.body.comments[0].content;
+    expect(posted.startsWith("**Volledige beschrijving**\n\n## Tests\n\n")).toBe(true);
+    // nothing lost: what stayed plus what moved is the whole section
+    for (const l of long.split("\n")) expect(desc.includes(l) || posted.includes(l)).toBe(true);
+    expect(lines[0]).toMatch(/the rest is in a PR comment: .*discussionId=7/);
+
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", long + "\n- Nog een stap."], ctx)).toBe(0);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    expect(calls.find((c) => /threads\/7\/comments\/1/.test(c.url))!.body.content).toContain("- Nog een stap.");
   });
 
   it("rejects an update without changes", async () => {

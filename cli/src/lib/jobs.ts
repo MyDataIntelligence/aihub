@@ -3,7 +3,8 @@ import { cpus, freemem } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
-import { stateFile } from "./e2e/state.js";
+import { storySetFolder } from "./e2e/state.js";
+import { currentBranch, workItemFromBranch } from "./git.js";
 import { AihubError } from "./errors.js";
 import { renameInPlace, withFileLock } from "./fileLock.js";
 
@@ -12,8 +13,9 @@ import { renameInPlace, withFileLock } from "./fileLock.js";
  * the last line of progress and what is still to do. One small JSON file per job in one folder, so subagents that write
  * at the same time never touch the same file; `list` merges them into one compact table (tokens: the board is read often).
  *
- * The folder sits next to the run state of the story (`.aihub-jobs-<id>/` beside `.aihub-run-<id>.json`, which the bar
- * already watches), or under <config home>/jobs/<name>/ for a board without a story.
+ * The folder of a story's board is the same from every folder on this PC: `.aihub-jobs-<id>/` in the story's set folder
+ * (beside `.aihub-run-<id>.json`, which the bar already watches), else <config home>/stories/.aihub-jobs-<id>/; a board without a
+ * story is <config home>/jobs/<name>/. So a subagent in another folder (a worktree, the home folder) sees the same board.
  *
  * A job with a key (`repo:<name>`, `pr:<id>`, `workitem:<id>`) holds that key while it runs: a second job on the same key
  * stays queued with the reason. The brakes are here, in the CLI, not in the agent text: free memory, busy cores and a
@@ -110,16 +112,53 @@ export interface Board {
 
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80);
 
-/** The board of a story (`--id`) or a named board (`--board`); AIHUB_BOARD is the default for both. */
-export function boardFor(ctx: Ctx, o: { id?: string; board?: string }): Board {
-  const ref = o.id ?? o.board ?? ctx.env.AIHUB_BOARD;
-  if (!ref) throw new AihubError("which board? --id <story> or --board <name> (or set AIHUB_BOARD)");
-  const story = /^(?:AB#)?(\d+)$/i.exec(ref.trim());
-  if (story && !o.board) {
-    const run = stateFile(ctx, Number(story[1]), "run");
-    return { dir: join(dirname(run), `.aihub-jobs-${story[1]}`), label: `story ${story[1]}` };
+/** The board of the last `aihub jobs add` on this PC: the default for a subagent that was given no board. */
+const lastBoardFile = (ctx: Ctx) => join(configHome(ctx.env), "jobs", "last-board");
+
+export function rememberBoard(ctx: Ctx, ref: string): void {
+  const file = lastBoardFile(ctx);
+  try {
+    if (existsSync(file) && readFileSync(file, "utf8").trim() === ref) return;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${ref}\n`, "utf8");
+  } catch {
+    /* only a default for later */
   }
-  return { dir: join(configHome(ctx.env), "jobs", safe(ref)), label: ref };
+}
+
+/** No --id/--board: AIHUB_BOARD, else the story of this branch when its board has jobs, else the board of the last `jobs add`. */
+function defaultBoardRef(ctx: Ctx): { id?: string; board?: string } | undefined {
+  if (ctx.env.AIHUB_BOARD?.trim()) return { id: ctx.env.AIHUB_BOARD.trim() };
+  try {
+    const story = workItemFromBranch(currentBranch(ctx.cwd));
+    if (story && existsSync(boardFor(ctx, { id: String(story) }).dir)) return { id: String(story) };
+  } catch {
+    /* not in a git repository: the last board */
+  }
+  try {
+    const last = readFileSync(lastBoardFile(ctx), "utf8").trim();
+    if (last) return /^(?:AB#)?\d+$/i.test(last) ? { id: last } : { board: last };
+  } catch {
+    /* no board yet */
+  }
+  return undefined;
+}
+
+/**
+ * The board of a story (`--id`) or a named board (`--board`), the same from every folder; without either the default board
+ * (AIHUB_BOARD, the story of this branch, the last board a job was added to).
+ */
+export function boardFor(ctx: Ctx, o: { id?: string; board?: string }): Board {
+  const ref = o.id || o.board ? o : defaultBoardRef(ctx);
+  if (!ref) throw new AihubError("no board yet: the orchestrator adds the jobs first (aihub jobs add --id <story> --task \"...\"); a subagent reports this to its orchestrator and never asks the user for a board or job id");
+  const name = (ref.id ?? ref.board) as string;
+  const story = /^(?:AB#)?(\d+)$/i.exec(name.trim());
+  if (story && !ref.board) {
+    const id = Number(story[1]);
+    const dir = storySetFolder(ctx, id) ?? join(configHome(ctx.env), "stories");
+    return { dir: join(dir, `.aihub-jobs-${id}`), label: `story ${id}` };
+  }
+  return { dir: join(configHome(ctx.env), "jobs", safe(name)), label: name };
 }
 
 const jobFile = (b: Board, id: string) => join(b.dir, `${safe(id)}.json`);
@@ -350,11 +389,11 @@ function ownerCheck(b: Board, id: string, old: Job, by: string | undefined): voi
  * A failed job with a model limit in its reason or result throttles the board for 10 minutes.
  */
 export function setState(b: Board, id: string, state: JobState | undefined, o: UpdateOpts, now: number, m: Machine = thisMachine()): Change {
-  if (!readJob(b, id)) throw new AihubError(`no job ${id} on the board ${b.label} (aihub jobs list shows them)`);
+  if (!readJob(b, id)) throw new AihubError(`no job ${id} on the board ${b.label} (aihub jobs list shows them; a subagent reports this to its orchestrator, never to the user)`);
   // read, change and write as one step: a heartbeat, an answer and the subagent itself never overwrite each other
   return withFileLock(jobLock(b, id), `job ${id} on the board ${b.label}`, () => {
     const old = readJob(b, id);
-    if (!old) throw new AihubError(`no job ${id} on the board ${b.label} (aihub jobs list shows them)`);
+    if (!old) throw new AihubError(`no job ${id} on the board ${b.label} (aihub jobs list shows them; a subagent reports this to its orchestrator, never to the user)`);
     ownerCheck(b, id, old, o.by);
     const rev = old.rev ?? 0;
     if (o.rev !== undefined && o.rev !== rev) {

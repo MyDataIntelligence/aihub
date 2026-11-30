@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync
 import { trace } from "./trace.js";
 import { configHome } from "./configHome.js";
 import { dirname, join } from "node:path";
-import { ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
-import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, type AgentSource, type Client } from "./clients.js";
+import { configFile, ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
+import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, opencodeHasCopilotLogin, type AgentSource, type Client } from "./clients.js";
 import { cliVersion, listFiles, packRoot, readPackFile, sha256, stamp } from "./pack.js";
 import { RETIRED_SKILLS, sweepRetired } from "./retiredSkills.js";
 
@@ -149,12 +149,30 @@ const opencodePluginDir = (skillsDir: string) => join(dirname(skillsDir), "plugi
  * The models of the aihub agents: orchestrator (the main `aihub` agent; default the strong model), cheap (most subagents) and
  * strong (a red pipeline, a second try). AIHUB_MODEL_ORCHESTRATOR, AIHUB_MODEL_CHEAP and AIHUB_MODEL_STRONG, else
  * `subagentModels: { orchestrator, cheap, strong }` in <config home>/settings.json. Not set: the agent uses the model of the chat
- * (opencode's own default), so a colleague with another provider needs no setting. A flex-tier model is never used.
+ * (opencode's own default), except cheap with GitHub Copilot as opencode's provider: then Luna (COPILOT_CHEAP_MODEL). A flex-tier
+ * model is never used.
  */
 export type ModelTier = "orchestrator" | "cheap" | "strong";
 export const isFlexModel = (m: string): boolean => /(^|[^a-z])flex([^a-z]|$)/i.test(m);
+export const COPILOT_CHEAP_MODEL = "github-copilot/gpt-6-luna";
 
-export function subagentModels(env: NodeJS.ProcessEnv): Partial<Record<ModelTier, string>> & { refused?: string[] } {
+/** The `model` in opencode's global config (provider/model), if one is set. */
+export function opencodeChatModel(env: NodeJS.ProcessEnv): string | undefined {
+  try {
+    const text = readFileSync(configFile(env), "utf8");
+    let m: unknown;
+    try {
+      m = (JSON.parse(text) as { model?: unknown }).model;
+    } catch {
+      m = /^\s{0,4}"model"\s*:\s*"([^"]+)"/m.exec(text)?.[1]; // opencode.jsonc with comments
+    }
+    return typeof m === "string" && m.trim() ? m.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function subagentModels(env: NodeJS.ProcessEnv): Partial<Record<ModelTier, string>> & { refused?: string[]; cheapIsCopilotDefault?: boolean; chat?: string } {
   let file: { orchestrator?: unknown; cheap?: unknown; strong?: unknown } = {};
   try {
     file = (JSON.parse(readFileSync(join(configHome(env), "settings.json"), "utf8")) as { subagentModels?: typeof file }).subagentModels ?? {};
@@ -167,10 +185,15 @@ export function subagentModels(env: NodeJS.ProcessEnv): Partial<Record<ModelTier
     if (isFlexModel(v)) return void refused.push(v.trim());
     return v.trim();
   };
-  const cheap = pick(env.AIHUB_MODEL_CHEAP) ?? pick(file.cheap);
+  const own = pick(env.AIHUB_MODEL_CHEAP) ?? pick(file.cheap);
   const strong = pick(env.AIHUB_MODEL_STRONG) ?? pick(file.strong);
   const orchestrator = pick(env.AIHUB_MODEL_ORCHESTRATOR) ?? pick(file.orchestrator) ?? strong;
-  return { orchestrator, cheap, strong, ...(refused.length ? { refused } : {}) };
+  // without a cheap model of the user's own, every subagent would follow the chat's (expensive) model: with GitHub Copilot use Luna
+  const chat = opencodeChatModel(env);
+  const provider = chat ? /^(github-copilot(?:-enterprise)?)\//.exec(chat)?.[1] : opencodeHasCopilotLogin(env) ? "github-copilot" : undefined;
+  const copilot = !own && !!provider;
+  const cheap = own ?? (provider ? COPILOT_CHEAP_MODEL.replace(/^github-copilot/, provider) : undefined);
+  return { orchestrator, cheap, strong, ...(copilot ? { cheapIsCopilotDefault: true } : {}), ...(chat ? { chat } : {}), ...(refused.length ? { refused } : {}) };
 }
 
 /** An agent file's `model: "{{aihub.model.orchestrator|cheap|strong}}"` line: the configured model, or no line at all. */
