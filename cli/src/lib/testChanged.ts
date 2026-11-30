@@ -113,17 +113,19 @@ export function planTests(
     if (!any) unmapped.push(f);
   }
   const tests = [...found].map(([file, forSet]) => ({ file, for: [...forSet].sort() })).sort((a, b) => a.file.localeCompare(b.file));
-  return { tests, unmapped, commands: commandsFor(tests.map((t) => t.file), cfg.command) };
+  // a JS test written for node's own runner (node:test) runs with `node --test`, never with vitest
+  return { tests, unmapped, commands: commandsFor(tests.map((t) => t.file), cfg.command, (f) => /['"]node:test['"]/.test(read(f))) };
 }
 
 const q = (p: string) => (/[\s"']/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p);
 
-export function commandsFor(files: string[], template?: string): string[] {
+export function commandsFor(files: string[], template?: string, nodeTest: (file: string) => boolean = () => false): string[] {
   if (!files.length) return [];
   if (template) return [template.replace(/\{tests\}/g, files.map(q).join(" "))];
   const py = files.filter((f) => /\.py$/i.test(f));
-  const js = files.filter((f) => !/\.py$/i.test(f));
-  return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(js.length ? [`npx vitest run ${js.map(q).join(" ")}`] : [])];
+  const node = files.filter((f) => !/\.py$/i.test(f) && nodeTest(f));
+  const js = files.filter((f) => !/\.py$/i.test(f) && !node.includes(f));
+  return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(node.length ? [`node --test ${node.map(q).join(" ")}`] : []), ...(js.length ? [`npx vitest run ${js.map(q).join(" ")}`] : [])];
 }
 
 /** Test runners a repository's own pre-commit hook starts: aihub commit triggers it, so the agent does not run them again. */
