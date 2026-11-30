@@ -26,8 +26,8 @@ Done is done only when everything below is true. If something is not true, say s
 1. Acceptance criteria: every criterion is testable and has How tested and Proof.
    - A vague criterion ("fast", "good")? Sharpen it with the most literal reading and put that assumption in the PR; show it to me only when two readings lead to different work.
    - How tested or Proof missing, or no criteria: propose them with /story-criteria {{story.id}} and build on that proposal (put it in the PR).
-2. A test per criterion: a unit or integration test{{#if fabric}}, a Fabric run in {{workspace}}{{/if}}, or a data check with a query and the
-   expected outcome. No criterion without a test.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
+2. Functional proof per criterion: a run{{#if fabric}} (a Fabric run in {{workspace}}){{/if}}, a data check with a query and the expected outcome,
+   or a Robot test where the story asks for one. A unit test only when the user or the story asks for it; never more test than code. No criterion without proof.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
 3. Run only the targeted tests (the files and models you touch), never the whole suite: `aihub test changed --run`.
 4. Guidelines: before your first edit `aihub guidelines show --paths <files you change>`, and before every commit, push or PR `aihub guidelines check`. Fix what it lists yourself. A violation that stays goes in the PR as an open point, in one plain sentence.
    Commit with aihub, small, with the story number in the message: `aihub commit --type <type> --subject "<what>" --push`.

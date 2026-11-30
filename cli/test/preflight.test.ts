@@ -684,6 +684,10 @@ process.exit(1);`;
     const r = await pf(w.consumer, []);
     expect(r.code).toBe(1);
     expect(r.errs.join("\n")).toContain("aihub preflight steps --job <path> [--source <repo>]");
+    // asked again: one short line that it is the same answer, not the whole proposal again
+    const again = await pf(w.consumer, []);
+    expect(again.code).toBe(1);
+    expect(again.errs.join("\n")).toMatch(/^aihub: team\.yaml has no preflight block yet \(said 2x since \d\d:\d\d\): running it again gives the same answer; fill it once \(see the first time\) or go on without `aihub preflight`$/);
     const s = await pf(w.consumer, ["steps", "--job", "cicd/deploy.yaml", "--source", "shared-templates", "--json"]);
     expect(s.code).toBe(0);
     expect(s.json.steps.map((x: any) => [x.name, x.level, x.runnable])).toContainEqual(["Validate configs", "unknown", true]);
