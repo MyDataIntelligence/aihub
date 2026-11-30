@@ -54,6 +54,7 @@ describe("aihub doctor", () => {
     expect(by(ok, "skills:opencode").status).toBe("OK");
     expect(by(ok, "skills:codex").status).toBe("FIX");
     expect(ok.checks.find((c) => c.name === "team:language")).toBeUndefined(); // init wrote language: en
+    expect(ok.checks.find((c) => c.name === "guidelines-builtin")).toBeUndefined(); // init wrote guidelines.builtin
 
     // a team.yaml without a language: English is used, and doctor says so with the fix
     const teamFile = join(dir, ".agents/skills/_shared/references/team.yaml");
@@ -68,6 +69,7 @@ describe("aihub doctor", () => {
     const bad = (await doctor(dir, env)).report;
     expect(by(bad, "team.yaml").status).toBe("FIX");
     expect(by(bad, "team.yaml").detail).toContain("missing azureDevOps.organization");
+    expect(by(bad, "guidelines-builtin").detail).toContain("tip: aihub ships a generic guidelines set"); // a team.yaml without the key: off, one tip
     // a copy older than the CLI is flagged as stale
     const skill = join(h, ".config", "opencode", "skills", "start-here", "SKILL.md");
     const { readFileSync, writeFileSync } = await import("node:fs");

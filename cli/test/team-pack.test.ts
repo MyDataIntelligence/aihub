@@ -67,7 +67,8 @@ describe("aihub init uses team-pack as its only source", () => {
     expect(team).toMatch(/organization: ferron-org\s+# Azure DevOps organization/); // the explanations stay
     const parsed = parse(team);
     expect(parsed.repositories[0]).toMatchObject({ name: "test-repo", defaultTarget: "main" });
-    expect(parsed.guidelines).toBeUndefined();
+    expect(parsed.guidelines.files).toBeUndefined(); // the example file is not copied
+    expect(parsed.guidelines.builtin.enabled).toBe(true); // a new team gets the builtin set
     expect(parsed.pipelines).toBeUndefined();
     expect(existsSync(join(dir, ".github", "prompts"))).toBe(false); // slash commands only with --into-repo
 
