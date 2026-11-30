@@ -109,6 +109,28 @@ describe("pipeline runs/logs/run", () => {
     expect(lines.join("\n")).toContain("checkout ok");
   });
 
+  it("logs of a run link from another project, outside every repository: the link names organisation and project", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const home = mkdtempSync(join(tmpdir(), "aihub-no-repo-"));
+    const f = fakeFetch(routes([[]]).routes);
+    const { ctx, lines, errs } = ctxFor(home, f.fn);
+    const link = "https://dev.azure.com/other-org/other-project/_build/results?buildId=12&view=logs";
+    const first = await main(["pipeline", "logs", "--run", link, "--tail", "2"], ctx, commands);
+    expect(errs).toEqual([]);
+    expect(first).toBe(0);
+    expect(lines.join("\n")).toContain(">> ##[error]Bash exited with code 1");
+    expect(f.calls.every((c) => c.url.includes("/other-org/other-project/_apis/"))).toBe(true);
+    const failed = await main(["pipeline", "logs", "--failed", "--run", link], ctx, commands);
+    expect(errs).toEqual([]);
+    expect(failed).toBe(0);
+    expect(f.calls.every((c) => c.url.includes("/other-org/other-project/_apis/"))).toBe(true);
+    // a bare id outside a repository: what to pass instead of "not a git repository"
+    expect(await main(["pipeline", "logs", "--run", "12"], ctx, commands)).toBe(1);
+    expect(errs.join("\n")).toContain("this folder is no repository: pass the run link (it names the project) or --project <name>");
+  });
+
   it("queues a run with parameters from a file", async () => {
     const r = routes([[]]);
     r.routes.push({ method: "POST", match: /build\/builds\?/, respond: () => ({ body: { id: 99 } }) });
