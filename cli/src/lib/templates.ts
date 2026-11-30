@@ -196,7 +196,12 @@ export function headingsMatch(a: string, b: string): boolean {
   const y = normHeading(b);
   if (!x || !y) return false;
   if (x === y) return true;
-  return Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x));
+  // the short form of a heading is its first whole words ("Beschrijving" for "Beschrijving van de wijziging"); a word inside
+  // another word never matches ("Integratietests voor featurebranches" is not "Tests")
+  const words = (h: string) => h.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\(.*?\)/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+  const [wa, wb] = [words(a), words(b)];
+  const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+  return short.length > 0 && short.every((w, i) => w === long[i]);
 }
 
 export type CodeKind = "story" | "commits" | "linked";

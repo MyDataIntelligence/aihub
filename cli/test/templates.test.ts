@@ -3,6 +3,7 @@ import {
   codeKindOf,
   compose,
   editSection,
+  headingsMatch,
   mergeSections,
   parseSections,
   resolveTemplate,
@@ -147,6 +148,9 @@ describe("compose", () => {
       code: {},
     });
     expect(r.text).toBe("## Wijzigingen (optioneel)\n\nA\n\n## Beschrijving van de wijziging\n\nB\n");
+    // a word inside another word is not the same heading: a new section never replaces the team's Tests
+    expect(headingsMatch("Integratietests voor featurebranches", "Tests")).toBe(false);
+    expect(headingsMatch("Beschrijving", "Beschrijving van de wijziging")).toBe(true);
   });
 
   it("puts free text without headings in the first non-code section and keeps unknown sections", () => {
