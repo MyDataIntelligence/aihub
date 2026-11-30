@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.5
+
+- The opencode 2.0 plugin also records the chat's goal (`/goal`) from a goal message admitted through the chat's inbox (`session.inbox.enqueued`), not only from a `session.synthetic` event: `aihub goal show|check` print it in both cases (#607).
+
 ## 2.0.4
 
 - `aihub goal show|check` print the opencode chat's own goal (`/goal`) when there is no aihub goal: "opencode goal: <text>, active since <time>, last follow-up <time>" (`--json`: `opencodeGoal`). The opencode 2.0 plugin `aihub-agent-status` records it in the folder's status file from opencode's goal message (`metadata.source: "goal"`); opencode does not say when a goal is reached or cleared, so aihub never says "reached" (#602).
