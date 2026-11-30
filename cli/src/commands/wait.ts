@@ -155,7 +155,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   };
   const results = await Promise.all(
     todo.map(async (t) => {
-      const r = await waitOne(wctx, t, { maxMs, intervalMs, until, stop: () => stopped });
+      let r: Result;
+      try {
+        r = await waitOne(wctx, t, { maxMs, intervalMs, until, stop: () => stopped });
+      } catch (e) {
+        // one pull request this account cannot read (another project, no access) never stops the wait for the others
+        if (t.kind !== "pr" || !(await import("../lib/crossRepo.js")).cannotRead(e)) throw e;
+        ctx.err(`warning: PR !${t.pr}${t.repo ? ` (${t.repo})` : ""} cannot be read (another project or no access): skipped`);
+        return { what: `PR !${t.pr}`, reason: "stopped" as const, message: "", failed: false };
+      }
       if (r.reason === "timeout" || r.reason === "stopped") return r;
       if (stopped) return { ...r, reason: "stopped" as const };
       answered.push(r);
@@ -187,7 +195,9 @@ async function storyThings(ctx: Ctx, ref: string): Promise<Thing[]> {
   const { storyPrs } = await import("../lib/crossRepo.js");
   const { boardFor, readJobs } = await import("../lib/jobs.js");
   const { client } = repoClient(ctx);
-  const prs = (await storyPrs(client, story)).filter((p) => p.status === "active");
+  const unreachable: number[] = [];
+  const prs = (await storyPrs(client, story, { unreachable })).filter((p) => p.status === "active");
+  for (const id of unreachable) ctx.err(`warning: PR !${id} linked to story ${story} cannot be read (another project or no access): skipped`);
   const board = boardFor(ctx, { id: String(story) });
   const jobs = readJobs(board).filter((j) => j.state === "queued" || j.state === "running" || j.state === "waiting");
   return [
