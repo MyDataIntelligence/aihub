@@ -201,5 +201,9 @@ describe("a chat that waited for the user's answer when the opencode server rest
     expect(c.lines.at(-1)).toBe("opencode goal: PR for story A with every test green, active since 2026-11-30T20:00:00.000Z, last follow-up 2026-11-30T20:01:00.000Z (opencode itself decides when it is reached; no aihub goal here)");
     expect(await main(["goal", "check", "--json"], c.ctx)).toBe(0);
     expect(JSON.parse(c.lines.at(-1)!)).toMatchObject({ goal: null, opencodeGoal: { id: "gol_1", text: "PR for story A with every test green" } });
+    // the same goal message admitted through the inbox (no session.synthetic event): a new goal is recorded too
+    t += 60_000;
+    ev("session.inbox.enqueued", { sessionID: "ses_top", item: { type: "synthetic", payload: { text: wrap("A goal is now active for this session.").replace("PR for story A", "Release B"), metadata: { source: "goal", goalID: "gol_2" } } } });
+    expect(JSON.parse(readFileSync(file, "utf8")).goal).toEqual({ id: "gol_2", text: "Release B with every test green", setAt: "2026-11-30T20:02:00.000Z" });
   });
 });
