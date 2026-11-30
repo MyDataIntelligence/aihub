@@ -2,7 +2,7 @@ import { getPr, type AdoClient } from "./ado.js";
 import { teamLanguage } from "./language.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { checkDescriptionLength, fallbackKindOf, editSection, parseSections } from "./templates.js";
+import { fallbackKindOf, editSection, overflowTitle, parseSections, splitOverflow } from "./templates.js";
 import { resolvePr } from "./pr.js";
 import { loadTeam, readUtf8 } from "./team.js";
 
@@ -24,6 +24,21 @@ export interface CommentOpts {
 }
 
 export const threadUrl = (prUrl: string, threadId: number): string => `${prUrl}?_a=overview&discussionId=${threadId}`;
+
+/** What did not fit in the description (templates.ts splitOverflow) as one closed PR comment; a later call replaces it, never a second one. */
+export async function postOverflow(client: AdoClient, prId: number, overflow: string, lang?: string): Promise<string> {
+  const head = `**${overflowTitle(lang)}**`;
+  const content = `${head}\n\n${overflow}`;
+  const path = `${client.repoPath()}/pullrequests/${prId}/threads`;
+  const threads = await client.list<{ id: number; comments?: { id: number; content?: string }[] }>(path).catch(() => []);
+  const old = threads.find((t) => t.comments?.[0]?.content?.startsWith(head));
+  if (old) {
+    await client.patch(`${path}/${old.id}/comments/${old.comments![0].id}`, { content });
+    return threadUrl(client.prUrl(prId), old.id);
+  }
+  const thread = await client.post<{ id: number }>(path, { comments: [{ parentCommentId: 0, content, commentType: 1 }], status: "closed" });
+  return threadUrl(client.prUrl(prId), thread.id);
+}
 
 export async function prComment(ctx: Ctx, o: CommentOpts): Promise<string> {
   if (!o.title?.trim()) throw new AihubError('aihub pr comment needs --title "<what the detail is about>"');
@@ -326,10 +341,12 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
     }
   }
   const full = await getPr(client, pr.pullRequestId);
-  const out = addTestRow(full.description ?? "", ev, teamLanguage(team, full.description));
-  checkDescriptionLength(out.description);
-  await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { description: out.description });
+  const lang = teamLanguage(team, full.description);
+  const out = addTestRow(full.description ?? "", ev, lang);
+  const fit = splitOverflow(out.description, lang);
+  await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { description: fit.description });
+  const overflow = fit.overflow ? await postOverflow(client, pr.pullRequestId, fit.overflow, lang) : undefined;
   return o.json
-    ? JSON.stringify({ pr: pr.pullRequestId, section: out.heading, replaced: out.replaced, evidence: ev })
-    : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.actual ? `${ev.checked} -> ${ev.actual}` : ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}${ev.details ? `; details: ${ev.details}` : ""}`;
+    ? JSON.stringify({ pr: pr.pullRequestId, section: out.heading, replaced: out.replaced, evidence: ev, ...(overflow ? { overflow } : {}) })
+    : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.actual ? `${ev.checked} -> ${ev.actual}` : ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}${ev.details ? `; details: ${ev.details}` : ""}${overflow ? `; description over 4000 characters, the rest is in a PR comment: ${overflow}` : ""}`;
 }

@@ -155,8 +155,14 @@ export interface StoryPr extends PullRequest {
   repository?: { id?: string; name?: string; project?: { id?: string } };
 }
 
-/** PRs linked to a story through artifact links; project-wide so every repository counts. */
-export async function storyPrs(base: AdoClient, story: number): Promise<StoryPr[]> {
+/** Azure DevOps answered 403 or 404: this account cannot read it (another project, no access). */
+export const cannotRead = (e: unknown): boolean => /\((403|404)\)/.test((e as Error)?.message ?? "");
+
+/**
+ * PRs linked to a story through artifact links; project-wide so every repository counts. With `unreachable`: a linked PR
+ * this account cannot read (another project, no access: 403/404) is listed there and skipped instead of failing the call.
+ */
+export async function storyPrs(base: AdoClient, story: number, o: { unreachable?: number[] } = {}): Promise<StoryPr[]> {
   const wi = await base.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${story}`, { $expand: "relations" });
   const ids = new Set<number>();
   for (const rel of wi.relations ?? []) {
@@ -165,6 +171,13 @@ export async function storyPrs(base: AdoClient, story: number): Promise<StoryPr[
     if (m) ids.add(Number(m[1]));
   }
   const out: StoryPr[] = [];
-  for (const id of [...ids].sort((a, b) => a - b)) out.push(await base.get<StoryPr>(`git/pullrequests/${id}`));
+  for (const id of [...ids].sort((a, b) => a - b)) {
+    try {
+      out.push(await base.get<StoryPr>(`git/pullrequests/${id}`));
+    } catch (e) {
+      if (!o.unreachable || !cannotRead(e)) throw e;
+      o.unreachable.push(id);
+    }
+  }
   return out;
 }
