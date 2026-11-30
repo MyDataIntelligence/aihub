@@ -138,8 +138,11 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
     if (nowMs - at < QUIET_MS) return void act.interrupt(id); // the resume itself: the chat keeps waiting for the answer
   }
   const now = new Date(nowMs).toISOString();
-  if (type === "session.synthetic" && mem.top.has(id)) {
-    const g = goalOf(data, now, mem.goal);
+  // the goal message comes as a session.synthetic event, or (a synthetic message admitted through the chat's inbox, as the
+  // HTTP API does) only as session.inbox.enqueued with the message as its item
+  const item = type === "session.inbox.enqueued" && data.item && data.item.type === "synthetic" ? data.item.payload || {} : undefined;
+  if ((type === "session.synthetic" || item) && mem.top.has(id)) {
+    const g = goalOf(item ? { text: item.text, metadata: item.metadata } : data, now, mem.goal);
     if (g) {
       mem.goal = JSON.parse(JSON.stringify(g)); // without undefined fields
       if (mem.current) mem.current = { ...mem.current, goal: mem.goal, updatedAt: now };
