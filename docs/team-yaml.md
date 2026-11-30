@@ -112,13 +112,15 @@ table, a guideline over about 600 words.
 ### Guidelines that ship with aihub (`guidelines.builtin`)
 
 aihub carries a generic guidelines set: python, logging, testing, azure-pipelines-yaml, yaml-configs, config-schemas,
-integration-tests and pull-requests. It names no files, modules or teams. It is off until the team switches it on:
+integration-tests and pull-requests. It names no files, modules or teams. It is on in the team.yaml that `aihub init` writes and in a repository without
+team.yaml; a team.yaml from before the set existed (no `guidelines.builtin`) keeps it off, and `aihub doctor` says once how
+to switch it on:
 
 ```yaml
 guidelines:
   builtin:
-    enabled: true
-    topics: []            # empty: every topic
+    enabled: true         # false switches the set off
+    topics: []            # empty: every topic; or pick, e.g. [python, logging, testing]
     names:                # optional
       jsonHelper: "`read_json` (src/shared/json_tools.py)"
       jsonHelperModule: src/shared/json_tools.py

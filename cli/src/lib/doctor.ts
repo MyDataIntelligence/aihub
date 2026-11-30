@@ -139,6 +139,11 @@ export function runChecks(ctx: Ctx): Check[] {
     // the repository's own guidance files: links that go nowhere, applyTo that fits no file, rules an agent cannot read
     const lint = lintGuidelines(root, team);
     if (lint.length) checks.push(fix("guidelines-lint", `${lint.length} problem(s) in the guidance files, e.g. ${lint[0].file}${lint[0].line ? `:${lint[0].line}` : ""}: ${lint[0].message}`, "see all: aihub guidelines lint"));
+    // the guidelines that ship with aihub: a team.yaml from before they existed keeps them off; say once how to switch them on
+    const g = (team as Record<string, unknown>).guidelines;
+    const hasBuiltinKey = !!g && typeof g === "object" && !Array.isArray(g) && "builtin" in (g as Record<string, unknown>);
+    if (existsSync(join(root, TEAM_FILE)) && !hasBuiltinKey)
+      checks.push(ok("guidelines-builtin", "tip: aihub ships a generic guidelines set (python, logging, testing, pipelines, ...), off for this team.yaml; switch it on with guidelines: { builtin: { enabled: true } } (aihub team set guidelines.builtin.enabled true), see docs/team-yaml.md"));
     const target = defaultTargetFor(team, repoName) || originDefaultBranch(root) || "main";
     const tpl = resolveTemplate(target, { readRef: (b, p) => showFile(root!, b, p), localRoot: root });
     checks.push(

@@ -6,7 +6,7 @@ import { chooseTarget } from "./branch.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, repoRoot } from "./git.js";
-import { loadTeam, type TeamConfig } from "./team.js";
+import { loadTeam, TEAM_FILE, type TeamConfig } from "./team.js";
 import { builtinGuidelines, builtinRuffConfig, builtinSettings } from "./builtinGuidelines.js";
 
 /**
@@ -548,17 +548,19 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
   // the guidelines that ship with aihub, when the team switched them on; the repository's own guideline of a topic wins
   const codeRules = codeRulesFor(root, paths, team);
   const overruled: { path: string; by: string }[] = [];
-  for (const b of builtinGuidelines(team, codeRules.logger.module)) {
+  for (const b of builtinGuidelines(team, codeRules.logger.module, { teamFileExists: hasTeamFile(root, team) })) {
     const label = `aihub:${b.topic}`;
     const name = `${b.topic}.md`;
+    if (/^applyTo:\s*""\s*$/m.test(b.text)) continue; // a topic whose files only the team can name, and the team did not
+    const globs = applyToOf(b.text);
+    const fits = paths.filter((f) => !globs.length || globs.some((g) => globMatches(g, f)));
+    if (!fits.length) continue;
     const own = existsSync(join(root, ".github", "guidelines", name)) ? `.github/guidelines/${name}` : [...sources.values()].find((x) => x.path.split("/").pop() === name)?.path;
     if (own) {
       overruled.push({ path: label, by: own });
       continue;
     }
-    if (/^applyTo:\s*""\s*$/m.test(b.text)) continue; // a topic whose files only the team can name, and the team did not
-    const globs = applyToOf(b.text);
-    for (const f of paths) if (!globs.length || globs.some((g) => globMatches(g, f))) add(label, "builtin", f, undefined, b.text);
+    for (const f of fits) add(label, "builtin", f, undefined, b.text);
   }
   const seen = new Set<string>();
   const bySource = new Map<string, GuidelineRule[]>();
@@ -587,6 +589,9 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
   }
   return { paths, sources: [...sources.values()], rules, more, ...(overruled.length ? { overruled } : {}), codeRules };
 }
+
+/** A team.yaml in the repository, or the team repository's (loadTeam gives {} only without either). */
+export const hasTeamFile = (root: string, team: TeamConfig): boolean => existsSync(join(root, TEAM_FILE)) || Object.keys(team).length > 0;
 
 /** The compact text: per source the files it applies to (when not all) and its rules; then error handling, logging and reuse. */
 export function formatGuidelines(r: GuidelinesResult): string {
@@ -884,7 +889,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const findings: Finding[] = [];
   const skipped: CheckResult["skipped"] = [];
   // the builtin set switched on and the team's linter is Ruff: its rules through a temporary config that extends the repository's
-  const builtinOn = builtinSettings(team).enabled;
+  const builtinOn = builtinSettings(team, { teamFileExists: hasTeamFile(root, team) }).enabled;
   let ruffConfig: string | undefined;
   const ruffCommand = (command: string): string => {
     if (!builtinOn || !/^ruff check\b/.test(command)) return command;

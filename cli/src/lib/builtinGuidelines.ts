@@ -5,7 +5,9 @@ import type { TeamConfig } from "./team.js";
 
 /**
  * The guidelines that ship with aihub (`guidelines/<topic>.md` in the package): generic rules without file, module or team
- * names, for every repository. Off by default; a team switches them on in team.yaml:
+ * names, for every repository. On in the team.yaml that `aihub init` writes and in a repository without team.yaml; an
+ * existing team.yaml without the key keeps them off (no surprise for a team), and `aihub doctor` says once how to switch
+ * them on:
  *
  *   guidelines:
  *     builtin:
@@ -46,14 +48,16 @@ export const BUILTIN_NAMES = [
 
 const text = (v: unknown): string => (Array.isArray(v) ? v.map(String).map((s) => s.trim()).filter(Boolean).join(",") : typeof v === "string" ? v.trim() : "");
 
-export function builtinSettings(team: TeamConfig): BuiltinSettings {
+/** `teamFileExists`: a team.yaml without `guidelines.builtin` keeps the set off; no team.yaml at all switches it on. */
+export function builtinSettings(team: TeamConfig, o: { teamFileExists?: boolean } = {}): BuiltinSettings {
   const g = (team as Record<string, unknown>).guidelines;
   const b = g && typeof g === "object" && !Array.isArray(g) ? ((g as Record<string, unknown>).builtin as Record<string, unknown> | undefined) : undefined;
   const names: Record<string, string> = {};
   const raw = (b?.names ?? {}) as Record<string, unknown>;
   for (const [k, v] of Object.entries(raw)) if (text(v)) names[k] = text(v);
   const topics = (Array.isArray(b?.topics) ? (b!.topics as unknown[]) : []).map((t) => String(t).trim().toLowerCase()).filter(Boolean).map((t) => ALIASES[t] ?? t);
-  return { enabled: b?.enabled === true, topics, names };
+  const enabled = typeof b?.enabled === "boolean" ? b.enabled : o.teamFileExists === false;
+  return { enabled, topics, names };
 }
 
 export const builtinDir = (): string => join(packRoot(), "guidelines");
@@ -108,8 +112,8 @@ export function renderBuiltin(source: string, values: Record<string, string>): s
 }
 
 /** The rendered topic files that are switched on, with the names of the team (and the logger module found by aihub). */
-export function builtinGuidelines(team: TeamConfig, loggerModule?: string): { topic: string; text: string }[] {
-  const s = builtinSettings(team);
+export function builtinGuidelines(team: TeamConfig, loggerModule?: string, o: { teamFileExists?: boolean } = {}): { topic: string; text: string }[] {
+  const s = builtinSettings(team, o);
   const values: Record<string, string> = { ...s.names, ...(loggerModule && !s.names.loggerModule ? { loggerModule } : {}) };
   return builtinTopics(s).flatMap((topic) => {
     const f = join(builtinDir(), `${topic}.md`);

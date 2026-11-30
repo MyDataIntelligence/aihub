@@ -26,7 +26,7 @@ function repo(teamYaml?: string) {
   return dir;
 }
 
-describe("builtin guidelines: shipped with aihub, generic, off until the team switches them on", () => {
+describe("builtin guidelines: shipped with aihub, generic, on by default for new teams, off for an existing team.yaml without the key", () => {
   it("every topic is generic: ## Rules, one line per rule, at most about 400 words, no file, module or team names", () => {
     const files = readdirSync(builtinDir()).filter((n) => n.endsWith(".md"));
     expect(files.map((n) => n.slice(0, -3)).sort()).toEqual([...BUILTIN_TOPICS].sort());
@@ -51,9 +51,14 @@ describe("builtin guidelines: shipped with aihub, generic, off until the team sw
     expect(named).toContain('- Parse JSON with `read_json` (src/shared/json_tools.py). <!-- check: forbid "json\\.loads\\(" in **/*.py except src/shared/json_tools.py,**/tests/** -->');
   });
 
-  it("off by default: show gives no builtin rule; on: the topics of the files, with the team's names; topics and aliases pick", () => {
-    const off = repo();
-    expect(formatGuidelines(collectGuidelines(off, ["src/load.py"]))).not.toContain("[aihub:");
+  it("on without team.yaml and in a new team.yaml; a team.yaml without the key keeps it off; the topics of the files with the team's names; topics and aliases pick", () => {
+    const none = repo();
+    expect(formatGuidelines(collectGuidelines(none, ["src/load.py"]))).toContain("[aihub:python]");
+    const old = repo("version: 1
+language: en
+");
+    expect(formatGuidelines(collectGuidelines(old, ["src/load.py"]))).not.toContain("[aihub:");
+    expect(formatGuidelines(collectGuidelines(old, ["src/load.py"], { guidelines: { builtin: { enabled: false } } } as never))).not.toContain("[aihub:");
     const on = repo(ON('    names:\n      jsonHelper: "`read_json` (src/shared/json_tools.py)"\n      jsonHelperModule: src/shared/json_tools.py\n'));
     const text = formatGuidelines(collectGuidelines(on, ["src/load.py"]));
     expect(text).toContain("[aihub:python]");
@@ -91,8 +96,10 @@ describe("builtin guidelines: shipped with aihub, generic, off until the team sw
     expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx)).toBe(0);
     const notes = JSON.parse(lines[0]).notes.filter((n: { source: string }) => n.source === "guideline").map((n: { file: string; line: number; message: string }) => `${n.file}:${n.line} ${n.message.slice(0, 40)}`);
     expect(notes).toEqual(["src/load.py:4 New and changed code logs through the te", "src/load.py:7 Parse JSON text with the repository's sh"]);
-    // the same change without the switch: no builtin note
-    const off = repo();
+    // the same change with a team.yaml from before the set (no key): no builtin note
+    const off = repo("version: 1
+language: en
+");
     sh(off, ["switch", "-q", "-c", "feature/2-off"]);
     write(off, "src/load.py", "import json\n\ndef load(raw):\n    return json.loads(raw)\n");
     const o = ctxFor(off, fakeFetch([]).fn);
