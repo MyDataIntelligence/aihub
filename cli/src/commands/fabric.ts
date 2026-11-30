@@ -490,8 +490,9 @@ async function runStatus(s: Setup, sub: "run" | "status"): Promise<void> {
   const { ctx, v } = s;
   if (sub === "run" && v.cancel) return cancelCmd(s, v.cancel as string);
   let chosen = selectWorkspaces(s.list, s.groups, { workspaces: v.workspace as string[] | undefined, group: v.workspaces as string | undefined, branch: s.branch, noWorkspaceBranch: branchWhenNoWorkspaceLinked(s.team) });
-  // team.yaml lists none for this branch: the per-branch workspace by name, else the one of the integration test branch
-  if (!chosen.length && !v.workspace && !v.workspaces) {
+  // team.yaml lists none for this branch but names the integration test branch: the per-branch workspace by name, else that
+  // branch's; without that key the question comes before any Fabric call
+  if (!chosen.length && !v.workspace && !v.workspaces && branchWhenNoWorkspaceLinked(s.team)) {
     try {
       await resolveBranchWorkspace(s, makeClient(ctx, v));
       chosen = selectWorkspaces(s.list, s.groups, { workspaces: v.workspace as string[] | undefined });
