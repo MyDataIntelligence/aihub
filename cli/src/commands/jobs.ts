@@ -4,7 +4,7 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { readFileSync } from "node:fs";
-import { addJob, boardFor, boardText, cardText, clearDone, criteriaLines, CRITERIA_MAX, JOB_STATES, readJob, setState, view, type Change, type JobQuestion, type JobState } from "../lib/jobs.js";
+import { addJob, boardFor, boardText, rememberBoard, cardText, clearDone, criteriaLines, CRITERIA_MAX, JOB_STATES, readJob, setState, view, type Change, type JobQuestion, type JobState } from "../lib/jobs.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { teamLanguage } from "../lib/language.js";
 import { loadTeam } from "../lib/team.js";
@@ -101,6 +101,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const rev = v.rev === undefined ? undefined : Number(v.rev);
   if (rev !== undefined && (!Number.isInteger(rev) || rev < 0)) throw new AihubError("--rev is the rev you read (a whole number, aihub jobs list --json shows it)");
   if (sub === "add") {
+    if (v.id || v.board) rememberBoard(ctx, (v.board ?? v.id) as string);
     const criteria = v["criteria-file"] ? readCriteria(v["criteria-file"] as string) : (v.criteria as string | undefined);
     const c = addJob(board, { task: v.task ?? "", folder: v.folder as string | undefined, job: v.job, agent: v.agent, key: v.key, after: list(v.after), todo: v.todo, session: v.session, start: v.start, criteria }, now);
     if (c.held && !c.started && c.job.state === "queued" && c.held.includes("starts")) return ctx.out(v.json ? JSON.stringify({ job: c.job, started: false, note: c.held }) : `${c.job.id} ${c.held}`);

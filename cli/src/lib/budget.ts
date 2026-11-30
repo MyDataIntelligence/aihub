@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { defaultExec } from "./auth.js";
+import { opencodeData } from "./clients.js";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { readState, stateFile, writeState, type RunState } from "./e2e/state.js";
@@ -95,13 +96,6 @@ export interface CopilotLogin {
   /** github.com or the enterprise host the login belongs to */
   host: string;
   source: "opencode" | "opencode-legacy";
-}
-
-/** opencode's data folder (opencode 2.0 and 1.x): `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode` (also on Windows). */
-function opencodeData(env: NodeJS.ProcessEnv): string | undefined {
-  if (env.XDG_DATA_HOME) return join(env.XDG_DATA_HOME, "opencode");
-  const home = env.USERPROFILE || env.HOME;
-  return home ? join(home, ".local", "share", "opencode") : undefined;
 }
 
 function loginOf(raw: unknown, source: CopilotLogin["source"]): CopilotLogin | undefined {

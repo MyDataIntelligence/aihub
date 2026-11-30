@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, repoRoot, workItemFromBranch } from "./git.js";
@@ -107,7 +107,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   if (/\{type\}/.test(format) && !o.type) throw new AihubError(`--type is required (${types.length ? types.join(", ") : "for example feat, fix"})`);
   // pre-commit (the framework) skips the hook ids in SKIP; other hook runners ignore it
   const skip = (o.skipHooks ?? []).filter(Boolean);
-  const env = skip.length ? { SKIP: skip.join(",") } : undefined;
+  const env = hookEnv(root, skip.length ? { SKIP: skip.join(",") } : {});
   const skipNote = o.noVerify ? " (hooks skipped at the user's request)" : skip.length ? ` (skipped at the user's request: ${skip.join(", ")})` : "";
 
   if (!o.noAdd) git(root, ["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]);
@@ -201,4 +201,17 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   return o.json
     ? JSON.stringify({ sha, message, branch, pushed, files: staged.length, hooks, pushHooks, commitMs, pushMs, noVerify: !!o.noVerify, skippedHooks: skip, reformattedByHooks: secondTry })
     : `committed ${sha} on ${branch}${pushed ? " and pushed" : ""}: ${message}${skipNote}${retried}${timing ? ` (${timing})` : ""}`;
+}
+
+/**
+ * The environment of the commit and push hooks: the project's own virtual environment (`.venv`, `venv`; uv makes `.venv`)
+ * first on PATH, so a hook runs the project's Python, ruff or pre-commit and not whatever the shell found first.
+ */
+export function hookEnv(root: string, extra: Record<string, string>, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> | undefined {
+  const bin = platform === "win32" ? "Scripts" : "bin";
+  const venv = [".venv", "venv"].map((v) => join(root, v)).find((v) => existsSync(join(v, bin)));
+  if (!venv) return Object.keys(extra).length ? extra : undefined;
+  // Windows keeps "Path": set the key the process already has, never a second one
+  const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  return { ...extra, VIRTUAL_ENV: venv, [key]: [join(venv, bin), env[key]].filter(Boolean).join(delimiter) };
 }
