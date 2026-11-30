@@ -137,7 +137,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     : tplSource;
   // a template section nobody filled that is not optional and not filled by code (the release metadata of a branch template):
   // said with the command that fills it, so the PR is not reported as ready while it is empty
-  const requiredEmpty = by("empty").filter((h) => !codeKindOf(h) && !/(optional|optioneel)/i.test(h));
+  const requiredEmpty = by("empty").filter((h) => !codeKindOf(h) && !/\b(optional|optioneel)\b/i.test(h));
   if (requiredEmpty.length) summary = [summary, `required and empty: ${requiredEmpty.map((h) => `${h} (fill with: aihub pr update --section "${h}" --replace-file <file>)`).join(", ")}`].filter(Boolean).join("; ");
   // the story's acceptance criteria with their test status: "N/M proven" on top; not all proven stops here (nothing written)
   // unless the user chose --draft or --anyway
