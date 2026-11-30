@@ -23,7 +23,6 @@ import {
   git,
 } from "./git.js";
 import { resolvePrTemplate } from "./prTemplate.js";
-import { localRuns, localTestsTable } from "./localTests.js";
 import { compose, DEFAULT_EMPTY, emptyFor, checkDescriptionLength, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes } from "./notes.js";
 import { loadTeam, readUtf8 } from "./team.js";
@@ -105,19 +104,18 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   }
   const body = weaveNotes(given, tplHeadings, notes);
   // one rule for every PR description (also a PR made without a clone): prDescription.ts
-  const local = localRuns(root, branch);
   const d = await describePr(ctx, client, team, {
     tpl,
     given: body,
     noiseText: given,
     code,
-    // a local run of this branch (aihub test changed --run) is the honest test result before any pipeline ran
-    fallback: { changes: changesText(commits, diffSummary(root, mergeBase(root, target))), tests: localTestsTable(local, String(teamLanguage(team, tpl?.content) ?? "").toLowerCase() === "nl") ?? notRunYet({ ...team, language: teamLanguage(team, tpl?.content) } as typeof team) },
+    // the test section holds only functional tests the team really did (pipeline, Robot, Fabric, a check by hand): never a
+    // local unit-test or lint run (the user: "NOOIT unit tests erin"); without one it says so honestly
+    fallback: { changes: changesText(commits, diffSummary(root, mergeBase(root, target))), tests: notRunYet({ ...team, language: teamLanguage(team, tpl?.content) } as typeof team) },
     asIs: o.asIs,
     storyId: wi,
     draft: o.draft,
     anyway: o.anyway,
-    localRuns: local,
     plainExtra: [code.story, code.commits && `## Commits\n\n${code.commits}`].filter(Boolean).join("\n\n"),
   });
   for (const h of d.dropped) ctx.err(`warning: section "${h}" is not in the team template; left out`);
@@ -331,16 +329,6 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     const team = loadTeam(root);
     const touched = [...(o.section ? [o.section] : []), ...(o.bodyFile ? parseSections(readUtf8(o.bodyFile)).sections.map((s) => s.heading) : [])];
     checkActionSections({ description, only: touched, configured: team.pullRequest?.actionSections, emptyText: emptyFor(team), verb: "updated" });
-  }
-  // a test section that still says "not run yet" gets the local runs of this branch (aihub test changed --run), labelled as local
-  {
-    const nl = String(teamLanguage(loadTeam(root), description) ?? "").toLowerCase() === "nl";
-    const table = localTestsTable(localRuns(root, shortBranch(pr.sourceRefName)), nl);
-    const sec = parseSections(description).sections.find((s) => resultKindOf(s.heading) === "tests");
-    if (table && sec && /^(not run( yet)?|nog niet uitgevoerd)\.?$/i.test(sec.body.replace(/<!--[\s\S]*?-->/g, "").trim())) {
-      description = editSection(description, sec.heading, { replace: table });
-      changed.push("local tests");
-    }
   }
   const patch: Record<string, unknown> = {};
   if (changed.length) {

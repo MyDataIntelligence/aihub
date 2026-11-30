@@ -139,6 +139,20 @@ describe("aihub pr tests add", () => {
     expect(w.lines.join("\n")).toContain("test row added in 'Tests': ci #20261118.4: pass (12/12 tests), 3m 12s");
   });
 
+  it("a unit-test or lint row is refused with what to do (only functional tests in the PR); --unit when the user asks", async () => {
+    for (const checked of ["pytest of the export module", "ruff and mypy clean", "unit tests orders"]) {
+      const w = world(D, "language: en\n", buildRoutes(build()));
+      expect(await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", checked, "--actual", "all green"], w.ctx)).toBe(1);
+      expect(w.errs.join("\n")).toContain("is a unit-test or lint run: the PR's test table holds only functional tests");
+      expect(w.patches).toEqual([]);
+    }
+    const u = world(D, "language: en\n", buildRoutes(build()));
+    expect(await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", "pytest of the export module", "--actual", "12/12", "--unit"], u.ctx)).toBe(0);
+    // a functional test with the same run passes
+    const fn = world(D, "language: en\n", buildRoutes(build()));
+    expect(await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", "orders export for 2 days in the feature workspace", "--actual", "2 files, 1,204 rows"], fn.ctx)).toBe(0);
+  });
+
   it("a failed run is recorded as fail; a still running run is refused; --name renames; --from-robot labels it", async () => {
     const f = world(D, "language: en\n", buildRoutes(build({ result: "failed" }), []));
     await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-run", "55", "--name", "orders suite"], f.ctx);

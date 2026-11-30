@@ -214,7 +214,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   if (hook && !o.json) lines.push(`note: the repository's pre-commit hook runs tests itself (${hook}); aihub commit starts it, so do not run them again by hand`);
   const runs: LocalRun[] = [];
   if (o.run && runnable.length) {
-    // each outcome is kept for the PR (lib/localTests.ts): pr create / pr update put it in the test table, honestly as a local run
+    // each outcome is kept on this PC (lib/localTests.ts) for aihub itself (tests.wholeSuite once per commit); never in the PR
     const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
     const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
     for (const c of runnable) {
@@ -231,7 +231,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
         throw new AihubError(`tests failed (exit ${code}): ${c}`);
       }
     }
-    if (!o.json) lines.push(`changed tests passed (${runs.map((r) => outcomeOf(r, false)).join("; ")}); kept for the PR: aihub pr create / pr update put it in the test table`);
+    if (!o.json) lines.push(`changed tests passed (${runs.map((r) => outcomeOf(r, false)).join("; ")}); this is for you, not for the PR (its test table holds only functional tests)`);
   }
   // a test switched off to get green is a fact the agent and the user see (it stops nothing)
   const off = switchedOffIn(root, { base });
