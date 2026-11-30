@@ -1,6 +1,6 @@
 ---
 name: worktrees
-description: "Manages worktree sets: several repositories on one branch, per story. Use when several repositories must be on one branch or one folder needs a worktree per repository: 'maak een worktree set voor story 123', 'open groep X op branch Y', 'open mijn repos op dezelfde branch', 'werk in worktrees', 'ruim de worktrees op', 'welke branches horen bij story 123', 'deze is mijn nieuwste', 'zet repo-b op branch X', 'wissel de branch van repo-b', 'switch repo-b to X', 'voeg repo-d toe aan deze set', 'haal repo-d uit de set' (the open set changes, the window stays), 'toon al mijn sets en repos', 'waar was ik gebleven', 'open story 123', 'verwijder de set van story 123', 'worktree already exists'."
+description: "Manages worktree sets: several repositories on one branch, per story. Use when several repositories must be on one branch or one folder needs a worktree per repository: 'maak een worktree set voor story 123', 'nieuwe branch vanaf staging', 'new branch from staging in repo X', 'open groep X op branch Y', 'open mijn repos op dezelfde branch', 'werk in worktrees', 'ruim de worktrees op', 'welke branches horen bij story 123', 'deze is mijn nieuwste', 'zet repo-b op branch X', 'wissel de branch van repo-b', 'switch repo-b to X', 'voeg repo-d toe aan deze set', 'haal repo-d uit de set' (the open set changes, the window stays), 'toon al mijn sets en repos', 'waar was ik gebleven', 'open story 123', 'verwijder de set van story 123', 'worktree already exists'."
 ---
 # Worktree sets
 
@@ -8,6 +8,7 @@ description: "Manages worktree sets: several repositories on one branch, per sto
 Several repositories for one story; the main checkout stays untouched.
 
 ## Steps
+0. A new branch ("nieuwe branch vanaf staging in repo-a"): `aihub worktree open --repos repo-a --branch feature/<name> --from staging` (the base is the target the user names, else the team's; never HEAD of another branch). A story: `aihub story start --id 123`. No name: propose one. Never `git worktree add` or `git branch` yourself.
 1. A set for a story: `aihub worktree create --story 123 --repos repo-a,repo-b`.
 2. Several repositories on one branch, one VS Code window:
 
