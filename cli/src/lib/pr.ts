@@ -23,7 +23,7 @@ import {
   git,
 } from "./git.js";
 import { resolvePrTemplate } from "./prTemplate.js";
-import { compose, DEFAULT_EMPTY, emptyFor, checkDescriptionLength, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
+import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, checkDescriptionLength, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes } from "./notes.js";
 import { loadTeam, readUtf8 } from "./team.js";
 import { prTitle } from "./prTitle.js";
@@ -135,6 +135,10 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
         .concat(tplSource)
         .join("; ")
     : tplSource;
+  // a template section nobody filled that is not optional and not filled by code (the release metadata of a branch template):
+  // said with the command that fills it, so the PR is not reported as ready while it is empty
+  const requiredEmpty = by("empty").filter((h) => !codeKindOf(h) && !/(optional|optioneel)/i.test(h));
+  if (requiredEmpty.length) summary = [summary, `required and empty: ${requiredEmpty.map((h) => `${h} (fill with: aihub pr update --section "${h}" --replace-file <file>)`).join(", ")}`].filter(Boolean).join("; ");
   // the story's acceptance criteria with their test status: "N/M proven" on top; not all proven stops here (nothing written)
   // unless the user chose --draft or --anyway
   const crit = d.criteria;
@@ -148,7 +152,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
 
   if (o.dryRun) {
     return o.json
-      ? JSON.stringify({ dryRun: true, title, target, source: branch, workItem: wi, workItemTitle: wiTitle, template: tpl?.path, templateSource: tpl?.source, description, filled, emptyText, commits: commits.length })
+      ? JSON.stringify({ dryRun: true, title, target, source: branch, workItem: wi, workItemTitle: wiTitle, template: tpl?.path, templateSource: tpl?.source, description, filled, emptyText, requiredEmpty, commits: commits.length })
       : `dry-run: '${title}' ${branch} -> ${target} (${summary})\n${description}`;
   }
 
@@ -157,7 +161,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     if (o.title) upd.title = o.title;
     if (o.draft !== undefined) upd.isDraft = o.draft;
     await client.patch(`${client.repoPath()}/pullrequests/${existing.pullRequestId}`, upd);
-    return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", summary }, `PR !${existing.pullRequestId} updated`, client, summary);
+    return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", summary, requiredEmpty }, `PR !${existing.pullRequestId} updated`, client, summary);
   }
 
   await pushIfNeededAsync(root, branch);
@@ -172,7 +176,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   // the story link: Azure DevOps can drop it when several PRs link the same story at once (--all-repos); checked, else added
   const linkNote = wi ? await ensureStoryLink(client, created, wi, ctx.sleep) : undefined;
   const after = [...(linkNote ? [linkNote] : []), ...(await runAfterCreate(ctx, team, created.pullRequestId, wi, target))];
-  return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : ""));
+  return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after, requiredEmpty }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : ""));
 }
 
 /**
@@ -204,7 +208,7 @@ export async function ensureStoryLink(client: AdoClient, pr: PullRequest, story:
   return `story AB#${story} not linked after 3 tries; link it with aihub story link --id ${story}`;
 }
 
-function line(o: { json?: boolean }, j: { id: number; url: string; action: string; summary: string; afterCreate?: string[] }, text: string, c: AdoClient, summary: string): string {
+function line(o: { json?: boolean }, j: { id: number; url: string; action: string; summary: string; afterCreate?: string[]; requiredEmpty?: string[] }, text: string, c: AdoClient, summary: string): string {
   return o.json ? JSON.stringify(j) : `${text}: ${c.prUrl(j.id)} (${summary})`;
 }
 
