@@ -197,3 +197,48 @@ describe("aihub pr tests add", () => {
     expect(await main(["pr", "tests", "nope"], w.ctx)).toBe(1);
   });
 });
+
+describe("aihub pr copy", () => {
+  it("puts the description and every thread of the old PR on the new one as they are (replies as replies, no extra text); again adds nothing twice", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
+    const base = (id: number) => `/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests/${id}`;
+    const patches: any[] = [];
+    const posted: any[] = [];
+    const replies: { thread: string; body: any }[] = [];
+    const routes: Route[] = [
+      { method: "PATCH", match: new RegExp(base(57) + "\\?"), respond: (c) => (patches.push(c.body), { body: {} }) },
+      { method: "POST", match: new RegExp(base(57) + "/threads/(\\d+)/comments\\?"), respond: (c) => (replies.push({ thread: /threads\/(\d+)\/comments/.exec(c.url)![1], body: c.body }), { body: { id: 2 } }) },
+      { method: "POST", match: new RegExp(base(57) + "/threads\\?"), respond: (c) => (posted.push(c.body), { body: { id: 90 + posted.length } }) },
+      { match: new RegExp(base(57) + "/threads\\?"), respond: () => ({ body: { value: posted.map((p, i) => ({ id: 91 + i, comments: p.comments })) } }) },
+      {
+        match: new RegExp(base(41) + "/threads\\?"),
+        respond: () => ({
+          body: {
+            value: [
+              { id: 3, status: "fixed", threadContext: { filePath: "/jobs/orders.yml", rightFileStart: { line: 12 } }, comments: [{ id: 1, content: "Waarom deze default?", author: { displayName: "Reviewer A" } }, { id: 2, content: "Aangepast naar dev.", author: { displayName: "Dev B" } }] },
+              { id: 4, status: "active", comments: [{ id: 1, content: "Voeg de looptijd toe.", author: { displayName: "Reviewer A" } }] },
+              { id: 5, status: "closed", comments: [{ id: 1, content: "Policy", commentType: "system", author: { displayName: "x" } }] },
+            ],
+          },
+        }),
+      },
+      { match: new RegExp(base(41) + "\\?"), respond: () => ({ body: { pullRequestId: 41, status: "abandoned", description: "## Samenvatting\n\nExport.\n", sourceRefName: "refs/heads/feature/1-a", targetRefName: "refs/heads/main" } }) },
+      { match: new RegExp(base(57) + "\\?"), respond: () => ({ body: { pullRequestId: 57, status: "active", description: "", sourceRefName: "refs/heads/feature/1-b", targetRefName: "refs/heads/main" } }) },
+    ];
+    const { ctx, lines } = ctxFor(dir, fakeFetch(routes).fn);
+    expect(await main(["pr", "copy", "--from", "41", "--to", "57"], ctx)).toBe(0);
+    expect(patches[0]).toEqual({ description: "## Samenvatting\n\nExport.\n" });
+    expect(posted).toHaveLength(2);
+    expect(posted[0]).toEqual({ comments: [{ parentCommentId: 0, content: "Waarom deze default?", commentType: 1 }], status: "fixed" });
+    expect(replies).toEqual([{ thread: "91", body: { parentCommentId: 1, content: "Aangepast naar dev.", commentType: 1 } }]);
+    expect(posted[1]).toEqual({ comments: [{ parentCommentId: 0, content: "Voeg de looptijd toe.", commentType: 1 }], status: "active" });
+    expect(JSON.stringify([posted, replies])).not.toMatch(/Overgenomen|Copied from|PR !41/);
+    expect(lines.join("\n")).toContain("PR !57 has the description of PR !41 and 2 comment thread(s)");
+    lines.length = 0;
+    expect(await main(["pr", "copy", "--from", "41", "--to", "57"], ctx)).toBe(0);
+    expect(posted).toHaveLength(2);
+    expect(replies).toHaveLength(1);
+    expect(lines.join("\n")).toContain("0 comment thread(s) (2 were there already)");
+  });
+});
