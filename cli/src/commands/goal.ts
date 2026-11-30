@@ -41,7 +41,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (v.json) return void ctx.out(JSON.stringify({ id: null, goal: null, autopilot: false, ...(oc ? { opencodeGoal: oc } : {}) }));
     return void ctx.out(
       oc
-        ? `opencode goal: ${oc.text || "(no text)"}, active since ${oc.setAt}${oc.lastFollowUpAt ? `, last follow-up ${oc.lastFollowUpAt}` : ""} (opencode itself decides when it is reached; no aihub goal here)`
+        ? oc.status === "reached"
+          ? `opencode goal reached${oc.reachedAt ? ` at ${oc.reachedAt}` : ""}: ${oc.text || "(no text)"}${oc.reason ? ` (opencode: ${oc.reason})` : ""}; nothing left to do for it (no aihub goal here)`
+          : `opencode goal: ${oc.text || "(no text)"}, ${oc.status === "paused" ? "paused" : "active"} since ${oc.setAt}${oc.lastFollowUpAt ? `, last follow-up ${oc.lastFollowUpAt}` : ""} (opencode itself decides when it is reached; no aihub goal here)`
         : "no aihub goal here (no story on this branch, no goal set); a goal of the chat itself (opencode /goal) still applies: follow it",
     );
   }
@@ -103,7 +105,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 }
 
 /** The opencode goal (`/goal`) of the chat in this folder, as the opencode 2.0 plugin notes it in the folder's agent status. */
-function opencodeGoal(ctx: Ctx): { id?: string; text: string; setAt: string; lastFollowUpAt?: string } | undefined {
+type OpencodeGoal = { id?: string; text: string; setAt: string; lastFollowUpAt?: string; status?: "active" | "paused" | "reached"; reachedAt?: string; reason?: string };
+function opencodeGoal(ctx: Ctx): OpencodeGoal | undefined {
   const folders = [ctx.cwd];
   try {
     folders.unshift(repoRoot(ctx.cwd));
@@ -112,7 +115,7 @@ function opencodeGoal(ctx: Ctx): { id?: string; text: string; setAt: string; las
   }
   for (const f of folders) {
     try {
-      const s = JSON.parse(readFileSync(agentStatusFile(ctx.env, f), "utf8").replace(/^\uFEFF/, "")) as { goal?: { id?: string; text: string; setAt: string; lastFollowUpAt?: string } };
+      const s = JSON.parse(readFileSync(agentStatusFile(ctx.env, f), "utf8").replace(/^\uFEFF/, "")) as { goal?: OpencodeGoal };
       if (s.goal?.setAt) return s.goal;
     } catch {
       /* no status for this folder */

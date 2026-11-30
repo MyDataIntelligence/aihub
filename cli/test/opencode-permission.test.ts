@@ -147,6 +147,31 @@ describe("opencode 2.0 summarises a chat at about 150K tokens", () => {
   });
 });
 
+describe("opencode 2.4 keeps no models.json (live check 2.0.5)", () => {
+  it("install reads the windows from the service's model list (opencode api GET /api/model) and sets the 150K limit", { timeout: 60_000 }, async () => {
+    const t = fakeHome();
+    const list = { data: [{ providerID: "opencode", id: "seaglass-alpha-free", limit: { context: 1_048_576, output: 131_072 } }, { providerID: "opencode", id: "big-pickle", limit: { context: 200_000, input: 160_000, output: 32_000 } }] };
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: JSON.stringify(list) };
+    mkdirSync(t.cfgDir, { recursive: true });
+    writeFileSync(t.cfg, JSON.stringify({ model: "opencode/seaglass-alpha-free" }));
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    expect(read(t.cfg).provider.opencode.models["seaglass-alpha-free"].limit).toEqual({ context: 1_048_576, input: 170_000, output: 131_072 });
+    expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: summarised at about 150K tokens: opencode\/seaglass-alpha-free$/m);
+  });
+
+  it("no models.json and no answer from the service: doctor says FIX, not OK; a limit set before still counts", { timeout: 60_000 }, async () => {
+    const t = fakeHome();
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: "" };
+    mkdirSync(t.cfgDir, { recursive: true });
+    writeFileSync(t.cfg, JSON.stringify({ model: "opencode/seaglass-alpha-free" }));
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    expect(read(t.cfg).provider).toBeUndefined(); // nothing known, nothing set
+    expect(await doctorOf(env)).toMatch(/FIX\s+compaction:opencode: opencode's model list could not be read .*opencode\/seaglass-alpha-free is unknown/);
+    writeFileSync(t.cfg, JSON.stringify({ model: "opencode/seaglass-alpha-free", provider: { opencode: { models: { "seaglass-alpha-free": { limit: { context: 1_048_576, input: 170_000, output: 131_072 } } } } } }));
+    expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: summarised at about 150K tokens: opencode\/seaglass-alpha-free$/m);
+  });
+});
+
 async function doctorOf(env: NodeJS.ProcessEnv) {
   const { dir } = makeRepo();
   const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
