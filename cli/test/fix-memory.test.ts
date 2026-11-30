@@ -125,11 +125,11 @@ describe("aihub fix known / remember", () => {
     expect(r.out).toContain("known fix proposed:");
     expect(r.out).toContain("nothing is stored until the pull request is merged");
     expect(posted).toHaveLength(1);
-    expect(posted[0].sourceRefName).toBe("refs/heads/aihub/known-fix-timeouterror-lakehouse-is-busy");
+    expect(posted[0].sourceRefName).toBe("refs/heads/feature/known-fix-timeouterror-lakehouse-is-busy");
     expect(posted[0].targetRefName).toBe("refs/heads/main");
     expect(posted[0].description).toContain("`aihub fix remember`");
     // pushed file = target version plus the new entry, the others kept
-    const pushed = sh(bare, ["show", `aihub/known-fix-timeouterror-lakehouse-is-busy:${KNOWN_FIXES}`]);
+    const pushed = sh(bare, ["show", `feature/known-fix-timeouterror-lakehouse-is-busy:${KNOWN_FIXES}`]);
     expect(pushed).toContain("ModuleNotFoundError");
     expect(pushed).toContain("## TimeoutError: lakehouse is busy\n\nRerun once.\nThen ask the platform team.\n\nAdded: 2026-11-18 by Cy");
     // the user's checkout: same branch, no change, no leftover branch or worktree
@@ -166,8 +166,8 @@ describe("aihub team learn", () => {
     const r = await run(dir, prRoutes(posted), ["team", "learn", "Never", "rerun", "a", "red", "build", "twice", "without", "reading", "the", "log."]);
     expect(r.errs).toEqual([]);
     expect(r.out).toContain("team rule proposed in .github/guidelines/aihub.md");
-    expect(posted[0].sourceRefName).toBe("refs/heads/aihub/team-rule-never-rerun-a-red-build-twice-without-re");
-    const file = sh(bare, ["show", `aihub/team-rule-never-rerun-a-red-build-twice-without-re:.github/guidelines/aihub.md`]);
+    expect(posted[0].sourceRefName).toBe("refs/heads/feature/team-rule-never-rerun-a-red-build-twice-without-re");
+    const file = sh(bare, ["show", `feature/team-rule-never-rerun-a-red-build-twice-without-re:.github/guidelines/aihub.md`]);
     expect(file).toBe("# Rules\n\n- One topic per PR.\n- Never rerun a red build twice without reading the log.");
     const dup = await run(dir, prRoutes(posted), ["team", "learn", "One topic per PR."]);
     expect(dup.out).toContain("already in");
@@ -178,7 +178,7 @@ describe("aihub team learn", () => {
     const posted: any[] = [];
     const r = await run(dir, prRoutes(posted), ["team", "learn", "Use the staging DB for demos."]);
     expect(r.out).toContain("team-knowledge.md");
-    expect(sh(bare, ["show", "aihub/team-rule-use-the-staging-db-for-demos:.agents/skills/_shared/references/team-knowledge.md"])).toContain("- Use the staging DB for demos.");
+    expect(sh(bare, ["show", "feature/team-rule-use-the-staging-db-for-demos:.agents/skills/_shared/references/team-knowledge.md"])).toContain("- Use the staging DB for demos.");
     expect((await run(dir, [], ["team", "learn"])).code).not.toBe(0);
     expect((await run(dir, [], ["team", "learn", "x".repeat(301)])).errs.join("")).toContain("300 characters");
     expect(withRule(undefined, "A", true).startsWith("# Teamkennis")).toBe(true);

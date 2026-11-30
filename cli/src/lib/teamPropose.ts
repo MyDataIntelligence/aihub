@@ -6,6 +6,7 @@ import { AihubError } from "./errors.js";
 import { git, gitRaw, hasRef, originDefaultBranch, repoRoot, showFile } from "./git.js";
 import { createPr } from "./pr.js";
 import { loadTeam } from "./team.js";
+import { allowedBranch } from "./branchPrefix.js";
 
 /**
  * Team knowledge (known fixes, rules) is never written silently: every change is a pull request that a person merges.
@@ -46,8 +47,10 @@ export function currentTeamFile(root: string, file: string): string | undefined 
   return existsSync(local) ? readFileSync(local, "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n") : undefined;
 }
 
-export async function proposeTeamChange(ctx: Ctx, p: Proposal): Promise<ProposalResult> {
+export async function proposeTeamChange(ctx: Ctx, proposal: Proposal): Promise<ProposalResult> {
   const root = repoRoot(ctx.cwd);
+  // only the team's branch prefixes (branches.allowedPrefixes), also for a caller's own name
+  const p = { ...proposal, branch: allowedBranch(loadTeam(root), proposal.branch) };
   const target = targetOf(root);
   const base = hasRef(root, `origin/${target}`) ? `origin/${target}` : "HEAD";
   const before = showFile(root, base === "HEAD" ? "HEAD" : base, p.file);

@@ -185,10 +185,10 @@ describe("--dry-run and --verbose", () => {
     const code = await main(["init", "--dry-run", "--language", "en"], ctx);
     expect(code).toBe(0);
     const out = lines.join("\n");
-    expect(out).toContain("dry-run: would run: git switch -c chore/aihub-team-pack");
+    expect(out).toContain("dry-run: would run: git switch -c feature/aihub-team-pack");
     expect(out).toContain(`dry-run: would write ${join(dir, ".agents/skills/_shared/references/team.yaml")}`);
     expect(existsSync(join(dir, ".agents"))).toBe(false);
-    expect(sh(dir, ["branch", "--list", "chore/aihub-team-pack"])).toBe("");
+    expect(sh(dir, ["branch", "--list", "feature/aihub-team-pack"])).toBe("");
   });
 
   it("--verbose logs the real git and REST calls to stderr", async () => {

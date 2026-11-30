@@ -113,9 +113,9 @@ describe("aihub init (pull request)", () => {
     expect(errs).toEqual([]);
     expect(code).toBe(0);
     expect(errs).toEqual([]);
-    expect(sh(bare, ["rev-parse", "--verify", "chore/aihub-team-pack"])).toMatch(/^[0-9a-f]{40}$/);
+    expect(sh(bare, ["rev-parse", "--verify", "feature/aihub-team-pack"])).toMatch(/^[0-9a-f]{40}$/);
     const post = calls.find((c) => c.method === "POST")!;
-    expect(post.body.sourceRefName).toBe("refs/heads/chore/aihub-team-pack");
+    expect(post.body.sourceRefName).toBe("refs/heads/feature/aihub-team-pack");
     expect(post.body.targetRefName).toBe("refs/heads/main");
     expect(post.body.description).toContain(TEAM);
     expect(post.body.description).toMatch(/Overgeslagen[\s\S]*\.opencode\/command\/pr\.md/);
@@ -137,7 +137,7 @@ describe("aihub init (pull request)", () => {
     expect(await main(["init"], b.ctx)).toBe(0);
     expect(calls).toEqual([]);
     expect(b.lines.join("\n")).toContain("nothing to create");
-    expect(sh(dir, ["branch", "--list", "chore/aihub-team-pack"])).toBe("");
+    expect(sh(dir, ["branch", "--list", "feature/aihub-team-pack"])).toBe("");
   });
 });
 

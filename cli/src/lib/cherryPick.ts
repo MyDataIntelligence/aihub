@@ -6,6 +6,7 @@ import { commitList, parsePrRef } from "./pr.js";
 import { compose, DEFAULT_EMPTY, emptyFor, parseSections, resolveTemplate } from "./templates.js";
 import { isProtected, loadTeam, readUtf8, type TeamConfig } from "./team.js";
 import { showFile } from "./git.js";
+import { prefixFor } from "./branchPrefix.js";
 
 export type Source = { kind: "pr"; id: number } | { kind: "story"; id: number } | { kind: "commit"; sha: string };
 
@@ -35,6 +36,8 @@ export interface PickCommit {
 export interface Resolved {
   label: string;
   commits: PickCommit[];
+  /** the source branch of the (first) pull request: a new branch keeps its type (hotfix stays hotfix) */
+  sourceBranch?: string;
   story?: number;
   note?: string;
 }
@@ -45,10 +48,11 @@ function commitInfo(root: string, sha: string): PickCommit {
   return { sha, mainline: parents > 1, subject: line[1] ?? "" };
 }
 
-async function resolvePrCommits(client: AdoClient, root: string, id: number): Promise<PickCommit[]> {
+async function resolvePrCommits(client: AdoClient, root: string, id: number, seen?: { source?: string }): Promise<PickCommit[]> {
   const pr = (await getPr(client, id)) as PullRequest & { lastMergeCommit?: { commitId: string } };
   const tgt = shortBranch(pr.targetRefName);
   const src = shortBranch(pr.sourceRefName);
+  if (seen && !seen.source) seen.source = src;
   fetchBranch(root, tgt);
   if (pr.status === "completed" && pr.lastMergeCommit?.commitId) {
     if (gitRaw(root, ["cat-file", "-e", pr.lastMergeCommit.commitId]).status !== 0) gitRaw(root, ["fetch", "--quiet", "origin", pr.lastMergeCommit.commitId]);
@@ -70,16 +74,17 @@ export async function resolveSources(client: AdoClient, root: string, sources: S
   const commits: PickCommit[] = [];
   const labels: string[] = [];
   let story: number | undefined;
+  const from: { source?: string } = {};
   for (const s of sources) {
     if (s.kind === "pr") {
       labels.push(`pr${s.id}`);
-      commits.push(...(await resolvePrCommits(client, root, s.id)));
+      commits.push(...(await resolvePrCommits(client, root, s.id, from)));
     } else if (s.kind === "story") {
       labels.push(`story${s.id}`);
       story = s.id;
       const ids = await getWorkItemPrIds(client, s.id);
       if (!ids.length) throw new AihubError(`story ${s.id} has no linked pull requests`);
-      for (const id of ids) commits.push(...(await resolvePrCommits(client, root, id)));
+      for (const id of ids) commits.push(...(await resolvePrCommits(client, root, id, from)));
     } else {
       labels.push(s.sha.slice(0, 7));
       gitRaw(root, ["fetch", "--quiet", "origin"]);
@@ -92,7 +97,7 @@ export async function resolveSources(client: AdoClient, root: string, sources: S
   // de-duplicate, keep order
   const seen = new Set<string>();
   const uniq = commits.filter((c) => !seen.has(c.sha) && !!seen.add(c.sha));
-  return { label: labels.join("+").slice(0, 40), commits: uniq, story };
+  return { label: labels.join("+").slice(0, 40), commits: uniq, story, ...(from.source ? { sourceBranch: from.source } : {}) };
 }
 
 export interface TargetResult {
@@ -103,7 +108,8 @@ export interface TargetResult {
   pr?: { id: number; url: string };
 }
 
-export const pickBranchName = (label: string, target: string) => `cherry-pick/${label}-to-${target.replace(/[^A-Za-z0-9._-]+/g, "-")}`;
+/** `feature/<label>-to-<target>`; a hotfix source keeps hotfix/. Never cherry-pick/: only the team's prefixes (branches.allowedPrefixes). */
+export const pickBranchName = (label: string, target: string, team?: TeamConfig, source?: string) => `${prefixFor(team, source)}${label}-to-${target.replace(/[^A-Za-z0-9._-]+/g, "-")}`;
 
 export interface CherryOpts {
   from: string;
@@ -152,7 +158,7 @@ async function pickOne(client: AdoClient, root: string, team: TeamConfig, src: R
   try {
     if (o.direct && isProtected(team, target)) return { target, result: "refused", detail: `'${target}' is protected; use --pr` };
     if (!fetchBranch(root, target)) return { target, result: "failed", detail: `branch '${target}' not found on origin` };
-    const branch = pickBranchName(src.label, target);
+    const branch = pickBranchName(src.label, target, team, src.sourceBranch);
     return await withTempWorktree(root, `origin/${target}`, async (wt) => {
       const start = git(wt, ["rev-parse", "HEAD"]);
       git(wt, ["checkout", "-q", "-b", branch]);

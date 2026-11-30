@@ -2,6 +2,7 @@ import type { AdoClient } from "./ado.js";
 import { AihubError } from "./errors.js";
 import { slugify } from "./slug.js";
 import type { TeamConfig } from "./team.js";
+import { allowedBranch } from "./branchPrefix.js";
 
 export interface WorkItem {
   id: number;
@@ -77,7 +78,7 @@ export { slugify } from "./slug.js";
 
 export function storyBranchName(team: TeamConfig, id: number, title: string): string {
   const pattern = (team.branches as { feature?: string } | undefined)?.feature || "feature/{storyId}-{slug}";
-  return pattern.replace(/\{storyId\}/g, String(id)).replace(/\{slug\}/g, slugify(title));
+  return allowedBranch(team, pattern.replace(/\{storyId\}/g, String(id)).replace(/\{slug\}/g, slugify(title)));
 }
 
 export interface StoryStates {

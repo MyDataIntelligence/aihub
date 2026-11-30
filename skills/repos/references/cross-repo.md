@@ -5,7 +5,7 @@ repository's active branch, or a story spans several repositories. Repositories,
 `team.yaml` (`repositories[]`, `crossRepo`). When the sentence names the repositories or target, run the command at once; never ask.
 
 0. What does a change reach? `aihub crossrepo impact --from 42` (PR or sha) lists the files that map into other repositories.
-1. Port a change (PR, commits or all merged PRs of a story) with path mapping, into a new branch `port/<source>-from-<repo>` of
+1. Port a change (PR, commits or all merged PRs of a story) with path mapping, into a new branch `feature/<source>-from-<repo>` (a hotfix source: `hotfix/...`) of
    the other repo:
 
 ```sh
