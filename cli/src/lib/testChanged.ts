@@ -46,6 +46,8 @@ const JS_TEST = /\.(test|spec)\.[cm]?[jt]sx?$/i;
 const isTest = (p: string): boolean => PY_TEST.test(p) || JS_TEST.test(p) || /(^|\/)__tests__\//.test(p);
 const CONFIG = /\.(ya?ml|json|sql|toml)$/i;
 const CODE = /\.(py|[cm]?[jt]sx?)$/i;
+/** A file no test belongs to (markdown, text, images): changing only these never needs the tests again. */
+export const isDocOnly = (p: string): boolean => !isTest(p) && !CODE.test(p) && !CONFIG.test(p) && !/(^|\/)(Dockerfile|Makefile|requirements[^/]*\.txt|\.pre-commit-config\.yaml)$/i.test(p);
 const arr = (v: string | string[] | undefined): string[] => (Array.isArray(v) ? v : v ? [v] : []);
 
 const stem = (p: string): string => {
@@ -217,6 +219,19 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const hook = testsInCommitHook(root);
   if (hook && !o.json) lines.push(`note: the repository's pre-commit hook runs tests itself (${hook}); aihub commit starts it, so do not run them again by hand`);
   const runs: LocalRun[] = [];
+  // the same tests passed before and since then only docs changed (markdown, text): not again
+  if (o.run && runnable.length) {
+    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
+    const last = branch ? localRuns(root, branch).filter((r) => r.exit === 0 && runnable.includes(r.command)).pop() : undefined;
+    if (last?.head && runnable.every((c) => localRuns(root, branch).some((r) => r.command === c && r.exit === 0 && r.head === last.head))) {
+      const since = changedFiles(root, last.head);
+      if (since.length && since.every(isDocOnly)) {
+        if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "only docs changed since the tests passed", since });
+        lines.push(`not run again: since these tests passed (${last.head.slice(0, 7)}) only docs changed (${since.slice(0, 5).join(", ")}${since.length > 5 ? ", ..." : ""})`);
+        return lines.join("\n");
+      }
+    }
+  }
   if (o.run && runnable.length) {
     // each outcome is kept on this PC (lib/localTests.ts) for aihub itself (tests.wholeSuite once per commit); never in the PR
     const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();

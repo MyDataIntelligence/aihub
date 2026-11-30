@@ -185,6 +185,23 @@ describe("aihub test changed", () => {
     expect(other.out).not.toMatch(/whole suite \(team/);
   });
 
+  it("after a change to docs only (markdown) the tests that passed are not run again; a code change runs them", async () => {
+    const team = 'repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n';
+    const dir = repo(team);
+    write(dir, "ok.js", "process.exit(0);\n");
+    write(dir, "src/orders/other.py", "def o(): return 4\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: other"]);
+    expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js tests/unit/test_other.py");
+    write(dir, "README.md", "# Orders\n\nHow to run.\n");
+    write(dir, "docs/handleiding.md", "Stap 1\n");
+    const docs = await run(dir, ["changed", "--run"]);
+    expect(docs.out).toMatch(/not run again: since these tests passed \(\w{7}\) only docs changed \(README\.md, docs\/handleiding\.md\)/);
+    expect(docs.out).not.toContain("running:");
+    write(dir, "src/orders/other.py", "def o(): return 5\n");
+    expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js tests/unit/test_other.py");
+  });
+
   it("usage", async () => {
     const dir = repo();
     expect((await run(dir, ["--help"])).out).toContain("aihub test changed");

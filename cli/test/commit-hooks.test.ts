@@ -88,6 +88,22 @@ describe("aihub commit: a hook that stops the commit or the push", () => {
     expect(existsSync(file) && readFileSync(file, "utf8")).toContain("- hook id: ruff");
   });
 
+  it("a hook with git errors in a worktree: one line says git's GIT_DIR reaches the hook's tests", async () => {
+    const { dir } = setup();
+    const wt = `${dir}-wt`;
+    sh(dir, ["worktree", "add", "-b", "feature/78-wt", wt]);
+    hook(dir, "pre-commit", 'echo "tests/test_repo.py:9: fatal: not a git repository (or any of the parent directories): .git" >&2\nexit 1');
+    write(wt, "src/a.py", "x = 1\n");
+    const { ctx, errs } = ctxFor(wt, fakeFetch([]).fn);
+    expect(await main(COMMIT, ctx)).toBe(1);
+    expect(errs.join("\n")).toContain("note: this is a git worktree, and git gives its hooks GIT_DIR and GIT_INDEX_FILE");
+    // the same failure in the main clone: no such note
+    write(dir, "src/a.py", "x = 1\n");
+    const main2 = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(COMMIT, main2.ctx)).toBe(1);
+    expect(main2.errs.join("\n")).not.toContain("git worktree");
+  });
+
   it("a hook without a table: the error lines it printed", async () => {
     const { dir } = setup();
     hook(dir, "pre-commit", 'echo "collecting tests"\necho "tests/test_a.py:4: AssertionError: expected 2" >&2\nexit 1');
