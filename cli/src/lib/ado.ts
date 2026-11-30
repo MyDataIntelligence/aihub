@@ -39,7 +39,8 @@ export function parseRemote(url: string): AdoRemote {
 
 export const API_VERSION = "7.1";
 
-export type AuthProvider = () => Promise<string>;
+/** Gives the Authorization header; `renew` (az tokens) drops the token after a 401 so the next call asks for a new one. */
+export type AuthProvider = (() => Promise<string>) & { renew?: () => boolean };
 export type DevOpsService = "almsearch" | "feeds" | "vssps" | "vsrm" | "vsaex";
 type Query = Record<string, string | number | boolean | undefined>;
 
@@ -121,7 +122,7 @@ export class AdoClient {
       return { data: {} as T, headers: new Headers() };
     }
     if (trace.verbose) trace.log(`+ ${method} ${fullUrl}${bodyText ? `   body ${bodyText}` : ""}`);
-    const auth = await this.auth();
+    let auth = await this.auth();
     const send = () => this.fetchFn(fullUrl, {
       method,
       headers: {
@@ -141,6 +142,12 @@ export class AdoClient {
       const after = Number(res.headers.get("retry-after"));
       await AdoClient.sleep(Math.min(30_000, Number.isFinite(after) && after > 0 ? after * 1000 : 1000 * 2 ** attempt));
       if (trace.verbose) trace.log(`  -> ${res.status}, again`);
+      res = await go(send);
+    }
+    // 401 in the middle of a long command (pipeline follow, wait): the az token ended or was revoked; a new one, once
+    if (res.status === 401 && this.auth.renew?.()) {
+      if (trace.verbose) trace.log("  -> 401, a new token, again");
+      auth = await this.auth();
       res = await go(send);
     }
     const text = await res.text();

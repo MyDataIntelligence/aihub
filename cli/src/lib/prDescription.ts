@@ -57,7 +57,7 @@ export async function describePr(ctx: Ctx, client: AdoClient, team: TeamConfig, 
   let dropped: string[] = [];
   if (o.tpl) {
     const keepBody = (o.tpl as { blockHeadings?: string[] }).blockHeadings ?? [];
-    const c = compose({ template: o.tpl.content, body: given, code: o.code, emptyText, fallback: o.fallback, dropExtra: !o.asIs, keepBody });
+    const c = compose({ template: o.tpl.content, body: given, code: o.code, emptyText, fallback: o.fallback, dropExtra: !o.asIs, keepBody, uncapped: true });
     description = c.text;
     filled = c.filled;
     dropped = c.dropped;
