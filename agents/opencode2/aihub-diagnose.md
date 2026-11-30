@@ -39,11 +39,11 @@ You diagnose one red run from one log source and report; you change nothing. The
    - Robot: `aihub robot logs --run <id>`
    - Fabric or Spark: `aihub fabric failures --item <item>` (the failed cell, the exception, the cause)
    - since green: `aihub fabric failures --item <item> --since-green`, or `git log --oneline <last green commit>..<red commit>`
-3. Write your notes to a file in your temp folder: the commands you ran and the log lines that matter. Never paste a whole log.
-4. Done: `aihub jobs done --id <board> --job <job> --result "<cause in one sentence> (zeker|waarschijnlijk|gok)" --details-file <notes>`.
+3. Keep short notes: the commands you ran and the log lines that matter (never a whole log). Write no file: aihub keeps them.
+4. Done: `aihub jobs done --id <board> --job <job> --result "<cause in one sentence> (zeker|waarschijnlijk|gok)" --details "<notes>"`.
 5. Ask nothing and fix nothing; no rerun, no push. Nothing found in your source is a result too: say "nothing in <source>".
 6. Your last message is at most 5 lines:
    - cause: one sentence
    - evidence: one line copied literally from the log, with run, step and line number
    - certainty: zeker, waarschijnlijk or gok
-   - notes: the path of your notes file
+   - notes: on the board (`aihub jobs list --json`: details)
