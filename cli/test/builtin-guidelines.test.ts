@@ -31,7 +31,8 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
     const files = readdirSync(builtinDir()).filter((n) => n.endsWith(".md"));
     expect(files.map((n) => n.slice(0, -3)).sort()).toEqual([...BUILTIN_TOPICS].sort());
     for (const f of files) {
-      const t = readFileSync(join(builtinDir(), f), "utf8");
+      // a Windows checkout has CRLF (git autocrlf); the code reads both, the checks below look at the content
+      const t = readFileSync(join(builtinDir(), f), "utf8").replace(/\r\n/g, "\n");
       expect(t, f).toMatch(/^---\napplyTo: ".*"\n---\n/);
       expect(t, f).toContain("\n## Rules\n");
       expect(t.split(/\s+/).length, f).toBeLessThan(420);
@@ -42,6 +43,8 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
 
   it("render: the team's names fill a rule, else the generic wording; a marker or glob that needs a missing name is left out", () => {
     const src = '---\napplyTo: "**/*.py,{{extraFiles}}"\n---\n## Rules\n\n- Parse JSON with {{jsonHelper|the shared JSON helper}}. <!-- check: forbid "json\\.loads\\(" in **/*.py except {{jsonHelperModule}},{{other?}},**/tests/** -->\n';
+    // a CRLF copy renders the same (a team repository or a checkout on Windows)
+    expect(renderBuiltin(src.replace(/\n/g, "\r\n"), {})).toBe(renderBuiltin(src, {}));
     const bare = renderBuiltin(src, {});
     expect(bare).toContain('applyTo: "**/*.py"');
     expect(bare).toContain("- Parse JSON with the shared JSON helper.\n");
