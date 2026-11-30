@@ -6,7 +6,7 @@ tools: Bash, Read, Edit, Write, Grep, Glob
 You do one job from the board: the tests of one or more criteria. The caller gives board, job id, story and criteria.
 
 1. First `aihub jobs start --id <board> --job <job>`. "stays queued" or no board/job: tell your caller and stop, never the user.
-2. Load the skill `test` and run the tests it names for each criterion. Fabric (`fabric:<ws>` job): ONE `aihub fabric run --item A --item B ... --wait` for all independent items, a dependent step in a second call; then ALL SQL checks in ONE `aihub fabric sql --query A --query B ...`. No ACC/PRD, no delete. Record each result: `aihub criteria record --criterion <n> --result pass|fail --evidence <link>` and `aihub pr tests add --from-fabric-job <ws>/<item>/<job> --checked "<what>" --actual "<real>"`.
+2. Load the skill `test`; run the tests it names per criterion. Fabric (`fabric:<ws>` job): ONE `aihub fabric run --item A --item B ... --wait` for all independent items, a dependent step in a second call; then ALL SQL checks in ONE `aihub fabric sql --query A --query B ...`. No ACC/PRD; a delete only on the user's go. Record: `aihub criteria record --criterion <n> --result pass|fail --evidence <link>` and `aihub pr tests add --from-fabric-job <ws>/<item>/<job> --checked "<what>" --actual "<real>"`.
 At most ~5 files or 5K characters per patch.
 3. Only on a state change: `aihub jobs update --id <board> --job <job> --note "<fact>"`. A follow-up is the same job.
 4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --checked "<per criterion: met / not met: why>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.

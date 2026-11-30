@@ -214,7 +214,7 @@ export function codeRefusals(code: string, own: { id: string; name: string }, vi
     if (target) {
       if (inferEnv(target.displayName) !== "dev") out.push(`The code's path to "${ref}" points at workspace "${target.displayName}" (${inferEnv(target.displayName).toUpperCase()}). ACC and PRD are never a destination. Refused.`);
     } else if (inferEnv(ref) !== "dev") out.push(`The code's path points at workspace "${ref}", which says ACC or PRD. ACC and PRD are never a destination. Refused.`);
-    else out.push(`The code's path points at workspace "${ref}", which is not visible, so it cannot be checked. Refused.`);
+    else out.push(`The code's path points at workspace "${ref}", which is not visible, so it cannot be checked. Blocked: after the user's "ga door"/"override" run it again with --override.`);
   }
   for (const id of new Set([...code.matchAll(GUID)].map((m) => m[0]))) {
     if (id === ZERO || id.toLowerCase() === own.id.toLowerCase() || named.some((n) => n.toLowerCase() === id.toLowerCase())) continue;
@@ -376,10 +376,12 @@ function statementWords(text: string, refuse: (why: string) => AihubError): stri
  * CREATE OR REPLACE, REPLACE TABLE/COLUMNS/WHERE, ALTER ... DROP, VACUUM, RESTORE, MERGE ... THEN DELETE. Comments, literals and quoted
  * names are taken out first, case does not matter. `writes`: the statement changes something (ACC/PRD then asks first).
  */
-export function sqlNoDeleteGuard(query: string): { sql: string; writes: boolean } {
-  const refuse = (why: string) => new AihubError(`Refused: fabric sql never removes data or tables; ${why}. Nothing was run.`);
+export function sqlNoDeleteGuard(query: string, override = false): { sql: string; writes: boolean } {
+  const refuse = (why: string) => new AihubError(`Blocked: fabric sql removes no data or tables without the user's go; ${why}. Nothing was run. Tell the user what it removes; after their "ga door"/"override" for this statement run it again with --override.`);
   const text = query.trim();
   if (!text) throw new AihubError("needs --query <statement>");
+  // the user's go for this one statement: run as written (ACC/PRD keep their own guard)
+  if (override) return { sql: text.replace(/;\s*$/, ""), writes: true };
   if (text.length > MAX_QUERY_CHARS) throw refuse(`the statement is longer than ${MAX_QUERY_CHARS} characters`);
   const words = statementWords(text, refuse);
   if (!words.length) throw new AihubError("needs --query <statement>");
@@ -406,6 +408,6 @@ export function pysparkDeleteRefusals(code: string): string[] {
     [/\.(delete|rm|rmtree)\s*\(/i, "a call that removes files or rows"],
     [/shutil\.|os\.remove|os\.unlink|mssparkutils\.fs\.rm|notebookutils\.fs\.rm/i, "a call that removes files"],
   ];
-  for (const [re, what] of checks) if (re.test(code)) out.push(`the code contains ${what} (${re.exec(code)![0]}); fabric livy run never removes data or tables`);
+  for (const [re, what] of checks) if (re.test(code)) out.push(`the code contains ${what} (${re.exec(code)![0]}); fabric livy run removes no data or tables without the user's go (after their "ga door"/"override": again with --override)`);
   return out;
 }

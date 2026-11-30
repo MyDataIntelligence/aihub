@@ -26,8 +26,9 @@ Done is done only when everything below is true. If something is not true, say s
 1. Acceptance criteria: every criterion is testable and has How tested and Proof.
    - A vague criterion ("fast", "good")? Sharpen it with the most literal reading and put that assumption in the PR; show it to me only when two readings lead to different work.
    - How tested or Proof missing, or no criteria: propose them with /story-criteria {{story.id}} and build on that proposal (put it in the PR).
-2. Functional proof per criterion: a run{{#if fabric}} (a Fabric run in {{workspace}}){{/if}}, a data check with a query and the expected outcome,
-   or a Robot test where the story asks for one. A unit test only when the user or the story asks for it; never more test than code. No criterion without proof.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
+   - No criteria, or I ask for the criteria first ("eerst de AC"): propose them and wait for my OK; no writing work (no edit, no commit, no subagent that writes) before that OK.
+2. Functional proof per criterion, of the kind the story asks for: a run{{#if fabric}} (a Fabric run in {{workspace}}){{/if}}, a data check with a query and the expected outcome,
+   or a Robot test where the story asks for one; an end-to-end or integration story gets only its scenario in the existing integration test. A unit test only when the story asks for it: no extra unit tests unless I ask; never more test than code. No criterion without proof.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
 3. Run only the targeted tests (the files and models you touch), never the whole suite: `aihub test changed --run`.
 4. Guidelines: before your first edit `aihub guidelines show --paths <files you change>`, and before every commit, push or PR `aihub guidelines check`. Fix what it lists yourself. A violation that stays goes in the PR as an open point, in one plain sentence.
    Commit with aihub, small, with the story number in the message: `aihub commit --type <type> --subject "<what>" --push`.
@@ -38,7 +39,7 @@ Done is done only when everything below is true. If something is not true, say s
    draft (`--draft`) and say what is missing.
 7. The PR's pipeline is green. Wait for it with `aihub wait --pr <n>`, with several repositories once `aihub wait --id <story>` for all PRs together (returns with one line per outcome; exit 6: nothing yet, again); red: read the log, fix, push, again.
 8. Review threads are handled: answer every thread or change the code, and resolve it.
-9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why. Goal reached: `aihub goal done --id {{story.id}}`.
+9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why. What you added or changed (tests too) comes from `git diff {{target}}...HEAD --stat` per repo, never from memory. Goal reached: `aihub goal done --id {{story.id}}`.
 
 {{#if planFirst}}
 ## Plan first

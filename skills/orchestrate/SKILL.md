@@ -22,8 +22,8 @@ The agent chose subagents (its rule, or the user asked). "With subagents" on a s
 | `aihub-researcher` | one read-only question |
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Asked to push: writer first, tester after. Fabric items that read each other: one `aihub fabric run`.
-5. After every report: show the card as it is; compare its `checked` with the job's criteria (`aihub jobs list --json`), one not met: back to that subagent once; start what may start now. Stale: `aihub-retry`, or mark it failed and go on.
-6. A red run, cause unclear: one `aihub-diagnose` per log source ([diagnose](../pipeline/references/diagnose.md)).
+5. After every report: show the card as it is; compare its `checked` with the job's criteria (`aihub jobs list --json`), one not met: back to that subagent once; start what may start now. Stale: see If it fails.
+6. Research, one run's diagnosis, a review: yourself. Never read code you hand out.
 7. Your turn ends when every job is done or waits for the user: end with the card.
 
 ## To the user
@@ -33,4 +33,4 @@ Only facts: a commit, PR number, test result, run id, or the card. Never "I let 
 Job ids, the key check, the brakes: a job stays queued with the reason.
 
 ## If it fails
-Queued: start it again when another job is done, never on a timer. Stale (`aihub wait` says so): `aihub-retry` once, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. A subagent stopped for a hanging tool: start it once more, "write in smaller pieces (at most 5 files per patch)". Failed: once more with `aihub-retry` (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.
+Queued: start it again when another job is done, never on a timer. Stale, or a board or tool error: the same subagent once more, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. A subagent stopped for a hanging tool: start it once more, "write in smaller pieces (at most 5 files per patch)". The work failed: `aihub-retry` once (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.
