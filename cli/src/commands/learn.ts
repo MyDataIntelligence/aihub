@@ -1,3 +1,4 @@
+import { LONG_OUTPUT, saveOutput } from "../lib/aihubDir.js";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
@@ -12,7 +13,7 @@ const NL = String.fromCharCode(10);
 const o_kind = (k: string | undefined) => k;
 
 export const LEARN_USAGE = [
-  "aihub learn change [--pr N|url] [--branch B] [--range base..head] [--json]   facts of a change: files, hunks, changed names, who uses them, tests, dbt lineage",
+  "aihub learn change [--pr N|url] [--branch B] [--range base..head] [--json [--full]]   facts of a change: files, changed names, who uses them, tests, dbt lineage; long: the hunks in the file named by fullFacts, --full prints them",
   "aihub learn repo [--json]                                                    facts of the repository: folders, languages, entry points, tests, pipelines, dbt graph",
   "aihub learn validate --file explanation.json [--facts facts.json] [--json]   check a written explanation against the schema (docs/learn-schema.md)",
   "aihub learn save --file explanation.json [--facts facts.json] [--json]       validate and keep it in your personal store (~/.config/aihub/learn); nothing goes into the repository",
@@ -49,6 +50,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     correct: { type: "string" },
     of: { type: "string" },
     json: { type: "boolean" },
+    full: { type: "boolean" },
   }, true);
   const pos = parsed.positionals;
   const v = parsed.values;
@@ -101,6 +103,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (sub === "change") {
     const f = await changeFacts(ctx, { pr: v.pr, branch: v.branch, range: v.range });
+    // long facts: the diff hunks go to a file (fullFacts), the answer keeps the rest; --full prints everything (learn save needs it)
+    const all = JSON.stringify(f);
+    if (v.json && !v.full && all.length > LONG_OUTPUT) return ctx.out(JSON.stringify({ ...f, files: f.files.map(({ hunks: _h, ...x }) => x), fullFacts: saveOutput(ctx.cwd, "learn-change.json", all) }));
     return out(f, formatChange(f));
   }
   if (sub === "repo") {

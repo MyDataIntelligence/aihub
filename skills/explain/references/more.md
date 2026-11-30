@@ -13,7 +13,7 @@
 ## Example
 `/leer` on a branch that adds a guard to `scale`:
 ```sh
-aihub learn change --json > facts.json
+aihub learn change --json --full > facts.json
 aihub learn validate --file explanation.json --facts facts.json
 aihub learn save --file explanation.json --facts facts.json
 ```

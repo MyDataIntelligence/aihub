@@ -11,7 +11,7 @@ import { approvalsDecide, approvalsList, artifacts, cancel, connections, defCrea
 export const PIPELINE_ADMIN_SUBS = ["def", "validate", "expand", "cancel", "artifacts", "env", "approvals", "securefiles", "connections", "timeline", "tests", "coverage", "vars", "compare", "schedule", "trigger", "authorize"];
 
 export const USAGE =
-  "aihub pipeline def list|show|create|update|delete [--pipeline P] | validate|expand [--pipeline P] [--file f.yml] [--branch b] [--show-yaml] | timeline --run N [--tasks|--failed] | tests --run N [--history 5] | coverage --run N | vars --run N | compare --run A --with B | schedule list | trigger show --pipeline P | authorize --pipeline P --resource environment:dev|variablegroup:vg|endpoint:n|securefile:f [--revoke] | cancel --run N | artifacts list|download --run N [--artifact a --out dir] | env list|show|create|delete|deployments|checks [--env E] | approvals list|approve|reject [--approval id] | securefiles list | connections list|show [--name N]";
+  "aihub pipeline def list|show|create|update|delete [--pipeline P] | validate|expand [--pipeline P] [--file f.yml] [--branch b] [--show-yaml] [--full] | timeline --run N [--tasks|--failed] | tests --run N [--history 5] | coverage --run N | vars --run N | compare --run A --with B | schedule list | trigger show --pipeline P | authorize --pipeline P --resource environment:dev|variablegroup:vg|endpoint:n|securefile:f [--revoke] | cancel --run N | artifacts list|download --run N [--artifact a --out dir] | env list|show|create|delete|deployments|checks [--env E] | approvals list|approve|reject [--approval id] | securefiles list | connections list|show [--name N]";
 
 /** Pipeline administration: definitions, YAML validation, cancel, artifacts, environments, approvals, secure files, service connections. */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -31,6 +31,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     file: { type: "string" },
     branch: { type: "string" },
     "show-yaml": { type: "boolean" },
+    full: { type: "boolean" },
     run: { type: "string" },
     artifact: { type: "string" },
     out: { type: "string" },

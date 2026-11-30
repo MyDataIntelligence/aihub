@@ -445,6 +445,12 @@ describe("workspace, capacity, schedules, shortcuts, connections", () => {
     expect(a.out).toContain("cap1 | F2-dev | F2");
     const b = await go([get(/\/connections$/, { value: [{ id: "c1", displayName: "sql-test", connectivityType: "ShareableCloud" }] })], ["connections"]);
     expect(b.out).toContain("sql-test");
+    // every connection of the tenant: one line with the file that holds the list; --full prints it
+    const many = Array.from({ length: 200 }, (_, i) => ({ id: `conn-${i}`, displayName: `sql-test-${i}`, connectivityType: "ShareableCloud" }));
+    const long = await go([get(/\/connections$/, { value: many })], ["connections"]);
+    expect(long.out).toMatch(/^200 connections: the list is in .*fabric-connections\.txt; narrow it with --filter/);
+    expect(long.out.length).toBeLessThan(500);
+    expect((await go([get(/\/connections$/, { value: many })], ["connections", "--full"])).out).toContain("sql-test-199");
     const c = await go([get(/\/gateways$/, { value: [] })], ["gateways"]);
     expect(c.out).toContain("no gateways");
   });

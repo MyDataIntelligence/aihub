@@ -1,3 +1,4 @@
+import { LONG_OUTPUT, saveOutput } from "./aihubDir.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { trace } from "./trace.js";
@@ -108,7 +109,15 @@ export async function validate(c: AdoClient, ctx: Ctx, v: Flags, ref: string, co
     const final = r.data.finalYaml ?? "";
     const missing = required.filter((t) => !final.includes(t) && !(typeof body.yamlOverride === "string" && body.yamlOverride.includes(t)));
     const note = missing.length ? `\n  team convention (team.yaml pipelines[].requiredTemplates): missing ${missing.join(", ")}` : "";
-    emit(ctx, v, { pipeline: d.name, valid: true, finalYamlLines: final.split("\n").length, missingRequiredTemplates: missing }, v["show-yaml"] ? final : `pipeline '${d.name}': the YAML is valid (${final.split("\n").length} lines after template expansion; aihub pipeline expand prints it)${note}`);
+    const lines = final.split("\n").length;
+    // a long expanded YAML goes to a file (read the part you need); --full prints it
+    const file = v["show-yaml"] && !v.full && final.length > LONG_OUTPUT ? saveOutput(ctx.cwd, "pipeline-expand.yml", final) : "";
+    const text = file
+      ? `pipeline '${d.name}': the YAML is valid; the ${lines} lines after template expansion are in ${file} (search or read the part you need; --full prints them)${note}`
+      : v["show-yaml"]
+        ? final
+        : `pipeline '${d.name}': the YAML is valid (${lines} lines after template expansion; aihub pipeline expand prints it)${note}`;
+    emit(ctx, v, { pipeline: d.name, valid: true, finalYamlLines: lines, missingRequiredTemplates: missing, ...(file ? { finalYamlFile: file } : {}) }, text);
   } catch (e) {
     if (!(e instanceof AihubError) || !/failed \(400\)|\(400\)/.test(e.message)) throw e;
     const why = e.message.replace(/^Azure DevOps POST [^:]*: ?/, "");
