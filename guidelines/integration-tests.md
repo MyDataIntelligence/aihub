@@ -11,6 +11,8 @@ Tests that create real resources, run a deployed chain and validate it. Running 
 - A passed pipeline is not enough when content, schema, ordering or history is part of the contract: assert on those.
 - Scenario IDs are unique; dependencies between scenarios only when they are functional, never to share a deployment.
 - Never hard-code a branch, environment, pipeline or workspace: use the runtime context and variables.
+- A change for a test never changes a shared template other pipelines use; agree on it with its owners first.
+- Starting the suite locally keeps working next to the pipeline run.
 - Every test-created item, table, path and checkpoint contains the run ID; a resource that cannot contain it registers its exact cleanup identity.
 - Record the start time just before the trigger, accept only runs started after it, and lock onto the exact run ID once found.
 - Set the find, run and poll timeouts separately, for the whole chain (push, deployment, discovery, run, assertions).

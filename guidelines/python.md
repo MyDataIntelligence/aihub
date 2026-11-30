@@ -20,6 +20,7 @@ Python code. Logging and error messages are in the logging topic, tests in the t
 - Imports point downward: command, then domain functions, then shared helpers. Never change `sys.path`.
 - No organisation, tenant, GUID or base URL in a function body; put it in one constants or configuration module.
 - Names in English snake_case with a verb first (`load_config`, `is_valid`), not `process` or `handle`; constants in `UPPER_SNAKE_CASE`.
+- One function, one job (split loading, deciding, writing); defaults are the usual case.
 - Public functions have a docstring with the contract (in, out, what can go wrong), updated in the same change.
 - Text files with `encoding="utf-8"`, paths with `pathlib`, time as `datetime.now(UTC)`; subprocesses as an argument list with `check=True`, never `shell=True`.
 - A comment explains why, not what; a `TODO` names its work item. Delete commented-out code.
