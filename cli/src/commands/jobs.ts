@@ -46,6 +46,9 @@ function shortOf(folder: string): string | undefined {
   return rel && !rel.startsWith("..") && !rel.includes(" ") ? rel : rel ? `"${rel}"` : undefined;
 }
 
+/** One line that works in every shell the agent may have: `;` in PowerShell 5.1, pwsh and bash (`&&` fails in PowerShell 5.1), `&` in cmd. */
+export const shellHint = (dir: string): string => `shell: no workdir; start each command with: cd ${dir}; <command>   (cmd.exe: cd /d ${dir} & <command>)`;
+
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const { values: v } = parse(rest, {
@@ -85,7 +88,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const now = (ctx.now ?? Date.now)();
   const say = (c: Change, what: string) => {
     if (v.json) return ctx.out(JSON.stringify({ job: c.job, started: c.started, held: c.held }));
-    ctx.out(c.held ? `${c.job.id} stays queued: ${c.held}; start it again when that changes` : `${c.job.id} ${what}${c.job.task ? `: ${c.job.task}` : ""}${c.job.folder ? `\nwork in: ${c.job.folder} (use this path as it is; never type it yourself)${shortOf(c.job.folder) ? `\nshell: no workdir; start each command with cd ${shortOf(c.job.folder)} &&` : ""}` : ""}`);
+    ctx.out(c.held ? `${c.job.id} stays queued: ${c.held}; start it again when that changes` : `${c.job.id} ${what}${c.job.task ? `: ${c.job.task}` : ""}${c.job.folder ? `\nwork in: ${c.job.folder} (use this path as it is; never type it yourself)${shortOf(c.job.folder) ? `\n${shellHint(shortOf(c.job.folder) as string)}` : ""}` : ""}`);
   };
   if (sub === "card") return ctx.out(cardText(view(board, now), cardLanguage(ctx.cwd), now));
   if (sub === "list") {
