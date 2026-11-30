@@ -17,7 +17,18 @@ export function withHidden(args: unknown[]): unknown[] {
 }
 
 /** The arguments every child process of aihub starts with: hidden, and without the repository variables (dbt deps, a test command or a hook may run git). */
-const prepared = (args: unknown[]): unknown[] => nonInteractive(withHidden(withGitEnvironment(args)));
+const prepared = (args: unknown[]): unknown[] => nonInteractive(withHidden(withGitEnvironment(oneShellLine(args))));
+
+/**
+ * `shell: true` with an argument list: Node 24 prints DEP0190 ("Passing args to a child process with shell option true") into
+ * every output (it showed in each `aihub fabric` answer). The command and its quoted arguments become one line instead.
+ */
+export function oneShellLine(args: unknown[]): unknown[] {
+  const [cmd, list, opts] = args;
+  if (typeof cmd !== "string" || !Array.isArray(list) || !list.length || !opts || typeof opts !== "object" || !(opts as { shell?: unknown }).shell) return args;
+  const quote = (a: string) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`);
+  return [[cmd, ...list.map((a) => quote(String(a)))].join(" "), [], opts, ...args.slice(3)];
+}
 
 /**
  * A hidden child never waits for a prompt nobody sees: no git or credential-manager prompt and no "install the az extension?"

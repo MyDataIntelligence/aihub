@@ -104,6 +104,14 @@ export async function pipelineForFile(c: AdoClient, root: string, file: string |
   return String(hit.id);
 }
 
+/** A YAML file that is only a template: parameters with steps/jobs/stages/variables, and no trigger, pr, pool, resources or name of its own. */
+export function isTemplateOnly(yaml: string): boolean {
+  const top = new Set(yaml.split(/\r?\n/).map((l) => /^([A-Za-z_][\w-]*)\s*:/.exec(l)?.[1]).filter((k): k is string => !!k));
+  if (["trigger", "pr", "pool", "resources", "name", "schedules"].some((k) => top.has(k))) return false;
+  // a pipeline may be only steps too: a template is recognised by its parameters block next to steps, jobs, stages or variables
+  return top.has("parameters") && (top.has("steps") || top.has("jobs") || top.has("stages") || top.has("variables"));
+}
+
 /** Expand the YAML of a pipeline without running it: the final YAML, or the errors Azure DevOps reports. */
 export async function validate(c: AdoClient, ctx: Ctx, v: Flags, ref: string, conventions: { name?: string; requiredTemplates?: string[] }[] = []): Promise<void> {
   const d = await findDef(c, ref);
@@ -134,6 +142,14 @@ export async function validate(c: AdoClient, ctx: Ctx, v: Flags, ref: string, co
     if (!(e instanceof AihubError) || !/failed \(400\)|\(400\)/.test(e.message)) throw e;
     const why = e.message.replace(/^Azure DevOps POST [^:]*: ?/, "");
     if (v.json) ctx.out(JSON.stringify({ pipeline: d.name, valid: false, errors: [why] }));
+    const template = typeof body.yamlOverride === "string" && isTemplateOnly(body.yamlOverride);
+    // a template validated on its own, or a full pipeline that is pulled in as a template: not a broken file
+    if (template || /Unexpected value '(trigger|pr|resources|pool|name)'/i.test(why))
+      throw new AihubError(
+        template
+          ? `${v.file} is a template (no trigger, pool or stages of its own): it cannot be checked alone; check the pipeline that uses it (aihub pipeline validate --name <that pipeline>). Azure DevOps said: ${why}`
+          : `pipeline '${d.name}': a file it includes as a template is a full pipeline on this ref (it has 'trigger' or the like); the run may still work when that ref is meant for it. Azure DevOps said: ${why}`,
+      );
     throw new AihubError(`pipeline '${d.name}': the YAML is NOT valid: ${why}`);
   }
 }
