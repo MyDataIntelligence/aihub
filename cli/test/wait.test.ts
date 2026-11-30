@@ -145,6 +145,28 @@ describe("aihub wait with several things: side by side, one line per outcome", (
     expect(s.lines.join("\n")).not.toContain("!7");
   });
 
+  it("--id: a linked pull request this account cannot read (another project) is a warning; the wait goes on for the rest", async () => {
+    const pr = (id: number, repo: string) => ({ pullRequestId: id, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [], repository: { name: repo } });
+    const s = setup([
+      { match: /wit\/workitems\/125\?/, respond: () => ({ body: { relations: [5, 8, 9].map((n) => ({ rel: "ArtifactLink", url: `vstfs:///Git/PullRequestId/p1%2Fr1%2F${n}` })) } }) },
+      { match: /git\/pullrequests\/5\?/, respond: () => ({ body: pr(5, "test-repo") }) },
+      { match: /git\/pullrequests\/8\?/, respond: () => ({ status: 404, body: { message: "not found" } }) },
+      { match: /git\/pullrequests\/9\?/, respond: () => ({ body: pr(9, "other-repo") }) },
+      { match: /repositories\/other-repo\//, respond: () => ({ status: 404, body: { message: "not found" } }) },
+      { match: /pullrequests\/\d+\/threads/, respond: () => ({ body: { value: [] } }) },
+      { match: /repositories\/[^/?]+\/pullrequests\/5\?/, respond: () => ({ body: pr(5, "test-repo") }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
+      { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+      { match: /git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "r1", project: { id: "p1" } } }) },
+    ]);
+    expect(await main(["wait", "--id", "125"], s.ctx)).toBe(0);
+    expect(s.lines).toEqual(["PR !5: no checks or build policies, ready for review"]);
+    expect(s.errs).toEqual([
+      "warning: PR !8 linked to story 125 cannot be read (another project or no access): skipped",
+      "warning: PR !9 (other-repo) cannot be read (another project or no access): skipped",
+    ]);
+  });
+
   it("--id with nothing open: one line, exit 0", async () => {
     const s = setup([{ match: /wit\/workitems\/124\?/, respond: () => ({ body: { relations: [] } }) }]);
     expect(await main(["wait", "--id", "124"], s.ctx)).toBe(0);
