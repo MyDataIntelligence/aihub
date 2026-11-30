@@ -27,6 +27,6 @@ describe("a job's folder: checked once, printed by jobs start, never typed by th
     await main(["jobs", "add", "--board", "g4", "--task", "developers", "--agent", "aihub-repo", "--folder", repo], c.ctx);
     c.lines.length = 0;
     await main(["jobs", "start", "--board", "g4", "--job", "T1"], c.ctx);
-    expect(c.lines.join("\n")).toContain("shell: no workdir; start each command with cd test-developers &&");
+    expect(c.lines.join("\n")).toContain("shell: no workdir; start each command with: cd test-developers; <command>   (cmd.exe: cd /d test-developers & <command>)");
   });
 });
