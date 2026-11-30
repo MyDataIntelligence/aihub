@@ -260,7 +260,7 @@ export async function main(argv: string[], ctx: Ctx, registry: Record<string, Co
     keep(false, (e as Error).message);
     if (e instanceof AihubError) {
       const msg = name === "fabric" ? e.message : await (await import("./lib/help.js")).shortenUsageError(name, args, e.message);
-      ctx.err(`aihub: ${(await import("./lib/errors.js")).repeatedError(ctx.cwd, [name, args[0] && !args[0].startsWith("-") ? args[0] : ""].join(" ").trim(), msg, (ctx.now ?? Date.now)(), (await import("./lib/errors.js")).repeatFileFor(ctx.env))}`);
+      ctx.err(`aihub: ${(await import("./lib/errors.js")).repeatedError(ctx.cwd, [name, args[0] && !args[0].startsWith("-") ? args[0] : ""].join(" ").trim(), msg, (ctx.now ?? Date.now)(), ctx.env.AIHUB_REPEAT_FILE)}`);
     }
     else ctx.err(`aihub: unexpected error: ${(e as Error).message}`);
     // 3: one team setting is unclear (MissingTeamSetting); the agent asks the user and runs the `aihub team set` it names

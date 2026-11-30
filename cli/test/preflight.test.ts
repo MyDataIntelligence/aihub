@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
@@ -169,10 +169,9 @@ const WORKSPACES = [
 
 afterEach(() => setPreflightDeps({}));
 
-async function pf(dir: string, args: string[], deps: Parameters<typeof setPreflightDeps>[0] = {}, env: Record<string, string> = {}) {
+async function pf(dir: string, args: string[], deps: Parameters<typeof setPreflightDeps>[0] = {}) {
   setPreflightDeps({ workspaces: async () => WORKSPACES, token: async () => "Bearer fake-fabric-token-abc", ...deps });
   const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
-  Object.assign(ctx.env, env);
   const code = await main(["preflight", ...args], ctx);
   const out = lines.join("\n");
   return { code, out, errs, json: args.includes("--json") ? JSON.parse(lines[0]) : undefined };
@@ -682,13 +681,11 @@ process.exit(1);`;
 
   it("without a preflight block it says how to start; `preflight steps` works without one and lists levels", async () => {
     const w = world({ team: "repositories:\n  - name: test-repo\n    defaultTarget: main\n" });
-    // the repeat counter of this test only (each ctx has its own AIHUB_HOME): both calls share one file
-    const counter = { AIHUB_REPEAT_FILE: join(mkdtempSync(join(tmpdir(), "aihub-repeat-")), "repeated.json") };
-    const r = await pf(w.consumer, [], {}, counter);
+    const r = await pf(w.consumer, []);
     expect(r.code).toBe(1);
     expect(r.errs.join("\n")).toContain("aihub preflight steps --job <path> [--source <repo>]");
     // asked again: one short line that it is the same answer, not the whole proposal again
-    const again = await pf(w.consumer, [], {}, counter);
+    const again = await pf(w.consumer, []);
     expect(again.code).toBe(1);
     expect(again.errs.join("\n")).toMatch(/^aihub: team\.yaml has no preflight block yet \(said 2x since \d\d:\d\d\): running it again gives the same answer; fill it once \(see the first time\) or go on without `aihub preflight`$/);
     const s = await pf(w.consumer, ["steps", "--job", "cicd/deploy.yaml", "--source", "shared-templates", "--json"]);

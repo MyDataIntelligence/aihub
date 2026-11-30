@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { entries, formatHelp, HELP_MAX_BYTES, subsOf, suggest, USAGES } from "..
 function ctx() {
   const out: string[] = [];
   const err: string[] = [];
-  return { out, err, ctx: { cwd: ".", env: { AIHUB_HOME: mkdtempSync(join(tmpdir(), "aihub-home-")) }, fetch: fetch, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never };
+  return { out, err, ctx: { cwd: ".", env: { AIHUB_REPEAT_FILE: join(tmpdir(), `aihub-help-test-${process.pid}-${Math.random().toString(36).slice(2)}.json`) }, fetch: fetch, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never };
 }
 
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
@@ -72,11 +72,11 @@ describe("aihub <command> [<sub>] --help", () => {
     expect(d.err.join("\n")).toContain("example: aihub policy create --type min-reviewers --branch main --count 2");
   });
 
-  it("help and usage answers never get the repeat suffix; the counter lives in the context's own AIHUB_HOME", async () => {
-    const home = mkdtempSync(join(tmpdir(), "aihub-home-"));
+  it("usage answers (a wrong flag or subcommand) never get the repeat suffix and never count", async () => {
+    const file = join(tmpdir(), `aihub-help-usage-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
     const one = () => {
       const c = ctx();
-      (c.ctx as { env: Record<string, string> }).env.AIHUB_HOME = home;
+      (c.ctx as { env: Record<string, string> }).env.AIHUB_REPEAT_FILE = file;
       return c;
     };
     for (let i = 0; i < 3; i++) {
@@ -89,7 +89,7 @@ describe("aihub <command> [<sub>] --help", () => {
       await main(["story", "refin"], s.ctx);
       expect(s.err.join("\n")).not.toContain("same answer");
     }
-    expect(existsSync(join(home, "repeated-errors.json"))).toBe(false);
+    expect(existsSync(file)).toBe(false);
   });
 
   it("a parse error shows the one usage line of its subcommand", async () => {

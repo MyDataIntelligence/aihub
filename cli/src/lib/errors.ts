@@ -42,6 +42,3 @@ export function repeatedError(cwd: string, command: string, message: string, now
 }
 
 const defaultRepeatFile = () => join(tmpdir(), "aihub-repeated-errors.json");
-
-/** The counter's file: AIHUB_REPEAT_FILE, else in AIHUB_HOME (a test or an isolated profile has its own), else the temp folder. */
-export const repeatFileFor = (env: NodeJS.ProcessEnv): string | undefined => env.AIHUB_REPEAT_FILE || (env.AIHUB_HOME ? join(env.AIHUB_HOME, "repeated-errors.json") : undefined);
