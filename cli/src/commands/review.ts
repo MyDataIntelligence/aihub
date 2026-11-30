@@ -52,9 +52,7 @@ export async function runPrExtra(argv: string[], ctx: Ctx): Promise<void> {
     squash: { type: "boolean" },
     json: { type: "boolean" },
   });
-  const pr = need(v.pr, "--pr");
-  if (sub === "explain") ctx.out(await prExplain(ctx, { pr, json: !!v.json }));
-  else if (sub === "complete") {
-    ctx.out(await prComplete(ctx, { pr, auto: !!v.auto, deleteSource: !!v["delete-source"], squash: !!v.squash, json: !!v.json }));
-  } else throw new AihubError("usage: aihub pr explain|complete --pr <n>");
+  if (sub === "explain") return void ctx.out(await prExplain(ctx, { pr: v.pr as string | undefined, json: !!v.json }));
+  if (sub !== "complete") throw new AihubError("usage: aihub pr explain [--pr <n>] | pr complete --pr <n>");
+  ctx.out(await prComplete(ctx, { pr: need(v.pr, "--pr"), auto: !!v.auto, deleteSource: !!v["delete-source"], squash: !!v.squash, json: !!v.json }));
 }

@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse, stringify } from "yaml";
-import { getPr, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
+import { findActivePr, getPr, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
 import { aihubDir, ensureDir } from "./aihubDir.js";
 import { getThreads, type ThreadView } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
 import { diffLines } from "./diff.js";
 import { AihubError } from "./errors.js";
-import { workItemFromBranch } from "./git.js";
+import { currentBranch, workItemFromBranch } from "./git.js";
 import { evaluations } from "./policy.js";
 import { parsePrRef } from "./pr.js";
 import { readUtf8 } from "./team.js";
@@ -252,9 +252,12 @@ export async function reviewPostPicked(ctx: Ctx, o: { pr: string; findingsFile?:
 
 // ---- pr explain ------------------------------------------------------------
 
-export async function prExplain(ctx: Ctx, o: { pr: string; json?: boolean }): Promise<string> {
+export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): Promise<string> {
   const { client } = repoClient(ctx);
-  const id = parsePrRef(o.pr);
+  // no --pr: the open pull request of the current branch
+  const branch = o.pr ? undefined : currentBranch(ctx.cwd);
+  const id = o.pr ? parsePrRef(o.pr) : (await findActivePr(client, branch as string))?.pullRequestId;
+  if (!id) throw new AihubError(`no open pull request for ${branch}: pass --pr <number or link>`);
   const pr = await getFull(client, id);
   const it = await latestIteration(client, id);
   const changes = await changesOf(client, id, it);

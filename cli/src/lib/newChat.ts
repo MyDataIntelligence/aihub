@@ -134,6 +134,19 @@ export function passed(s: SessionSize, t: Thresholds): Reason[] {
 
 const toldFile = (ctx: Ctx, s: SessionSize) => join(sessionsDir(ctx.env), `${folderKey(s.directory)}.told.json`);
 
+/** The user's corrections and prohibitions in the chat of this run, word for word (plugins/opencode2/aihub-session-size.js). */
+export function userSaid(ctx: Ctx): string[] {
+  const id = sessionSize(ctx)?.sessionID;
+  if (!id) return [];
+  try {
+    const f = join(sessionsDir(ctx.env), `said-${id.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
+    const said = (JSON.parse(readFileSync(f, "utf8")) as { said?: unknown }).said;
+    return Array.isArray(said) ? said.filter((l): l is string => typeof l === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 // ---- the handoff ----------------------------------------------------------------------------------------------------------
 
 type Lang = "nl" | "en";
@@ -190,7 +203,7 @@ export function sharedHandoffFile(ctx: Ctx, w: Where): string | undefined {
 const T = {
   nl: {
     title: "Overdracht", story: "story", branch: "branch", folder: "map", goal: "Doel", active: "actief", paused: "gepauzeerd", reached: "bereikt",
-    pr: "PR", board: "Bord", agent: "Open vragen en besluiten", next: "Volgende stap", none: "geen",
+    pr: "PR", board: "Bord", agent: "Open vragen en besluiten", said: "De gebruiker zei (letterlijk, geldt nog)", next: "Volgende stap", none: "geen",
     paste: (what: string, cmd: string) => `Ga verder met ${what}: draai eerst "${cmd}" en ga door met de volgende stap.`,
     big: (size: string) => `Nieuw gesprek: dit gesprek is groot (${size}). Een nieuw gesprek scheelt kosten. Plak daar:`,
     tokens: (n: string) => `${n} tokens`, euro: (n: string) => `ongeveer €${n}`, comp: (n: number) => `${n} keer samengevat`,
@@ -199,7 +212,7 @@ const T = {
   },
   en: {
     title: "Handoff", story: "story", branch: "branch", folder: "folder", goal: "Goal", active: "active", paused: "paused", reached: "reached",
-    pr: "PR", board: "Board", agent: "Open questions and decisions", next: "Next step", none: "none",
+    pr: "PR", board: "Board", agent: "Open questions and decisions", said: "The user said (verbatim, still holds)", next: "Next step", none: "none",
     paste: (what: string, cmd: string) => `Go on with ${what}: first run "${cmd}" and go on with the next step.`,
     big: (size: string) => `New chat: this chat is big (${size}). A new chat saves costs. Paste there:`,
     tokens: (n: string) => `${n} tokens`, euro: (n: string) => `about €${n}`, comp: (n: number) => `summarised ${n} times`,
@@ -259,6 +272,9 @@ export function writeHandoff(ctx: Ctx, o: { id?: number; text?: string } = {}): 
       /* no board */
     }
   }
+  // the user's own corrections in this chat, verbatim (the opencode 2.0 plugin keeps them): they hold in the new chat too
+  const said = userSaid(ctx);
+  if (said.length) lines.push(`${t.said}:`, ...said.map((l) => `  - ${l}`));
   const own = (o.text ?? "").trim();
   if (own) lines.push(`${t.agent}:`, ...own.split(/\r?\n/).slice(0, 15).map((l) => (l.trim() ? `  ${l.trim().slice(0, 300)}` : "")).filter(Boolean));
   const line = pasteLine(w, ctx.cwd);

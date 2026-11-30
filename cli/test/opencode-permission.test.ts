@@ -120,3 +120,37 @@ describe("aihub doctor reports the opencode permission", () => {
     expect(await doctor(t.env)).not.toContain("permission:opencode");
   });
 });
+
+describe("opencode 2.0 summarises a chat at about 150K tokens", () => {
+  it("install sets the input limit of Luna and Terra (GitHub Copilot) to 150K + reserved; a small window and the user's own limit stay; doctor says it", { timeout: 60_000 }, async () => {
+    const t = fakeHome();
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.0.0" };
+    // opencode's cached model list (models.dev)
+    mkdirSync(join(t.h, ".cache", "opencode"), { recursive: true });
+    const big = { context: 1_050_000, input: 922_000, output: 128_000 };
+    writeFileSync(join(t.h, ".cache", "opencode", "models.json"), JSON.stringify({ "github-copilot": { models: { "gpt-6-luna": { limit: big }, "gpt-6.1-terra": { limit: big }, "claude-sonnet-4.6": { limit: { context: 200_000, input: 168_000, output: 32_000 } } } } }));
+    mkdirSync(t.cfgDir, { recursive: true });
+    const ownTerra = { context: 1_050_000, input: 300_000, output: 128_000 };
+    writeFileSync(t.cfg, JSON.stringify({ model: "github-copilot/claude-sonnet-4.6", provider: { "github-copilot": { models: { "gpt-6.1-terra": { limit: ownTerra } } } } }));
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    const models = read(t.cfg).provider["github-copilot"].models;
+    expect(models["gpt-6-luna"].limit).toEqual({ context: 1_050_000, input: 170_000, output: 128_000 });
+    expect(models["gpt-6.1-terra"].limit).toEqual(ownTerra); // the user's own
+    expect(models["claude-sonnet-4.6"]).toBeUndefined(); // a 200K window: never a compaction on every turn
+    expect(read(t.cfg).model).toBe("github-copilot/claude-sonnet-4.6");
+    expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: summarised at about 150K tokens: github-copilot\/gpt-6-luna, github-copilot\/gpt-6.1-terra \(own limit\), github-copilot\/claude-sonnet-4.6 \(window too small, left alone\)/);
+    // Luna's limit gone (an older install): doctor says what to run
+    const cfg = read(t.cfg);
+    delete cfg.provider["github-copilot"].models["gpt-6-luna"];
+    writeFileSync(t.cfg, JSON.stringify(cfg));
+    expect(await doctorOf(env)).toMatch(/FIX\s+compaction:opencode: opencode summarises github-copilot\/gpt-6-luna only near the model's window, not at about 150K tokens -> aihub skills install --client opencode/);
+  });
+});
+
+async function doctorOf(env: NodeJS.ProcessEnv) {
+  const { dir } = makeRepo();
+  const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+  ctx.env = { ...ctx.env, ...env };
+  await main(["doctor"], ctx);
+  return lines.join("\n");
+}
