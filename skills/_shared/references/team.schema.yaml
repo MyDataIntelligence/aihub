@@ -194,6 +194,9 @@ tests:                             # optional: used by `aihub test changed` (the
   map:                             # optional rules for code the name/import heuristics do not match
     - source: "etl/**"             # changed files matching these globs (a string or a list) ...
       tests: "tests/etl/**"        # ... run the repository files matching these globs
+  wholeSuite:                      # optional: the whole suite, only where the team wants it (otherwise only the tests of the changed files run)
+    command: "python -m pytest"    # the command that runs every test
+    beforePrTo: ["main"]           # `aihub test changed --run` runs it once per commit, only when the work targets one of these branches
 
 preflight:                         # optional: used by `aihub preflight` (runs steps of the team's deploy job on this PC, from the pipeline YAML; see docs/preflight.md)
   source:                          # the repository that holds the pipeline YAML and its scripts (optional)

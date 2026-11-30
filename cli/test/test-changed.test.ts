@@ -52,6 +52,22 @@ describe("planTests heuristics", () => {
     expect(p.commands).toEqual([]);
   });
 
+  it("a changed YAML, JSON or SQL file runs the tests that name it (its validator test); one nobody names runs nothing", () => {
+    const all = [...ALL, "jobs/orders.yaml", "jobs/billing.yaml", "tests/unit/test_jobs_yaml.py"];
+    const rd = (rel: string) => (rel === "tests/unit/test_jobs_yaml.py" ? 'load("jobs/orders.yaml")\n' : read(rel));
+    const p = planTests(".", ["jobs/orders.yaml", "jobs/billing.yaml"], all, {}, rd);
+    expect(p.tests).toEqual([{ file: "tests/unit/test_jobs_yaml.py", for: ["jobs/orders.yaml"] }]);
+    expect(p.unmapped).toEqual([]);
+  });
+
+  it("a package's __init__.py runs only the tests that import the package itself; a test folder's __init__.py runs nothing", () => {
+    const all = ["scripts/__init__.py", "scripts/functions/a.py", "tests/__init__.py", "tests/unit/__init__.py", "tests/unit/test_a.py", "tests/test_pkg.py"];
+    const texts: Record<string, string> = { "tests/unit/test_a.py": "from scripts.functions.a import x\n", "tests/test_pkg.py": "from scripts import settings\n" };
+    const p = planTests(".", ["scripts/__init__.py", "tests/__init__.py", "tests/unit/__init__.py"], all, {}, (rel) => texts[rel] ?? "");
+    expect(p.tests).toEqual([{ file: "tests/test_pkg.py", for: ["scripts/__init__.py"] }]);
+    expect(p.unmapped).toEqual([]);
+  });
+
   it("team.yaml tests.map and tests.command win: a Robot suite for a flow, a custom command", () => {
     const p = planTests(".", ["src/orders/new_thing.py"], [...ALL, "src/orders/new_thing.py"], { command: "python -m pytest -q {tests}", map: [{ source: "src/orders/**", tests: ["tests/robot/*.robot"] }] }, read);
     expect(p.tests.map((t) => t.file)).toEqual(["tests/robot/orders.robot"]);
@@ -122,7 +138,36 @@ describe("aihub test changed", () => {
     write(dir, "README.md", "# docs\n");
     const r = await run(dir, ["changed", "--run"]);
     expect(r.code).toBe(0);
-    expect(r.out).toContain("no tests map to the changed files: run nothing locally, the pipeline runs the full suite");
+    expect(r.out).toContain("no test belongs to these 1 changed file(s): run no tests now, and never the whole suite (the pipeline runs it)");
+  });
+
+  it("one changed module runs only its own tests, never the whole suite; a pre-commit hook that runs tests is named", async () => {
+    const dir = repo();
+    write(dir, ".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n      - id: tests\n        entry: python -m pytest -q\n");
+    write(dir, "src/orders/discount.py", "def d(): return 5\n");
+    const r = await run(dir, ["changed"]);
+    expect(r.out).toContain("command: python -m pytest tests/unit/test_discount.py");
+    expect(r.out).not.toMatch(/whole suite/);
+    expect(r.out).toContain("note: the repository's pre-commit hook runs tests itself (.pre-commit-config.yaml)");
+  });
+
+  it("team.yaml tests.wholeSuite: the whole suite once per commit, only before a PR to a branch in beforePrTo", async () => {
+    const team = 'repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n  wholeSuite:\n    command: "node ok.js all"\n    beforePrTo: [main]\n';
+    const dir = repo(team);
+    write(dir, "ok.js", "process.exit(0);\n");
+    write(dir, "src/orders/other.py", "def o(): return 4\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: other"]);
+    const first = await run(dir, ["changed", "--run"]);
+    expect(first.code).toBe(0);
+    expect(first.out).toContain("whole suite (team.yaml tests.wholeSuite, before a PR to main): once on this commit: node ok.js all");
+    expect(first.out).toContain("running: node ok.js all");
+    const again = await run(dir, ["changed", "--run"]);
+    expect(again.out).toContain("already passed on this commit, not again");
+    expect(again.out).not.toContain("running: node ok.js all");
+    // work that targets another branch: no whole suite
+    const other = await run(dir, ["changed", "--base", "feature/5-x"]);
+    expect(other.out).not.toMatch(/whole suite \(team/);
   });
 
   it("usage", async () => {
