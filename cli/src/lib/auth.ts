@@ -134,21 +134,28 @@ export function makeAuth(deps: AuthDeps = {}): AuthProvider {
   const now = deps.now ?? Date.now;
   const cacheFile = deps.cacheFile ?? join(tmpdir(), "aihub-az-token.json");
   let cached: string | undefined;
+  // an az token ends (about an hour): a long command (pipeline follow, wait) asks for a new one two minutes before
+  let cachedUntil = Infinity;
+  // after a 401 on a cached az token: skip the cache file once and ask az itself
+  let skipCacheFile = false;
   // a failed sign-in is not retried within one command: every later read fails at once with the same message
   let failed: AihubError | undefined;
 
-  return async () => {
-    if (cached) return cached;
+  const provider = async () => {
+    if (cached && cachedUntil - 120_000 > now()) return cached;
+    cached = undefined;
     if (failed) throw failed;
     const pat = env.AIHUB_ADO_PAT || env.AZURE_DEVOPS_EXT_PAT;
+    cachedUntil = Infinity;
     if (pat) return (cached = basic(pat));
 
     try {
-      if (existsSync(cacheFile)) {
+      if (!skipCacheFile && existsSync(cacheFile)) {
         const c = JSON.parse(readFileSync(cacheFile, "utf8")) as { token: string; expiresAt: number };
         if (c.token && c.expiresAt - 120_000 > now()) {
           // still valid but expiring soon: renew it in a detached process, so no command waits for az
           if (!deps.exec && c.expiresAt - REFRESH_AHEAD_MS < now()) refreshTokenInBackground(ADO_RESOURCE, cacheFile);
+          cachedUntil = c.expiresAt;
           return (cached = `Bearer ${c.token}`);
         }
       }
@@ -164,6 +171,8 @@ export function makeAuth(deps: AuthDeps = {}): AuthProvider {
       } catch {
         /* cache is optional */
       }
+      skipCacheFile = false;
+      cachedUntil = expiresAt;
       return (cached = `Bearer ${j.accessToken}`);
     } catch {
       /* fall through to git credential */
@@ -183,6 +192,15 @@ export function makeAuth(deps: AuthDeps = {}): AuthProvider {
     }
     throw (failed = new AihubError(NOT_SIGNED_IN));
   };
+  // Azure DevOps answered 401 to an az token (ended or revoked early): the next call asks az for a new one, once
+  return Object.assign(provider, {
+    renew: () => {
+      if (!cached?.startsWith("Bearer ")) return false;
+      cached = undefined;
+      skipCacheFile = true;
+      return true;
+    },
+  });
 }
 
 export const NOT_SIGNED_IN = "not signed in to Azure DevOps: run 'az login' or set AIHUB_ADO_PAT";

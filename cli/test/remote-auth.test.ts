@@ -90,6 +90,25 @@ describe("AdoClient", () => {
     const c = new AdoClient(remote, async () => "Basic x", fn);
     await expect(c.get("git/repositories/test-repo")).rejects.toThrow(/az login/);
   });
+  it("a long command (pipeline follow): an az token that ends or answers 401 is renewed, not 'not signed in'", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "aihub-auth-")), "tok.json");
+    let t = 1_000_000;
+    let n = 0;
+    // az gives a token that ends in 10 minutes; each call a new one
+    const exec = () => JSON.stringify({ accessToken: `tok${++n}`, expires_on: (t + 600_000) / 1000 });
+    const auth = makeAuth({ env: {}, exec, cacheFile: file, now: () => t });
+    const { fn, calls } = fakeFetch([
+      // the second token is revoked early: Azure DevOps answers 401
+      { match: /builds\/77/, respond: (c) => ((c.headers as Record<string, string>).Authorization === "Bearer tok2" ? { status: 401, text: "" } : { body: { id: 77, status: "inProgress" } }) },
+    ]);
+    const c = new AdoClient(remote, auth, fn);
+    expect(await c.get("build/builds/77")).toMatchObject({ id: 77 });
+    // 20 minutes into the run: the first token ended; a new one is asked, it answers 401, a third one works
+    t += 20 * 60_000;
+    expect(await c.get("build/builds/77")).toMatchObject({ id: 77 });
+    expect(calls.map((x) => (x.headers as Record<string, string>).Authorization)).toEqual(["Bearer tok1", "Bearer tok2", "Bearer tok3"]);
+  });
+
   it("reports 404 in one line", async () => {
     const { fn } = fakeFetch([{ match: /./, respond: () => ({ status: 404, body: { message: "TF401019: The Git repository does not exist" } }) }]);
     const c = new AdoClient(remote, async () => "Basic x", fn);

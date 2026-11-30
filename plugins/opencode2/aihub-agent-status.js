@@ -3,7 +3,10 @@
 // file per folder in the user's aihub config folder (<config home>/sessions/<key>.agent.json, never in a work folder, so no
 // editor sees a change), written only when the state changes, atomically. The top-level session is the state; its subagents
 // (a session with a parent) are listed in `children`. No process is started, no network is used, nothing else is read or written.
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+// A chat that only waited for the user's answer when the opencode server stopped is not resumed after the restart (opencode
+// would run every check again and ask the same question): the resume is interrupted and the open question is put in the chat
+// once more, without a model call. The user's answer goes on from there.
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { configHome, folderKey } from "./aihub-session-size.js";
 
@@ -38,6 +41,18 @@ function questionOf(data) {
   return { text, choices, kind: "question" };
 }
 
+/** A resume that was interrupted: its execution may start just after the restart event; later work is the user's. */
+export const QUIET_MS = 30_000;
+
+/** The open question again, for the chat (the server restarted while it waited for the user). */
+export function askAgain(question) {
+  const choices = (question.choices || []).map((c) => c.label).filter(Boolean);
+  return `aihub: the opencode server restarted while this chat waited for your answer, so nothing was run again. Open question: ${question.text}${choices.length ? ` (${choices.join(" / ")})` : ""}. Answer here to go on.`;
+}
+
+/** opencode's resume of a chat after a server restart. */
+const restartResume = (data) => (data.metadata && data.metadata.notice === "restart") || data.description === "Continuing after restart";
+
 export const CHILD_KEEP_MS = 10 * 60 * 1000;
 export const CHILD_MAX = 20;
 
@@ -70,7 +85,7 @@ function stateOf(type, data, base, last) {
  * parent, and the state; `put(status)` writes the file. Only a change of a state (or of a question) writes. The top-level
  * agent's state is the file's state; its subagents (opencode's subagent tool, grandchildren too) are `children`.
  */
-export function onStatusEvent(directory, mem, event, put, nowMs = Date.now()) {
+export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), act = undefined) {
   const type = event && event.type;
   const raw = (event && event.data) || {};
   const data = raw.sessionID || !raw.form ? raw : { ...raw, sessionID: raw.form.sessionID };
@@ -78,6 +93,21 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now()) {
   const id = data.sessionID;
   if (!id) return;
   if (where !== undefined && !same(where, directory)) return;
+  // the server restarted while this chat only waited for the user's answer (`mem.before`: the file before the restart)
+  const before = mem.before;
+  if (act && type === "session.synthetic" && restartResume(data) && before && before.session === id && before.state === "waiting" && before.waitingFor === "input" && before.question) {
+    mem.quiet = mem.quiet || new Map();
+    mem.quiet.set(id, nowMs);
+    mem.before = undefined;
+    act.interrupt(id);
+    act.say(id, askAgain(before.question));
+    return;
+  }
+  if (act && type === "session.execution.started" && mem.quiet && mem.quiet.has(id)) {
+    const at = mem.quiet.get(id);
+    mem.quiet.delete(id);
+    if (nowMs - at < QUIET_MS) return void act.interrupt(id); // the resume itself: the chat keeps waiting for the answer
+  }
   const now = new Date(nowMs).toISOString();
   if (type === "session.created") {
     if (data.parentID) {
@@ -137,11 +167,22 @@ export default {
     const directory = ctx && ctx.location && ctx.location.directory;
     if (!directory) return;
     const file = agentFile(directory);
-    const mem = { top: new Set(), parent: new Map(), kids: new Map(), last: {}, sig: "", current: undefined };
+    let before;
+    try {
+      before = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    } catch {
+      // no status yet
+    }
+    const mem = { top: new Set(), parent: new Map(), kids: new Map(), last: {}, sig: "", current: undefined, before };
+    const act = {
+      interrupt: (sessionID) => void Promise.resolve(ctx.session.interrupt({ sessionID })).catch(() => {}),
+      // a synthetic message without resume: the user sees it, no model call starts
+      say: (sessionID, text) => void Promise.resolve(ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description: "aihub: open question", resume: false })).catch(() => {}),
+    };
     const events = ctx.event.subscribe();
     void (async () => {
       try {
-        for await (const event of events) onStatusEvent(directory, mem, event, (s) => write(file, s));
+        for await (const event of events) onStatusEvent(directory, mem, event, (s) => write(file, s), Date.now(), act);
       } catch {
         // the event stream ended (the server stops): nothing to clean up
       }
