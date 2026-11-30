@@ -26,7 +26,8 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
 1. Acceptatiecriteria: elk criterium is toetsbaar en heeft Hoe getest en Bewijs.
    - Is een criterium vaag ("snel", "goed")? Scherp het aan met de meest letterlijke lezing en zet die aanname in de PR; leg het alleen voor als twee lezingen tot ander werk leiden.
    - Ontbreekt Hoe getest of Bewijs, of zijn er geen criteria: stel ze voor met /story-criteria {{story.id}} en bouw verder op dat voorstel (zet het in de PR).
-2. Per criterium een eigen test: een unit- of integratietest{{#if fabric}}, een Fabric-run in {{workspace}}{{/if}}, of een data-check met query
+   - Geen criteria, of vraag ik eerst de criteria ("eerst de AC"): stel ze voor en wacht op mijn akkoord; geen schrijvend werk (geen wijziging, commit of schrijvende subagent) vóór dat akkoord.
+2. Per criterium een test van het soort dat de story vraagt: een end-to-end- of integratiestory krijgt alleen dat scenario in de bestaande integratietest, geen extra unit tests tenzij ik erom vraag{{#if fabric}}; een Fabric-run in {{workspace}}{{/if}}; of een data-check met query
    en verwachte uitkomst. Geen criterium zonder test.{{#if fabric}} Test op Fabric alleen in {{workspace}}.{{/if}}{{#if noFabric}} Draai niets op Fabric.{{/if}}
 3. Draai alleen de gerichte tests (de bestanden en modellen die je raakt), niet de hele suite: `aihub test changed --run`.
 4. Richtlijnen: vóór je eerste wijziging `aihub guidelines show --paths <bestanden die je raakt>`, en vóór elke commit, push of PR `aihub guidelines check`. Los wat het noemt zelf op. Blijft er een overtreding over, noem die in de PR als open punt, in één gewone zin.
@@ -38,7 +39,7 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
    alleen als concept (`--draft`) en zeg je wat ontbreekt.
 7. De pipeline van de PR is groen. Wacht erop met `aihub wait --pr <n>`, bij meerdere repo's een keer `aihub wait --id <story>` voor alle PR's tegelijk (komt terug met een regel per uitkomst; exit 6: nog niets, opnieuw); rood: lees het log, fix, push, opnieuw.
 8. Reviewthreads zijn verwerkt: beantwoord elke thread of pas de code aan, en zet hem op opgelost.
-9. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom. Doel bereikt: `aihub goal done --id {{story.id}}`.
+9. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom. Wat je toevoegde of wijzigde (ook tests) haal je uit `git diff {{target}}...HEAD --stat` per repo, nooit uit je geheugen. Doel bereikt: `aihub goal done --id {{story.id}}`.
 
 {{#if planFirst}}
 ## Plan first
