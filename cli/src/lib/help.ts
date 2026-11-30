@@ -154,7 +154,7 @@ export const USAGES: Record<string, Load> = {
   branch: async () => (await import("../commands/branch.js")).USAGE.replace(/^usage: /, ""),
   pipeline: async () =>
     join("aihub pipeline follow|status|runs [--name P] [--branch B] [--run N] [--json] | logs --run N [--failed] [--tail N] | run --name P [--branch B] [--params-file f] | rerun [--run N] (after a pushed fix: the new run, followed in the background) | retry --run N | list [--mine] [--today] [--status running|queued|failed|succeeded|canceled] [--branch B] [--top N] [--repo-dir D]... [--rows-repo-dir D] | show --run N | log --run N [--step id|name] [--tail N] [--from-line K] | poll --run N | run-again --run N [--plan] [--commit same|latest] [--changes-file F] (list/show/log/poll/run-again always print JSON)", (await import("../commands/pipeline-admin.js")).USAGE),
-  browse: async () => (await import("../commands/browse.js")).BROWSE_USAGE.replace(/^usage: /, ""),
+  browse: async () => (await import("../commands/browse.js")).BROWSE_USAGE.replace(/^usage: /, "").replace(/^ {2}([a-z][a-z-]*(?: [a-z|]+)?) +(?=--|\[|$)/gm, "aihub browse $1 "),
   stories: async () => (await import("../commands/stories.js")).STORIES_USAGE.replace(/^usage: /, ""),
   prompt: async () => (await import("../commands/e2e.js")).PROMPT_USAGE.replace(/^usage: /, ""),
   criteria: async () => (await import("../commands/e2e.js")).CRITERIA_USAGE.replace(/^usage: /, ""),
@@ -230,6 +230,8 @@ export const USAGES: Record<string, Load> = {
   jobs: async () => (await import("../commands/jobs.js")).JOBS_USAGE,
 };
 
+const EXAMPLES_JOBS_ADD = 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start';
+
 /** One example per command: the call an agent most often needs. */
 export const EXAMPLES: Record<string, string> = {
   pr: 'aihub pr create --summary-text "Adds the CSV export"',
@@ -260,7 +262,7 @@ export const EXAMPLES: Record<string, string> = {
   crossrepo: "aihub crossrepo status --story 123",
   guidelines: "aihub guidelines show --paths src/orders/export.py",
   note: 'aihub note add "ask about the date format"',
-  jobs: 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start',
+  jobs: EXAMPLES_JOBS_ADD,
   status: "aihub status",
   bar: "aihub bar --json",
   token: "aihub token refresh --resource <r> --cache <f>",
@@ -296,6 +298,16 @@ export const EXAMPLES: Record<string, string> = {
   budget: "aihub budget set 5%",
 };
 
+/** An example for one subcommand, shown by its --help and with a parse error: the ones agents looked up most. */
+export const SUB_EXAMPLES: Record<string, string> = {
+  "browse file": "aihub browse file --project test-project --repo test-consumer --path /src/app.py --ref commit:<sha>   (branch: --ref feature/x, tag: --ref tag:v1.2)",
+  "jobs add": EXAMPLES_JOBS_ADD,
+  "jobs update": 'aihub jobs update --job T1 --note "tests 12/12 green"',
+  "jobs done": 'aihub jobs done --job T1 --result "PR !42 created"',
+  "policy list": "aihub policy list --branch main",
+  "policy create": "aihub policy create --type min-reviewers --branch main --count 2",
+};
+
 const PARSE_ERROR = /^(Unknown option|Option '[^']+' argument (missing|ambiguous)|Unexpected argument)/;
 
 /**
@@ -308,7 +320,8 @@ export async function shortenUsageError(cmd: string, args: string[], message: st
   const sub = args[0] && !args[0].startsWith("-") ? args[0] : undefined;
   if (PARSE_ERROR.test(message)) {
     const line = usageLine(cmd, await load(), sub);
-    return `${message.replace(/\. To specify a positional argument[\s\S]*$/, "")}${line ? `\nusage: ${line}` : ""}`;
+    const ex = sub ? SUB_EXAMPLES[`${cmd} ${sub}`] : undefined;
+    return `${message.replace(/\. To specify a positional argument[\s\S]*$/, "")}${line ? `\nusage: ${line}` : ""}${ex ? `\nexample: ${ex}` : ""}`;
   }
   if (!/^usage:/.test(message)) return message;
   const usage = await load();
@@ -327,7 +340,7 @@ export async function helpFor(cmd: string, sub?: string): Promise<string | undef
   if (!load) return undefined;
   const usage = await load();
   const s = sub && !sub.startsWith("-") ? sub : undefined;
-  const text = formatHelp(cmd, usage, { sub: s, example: EXAMPLES[cmd] });
+  const text = formatHelp(cmd, usage, { sub: s, example: (s && SUB_EXAMPLES[`${cmd} ${s}`]) || EXAMPLES[cmd] });
   if (text !== undefined) return text;
   const near = suggest(s!, subsOf(cmd, usage));
   return `aihub ${cmd}: no subcommand '${s}'${near.length ? `; did you mean: ${near.join(", ")}?` : ""}\n${formatHelp(cmd, usage, { example: EXAMPLES[cmd] })}`;

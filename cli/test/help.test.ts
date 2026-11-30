@@ -53,6 +53,22 @@ describe("aihub <command> [<sub>] --help", () => {
     expect(c.out[0]).toContain("no subcommand 'creat'; did you mean: create?");
   });
 
+  it("the subcommands agents looked up most show an example: browse file (the ref syntax), jobs update, policy create (also with a parse error)", async () => {
+    const a = ctx();
+    expect(await main(["browse", "file", "--help"], a.ctx)).toBe(0);
+    expect(a.out.join("\n")).toContain("aihub browse file --project P --repo R --path /file [--ref <branch|tag:T|commit:SHA>]");
+    expect(a.out.join("\n")).toContain("example: aihub browse file --project test-project --repo test-consumer --path /src/app.py --ref commit:<sha>");
+    const b = ctx();
+    await main(["jobs", "update", "--help"], b.ctx);
+    expect(b.out.join("\n")).toContain('example: aihub jobs update --job T1 --note "tests 12/12 green"');
+    const c = ctx();
+    await main(["policy", "create", "--help"], c.ctx);
+    expect(c.out.join("\n")).toContain("flags: min-reviewers --count N");
+    const d = ctx();
+    expect(await main(["policy", "create", "--cout", "2"], d.ctx)).toBe(1);
+    expect(d.err.join("\n")).toContain("example: aihub policy create --type min-reviewers --branch main --count 2");
+  });
+
   it("a parse error shows the one usage line of its subcommand", async () => {
     const a = ctx();
     expect(await main(["pr", "update", "--sectoin", "x"], a.ctx)).toBe(1);
