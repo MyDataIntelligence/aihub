@@ -16,6 +16,8 @@ export class AihubError extends Error {
  * the command. Read and written only when a command fails (one small file in the temp folder).
  */
 export function repeatedError(cwd: string, command: string, message: string, now: number, file = defaultRepeatFile()): string {
+  // a wrong call answered with its usage line is help, not a failure: it never counts and never gets the "same answer" suffix
+  if (/^usage:|\nusage:|^unknown subcommand /.test(message)) return message;
   const key = `${cwd}|${command}|${message}`;
   let seen: Record<string, { n: number; first: number }> = {};
   try {
@@ -40,3 +42,6 @@ export function repeatedError(cwd: string, command: string, message: string, now
 }
 
 const defaultRepeatFile = () => join(tmpdir(), "aihub-repeated-errors.json");
+
+/** The counter's file: AIHUB_REPEAT_FILE, else in AIHUB_HOME (a test or an isolated profile has its own), else the temp folder. */
+export const repeatFileFor = (env: NodeJS.ProcessEnv): string | undefined => env.AIHUB_REPEAT_FILE || (env.AIHUB_HOME ? join(env.AIHUB_HOME, "repeated-errors.json") : undefined);

@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { commands, main } from "../src/router.js";
 import { entries, formatHelp, HELP_MAX_BYTES, subsOf, suggest, USAGES } from "../src/lib/help.js";
@@ -5,7 +8,7 @@ import { entries, formatHelp, HELP_MAX_BYTES, subsOf, suggest, USAGES } from "..
 function ctx() {
   const out: string[] = [];
   const err: string[] = [];
-  return { out, err, ctx: { cwd: ".", env: {}, fetch: fetch, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never };
+  return { out, err, ctx: { cwd: ".", env: { AIHUB_HOME: mkdtempSync(join(tmpdir(), "aihub-home-")) }, fetch: fetch, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never };
 }
 
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
@@ -67,6 +70,26 @@ describe("aihub <command> [<sub>] --help", () => {
     const d = ctx();
     expect(await main(["policy", "create", "--cout", "2"], d.ctx)).toBe(1);
     expect(d.err.join("\n")).toContain("example: aihub policy create --type min-reviewers --branch main --count 2");
+  });
+
+  it("help and usage answers never get the repeat suffix; the counter lives in the context's own AIHUB_HOME", async () => {
+    const home = mkdtempSync(join(tmpdir(), "aihub-home-"));
+    const one = () => {
+      const c = ctx();
+      (c.ctx as { env: Record<string, string> }).env.AIHUB_HOME = home;
+      return c;
+    };
+    for (let i = 0; i < 3; i++) {
+      const h = one();
+      expect(await main(["pr", "update", "--help"], h.ctx)).toBe(0);
+      const u = one();
+      expect(await main(["pr", "update", "--sectoin", "x"], u.ctx)).toBe(1);
+      expect(u.err.join("\n")).not.toContain("same answer");
+      const s = one();
+      await main(["story", "refin"], s.ctx);
+      expect(s.err.join("\n")).not.toContain("same answer");
+    }
+    expect(existsSync(join(home, "repeated-errors.json"))).toBe(false);
   });
 
   it("a parse error shows the one usage line of its subcommand", async () => {
