@@ -87,6 +87,19 @@ describe("aihub story context", () => {
     expect(j.keywords).toContain("export");
   });
 
+  it("--project: a story of another project than the repository is read there", async () => {
+    const { dir } = makeRepo();
+    const f = fakeFetch([
+      { match: /\/stories-project\/_apis\/wit\/workitems\/7\?/, respond: () => ({ body: { ...wiBody, relations: [] } }) },
+    ]);
+    const { ctx, lines, errs } = ctxFor(dir, f.fn);
+    const code = await main(["story", "context", "--id", "7", "--project", "stories-project"], ctx);
+    expect(errs).toEqual([]);
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain("Story 7 [User Story, Active] CSV export for invoices");
+    expect(f.calls.filter((c) => c.url.includes("wit/workitems/7")).every((c) => c.url.includes("/stories-project/_apis/"))).toBe(true);
+  });
+
   it("adds the files of a story branch that exists locally", async () => {
     const { dir } = makeRepo();
     sh(dir, ["checkout", "-b", "feature/7-csv"]);
