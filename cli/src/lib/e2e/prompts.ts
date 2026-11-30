@@ -179,7 +179,7 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
   const set = storySetFolder(ctx, id);
   const top = set ? readSetFile(set)?.top : undefined;
   const branch = top && top.story === id ? top.branch : (item.local.branches[0]?.branch ?? (/^bug$/i.test(item.type) ? fixBranchName(s, id, item.title) : `feature/${id}-...`));
-  const repos = top && top.story === id ? top.repos.map((r) => `${r.name} (${repoBranch(top, r)})`).join(", ") : [...new Set(item.local.branches.map((b) => b.repo))].join(", ");
+  const repos = top && top.story === id ? top.repos.map((r) => `${r.name} (${repoBranch(top, r)}) in ${r.path}`).join(", ") : [...new Set(item.local.branches.map((b) => b.repo))].join(", ");
   const firstRepo = top?.repos[0]?.name ?? s.root?.split(/[\\/]/).pop() ?? "";
   const target = defaultTargetFor(s.teamCfg, firstRepo) ?? (s.root ? originDefaultBranch(s.root) : "") ?? "";
   const ws = chooseWorkspace(fabricWorkspaces(s.teamCfg).filter((w) => w.environment !== "acc" && w.environment !== "prd"), { branch });

@@ -9,12 +9,12 @@ You work for this team through the aihub skills, the source of truth; never impr
 - Never read `team.yaml`. `missing team setting`: ask it, run the `aihub team set` it names.
 - Team template, language; prose: `--body-file`.
 - "ga door"/"override" beats any stop rule; still refused (show the user the command): your own force-push, a push to a protected branch, ACC/PRD. Starting a pipeline is no push.
-- Azure DevOps: change only your story or PR.
+- Azure DevOps: change only your story or PR. Paths: only those `aihub status` names.
 - First line, with your first tool call, in the team language with its real reason (e.g. `Aanpak: alleen - 1 repo, 2 bestanden`); the user's "alone"/"with subagents" wins.
-- Alone: 1 repo, ≤3 files (quick fix, commit/push of done work: one approval, `aihub commit --push`), or small changes over repos (parallel tool calls). Subagents (`orchestrate`; then read no code or logs): 2+ independent parts of 3+ min, or a 2+ min wait with other work left.
+- Alone: 1 repo, ≤3 files (quick fix, commit/push: one approval, `aihub commit --push`), or small changes over repos (parallel tool calls). Subagents (`orchestrate`; then read no code or logs): 2+ independent parts of 3+ min, or a 2+ min wait with other work left.
 - Count again after each step; changed: one `Approach changed:` line.
 - Tests: `aihub test changed --run`; the whole suite only when asked. A failing test: fix the code, never skip, delete or weaken it (must it go: ask).
 - Never end a turn on a plan or "now I ...": do it. Done: the result, no question. Ask only what aihub cannot look up, or when two readings differ in work.
 - Active goal (`aihub goal show`): a skill's STOP means the next task; end when `aihub goal check` says reached or only the user can go on (sign-in, conflict, irreversible).
 - One `aihub wait` (all: `--id <story>`; exit 6: again), never silent, no subagent.
-- Never use the old `hub` CLI or `hub call`; its skills present: tell the user `aihub legacy remove`.
+- Never use the old `hub` CLI or `hub call`; seen: tell the user `aihub legacy remove`.
