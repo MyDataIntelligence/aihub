@@ -12,10 +12,44 @@ export function emptyFor(team: { language?: unknown; pullRequest?: { emptySectio
 }
 export const MAX_DESCRIPTION = 4000;
 
-export function checkDescriptionLength(description: string): void {
-  if (description.length > MAX_DESCRIPTION) {
-    throw new AihubError(`PR description exceeds ${MAX_DESCRIPTION} characters by ${description.length - MAX_DESCRIPTION}; shorten the edited section or link a detailed artifact`);
+/** The title of the PR comment that holds what did not fit in the description. */
+export const overflowTitle = (lang?: string): string => (String(lang ?? "").toLowerCase() === "nl" ? "Volledige beschrijving" : "Full description");
+
+/**
+ * Azure DevOps refuses a description over 4000 characters; never an error here. Over it, the longest sections are cut at a
+ * line until it fits, each cut section ends with a pointer, and the cut text (under its headings) is returned as `overflow`
+ * for one PR comment.
+ */
+export function splitOverflow(description: string, lang?: string): { description: string; overflow?: string } {
+  if (description.length <= MAX_DESCRIPTION) return { description };
+  const title = overflowTitle(lang);
+  const pointer = String(lang ?? "").toLowerCase() === "nl" ? `_(Vervolg in de PR-comment "${title}".)_` : `_(Continued in the PR comment "${title}".)_`;
+  const parsed = parseSections(description);
+  const parts = parsed.sections.length ? parsed.sections.map((s) => ({ ...s })) : [{ heading: "", body: description.trim() }];
+  const cut = parts.map(() => "");
+  const fence = (s: string) => ((s.match(/^\s*(```|~~~)/gm) ?? []).length % 2 ? "\n```" : "");
+  const shown = (i: number) => (cut[i] ? `${parts[i].body}${fence(parts[i].body)}\n\n${pointer}`.trim() : parts[i].body);
+  const render = () =>
+    parsed.sections.length ? (parsed.preamble ? `${parsed.preamble}\n\n` : "") + renderSections(parts.map((p, i) => ({ heading: p.heading, body: shown(i) }))) : `${shown(0)}\n`;
+  let text = render();
+  while (text.length > MAX_DESCRIPTION) {
+    const i = parts.reduce((best, p, j) => (p.body.length > (parts[best]?.body.length ?? 0) ? j : best), 0);
+    const body = parts[i].body;
+    if (!body) break;
+    const keep = Math.max(0, body.length - (text.length - MAX_DESCRIPTION) - (cut[i] ? 0 : pointer.length + 6));
+    const nl = body.lastIndexOf("\n", keep);
+    const at = nl > 0 ? nl : keep;
+    const moved = body.slice(at);
+    cut[i] = `${fence(body.slice(0, at)) ? "```" : ""}${moved}${cut[i] ? `\n${cut[i]}` : ""}`;
+    parts[i].body = body.slice(0, at).trimEnd();
+    text = render();
   }
+  if (text.length > MAX_DESCRIPTION) return { description: `${text.slice(0, MAX_DESCRIPTION - pointer.length - 4).trimEnd()}\n\n${pointer}\n`, overflow: description };
+  const overflow = parts
+    .map((p, i) => (cut[i].trim() ? (p.heading ? `## ${p.heading}\n\n${cut[i].trim()}` : cut[i].trim()) : ""))
+    .filter(Boolean)
+    .join("\n\n");
+  return { description: text, overflow };
 }
 
 export interface TemplateSource {
@@ -213,6 +247,8 @@ export interface ComposeInput {
   dropExtra?: boolean;
   /** Template sections whose own text stays when nobody fills them (a branch template's block: "- Release: ", "- Rollback plan: "). */
   keepBody?: string[];
+  /** a pull request description that `splitOverflow` fits later (the rest goes to a PR comment): not cut here */
+  uncapped?: boolean;
 }
 
 export interface Composed {
@@ -291,7 +327,7 @@ export function compose(input: ComposeInput): Composed {
     out.push({ heading: p.heading, body: t });
     filled.push({ heading: p.heading, by: "extra" });
   }
-  return { text: capLength(renderSections(out), input.code.commits), filled, dropped };
+  return { text: input.uncapped ? renderSections(out) : capLength(renderSections(out), input.code.commits), filled, dropped };
 }
 
 /** Azure DevOps caps descriptions at 4000 characters; shrink the commit list first. */
