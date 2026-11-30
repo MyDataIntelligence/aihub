@@ -130,6 +130,23 @@ describe("aihub test changed", () => {
     expect(j.tests.map((t: any) => t.file)).toEqual(["tests/unit/test_discount.py"]);
   });
 
+  it("a branch cut from another feature branch: one note with the facts (its commits, the base it looks like), the plan still runs", async () => {
+    const dir = repo();
+    sh(dir, ["checkout", "-b", "feature/7-other", "main"]);
+    for (const n of [1, 2, 3, 4]) {
+      write(dir, "src/orders/other.py", `def o(): return ${n + 10}\n`);
+      sh(dir, ["commit", "-am", `feat: other ${n}`]);
+    }
+    sh(dir, ["push", "origin", "feature/7-other"]);
+    sh(dir, ["checkout", "-b", "feature/8-mine"]);
+    write(dir, "src/orders/discount.py", "def d(): return 4\n");
+    sh(dir, ["commit", "-am", "feat: change discount"]);
+    const r = await run(dir, ["changed"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("note: 4 of the 5 commits on this branch come from origin/feature/7-other, not from this work; the base looks like feature/7-other instead of main");
+    expect(r.out).toContain("tests/unit/test_discount.py");
+  });
+
   it("--json and --base", async () => {
     const dir = repo();
     write(dir, "src/orders/other.py", "def o(): return 3\n");

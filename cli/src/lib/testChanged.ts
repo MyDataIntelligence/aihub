@@ -161,6 +161,29 @@ export interface TestChangedOpts {
 }
 
 /** The branch this work targets and its merge base: --base, the team's default target for the repository, origin's default branch. */
+/**
+ * A branch cut from another feature branch (by hand: `git worktree add -b x <path> HEAD` while HEAD was someone else's
+ * branch) carries that branch's commits, so its diff against the target is that branch's work too. The fact, once per
+ * call, never a stop: "N commits of origin/<other>; the base looks like <other>". Silent for 3 commits or fewer.
+ */
+export function foreignCommits(root: string, base: string, branch: string, target: string): string | undefined {
+  const count = Number(git(root, ["rev-list", "--count", `${base}..HEAD`], { allowFail: true }).trim()) || 0;
+  if (count <= 3) return undefined;
+  const oldest = git(root, ["rev-list", "--reverse", `${base}..HEAD`], { allowFail: true }).split("\n")[0]?.trim();
+  if (!oldest) return undefined;
+  const own = new Set([`origin/${branch}`, `origin/${target}`, "origin/HEAD", "origin"]);
+  const other = git(root, ["for-each-ref", "--format=%(refname:short)", "--contains", oldest, "refs/remotes/origin"], { allowFail: true })
+    .split("\n")
+    .map((r) => r.trim())
+    .find((r) => r && !own.has(r));
+  if (!other) return undefined;
+  const shared = git(root, ["merge-base", "HEAD", other], { allowFail: true }).trim();
+  const n = shared ? Number(git(root, ["rev-list", "--count", `${base}..${shared}`], { allowFail: true }).trim()) || 0 : 0;
+  if (!n) return undefined;
+  const name = other.replace(/^origin\//, "");
+  return `note: ${n} of the ${count} commits on this branch come from ${other}, not from this work; the base looks like ${name} instead of ${target}. Only this work: a new branch from ${target} (aihub worktree open --repos <repo> --branch <new branch> --from ${target}) and cherry-pick your own commits`;
+}
+
 export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target: string; base: string; team: ReturnType<typeof loadTeam> } {
   const team = loadTeam(root);
   // the target of this branch's PR, found as pr create and guidelines check find it: team.yaml, else the branch point
@@ -193,6 +216,8 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const lines: string[] = [];
   if (!o.json) {
     lines.push(`changed vs ${target} (merge base ${result.base}): ${changed.length} file(s)`);
+    const foreign = foreignCommits(root, base, git(root, ["branch", "--show-current"], { allowFail: true }).trim(), target);
+    if (foreign) lines.push(foreign);
     if (plan.tests.length) {
       lines.push(`tests to run (${plan.tests.length}):`, ...plan.tests.map((t) => `  ${t.file}  (for ${t.for.join(", ")})`));
       lines.push(...plan.commands.map((c) => `command: ${c}`));
