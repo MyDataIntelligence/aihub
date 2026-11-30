@@ -199,14 +199,16 @@ describe("aihub pr tests add", () => {
 });
 
 describe("aihub pr copy", () => {
-  it("puts the description and every thread of the old PR on the new one, each with where it came from; again adds nothing twice", async () => {
+  it("puts the description and every thread of the old PR on the new one as they are (replies as replies, no extra text); again adds nothing twice", async () => {
     const { dir } = makeRepo();
     write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
     const base = (id: number) => `/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests/${id}`;
     const patches: any[] = [];
     const posted: any[] = [];
+    const replies: { thread: string; body: any }[] = [];
     const routes: Route[] = [
       { method: "PATCH", match: new RegExp(base(57) + "\\?"), respond: (c) => (patches.push(c.body), { body: {} }) },
+      { method: "POST", match: new RegExp(base(57) + "/threads/(\\d+)/comments\\?"), respond: (c) => (replies.push({ thread: /threads\/(\d+)\/comments/.exec(c.url)![1], body: c.body }), { body: { id: 2 } }) },
       { method: "POST", match: new RegExp(base(57) + "/threads\\?"), respond: (c) => (posted.push(c.body), { body: { id: 90 + posted.length } }) },
       { match: new RegExp(base(57) + "/threads\\?"), respond: () => ({ body: { value: posted.map((p, i) => ({ id: 91 + i, comments: p.comments })) } }) },
       {
@@ -228,12 +230,15 @@ describe("aihub pr copy", () => {
     expect(await main(["pr", "copy", "--from", "41", "--to", "57"], ctx)).toBe(0);
     expect(patches[0]).toEqual({ description: "## Samenvatting\n\nExport.\n" });
     expect(posted).toHaveLength(2);
-    expect(posted[0]).toEqual({ comments: [{ parentCommentId: 0, content: "_Overgenomen uit PR !41, thread 3, jobs/orders.yml:12_\n\n**Reviewer A**: Waarom deze default?\n\n**Dev B**: Aangepast naar dev.", commentType: 1 }], status: "fixed" });
-    expect(posted[1].status).toBe("active");
+    expect(posted[0]).toEqual({ comments: [{ parentCommentId: 0, content: "Waarom deze default?", commentType: 1 }], status: "fixed" });
+    expect(replies).toEqual([{ thread: "91", body: { parentCommentId: 1, content: "Aangepast naar dev.", commentType: 1 } }]);
+    expect(posted[1]).toEqual({ comments: [{ parentCommentId: 0, content: "Voeg de looptijd toe.", commentType: 1 }], status: "active" });
+    expect(JSON.stringify([posted, replies])).not.toMatch(/Overgenomen|Copied from|PR !41/);
     expect(lines.join("\n")).toContain("PR !57 has the description of PR !41 and 2 comment thread(s)");
     lines.length = 0;
     expect(await main(["pr", "copy", "--from", "41", "--to", "57"], ctx)).toBe(0);
     expect(posted).toHaveLength(2);
+    expect(replies).toHaveLength(1);
     expect(lines.join("\n")).toContain("0 comment thread(s) (2 were there already)");
   });
 });

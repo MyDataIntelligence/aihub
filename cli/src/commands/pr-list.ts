@@ -13,7 +13,7 @@ export const PR_LIST_USAGE =
   "aihub pr show --pr <n|url> [--json]\n" +
   "aihub pr comment [--pr <n|url>] --title \"<what>\" (--text <markdown>|--body-file f) [--closed] [--link-section <section>] [--json]\n" +
   "aihub pr tests add [--pr <n|url>] (--from-run <build> | --from-robot <build> | --from-fabric-job <ws>/<item>/<job> | --link <url> --name <test> [--result pass|fail|partial]) --checked \"<what>\" --actual \"<real outcome>\" [--expected \"<what should>\"] [--criterion <n>] [--details-file q.md] [--name <n>] [--as-is] [--unit] [--json]\n" +
-  "aihub pr copy --from <n|url> --to <n|url> [--json]   (e.g. aihub pr copy --from 41 --to 57: the description and every comment thread of PR 41 onto PR 57, each with where it came from)\n" +
+  "aihub pr copy --from <n|url> --to <n|url> [--json]   (e.g. aihub pr copy --from 41 --to 57: the description and every comment thread of PR 41 onto PR 57, as they are)\n" +
   "aihub pr data-diff [--pr <n|url>] [--write] [--baseline <workspace>] [--feature <workspace>] [--json]\n" +
   "    list: pull requests of the team.yaml repositories (or --repo); show: title, description head, branches, reviewers with votes, policies, threads; comment: a detail comment (closed thread) linked from a section; tests add: a row in the test table with what was checked, expected, the real outcome and the evidence (details as a closed comment).";
 
