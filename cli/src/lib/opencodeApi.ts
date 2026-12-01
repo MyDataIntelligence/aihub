@@ -59,17 +59,31 @@ const listOf = (v: unknown): Record<string, unknown>[] => {
   return [];
 };
 
+/**
+ * A list of the session's pending forms or permission requests. opencode 2.4 and later have them per session
+ * (`/api/session/<id>/form`, `/api/session/<id>/permission`) and no `/api/form/request` any more (404); the 2.0 previews
+ * only have the location-wide `/api/form/request` and `/api/permission/request`: asked when the session route is not there.
+ */
+function pendingList(sessionID: string, kind: "form" | "permission", run?: ApiRunner): Record<string, unknown>[] {
+  try {
+    return listOf(opencodeApi("GET", `/api/session/${encodeURIComponent(sessionID)}/${kind}`, undefined, run));
+  } catch (e) {
+    if (!/HTTP 404|Not Found/i.test((e as Error).message)) throw e;
+  }
+  return listOf(opencodeApi("GET", `/api/${kind}/request`, undefined, run));
+}
+
 /** The open form (question) or permission request of a session, newest first; undefined when it has none. */
 export function pendingOf(sessionID: string, run?: ApiRunner): Pending | undefined {
-  const of = (x: Record<string, unknown>) => String(x.sessionID ?? (x as { session?: string }).session ?? "");
-  const forms = listOf(opencodeApi("GET", "/api/form/request", undefined, run)).filter((f) => of(f) === sessionID);
+  const of = (x: Record<string, unknown>) => String(x.sessionID ?? (x as { session?: string }).session ?? sessionID);
+  const forms = pendingList(sessionID, "form", run).filter((f) => of(f) === sessionID);
   if (forms.length) {
     const f = forms[forms.length - 1];
     const fields = (f.fields ?? f.questions ?? (f.schema as { fields?: unknown })?.fields) as { id?: string; key?: string }[] | undefined;
     const first = Array.isArray(fields) && fields.length ? (fields[0].id ?? fields[0].key) : undefined;
     return { kind: "form", id: String(f.id ?? f.formID), sessionID, field: first ?? "q0" };
   }
-  const perms = listOf(opencodeApi("GET", "/api/permission/request", undefined, run)).filter((p) => of(p) === sessionID);
+  const perms = pendingList(sessionID, "permission", run).filter((p) => of(p) === sessionID);
   if (perms.length) {
     const p = perms[perms.length - 1];
     return { kind: "permission", id: String(p.id ?? p.requestID), sessionID };
@@ -98,7 +112,8 @@ export function answerSession(sessionID: string, value: string, o: { choice?: nu
   }
   if (p?.kind === "permission") {
     const reply = o.choice === 2 || /^(reject|no|nee|deny)$/i.test(value) ? "reject" : "once";
-    opencodeApi("POST", `/api/session/${enc(sessionID)}/permission/${enc(p.id)}/reply`, { reply }, run);
+    // opencode 2.4+ reads `decision` (and refuses the request without it), the 2.0 previews read `reply`: both are sent
+    opencodeApi("POST", `/api/session/${enc(sessionID)}/permission/${enc(p.id)}/reply`, { decision: reply, reply }, run);
     return { ok: true, kind: "permission", sessionID, answer: reply };
   }
   opencodeApi("POST", `/api/session/${enc(sessionID)}/prompt`, { text: value }, run);
