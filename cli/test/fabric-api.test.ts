@@ -454,6 +454,10 @@ describe("workspace, capacity, schedules, shortcuts, connections", () => {
     expect(long.out).toMatch(/^200 connections: the list is in .*fabric-connections\.txt; narrow it with --filter/);
     expect(long.out.length).toBeLessThan(500);
     expect((await go([get(/\/connections$/, { value: many })], ["connections", "--full"])).out).toContain("sql-test-199");
+    // a filter without a match names the filter and how many are visible, never "none visible for this account"
+    const nomatch = await go([get(/\/connections$/, { value: many })], ["connections", "--filter", "zz-nomatch"]);
+    expect(nomatch.out).toContain("no connections match 'zz-nomatch' (200 visible; without --filter all are listed)");
+    expect(nomatch.out).not.toContain("visible for this account");
     const c = await go([get(/\/gateways$/, { value: [] })], ["gateways"]);
     expect(c.out).toContain("no gateways");
   });
