@@ -2,6 +2,7 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { list } from "../lib/cliargs.js";
+import { workTreeFor } from "../lib/bareClone.js";
 import { cloneOutsideRepo, insideClone, listOutsideRepo } from "../lib/cloneOutside.js";
 import { reposClone, reposList } from "../lib/projectRepos.js";
 import { adoRepos, cloneRepos, joinAdoLocal, localRepos, readPreferredClones, setPreferredClone } from "../lib/repoPicker.js";
@@ -54,7 +55,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       if (v.json) return void ctx.out(JSON.stringify(r));
       ctx.out(r.map((x) => `${x.project ? `${x.project}/` : ""}${x.repo}: ${x.status}${x.error ? `: ${x.error}` : ""}${x.path ? ` (${x.path})` : ""}`).join("\n"));
       const ok = r.filter((x) => x.status !== "failed");
-      if (ok.length) ctx.out(`work on in: ${ok.map((x) => x.path).join(", ")}`);
+      if (ok.length) ctx.out(`work on in: ${ok.map((x) => workTreeFor(x.path).path).join(", ")}`); // a bare clone: its worktree (made when there is none)
       if (r.some((x) => x.status === "failed")) throw new AihubError(`${r.filter((x) => x.status === "failed").length} repository(ies) could not be cloned`);
       return;
     }

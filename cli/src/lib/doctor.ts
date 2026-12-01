@@ -21,6 +21,7 @@ import { resolveTemplate } from "./templates.js";
 import { routeLine, sqlRouteSetting } from "./fabric-sql-route.js";
 import { legacyFootprint, LEGACY_FIX } from "./legacy.js";
 import { aihubDir } from "./aihubDir.js";
+import { placeOf } from "./repoHere.js";
 import { guidelineFilePaths, lintGuidelines } from "./guidelines.js";
 
 export interface Check {
@@ -82,7 +83,9 @@ export function runChecks(ctx: Ctx): Check[] {
   try {
     root = repoRoot(ctx.cwd);
   } catch {
-    checks.push(fix("repository", "not inside a git repository", "cd into a clone of your team repository"));
+    // not a problem by itself: aihub finds or clones the repository and uses or makes its worktree (repos clone, story start <link>)
+    const p = placeOf(ctx.cwd);
+    checks.push(ok("repository", p.kind === "bare" ? `${p.clone} is a clone without a work tree: aihub runs in one of its worktrees (or makes one)` : "not in a repository: fine, aihub finds or clones the repository itself (aihub repos clone <name>, aihub story start <story link>)"));
   }
   let repoName = "";
   let remote: AdoRemote | undefined;

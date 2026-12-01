@@ -10,6 +10,7 @@ import { tryGit } from "./gitx.js";
 import { commonRoots, configuredClones, machineFolders } from "./machineFolders.js";
 import { adoKey, readLocal, readPreferredClones, scanLocal, type CloneResult, type LocalRepo } from "./repoPicker.js";
 import { readCopy, readSources, type TeamRepo } from "./teamSource.js";
+import { isCloneDir } from "./bareClone.js";
 
 /**
  * `aihub repos clone` outside a git repository (an agent started in the home folder): the repository is found by name in
@@ -34,7 +35,7 @@ interface Found {
 const lc = (s: string) => s.toLowerCase();
 
 /** The clones on this PC that aihub can see without a process: the usual places, the recent items, the configured clones. */
-function clonesOnThisPc(ctx: Ctx): LocalRepo[] {
+export function clonesOnThisPc(ctx: Ctx): LocalRepo[] {
   return scanLocal(machineFolders(ctx.env, ctx.cwd), configuredClones(ctx.env));
 }
 
@@ -140,7 +141,7 @@ export async function cloneOutsideRepo(ctx: Ctx, specs: string[], o: { root?: st
     // already on this PC: the preferred clone, else one whose origin (or folder) is that repository; never a second clone
     const mine = local.filter((r) => (r.key ? lc(r.key.split("/")[2]) === lc(n) && (!p || lc(r.key.split("/")[1]) === lc(p)) : lc(r.name) === lc(n)));
     const pref = prefer[n] ?? Object.entries(prefer).find(([k]) => lc(k) === lc(n))?.[1];
-    const have = (pref && existsSync(join(pref, ".git")) ? resolve(pref) : undefined) ?? mine[0]?.path;
+    const have = (pref && isCloneDir(pref) ? resolve(pref) : undefined) ?? mine[0]?.path;
     if (have) {
       out.push({ repo: n, project: p || mine[0]?.project || "", path: have, status: "already there" });
       continue;
@@ -192,7 +193,7 @@ export async function listOutsideRepo(ctx: Ctx, o: { filter?: string; org?: stri
   const { places } = knownPlaces(ctx, local, o.org);
   if (!places.length) return "no Azure DevOps organisation known on this PC: run 'aihub repos list --org <organisation>'";
   const rows: (Found & { clone?: string })[] = [];
-  for (const p of places) for (const r of await reposOf(ctx, p)) rows.push({ ...r, clone: local.find((l) => l.key === adoKey(r.remoteUrl))?.path });
+  for (const p of places) for (const r of await reposOf(ctx, p)) rows.push({ ...r, clone: local.find((l) => !!l.key && l.key === adoKey(r.remoteUrl))?.path });
   const f = o.filter?.toLowerCase();
   const shown = (f ? rows.filter((r) => r.name.toLowerCase().includes(f)) : rows).sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
   if (o.json) return JSON.stringify(shown.map((r) => ({ org: r.org, project: r.project, name: r.name, remoteUrl: r.remoteUrl, clone: r.clone })));
