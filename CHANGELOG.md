@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.7
+
+- `aihub fabric connections|gateways --filter <x>` without a match says "no connections match '<x>' (N visible; ...)", not "no connections visible for this account" (#625).
+- ACC/PRD are refused before any workspace lookup: `--override` on an ACC/PRD workspace is refused on its name, without a token or a Fabric call, also with `--allow-env`; "did you mean" and the choices for a missing `fabric.workspaces` never name an ACC/PRD workspace. Reading in ACC/PRD is unchanged (#627).
+
 ## 2.0.6
 
 - opencode 2.4: without `~/.cache/opencode/models.json` the model windows come from `opencode api GET /api/model`, so `aihub skills install` sets the ~150K compaction limit; `aihub doctor` gives no OK without the model list and says what to do (#615).
