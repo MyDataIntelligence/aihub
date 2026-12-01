@@ -5,7 +5,7 @@ import { AihubError } from "./errors.js";
 import { currentBranch, git, repoRoot, workItemFromBranch } from "./git.js";
 import { gitAsync, gitRawAsync } from "./parallel.js";
 import { digestHookOutput, formatHookFailure } from "./hookDigest.js";
-import { ARTIFACT_EXCLUDES } from "./gitx.js";
+import { ARTIFACT_EXCLUDES, excludeAihubFiles } from "./gitx.js";
 import { isProtected, loadTeam } from "./team.js";
 
 export interface CommitOpts {
@@ -50,7 +50,8 @@ export function inferScope(files: string[]): string | undefined {
   const counts = new Map<string, number>();
   for (const f of files) {
     const i = f.indexOf("/");
-    if (i > 0) counts.set(f.slice(0, i), (counts.get(f.slice(0, i)) ?? 0) + 1);
+    // aihub's own folders (a board `.aihub-jobs-<id>/`) never name the change
+    if (i > 0 && !f.startsWith(".aihub")) counts.set(f.slice(0, i), (counts.get(f.slice(0, i)) ?? 0) + 1);
   }
   let best: string | undefined;
   let n = 0;
@@ -118,7 +119,11 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   const env = hookEnv(root, skip.length ? { SKIP: skip.join(",") } : {});
   const skipNote = o.noVerify ? " (hooks skipped at the user's request)" : skip.length ? ` (skipped at the user's request: ${skip.join(", ")})` : "";
 
-  if (!o.noAdd) git(root, ["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]);
+  if (!o.noAdd) {
+    // a set made before aihub wrote info/exclude still has its workspace file untracked in the worktree
+    excludeAihubFiles(root);
+    git(root, ["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]);
+  }
   const staged = git(root, ["diff", "--cached", "--name-only"]).split("\n").filter(Boolean);
   const pushHooks = o.push && !o.noVerify ? activeHooks(root, PUSH_HOOKS) : [];
   // a test switched off to get green: said before the commit (a fact; the commit goes on)
