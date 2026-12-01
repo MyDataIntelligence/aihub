@@ -1,7 +1,8 @@
 import { countsOf, localRuns, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
 import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync } from "./proc.js";
-import { copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -203,10 +204,16 @@ export function foreignBase(root: string, base: string, branch: string, target: 
  * does): a copy of the index takes the changes, so only changed files are hashed. Equal trees mean equal work. "" on error.
  */
 export function workTree(root: string): string {
-  const idx = join(tmpdir(), `aihub-tree-${process.pid}-${Date.now()}.idx`);
+  // unique per call: test workers share one process id and can start in the same millisecond
+  const idx = join(tmpdir(), `aihub-tree-${process.pid}-${randomUUID()}.idx`);
   try {
     const real = resolve(root, git(root, ["rev-parse", "--git-path", "index"], { allowFail: true }).trim() || ".git/index");
-    if (existsSync(real)) copyFileSync(real, idx);
+    if (existsSync(real)) {
+      copyFileSync(real, idx);
+      // keep the index time: git re-reads a file changed in the same second as the index only when it can compare the two
+      const st = statSync(real);
+      utimesSync(idx, st.atime, st.mtime);
+    }
     const env = { ...process.env, GIT_INDEX_FILE: idx };
     const g = (args: string[]) => spawnSync("git", args, { cwd: root, env, encoding: "utf8" });
     if (!existsSync(idx) && g(["read-tree", "HEAD"]).status !== 0) return "";
