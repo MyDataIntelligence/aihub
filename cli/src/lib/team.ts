@@ -18,6 +18,8 @@ export interface TeamConfig {
     userImpact?: { audience?: string; contractPaths?: string[]; userFiles?: { repository?: string; paths?: string[] }[] };
     /** done by `aihub pr create` right after a new PR exists: story state, auto-complete (only when the target branch has a blocking policy) */
     afterCreate?: { storyState?: string; autoComplete?: boolean };
+    /** the release level in the PR title ("[Release minor] ..."), set by pr create/update/fill when missing (lib/prTitleLevel.ts) */
+    titleReleaseLevel?: { enabled?: boolean; format?: string; levels?: string[]; targetBranches?: string[]; levelPerChangeType?: Record<string, string> };
   };
   workItems?: {
     storyType?: string;

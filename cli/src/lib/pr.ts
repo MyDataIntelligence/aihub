@@ -81,7 +81,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const wi = o.workItem ?? workItemFromBranch(branch);
   const wiTitle = wi ? await getWorkItemTitle(client, wi) : undefined;
   const commits = commitsSince(root, mergeBase(root, target));
-  const title = prTitle({ given: o.title, pattern: team?.pullRequest?.title, storyId: wi, storyTitle: wiTitle, branch, firstCommit: commits[0]?.subject });
+  let title = prTitle({ given: o.title, pattern: team?.pullRequest?.title, storyId: wi, storyTitle: wiTitle, branch, firstCommit: commits[0]?.subject });
 
   const existing = o.dryRun ? undefined : await findActivePr(client, branch);
   const linkedIds = wi ? (await getWorkItemPrIds(client, wi)).filter((id) => id !== existing?.pullRequestId) : [];
@@ -152,6 +152,14 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     description = f.description;
     requiredEmpty = f.stillEmpty;
     if (f.note) summary = [summary, f.note].filter(Boolean).join("; ");
+  }
+  // team.yaml pullRequest.titleReleaseLevel: the release level in the title ("[Release minor] ..."), from the change type;
+  // a level the title already has stays (a mismatch is one line)
+  if (team?.pullRequest?.titleReleaseLevel?.enabled === true) {
+    const { titleOnWrite } = await import("./prFillRun.js");
+    const t = titleOnWrite(root, target, tpl, title, { branch, commits: commits.map((c) => c.subject), files, storyId: wi, storyTitle: wiTitle, prTitle: title, description, nl: nlTeam, emptyText });
+    title = t.title;
+    if (t.note) summary = [summary, t.note].filter(Boolean).join("; ");
   }
   if (requiredEmpty.length) summary = [summary, `required and empty: ${requiredEmpty.map((h) => `${h} (fill with: aihub pr fill --section "${h}"; a value: --set "<field>=<value>"; prose: aihub pr update --section "${h}" --replace-file <file>)`).join(", ")}`].filter(Boolean).join("; ");
   // the story's acceptance criteria with their test status: "N/M proven" on top; not all proven stops here (nothing written)
@@ -372,6 +380,16 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   const fit = changed.length ? splitOverflow(description, lang) : { description };
   if (changed.length) patch.description = fit.description;
   if (o.title) (patch.title = o.title), changed.push("title");
+  // team.yaml pullRequest.titleReleaseLevel: a title without the release level gets it with this update (never overwritten)
+  if (!o.asIs && changed.length && loadTeam(root).pullRequest?.titleReleaseLevel?.enabled === true) {
+    const { titleOnWrite, branchFacts } = await import("./prFillRun.js");
+    const source = shortBranch(pr.sourceRefName);
+    const local = currentBranch(root) === source ? branchFacts(root, source, shortBranch(pr.targetRefName), { fetch: false }) : { commits: [], files: [] };
+    const team = loadTeam(root);
+    const t = titleOnWrite(root, shortBranch(pr.targetRefName), tplOfTarget, String(patch.title ?? pr.title ?? ""), { branch: source, ...local, prTitle: pr.title, description: String(patch.description ?? description), nl: lang === "nl", emptyText: emptyFor(team) }, ((pr as { labels?: { name?: string }[] }).labels ?? []).map((l) => String(l.name ?? "")), pr.pullRequestId);
+    if (t.title !== String(patch.title ?? pr.title ?? "")) (patch.title = t.title), changed.push(t.note ?? "title level");
+    else if (t.note) changed.push(t.note);
+  }
   if (o.draft !== undefined) (patch.isDraft = o.draft), changed.push(o.draft ? "draft" : "ready");
   if (o.target) (patch.targetRefName = branchRef(o.target)), changed.push(`target ${shortBranch(branchRef(o.target))}`);
   if (!changed.length && leftOut) throw new AihubError("nothing updated: every section of the body is not in the team template (see the warnings)");

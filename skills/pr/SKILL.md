@@ -26,7 +26,7 @@ One named section: apply it directly:
 aihub pr update --pr 42 --section "Tests" --append-file add.md
 ```
 
-Release/template fields: `aihub pr fill --pr 42` (other value: `--set "Change type=bugfix"`); never search the template yourself.
+Release/template fields, title level: `aihub pr fill --pr 42` (a value: `--set "Release level=major"`); never search the template.
 
 Text in a file (PowerShell eats backticks); rewritten: `--replace-file s.md`; several sections: one `--body-file pr.md`. Evidence, feedback or linked results: first `aihub pr explain --pr 42`. Keep numbering, headings, prose and evidence links; only the PR's (or template's) headings. Tests, details, user actions, data: [results](references/results.md).
 

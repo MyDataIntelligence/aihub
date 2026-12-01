@@ -6,7 +6,8 @@ import { currentBranch, git, hasRef, showFile, workItemFromBranch } from "./git.
 import { teamLanguage } from "./language.js";
 import { resolvePr } from "./pr.js";
 import { refTemplateSource, resolvePrTemplate, type PrTemplate } from "./prTemplate.js";
-import { fillDescription, resultLines, sectionsToFill, suggest, templateSpecs, withRules, currentValue, type Facts, type SectionSpec } from "./prFill.js";
+import { fillDescription, kindOfField, resultLines, sectionsToFill, suggest, templateSpecs, withRules, currentValue, type Facts, type SectionSpec } from "./prFill.js";
+import { appliesTo, LEVEL_FIELD, levelInTitle, levelMarker, suggestLevel, titleLevelConfig, titleLine, titleWithLevel, withLevelRules, type TitleLevelConfig, type TitleResult } from "./prTitleLevel.js";
 import { loadTeam } from "./team.js";
 import { emptyFor, headingsMatch, keepMarkedLast, LAST_MARK, markLast, parseSections, splitOverflow } from "./templates.js";
 
@@ -40,8 +41,8 @@ export function specsFor(root: string, target: string): { tpl: PrTemplate | unde
 }
 
 /** Branch, commits and changed files of a PR from git (the refs are fetched once; nothing found: empty lists). */
-export function branchFacts(root: string, source: string, target: string): { commits: string[]; files: string[] } {
-  git(root, ["fetch", "--quiet", "origin", source, target], { allowFail: true });
+export function branchFacts(root: string, source: string, target: string, o: { fetch?: boolean } = {}): { commits: string[]; files: string[] } {
+  if (o.fetch !== false) git(root, ["fetch", "--quiet", "origin", source, target], { allowFail: true });
   const src = hasRef(root, `origin/${source}`) ? `origin/${source}` : currentBranch(root) === source ? "HEAD" : undefined;
   const tgt = hasRef(root, `origin/${target}`) ? `origin/${target}` : hasRef(root, target) ? target : undefined;
   if (!src || !tgt) return { commits: [], files: [] };
@@ -60,6 +61,32 @@ async function prFacts(ctx: Ctx, pr: PullRequest, root: string, description: str
   const storyTitle = storyId ? await getWorkItemTitle(client, storyId).catch(() => undefined) : undefined;
   return { branch: source, commits, files, storyId, storyTitle, prTitle: pr.title, description, nl: teamLanguage(team, tplContent, description) === "nl", emptyText: emptyFor(team) };
 }
+
+/**
+ * team.yaml pullRequest.titleReleaseLevel for a PR to this target: the configuration with the levels a validation script checks,
+ * or undefined (off, or not for this branch). By default it applies where the template has a required section.
+ */
+export function titleRule(root: string, target: string, specs: SectionSpec[]): TitleLevelConfig | undefined {
+  const cfg = titleLevelConfig(loadTeam(root));
+  if (!cfg || !appliesTo(cfg, target, specs.some((s) => s.required))) return undefined;
+  const marker = levelMarker(cfg);
+  return marker ? withLevelRules(cfg, validationFiles(root, target, [marker])) : cfg;
+}
+
+/** The change type the description has now (the field of the "type" kind), for the title level. */
+export function changeTypeOf(description: string, specs: SectionSpec[], emptyText?: string): string | undefined {
+  const secs = parseSections(description).sections;
+  for (const s of specs) {
+    const f = s.fields.find((x) => kindOfField(x.name) === "type");
+    if (!f) continue;
+    const body = (secs.find((x) => headingsMatch(x.heading, s.heading))?.body ?? "").split(LAST_MARK).join("");
+    const v = currentValue(body, f, emptyText);
+    if (v) return v;
+  }
+  return undefined;
+}
+
+const labelsOf = (pr: PullRequest): string[] => ((pr as { labels?: { name?: string }[] }).labels ?? []).map((l) => String(l.name ?? "")).filter(Boolean);
 
 export interface TemplateOpts {
   pr?: string;
@@ -92,6 +119,12 @@ export async function prTemplateInfo(ctx: Ctx, o: TemplateOpts): Promise<string>
       }),
     };
   });
+  const rule = o.section ? undefined : titleRule(root, target, specs);
+  if (rule) {
+    const now = levelInTitle(pr.title ?? "", rule) ?? "";
+    const sug = now ? undefined : suggestLevel(rule, facts, changeTypeOf(description, specs, facts.emptyText), labelsOf(pr));
+    rows.push({ section: "PR title", required: true, fields: [{ name: LEVEL_FIELD, allowed: rule.levels, free: false, hint: rule.format, source: rule.source ?? "team.yaml pullRequest.titleReleaseLevel", now, ...(sug ? { suggested: sug } : {}) }] });
+  }
   if (o.json) return JSON.stringify({ pr: pr.pullRequestId, target, template: tpl.source, sections: rows });
   const L = [`PR !${pr.pullRequestId} -> ${target}, template ${tpl.source}`];
   if (!rows.length) L.push("no section with fields (Key: value lines) in this template");
@@ -136,31 +169,42 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   if (!tpl) throw new AihubError(`no PR template for '${target}' in this repository`);
   const before = pr.description ?? "";
   const set = parseSets(o.set);
+  const levelKey = Object.keys(set).find((k) => k.toLowerCase() === LEVEL_FIELD.toLowerCase());
+  const levelSet = levelKey ? set[levelKey] : undefined;
+  if (levelKey) delete set[levelKey];
   const facts = await prFacts(ctx, pr, root, before, tpl.content);
+  const rule = titleRule(root, target, specs);
+  if (levelSet !== undefined && !rule) throw new AihubError(`${LEVEL_FIELD} is not used for '${target}': turn it on in team.yaml (aihub team set pullRequest.titleReleaseLevel.enabled true)`);
   let todo = sectionsToFill(before, specs, facts.emptyText, o.section);
   if (o.section && !todo.length) throw new AihubError(`section "${o.section}" has no fields in the template of '${target}' (${tpl.source}); sections with fields: ${specs.map((s) => s.heading).join(", ") || "none"}`);
   // a --set for a field of a section that is already full: that section too
   for (const s of specs) if (!todo.includes(s) && s.fields.some((f) => Object.keys(set).some((k) => k.toLowerCase() === f.name.toLowerCase()))) todo = [...todo, s];
-  if (!todo.length) return o.json ? JSON.stringify({ pr: pr.pullRequestId, changed: [] }) : `PR !${pr.pullRequestId}: every template field is filled already (see aihub pr template --pr ${pr.pullRequestId})`;
-  let filled: ReturnType<typeof fillDescription>;
+  let filled: ReturnType<typeof fillDescription> = { description: before, results: [] };
+  let title: TitleResult | undefined;
   try {
-    filled = fillDescription(before, todo, facts, { set, overwrite: o.overwrite });
+    if (todo.length) filled = fillDescription(before, todo, facts, { set, overwrite: o.overwrite });
+    // the release level in the title: from the change type the description has after the fill
+    if (rule && (!o.section || levelSet !== undefined)) title = titleWithLevel(pr.title ?? "", rule, { ...facts, description: filled.description }, { changeType: changeTypeOf(filled.description, specs, facts.emptyText), labels: labelsOf(pr), set: levelSet, prRef: pr.pullRequestId });
   } catch (e) {
     throw new AihubError((e as Error).message);
   }
+  if (!todo.length && !title?.after && !title?.mismatch) return o.json ? JSON.stringify({ pr: pr.pullRequestId, changed: [] }) : `PR !${pr.pullRequestId}: every template field is filled already (see aihub pr template --pr ${pr.pullRequestId})`;
   let description = tpl.blockHeadings?.length ? markLast(filled.description, tpl.blockHeadings) : keepMarkedLast(filled.description);
   const changed = filled.results.filter((r) => r.after !== undefined);
   const lines = resultLines(filled.results);
   const head = `${o.dryRun ? "dry-run: " : ""}PR !${pr.pullRequestId} -> ${target}, template ${tpl.source}`;
   const perSection = todo.map((s) => [`## ${s.heading}`, ...lines.filter((_, i) => filled.results[i].section === s.heading)].join("\n"));
-  if (o.dryRun || !changed.length) {
-    if (o.json) return JSON.stringify({ pr: pr.pullRequestId, dryRun: !!o.dryRun, results: filled.results, description });
-    return [head, ...perSection, ...(changed.length ? [] : ["nothing to write"])].join("\n");
+  const tLine = title ? titleLine(title) : undefined;
+  if (tLine) perSection.push(`## PR title\n${tLine}`);
+  const writeDescription = changed.length > 0;
+  if (o.dryRun || (!writeDescription && !title?.after)) {
+    if (o.json) return JSON.stringify({ pr: pr.pullRequestId, dryRun: !!o.dryRun, results: filled.results, ...(title ? { title } : {}), description });
+    return [head, ...perSection, ...(writeDescription || title?.after ? [] : ["nothing to write"])].join("\n");
   }
   const lang = teamLanguage(loadTeam(root), tpl.content, description);
-  const fit = splitOverflow(description, lang);
+  const fit = writeDescription ? splitOverflow(description, lang) : { description, overflow: undefined };
   description = fit.description;
-  await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { description });
+  await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { ...(writeDescription ? { description } : {}), ...(title?.after ? { title: title.after } : {}) });
   const after: string[] = [];
   if (fit.overflow) after.push(`description over 4000 characters, the rest is in a PR comment: ${await (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang)}`);
   // a PR validation that failed on the old text does not run again by itself: requeued (or the command, with --no-requeue)
@@ -171,8 +215,19 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   } catch {
     /* the checks are a convenience */
   }
-  if (o.json) return JSON.stringify({ pr: pr.pullRequestId, url: client.prUrl(pr.pullRequestId), results: filled.results, after });
+  if (o.json) return JSON.stringify({ pr: pr.pullRequestId, url: client.prUrl(pr.pullRequestId), results: filled.results, ...(title ? { title } : {}), after });
   return [`${head}: updated ${client.prUrl(pr.pullRequestId)}`, ...perSection, ...after].join("\n");
+}
+
+/** pr create / pr update: the title with the release level when the team wants it and it is missing (one line for the answer). */
+export function titleOnWrite(root: string, target: string, tpl: PrTemplate | undefined, title: string, facts: Facts, labels: string[] = [], prRef?: number): { title: string; note?: string } {
+  if (!tpl && !titleLevelConfig(loadTeam(root))?.targetBranches.length) return { title };
+  const specs = tpl ? templateSpecs(tpl.content, tpl.blockHeadings ?? []) : [];
+  const rule = titleRule(root, target, specs);
+  if (!rule) return { title };
+  const r = titleWithLevel(title, rule, facts, { changeType: changeTypeOf(facts.description, specs, facts.emptyText), labels, prRef });
+  if (r.after) return { title: r.after, note: `title: ${LEVEL_FIELD} ${r.level} (${r.why}${r.alternatives?.length ? `; or: ${r.alternatives.join(", ")}` : ""})` };
+  return { title, ...(r.mismatch ? { note: r.mismatch } : {}) };
 }
 
 /** pr create: the empty fields of the required sections filled from the facts before the PR exists; the rest stays required-and-empty. */
