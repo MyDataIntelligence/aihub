@@ -13,11 +13,15 @@
 // session that ends is not the run ending.
 // Every write is one read-change-write under `<run file>.lock` (the same lock as the CLI's, cli/src/lib/fileLock.ts) and
 // raises `rev`, so the plugin and `aihub story progress` / `aihub goal` never overwrite each other.
+// A chat with open points on its to-do list (`aihub todo`, noted per chat in <config home>/sessions/todo-<session>.json) that
+// ends its turn gets one follow-up with those points: one read of that small file per turn end, one model turn per follow-up.
+// Not while its subagents run, while a goal pushes it on already, after a handoff, or when every point waits (for a run, the
+// user, a job). The brake: at most two follow-ups while nothing was closed, at most twelve per message of the user.
 // A chat handed off with `aihub handoff --new-chat` starts no new work: opencode's own goal follow-up and its resume after a
 // server restart are interrupted for that chat (the marker <config home>/sessions/handed-off-<session>.json).
 import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { configHome } from "./aihub-session-size.js";
+import { configHome, readTodo } from "./aihub-session-size.js";
 
 const RUN_FILE = /^\.aihub-run-(\d+|task-[a-z0-9-]+)\.json$/; // a story run or a free task (task-<slug>)
 
@@ -455,6 +459,46 @@ function retry(directory, sessionID, reason, send, later, eventID) {
   if (delay !== undefined) later(delay, () => send(sessionID, `The last attempt stopped on an error (${reason}). Go on where you were.`));
 }
 
+/** Follow-ups for the same state of the to-do list (nothing closed in between), and in all per message of the user. */
+export const TODO_NUDGE_SAME = 2;
+export const TODO_NUDGE_MAX = 12;
+
+/**
+ * What a chat does besides its own turn, kept from the events: which sessions are subagents and of whom, which of them run,
+ * which chats have an active opencode goal, and what was said about the to-do list already.
+ */
+export const newTodoMem = () => ({ parent: new Map(), running: new Set(), goals: new Set(), said: new Map() });
+
+export function todoEvent(mem, type, data) {
+  const id = data.sessionID;
+  if (!id) return;
+  if (type === "session.created" && data.parentID) mem.parent.set(id, data.parentID);
+  else if (type === "session.execution.started" && mem.parent.has(id)) mem.running.add(id);
+  else if ((type === "session.execution.succeeded" || type === "session.execution.failed") && mem.parent.has(id)) mem.running.delete(id);
+  else if (type === "rpc.opencode.goal.changed") data.goal && data.goal.status !== "complete" && data.goal.status !== "paused" ? mem.goals.add(id) : mem.goals.delete(id);
+  // the user spoke: the count starts again (what was said for this state of the list stays said)
+  else if (type === "session.inbox.enqueued" && data.item && data.item.type === "user" && mem.said.has(id)) mem.said.get(id).total = 0;
+}
+
+/**
+ * The turn of a chat ended: the follow-up for its open to-do points, or undefined when none is due. `todo` is the chat's note
+ * of its list (readTodo); open counts the points the agent itself can go on with.
+ */
+export function todoFollowUp(mem, sessionID, todo, handed) {
+  if (!todo || !(todo.open > 0) || handed || mem.parent.has(sessionID) || mem.goals.has(sessionID)) return undefined;
+  // its subagents still run: their results start its next turn by themselves
+  for (const kid of mem.running) if (mem.parent.get(kid) === sessionID) return undefined;
+  const sig = `${todo.key}|${todo.done}|${todo.open}|${todo.waiting}|${todo.total}`;
+  const m = mem.said.get(sessionID) || { sig: "", same: 0, total: 0 };
+  const same = m.sig === sig ? m.same + 1 : 1;
+  if (same > TODO_NUDGE_SAME || m.total >= TODO_NUDGE_MAX) return undefined;
+  mem.said.set(sessionID, { sig, same, total: m.total + 1 });
+  const lines = (todo.lines || []).filter((l) => /^\[[ >]\]/.test(l)).join("\n");
+  return same === 1
+    ? `aihub: the to-do list still has ${todo.open} open point(s) (${todo.done}/${todo.total} done):\n${lines}\nGo on with the first one now (aihub todo next). A point that waits for a run or for the user's answer: aihub todo wait <n> --why "<what it waits for>", then end your turn and name it.`
+    : `aihub: still ${todo.open} open point(s) and nothing was closed since the last follow-up:\n${lines}\nFinish one now, or say what blocks it: aihub todo wait <n> --why "<what it waits for>".`;
+}
+
 /** `aihub handoff --new-chat` marked this chat as handed off: the user goes on in a new chat. */
 export const handedOff = (sessionID, env = process.env) =>
   existsSync(join(configHome(env), "sessions", `handed-off-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`));
@@ -494,6 +538,7 @@ export function onEvent(directory, sessions, event, act) {
     // later work in that chat is the user's own: never interrupted
     if (Date.now() - at < STOP_NEXT_MS) return void act.interrupt(data.sessionID);
   }
+  if (act && act.todo) todoEvent(act.todo, type, data);
   if (type === "session.tool.called") learnJob(data);
   if (type === "permission.asked") {
     update(directory, wait("approval", "opencode"));
@@ -512,6 +557,9 @@ export function onEvent(directory, sessions, event, act) {
   } else if (type === "session.execution.succeeded") {
     // a goal that is not reached: the agent goes on; else the turn ended while the run says busy: it waits for the user
     if (act && nudge(directory, data.sessionID, act.send, event.id)) return;
+    // open points on the chat's to-do list: one follow-up with them (one read of a small file, only at a turn end)
+    const more = act && act.todo ? todoFollowUp(act.todo, data.sessionID, readTodo(data.sessionID, act.env), handedOff(data.sessionID, act.env)) : undefined;
+    if (more) return void act.send(data.sessionID, more);
     update(directory, (run) => (run.error || run.waiting ? false : wait("input", "idle")(run)));
   }
   else if (type === "session.execution.started") update(directory, resume);
@@ -530,6 +578,7 @@ export default {
           send: (sessionID, text) => void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}),
           later: (ms, fn) => setTimeout(fn, ms).unref?.(),
           interrupt: (sessionID) => void Promise.resolve(ctx.session.interrupt({ sessionID })).catch(() => {}),
+          todo: newTodoMem(),
         };
         // a subagent's tool call that hangs: its session is interrupted after HUNG_TOOL_MS (once), so the orchestrator goes on
         const tools = toolWatch((sessionID) => ctx.session.interrupt({ sessionID }));

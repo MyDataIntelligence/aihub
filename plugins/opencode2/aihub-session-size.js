@@ -18,6 +18,8 @@
 // - <config home>/sessions/said-<session>.json: the user's own corrections and prohibitions in this chat ("geen unit tests"),
 //   verbatim. A summary (compaction) tends to soften them, so after each compaction they go back into the chat word for word,
 //   and `aihub handoff --new-chat` puts them in the handoff.
+// - <config home>/sessions/todo-<session>.json (written by `aihub todo`, only read here): the to-do list of this chat. After a
+//   summary in the middle of a turn its points that are not closed go back into the chat, word for word, with the user's words.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -49,6 +51,17 @@ export const lastCallFile = (env = process.env) => join(configHome(env), "sessio
 
 export const saidFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `said-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
 export const SAID_MAX = 12;
+
+/** The to-do list of a chat as `aihub todo` notes it (cli/src/lib/todo.ts): counts, the current point and the lines that are not closed. */
+export const todoFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `todo-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
+export function readTodo(sessionID, env = process.env) {
+  const p = sessionID ? read(todoFile(sessionID, env)) : undefined;
+  return p && typeof p.total === "number" && Array.isArray(p.lines) ? p : undefined;
+}
+
+/** The open points again after a summary: the list itself is in a file, the summary may have lost it. */
+export const todoAgain = (todo) =>
+  `aihub: the to-do list of this chat (${todo.done}/${todo.total} done; it still holds after the summary):\n${todo.lines.join("\n")}\nGo on with it (aihub todo next); a new wish of the user is added (aihub todo add), never replaces a point.`;
 
 /**
  * The user's corrections and prohibitions in one message, verbatim: short sentences with "geen", "nooit", "never", "don't",
@@ -132,6 +145,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
   const childCost = new Map();
   const ourChildren = new Set();
   const state = { current: undefined };
+  const busy = new Set(); // chats in the middle of a turn
   const fresh = (sessionID) => {
     const old = read(fileOf(sessionID));
     // after a restart of the server the same session goes on with what was counted
@@ -202,7 +216,9 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       write(lastCallFile(env), { sessionID: id, directory: resolve(String(hereOf(id))), at: new Date(now()).toISOString() });
       return;
     }
+    if (type === "session.execution.succeeded" || type === "session.execution.failed") busy.delete(id);
     if (type === "session.execution.started") {
+      busy.add(id);
       if (!state.current || state.current.sessionID !== id) {
         state.current = fresh(id);
         childCost.clear();
@@ -227,7 +243,10 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       s.compactions = num(s.compactions) + 1;
       save();
       const said = (read(saidFile(id, env)) || {}).said;
-      if (notify && Array.isArray(said) && said.length) notify(id, saidAgain(said), "aihub: the user's own words");
+      // in the middle of a turn only: such a line is delivered into the running turn; at rest it would wait in the inbox (opencode 2.4)
+      const todo = busy.has(id) ? readTodo(id, env) : undefined;
+      const lines = [...(Array.isArray(said) && said.length ? [saidAgain(said)] : []), ...(todo && todo.lines.length ? [todoAgain(todo)] : [])];
+      if (notify && lines.length) notify(id, lines.join("\n"), "aihub: the user's own words");
     } else if (type === "session.execution.succeeded") {
       s.turns = num(s.turns) + 1;
       const at = suggestAt(env);
