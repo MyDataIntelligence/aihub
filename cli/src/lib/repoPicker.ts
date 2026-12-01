@@ -7,6 +7,7 @@ import { tryGit } from "./gitx.js";
 import { chooseClone, samePath, usedAt } from "./cloneChoice.js";
 import { configHome } from "./notifyPolicy.js";
 import { loadTeam, type TeamConfig } from "./team.js";
+import { isCloneDir, mainGitDir } from "./bareClone.js";
 
 /**
  * The repo opener: every repository you could open as a set, local and in Azure DevOps. The local list is read from
@@ -142,7 +143,7 @@ export function setPreferredClone(env: NodeJS.ProcessEnv, name: string, dir: str
   const prefer = { ...(all.prefer ?? {}) };
   for (const k of Object.keys(prefer)) if (k.toLowerCase() === name.toLowerCase()) delete prefer[k];
   if (dir) {
-    if (!existsSync(join(dir, ".git"))) throw new AihubError(`${dir} is not a git clone`);
+    if (!isCloneDir(dir)) throw new AihubError(`${dir} is not a git clone`);
     prefer[name] = resolve(dir);
   }
   mkdirSync(configHome(env), { recursive: true });
@@ -159,7 +160,8 @@ function gitDir(dir: string): string | undefined {
     const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(g, "utf8"));
     return m ? resolve(dir, m[1].trim()) : undefined;
   } catch {
-    return undefined;
+    // a main clone without a work tree (bare, or the `.bare` layout) is a clone too
+    return mainGitDir(dir)?.gitDir;
   }
 }
 
@@ -204,7 +206,7 @@ export function scanLocal(roots: string[], known: string[] = [], depth = 2): Loc
         continue;
       }
       if (!isDir) continue;
-      if (existsSync(join(p, ".git"))) add(readLocal(p));
+      if (isCloneDir(p)) add(readLocal(p));
       else if (level < depth) walk(p, level + 1);
     }
   };

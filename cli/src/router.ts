@@ -223,6 +223,16 @@ export async function main(argv: string[], ctx: Ctx, registry: Record<string, Co
     return 2;
   }
   ctx = setFolderCtx(name, rest, ctx);
+  // a bare clone, or a story link outside any repository: aihub finds (or makes) the work tree itself
+  try {
+    const here = await (await import("./lib/repoHere.js")).repoHere(name, rest, ctx);
+    ctx = here.ctx;
+    rest.splice(0, rest.length, ...here.args);
+  } catch (e) {
+    if (!(e instanceof AihubError)) throw e;
+    ctx.err(`aihub: ${e.message}`);
+    return 1;
+  }
   // global flags: --verbose logs the real git/REST calls; --dry-run prints the writes it would do and skips them
   const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
   const verbose = rest.includes("--verbose");
