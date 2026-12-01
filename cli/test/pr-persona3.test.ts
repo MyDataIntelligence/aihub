@@ -42,7 +42,8 @@ describe("persona round 3: the PR says what really happened", () => {
     expect(d).toMatch(/## Release metadata\n\n(<!--[^>]*-->\n)?- Release:\s*\n- Rollback plan:/);
     expect(d.trimEnd().endsWith("- Rollback plan:")).toBe(true);
     // the PR is not reported as ready while the block is empty: the answer names it with the command that fills it
-    expect(lines.join("\n")).toContain('required and empty: Release metadata (fill with: aihub pr update --section "Release metadata" --replace-file <file>)');
+    // (fields without a value to derive, "Release" and "Rollback plan", stay empty: aihub pr fill with --set, or prose with pr update)
+    expect(lines.join("\n")).toContain('required and empty: Release metadata (fill with: aihub pr fill --section "Release metadata"; a value: --set "<field>=<value>"; prose: aihub pr update --section "Release metadata" --replace-file <file>)');
   });
 
   it("1b) an empty section marked optional / optioneel is never reported as required and empty (live check 2.0.5)", async () => {
