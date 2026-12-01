@@ -28,7 +28,7 @@ aihub pr update --pr 42 --section "Tests" --append-file add.md
 
 Release/template fields, title level: `aihub pr fill --pr 42` (a value: `--set "Release level=major"`); never search the template.
 
-Text in a file (PowerShell eats backticks); rewritten: `--replace-file s.md`; several sections: one `--body-file pr.md`. Evidence, feedback or linked results: first `aihub pr explain --pr 42`. Keep numbering, headings, prose and evidence links; only the PR's (or template's) headings. Tests, details, user actions, data: [results](references/results.md).
+Text in a file (PowerShell eats backticks); rewritten: `--replace-file s.md`; several sections: one `--body-file pr.md`. Evidence, feedback or linked results: first `aihub pr explain --pr 42`. Keep numbering, headings, prose and evidence links; only the PR's (or template's) headings.
 
 ### Watch (a PR link, "volg de build", /watch)
 `aihub pipeline follow` (a link: `--pr 42`) until the checks finish; state, threads: `aihub work`, `aihub comments get`. Green, no threads: say so. Red: skill `pipeline`. New comments: skill `review`. "Laat het me weten", "hou het in de gaten": a background watch, [watch](references/watch.md). Never poll by hand; final state: one line per check.
@@ -43,7 +43,7 @@ aihub evidence add --pr 42 --file shot.png --caption "<what it shows, in the tea
 Report its section. Only synthetic, non-sensitive screens.
 
 ## What the CLI fills
-Push, target, title, story link, commits, empty sections, template fields; ids, the failing step's log; the image upload.
+Push, target, title (kept current on every update; one written by hand stays), story link, commits, empty sections, template fields; ids, the failing step's log; the image upload.
 
 ## If it fails
 Login or team file problem: `aihub doctor`. Never invent links or ids, never guess a status; report what the CLI printed. Image refused: name the rule (type, 20 MB).

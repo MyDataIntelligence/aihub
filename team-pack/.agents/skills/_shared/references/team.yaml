@@ -19,7 +19,7 @@ pullRequest:
   emptySection: "n.v.t."         # text the CLI writes into a template section that stays empty
   # actionSections: ["Acties voor gebruikers"]   # optional: headings of sections that list what readers must do after the merge (vague text there is refused)
   # titleReleaseLevel:           # optional: the release level in every PR title, e.g. "[Release minor] Daily export"
-  #   enabled: true              # turn it on: aihub pr create/update/fill add the level when the title has none
+  #   enabled: false             # on by default (aihub pr create/update/fill add the level when the title has none); false switches it off
   #   format: "[Release {level}] {title}"   # {level} is one of levels, {title} the rest of the title
   #   levels: [major, minor, patch]         # allowed levels (feature -> minor, fix or technical -> patch, major only for a breaking change)
   #   targetBranches: []         # target branches (globs); empty: every PR whose template has a required section (release metadata)

@@ -28,10 +28,10 @@ export const LEVEL_FIELD = "Release level";
 export const DEFAULT_FORMAT = "[Release {level}] {title}";
 export const DEFAULT_LEVELS = ["major", "minor", "patch"];
 
-/** The configuration when the team turned it on, else undefined. */
+/** The configuration: on by default (the user: "moet gewoon standaard aan"), off only with `enabled: false`. */
 export function titleLevelConfig(team: TeamConfig): TitleLevelConfig | undefined {
-  const c = team.pullRequest?.titleReleaseLevel;
-  if (!c || c.enabled !== true) return undefined;
+  const c = team.pullRequest?.titleReleaseLevel ?? {};
+  if (c.enabled === false) return undefined;
   const format = typeof c.format === "string" && c.format.includes("{level}") ? c.format : DEFAULT_FORMAT;
   const levels = Array.isArray(c.levels) && c.levels.length ? c.levels.map(String) : DEFAULT_LEVELS;
   const per: Record<string, string> = {};
@@ -62,10 +62,14 @@ export function levelInTitle(title: string, cfg: TitleLevelConfig): string | und
   return levelRe(cfg).exec(title)?.[1];
 }
 
+/** The title without its level part ("[Release minor] x" -> "x"). */
+export function withoutLevel(title: string, cfg: TitleLevelConfig): string {
+  return title.replace(levelRe(cfg), "").replace(/\s{2,}/g, " ").replace(/^[\s:\-–]+|[\s:\-–]+$/g, "").trim();
+}
+
 /** The title with this level, in the team's format; a level already there is replaced (only when the user set it). */
 export function withLevel(title: string, level: string, cfg: TitleLevelConfig): string {
-  const re = levelRe(cfg);
-  const bare = title.replace(re, "").replace(/\s{2,}/g, " ").replace(/^[\s:\-–]+|[\s:\-–]+$/g, "").trim();
+  const bare = withoutLevel(title, cfg);
   const filled = cfg.format.replace(/\{level\}/g, level);
   return (filled.includes("{title}") ? filled.replace(/\{title\}/g, bare) : `${filled} ${bare}`).replace(/\s{2,}/g, " ").trim();
 }

@@ -30,7 +30,7 @@ pullRequest:                       # pull request settings (required)
   userImpact:                      # optional: audience (who the actions section is for), contractPaths (globs; a change there touches users), userFiles ([{repository, paths}] where users keep their files); read by `aihub pr impact`
     contractPaths: ["schema/*.yaml"]
   titleReleaseLevel:               # optional: the release level in every PR title, e.g. "[Release minor] Daily export"; `aihub pr create/update/fill` add it when missing (feature -> minor, fix or technical -> patch, major only for a breaking change), never overwrite one
-    enabled: false                 # turn the rule on (optional; default false)
+    enabled: true                  # the rule is on by default, for every PR whose template has a required section; false switches it off (optional; default true)
     format: "[Release {level}] {title}"   # how the title looks: {level} is one of the levels, {title} the rest of the title (optional; default this)
     levels: [major, minor, patch]  # the allowed levels (optional; default these three; a PR-validation script's list wins)
     targetBranches: []             # list, target branches (globs) the rule is for (optional; empty: every PR whose template has a required section, such as release metadata)

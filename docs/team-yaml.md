@@ -53,7 +53,7 @@ pullRequest:                                                    # pull request s
   emptySection: "Niet van toepassing"                           # text for an empty template section
   actionSections: ["Acties voor gebruikers"]                    # optional: template headings listing what readers must do after the merge; `aihub pr create/update` refuses vague text there (files, fields old -> new, how to check); --as-is skips the check. Headings like "Required user actions", "Migration", "Breaking changes", "Acties", "Handmatige stappen" count without this key
   titleReleaseLevel:                                            # optional: the release level in every PR title ("[Release minor] Daily export"); `aihub pr create/update/fill` add it when missing, never overwrite one
-    enabled: true                                               # on/off (default off); turn on: aihub team set pullRequest.titleReleaseLevel.enabled true
+    enabled: true                                               # on by default; switch off: aihub team set pullRequest.titleReleaseLevel.enabled false
     format: "[Release {level}] {title}"                         # {level} one of levels, {title} the rest of the title
     levels: [major, minor, patch]                               # allowed levels; a PR-validation script that lists them wins
     targetBranches: ["staging"]                                 # globs of target branches; empty: every PR whose template has a required section (release metadata)

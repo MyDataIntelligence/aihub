@@ -6,9 +6,11 @@ import { currentBranch, git, hasRef, showFile, workItemFromBranch } from "./git.
 import { teamLanguage } from "./language.js";
 import { resolvePr } from "./pr.js";
 import { refTemplateSource, resolvePrTemplate, type PrTemplate } from "./prTemplate.js";
-import { fillDescription, kindOfField, resultLines, sectionsToFill, suggest, templateSpecs, withRules, currentValue, type Facts, type SectionSpec } from "./prFill.js";
+import { classOfValue, fillDescription, kindOfField, summarySentence, resultLines, sectionsToFill, suggest, templateSpecs, withRules, currentValue, type Facts, type SectionSpec } from "./prFill.js";
 import { appliesTo, LEVEL_FIELD, levelInTitle, levelMarker, suggestLevel, titleLevelConfig, titleLine, titleWithLevel, withLevelRules, type TitleLevelConfig, type TitleResult } from "./prTitleLevel.js";
 import { loadTeam } from "./team.js";
+import { prTitle } from "./prTitle.js";
+import { aihubTitleOf, planTitle, rememberTitle, type TitlePlan } from "./prTitleCurrent.js";
 import { emptyFor, headingsMatch, keepMarkedLast, LAST_MARK, markLast, parseSections, splitOverflow } from "./templates.js";
 
 /** Files a PR-validation can live in; the template itself is not one. */
@@ -174,37 +176,37 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   if (levelKey) delete set[levelKey];
   const facts = await prFacts(ctx, pr, root, before, tpl.content);
   const rule = titleRule(root, target, specs);
-  if (levelSet !== undefined && !rule) throw new AihubError(`${LEVEL_FIELD} is not used for '${target}': turn it on in team.yaml (aihub team set pullRequest.titleReleaseLevel.enabled true)`);
+  if (levelSet !== undefined && !rule) throw new AihubError(`${LEVEL_FIELD} is not used for '${target}': it is switched off in team.yaml (pullRequest.titleReleaseLevel.enabled false), or this target has no required template section`);
   let todo = sectionsToFill(before, specs, facts.emptyText, o.section);
   if (o.section && !todo.length) throw new AihubError(`section "${o.section}" has no fields in the template of '${target}' (${tpl.source}); sections with fields: ${specs.map((s) => s.heading).join(", ") || "none"}`);
   // a --set for a field of a section that is already full: that section too
   for (const s of specs) if (!todo.includes(s) && s.fields.some((f) => Object.keys(set).some((k) => k.toLowerCase() === f.name.toLowerCase()))) todo = [...todo, s];
   let filled: ReturnType<typeof fillDescription> = { description: before, results: [] };
-  let title: TitleResult | undefined;
+  let title: TitlePlan | undefined;
   try {
     if (todo.length) filled = fillDescription(before, todo, facts, { set, overwrite: o.overwrite });
-    // the release level in the title: from the change type the description has after the fill
-    if (rule && (!o.section || levelSet !== undefined)) title = titleWithLevel(pr.title ?? "", rule, { ...facts, description: filled.description }, { changeType: changeTypeOf(filled.description, specs, facts.emptyText), labels: labelsOf(pr), set: levelSet, prRef: pr.pullRequestId });
+    // the title follows the PR (aihub's own title) with the release level from the change type after the fill
+    if (!o.section || levelSet !== undefined) title = await titleForPr(client, root, { pr, tpl, target, oldDescription: before, facts: { ...facts, description: filled.description }, set: levelSet });
   } catch (e) {
     throw new AihubError((e as Error).message);
   }
-  if (!todo.length && !title?.after && !title?.mismatch) return o.json ? JSON.stringify({ pr: pr.pullRequestId, changed: [] }) : `PR !${pr.pullRequestId}: every template field is filled already (see aihub pr template --pr ${pr.pullRequestId})`;
+  if (!todo.length && !title?.changed && !title?.note) return o.json ? JSON.stringify({ pr: pr.pullRequestId, changed: [] }) : `PR !${pr.pullRequestId}: every template field is filled already (see aihub pr template --pr ${pr.pullRequestId})`;
   let description = tpl.blockHeadings?.length ? markLast(filled.description, tpl.blockHeadings) : keepMarkedLast(filled.description);
   const changed = filled.results.filter((r) => r.after !== undefined);
   const lines = resultLines(filled.results);
   const head = `${o.dryRun ? "dry-run: " : ""}PR !${pr.pullRequestId} -> ${target}, template ${tpl.source}`;
   const perSection = todo.map((s) => [`## ${s.heading}`, ...lines.filter((_, i) => filled.results[i].section === s.heading)].join("\n"));
-  const tLine = title ? titleLine(title) : undefined;
-  if (tLine) perSection.push(`## PR title\n${tLine}`);
+  if (title?.note) perSection.push(`## PR title\n  ${title.note}`);
   const writeDescription = changed.length > 0;
-  if (o.dryRun || (!writeDescription && !title?.after)) {
+  if (o.dryRun || (!writeDescription && !title?.changed)) {
     if (o.json) return JSON.stringify({ pr: pr.pullRequestId, dryRun: !!o.dryRun, results: filled.results, ...(title ? { title } : {}), description });
-    return [head, ...perSection, ...(writeDescription || title?.after ? [] : ["nothing to write"])].join("\n");
+    return [head, ...perSection, ...(writeDescription || title?.changed ? [] : ["nothing to write"])].join("\n");
   }
   const lang = teamLanguage(loadTeam(root), tpl.content, description);
   const fit = writeDescription ? splitOverflow(description, lang) : { description, overflow: undefined };
   description = fit.description;
-  await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { ...(writeDescription ? { description } : {}), ...(title?.after ? { title: title.after } : {}) });
+  await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { ...(writeDescription ? { description } : {}), ...(title?.changed ? { title: title.title } : {}) });
+  if (title?.owned) await rememberTitle(client, pr.pullRequestId, title.title);
   const after: string[] = [];
   if (fit.overflow) after.push(`description over 4000 characters, the rest is in a PR comment: ${await (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang)}`);
   // a PR validation that failed on the old text does not run again by itself: requeued (or the command, with --no-requeue)
@@ -217,6 +219,27 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   }
   if (o.json) return JSON.stringify({ pr: pr.pullRequestId, url: client.prUrl(pr.pullRequestId), results: filled.results, ...(title ? { title } : {}), after });
   return [`${head}: updated ${client.prUrl(pr.pullRequestId)}`, ...perSection, ...after].join("\n");
+}
+
+const CONVENTIONAL: Record<string, string> = { feature: "feat", fix: "fix", docs: "docs", tech: "chore" };
+
+/**
+ * The PR title after this run (pr update, pr fill): aihub's own title follows what the PR does now (team pattern, story,
+ * summary) with the right release level; a title written by hand keeps its words (only the level, and a proposal).
+ */
+export async function titleForPr(client: import("./ado.js").AdoClient, root: string, o: { pr: PullRequest; tpl?: PrTemplate; target: string; oldDescription: string; facts: Facts; set?: string }): Promise<TitlePlan> {
+  const team = loadTeam(root);
+  const specs = o.tpl ? templateSpecs(o.tpl.content, o.tpl.blockHeadings ?? []) : [];
+  const rule = titleRule(root, o.target, specs);
+  const changeType = changeTypeOf(o.facts.description, specs, o.facts.emptyText);
+  const cls = changeType ? classOfValue(changeType) : undefined;
+  const base = { pattern: team.pullRequest?.title, storyId: o.facts.storyId, storyTitle: o.facts.storyTitle, branch: o.facts.branch, firstCommit: o.facts.commits[0], type: cls ? CONVENTIONAL[cls] : undefined };
+  const skip = specs.map((s) => s.heading);
+  const functional = prTitle({ ...base, summary: summarySentence(o.facts.description, skip) });
+  // the titles aihub gave this PR before: from the old summary, and by the rule without a summary (story, first commit, branch)
+  const candidates = [prTitle({ ...base, summary: summarySentence(o.oldDescription, skip) }), prTitle(base), o.facts.branch, o.facts.commits[0] ?? ""];
+  const stored = await aihubTitleOf(client, o.pr.pullRequestId);
+  return planTitle({ current: o.pr.title ?? "", stored, candidates, functional, rule, facts: o.facts, changeType, labels: labelsOf(o.pr), set: o.set, prRef: o.pr.pullRequestId });
 }
 
 /** pr create / pr update: the title with the release level when the team wants it and it is missing (one line for the answer). */

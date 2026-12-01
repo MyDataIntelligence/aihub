@@ -240,7 +240,7 @@ export const kindOfField = (name: string): "type" | "summary" | "impact" | "acti
 };
 
 /** The first sentence of the PR's summary (its first prose section that is no code section and no field block). */
-function summarySentence(description: string, skip: string[], second = false): string | undefined {
+export function summarySentence(description: string, skip: string[], second = false): string | undefined {
   for (const s of parseSections(description).sections) {
     if (codeKindOf(s.heading) || skip.some((h) => headingsMatch(h, s.heading))) continue;
     const text = stripComments(s.body).split(LAST_MARK).join("").replace(/^\s*[-*+]\s+/gm, "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();

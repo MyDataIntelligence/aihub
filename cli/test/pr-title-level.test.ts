@@ -11,8 +11,8 @@ const cfg = titleLevelConfig({ pullRequest: { titleReleaseLevel: { enabled: true
 const facts = (o: Partial<Facts> = {}): Facts => ({ branch: "feature/export-per-dag", commits: ["feat: export per dag"], files: ["src/export.py"], description: "## Samenvatting\n\nDe export maakt nu een bestand per dag.\n", nl: true, ...o });
 
 describe("the release level in the PR title", () => {
-  it("is off unless team.yaml turns it on; the defaults are [Release {level}] {title} and major, minor, patch", () => {
-    expect(titleLevelConfig({})).toBeUndefined();
+  it("is on by default (no team.yaml key), off only with enabled: false; the defaults are [Release {level}] {title} and major, minor, patch", () => {
+    expect(titleLevelConfig({})).toMatchObject({ format: "[Release {level}] {title}", levels: ["major", "minor", "patch"] });
     expect(titleLevelConfig({ pullRequest: { titleReleaseLevel: { enabled: false } } })).toBeUndefined();
     expect(cfg).toMatchObject({ format: "[Release {level}] {title}", levels: ["major", "minor", "patch"], targetBranches: [] });
   });
@@ -58,7 +58,8 @@ describe("the release level in the PR title", () => {
 const BLOCK = "Release metadata (required for feature/* -> staging)";
 const STAGING = `## ${BLOCK}\n- Change type: <feature | bugfix | hotfix | config>\n- Release summary: <one sentence>\n- Required user actions: None|<...>\n`;
 const PR_BASE = "/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests";
-const TEAM = "language: nl\nrepositories:\n  - name: test-repo\n    defaultTarget: staging\npullRequest:\n  titleReleaseLevel:\n    enabled: true\n";
+// no titleReleaseLevel key: the rule is on by default (the user's decision)
+const TEAM = "language: nl\nrepositories:\n  - name: test-repo\n    defaultTarget: staging\n";
 
 function setup(team = TEAM) {
   const { dir } = makeRepo();
@@ -95,7 +96,8 @@ describe("aihub pr fill / create / template / update with the title level", { ti
     expect(await main(["pr", "fill", "--pr", "42"], ctx, commands)).toBe(0);
     expect(patched[0].title).toBe("[Release minor] Export per dag");
     expect(patched[0].description).toContain("- Change type: feature");
-    expect(lines.join("\n")).toContain('Title: "Export per dag" -> "[Release minor] Export per dag" (Change type feature -> minor; or: major, patch)');
+    // "Export per dag" is not a title aihub gives (it would take the summary): written by hand, so only the level is added
+    expect(lines.join("\n")).toContain('title: "Export per dag" -> "[Release minor] Export per dag" (level only: Change type feature -> minor; or: major, patch)');
   });
 
   it("pr fill with only the title missing writes only the title; --set with a level outside the list is refused", async () => {
@@ -148,19 +150,19 @@ describe("aihub pr fill / create / template / update with the title level", { ti
     const { ctx } = ctxFor(dir, fakeFetch(routes(patched, "Export per dag", done)).fn);
     expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", "Handmatig: een dag geëxporteerd, één bestand."], ctx, commands)).toBe(0);
     expect(patched[0].title).toBe("[Release patch] Export per dag");
-    const off = setup(TEAM.replace("enabled: true", "enabled: false"));
+    const off = setup(`${TEAM}pullRequest:\n  titleReleaseLevel:\n    enabled: false\n`);
     const p2: any[] = [];
     const { ctx: c2 } = ctxFor(off, fakeFetch(routes(p2)).fn);
     expect(await main(["pr", "fill", "--pr", "42"], c2, commands)).toBe(0);
     expect(p2[0].title).toBeUndefined();
   });
 
-  it("aihub team set turns it on and takes the levels as a list (the key is in the schema)", async () => {
+  it("aihub team set switches it off and takes the levels as a list (the key is in the schema)", async () => {
     const dir = setup("language: nl\nrepositories:\n  - name: test-repo\n    defaultTarget: staging\npullRequest:\n  template: .azuredevops/pull_request_template.md\n");
     const { ctx } = ctxFor(dir, fakeFetch([]).fn);
-    expect(await main(["team", "set", "pullRequest.titleReleaseLevel.enabled", "true"], ctx, commands)).toBe(0);
+    expect(await main(["team", "set", "pullRequest.titleReleaseLevel.enabled", "false"], ctx, commands)).toBe(0);
     expect(await main(["team", "set", "pullRequest.titleReleaseLevel.levels", "major,minor,patch"], ctx, commands)).toBe(0);
     const text = readFileSync(join(dir, ".agents/skills/_shared/references/team.yaml"), "utf8");
-    expect(text).toMatch(/titleReleaseLevel:\n\s+enabled: true\n\s+levels: \[ major, minor, patch \]/);
+    expect(text).toMatch(/titleReleaseLevel:\n\s+enabled: false\n\s+levels: \[ major, minor, patch \]/);
   });
 });
