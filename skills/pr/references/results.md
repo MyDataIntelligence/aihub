@@ -3,7 +3,7 @@
 Every result goes into the PR through the CLI, not only into the chat.
 
 ## Tests
-- Unit tests and lint (pytest, ruff, vitest, mypy, YAML checks) never go in the PR: the test table holds only functional tests the team really did, with evidence; none yet: "nog niet uitgevoerd". `pr tests add` refuses a unit or lint row unless the user asks (`--unit`).
+- Unit tests and lint (pytest, ruff, vitest, mypy, YAML checks) never go in the PR: the test table holds only functional tests the team really did, with evidence; none yet: "Nog niet uitgevoerd: <which functional test>" (pr create/update name it). Never counts of tests, lint, format or files, Ruff, guidelines notes or module names, also not in Context or a note. `pr tests add` refuses a unit or lint row unless the user asks (`--unit`).
 - Per test what was checked and the REAL outcome (rows before/after, values, deviations), never only "passed + link":
 
 ```sh

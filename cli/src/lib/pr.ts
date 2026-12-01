@@ -14,7 +14,6 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import {
   commitsSince,
-  diffSummary,
   currentBranch,
   mergeBase,
   listRefFiles,
@@ -24,12 +23,13 @@ import {
 } from "./git.js";
 import { resolvePrTemplate } from "./prTemplate.js";
 import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, splitOverflow, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
-import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes } from "./notes.js";
+import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes, type Note } from "./notes.js";
 import { loadTeam, readUtf8 } from "./team.js";
 import { prTitle } from "./prTitle.js";
 import { checkActionSections } from "./prActions.js";
-import { checkNoise } from "./prNoise.js";
-import { describePr, notRunYet } from "./prDescription.js";
+import { checkNoise, isNoisyLine, noisyLines } from "./prNoise.js";
+import { notRunLine, pendingFunctionalTest, pendingHint } from "./prPendingTest.js";
+import { describePr } from "./prDescription.js";
 import { teamLanguage } from "./language.js";
 import { impactWarning } from "./prImpact.js";
 import { derivedNote, targetFor } from "./baseBranch.js";
@@ -95,7 +95,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const tpl = resolvePrTemplate(target, { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root }, team);
   const tplSource = templateSourceText(tpl, target);
   // Private branch notes (aihub note add) are woven into the context section as plain prose.
-  const notes = o.noNotes ? [] : readNotes(root, branch);
+  const notesRead = o.noNotes ? [] : readNotes(root, branch);
+  const { notes, dropped: noteNoise } = withoutNoise(notesRead);
   const tplHeadings = tpl ? parseSections(tpl.content).sections.map((s) => s.heading) : [];
   let given = o.bodyFile ? readUtf8(o.bodyFile) : "";
   if (o.summaryText?.trim()) {
@@ -103,6 +104,10 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     given = first ? `## ${first}\n${o.summaryText.trim()}\n\n${given}` : `${o.summaryText.trim()}\n\n${given}`;
   }
   const body = weaveNotes(given, tplHeadings, notes);
+  // an empty test section names the functional test this branch still needs (Robot suite, integration pipeline, the story)
+  const nlTeam = teamLanguage(team, tpl?.content) === "nl";
+  const base = mergeBase(root, target);
+  const pending = pendingFunctionalTest(root, team, { base, branch, storyId: wi, nl: nlTeam });
   // one rule for every PR description (also a PR made without a clone): prDescription.ts
   const d = await describePr(ctx, client, team, {
     tpl,
@@ -111,7 +116,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     code,
     // the test section holds only functional tests the team really did (pipeline, Robot, Fabric, a check by hand): never a
     // local unit-test or lint run (the user: "NOOIT unit tests erin"); without one it says so honestly
-    fallback: { changes: changesText(commits, diffSummary(root, mergeBase(root, target))), tests: notRunYet({ ...team, language: teamLanguage(team, tpl?.content) } as typeof team) },
+    // no diff size: numbers of files are not for the reviewer (the user: "geen aantallen bestanden")
+    fallback: { changes: changesText(commits), tests: notRunLine(nlTeam, pending) },
     asIs: o.asIs,
     storyId: wi,
     draft: o.draft,
@@ -145,7 +151,9 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   if (crit) {
     summary = [summary, `criteria ${crit.status.proven}/${crit.status.total} proven`].filter(Boolean).join("; ");
     if (crit.status.proven < crit.status.total && !o.dryRun && !o.draft && !o.anyway) throw (await import("./e2e/prSection.js")).notProvenError(crit.status, wi!, crit.lang);
-  }  const note = derivedNote(derived);
+  }  if (noteNoise.length) summary = [summary, `left out of the branch notes (technical detail, not for the reviewer): ${noteNoise.length} line(s)`].filter(Boolean).join("; ");
+  if (pending && testsNotRun(description)) summary = [summary, pendingHint(pending)].filter(Boolean).join("; ");
+  const note = derivedNote(derived);
   if (note) summary = [summary, note].filter(Boolean).join("; ");
   const warn = impactWarning(root, mergeBase(root, target), team, description);
   if (warn) summary = [summary, warn].filter(Boolean).join("; ");
@@ -320,7 +328,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   }
   if (!o.noNotes && (o.bodyFile || o.section)) {
     // private branch notes join the context section as plain prose, once
-    const fresh = unwovenNotes(description, readNotes(root, shortBranch(pr.sourceRefName)));
+    const fresh = unwovenNotes(description, withoutNoise(readNotes(root, shortBranch(pr.sourceRefName))).notes);
     if (fresh.length) {
       const heading = parseSections(description).sections.map((s) => s.heading).find((h) => CONTEXT_RE.test(h)) ?? "Context";
       description = editSection(description, heading, { append: notesText(fresh) });
@@ -371,9 +379,59 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
       /* the checks are a convenience */
     }
   }
-  if (o.json) return JSON.stringify({ id: pr.pullRequestId, url, changed, ...(rerun.length ? { failedBeforeUpdate: rerun } : {}) });
+  // facts, no stop: noise that was already in the PR (an older text) and a test section that is still empty are said, once
+  const final = String(patch.description ?? description);
+  const noise = o.asIs ? [] : noisySections(final);
+  let pending: ReturnType<typeof pendingFunctionalTest>;
+  if (!o.asIs && testsNotRun(final)) {
+    const team = loadTeam(root);
+    const target = shortBranch(pr.targetRefName);
+    pending = pendingFunctionalTest(root, team, { base: mergeBase(root, target), branch: shortBranch(pr.sourceRefName), storyId: workItemFromBranch(shortBranch(pr.sourceRefName)), nl: lang === "nl" });
+  }
+  if (o.json) return JSON.stringify({ id: pr.pullRequestId, url, changed, ...(rerun.length ? { failedBeforeUpdate: rerun } : {}), ...(noise.length ? { noise } : {}), ...(pending ? { testsPending: pending } : {}) });
   const again = rerun.length ? `\n${rerun.join(", ")} failed on the old description: run it again with 'aihub pr requeue --pr ${pr.pullRequestId}'` : "";
-  return `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${again}`;
+  const noiseLine = noise.length ? `\n${noiseText(noise, pr.pullRequestId)}` : "";
+  const pendingLine = pending ? `\n${pendingHint(pending)}` : "";
+  return `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${again}${noiseLine}${pendingLine}`;
+}
+
+/** Branch notes without the lines a reviewer does not need (counts, lint, files, refs): those stay private, the rest is woven in. */
+export function withoutNoise(notes: Note[]): { notes: Note[]; dropped: string[] } {
+  const dropped: string[] = [];
+  const kept = notes
+    .map((n) => {
+      const lines = n.text.split("\n").filter((l) => {
+        const bad = l.trim() !== "" && isNoisyLine(l.trim());
+        if (bad) dropped.push(l.trim());
+        return !bad;
+      });
+      return { ...n, text: lines.join("\n").trim() };
+    })
+    .filter((n) => n.text);
+  return { notes: kept, dropped };
+}
+
+/** Per section of a description the lines a reviewer does not need (the CLI's own code sections are not checked). */
+export function noisySections(description: string): { section: string; lines: string[] }[] {
+  return parseSections(description)
+    .sections.map((s) => ({ section: s.heading, lines: noisyLines(`## ${s.heading}\n${s.body}\n`) }))
+    .filter((s) => s.lines.length);
+}
+
+/** One message: which section holds what, and the command that rewrites it; the agent fixes it before it gives the PR link. */
+export function noiseText(noise: { section: string; lines: string[] }[], pr: number): string {
+  const n = noise.reduce((a, s) => a + s.lines.length, 0);
+  const cut = (l: string) => `"${l.length > 70 ? l.slice(0, 67) + "..." : l}"`;
+  const per = noise.map((s) => `${s.section}: ${s.lines.slice(0, 2).map(cut).join("; ")}`).join(" | ");
+  return `technical detail still in the PR (${n} line(s); not for the reviewer): ${per}. Rewrite in plain language what changes for the user, before you give the link: aihub pr update --pr ${pr} --section "${noise[0].section}" --replace-file s.md (a detail a reviewer needs: aihub pr comment --closed)`;
+}
+
+/** The test section holds nothing but the honest not-run line (or nothing): a functional test is still to be done. */
+export function testsNotRun(description: string): boolean {
+  const t = parseSections(description).sections.find((s) => resultKindOf(s.heading) === "tests" && !/acceptatiecriteria|acceptance criteria/i.test(s.heading));
+  if (!t) return false;
+  const body = t.body.replace(/<!--[\s\S]*?-->/g, "").trim();
+  return !body || (/^(not run yet|nog niet uitgevoerd)\b/i.test(body) && !body.includes("|"));
 }
 
 export { git };

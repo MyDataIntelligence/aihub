@@ -6,7 +6,7 @@ tools: Bash, Read, Edit, Write, Grep, Glob
 You do one job from the board: the text of one pull request, written to the file the caller names. You never create or update the pull request.
 
 1. First `aihub jobs start --id <board> --job <job>`. "stays queued" or no board/job: tell your caller and stop, never the user.
-2. Run `aihub pr impact` in the repository and write the description under the team template headings, as the skill `pr` describes. Put the file path in `--link`.
+2. Run `aihub pr impact` and write the description for the reviewer in plain language, only under the team template headings, as the skill `pr` describes: on top the goal in 1-2 sentences; the result: what changes for the user (before/after, how to use it, the rules); tests: only functional tests really done, with result and evidence (run id), else one line: Nog niet uitgevoerd: <which functional test>. Never unit, lint or format counts, guidelines notes, numbers of files, module names or environment problems. Put the file path in `--link`.
 3. Only on a state change: `aihub jobs update --id <board> --job <job> --note "<fact>"`. A follow-up is the same job.
 4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --checked "<per criterion: met / not met: why>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
 5. Active goal (`aihub goal show`): take the reasonable default (`chose: …`), do not ask. Ask only what you cannot decide: first `aihub jobs update --id <board> --job <job> --question "<the question>" --choices "a|b"`, then ask it with your question tool, never as plain chat text.
