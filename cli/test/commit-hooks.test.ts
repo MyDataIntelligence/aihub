@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
-import { digestHookOutput } from "../src/lib/hookDigest.js";
+import { digestHookOutput, filesNamedBy } from "../src/lib/hookDigest.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
 const TEAM = 'branches:\n  protected: [main]\ncommits:\n  format: "{type}({scope}): {subject} (AB#{storyId})"\n  types: [feat, fix, docs]\n';
@@ -41,6 +41,12 @@ describe("digestHookOutput", () => {
     expect(fixer.onlyFixers).toBe(true);
     const mixed = digestHookOutput([`ruff-format${dots}Failed`, "- hook id: ruff-format", "- files were modified by this hook", "1 file reformatted", `ruff${dots}Failed`, "- hook id: ruff", "- exit code: 1", "src/a.py:1:1: E501 line too long"].join("\n"));
     expect(mixed.onlyFixers).toBe(false);
+  });
+  it("a line-ending fixer counts as a fixer even when pre-commit does not say it modified files; failing files are named", () => {
+    const d = digestHookOutput([`mixed line ending${dots}Failed`, "- hook id: mixed-line-ending", "- exit code: 1", "", "src/a.py: fixed mixed line endings"].join("\n"));
+    expect(d.onlyFixers).toBe(true);
+    const t = digestHookOutput("FAILED tests/test_old.py::test_x - assert 1 == 2\nsrc\\legacy\\b.py:3:1: E501 line too long\n");
+    expect(filesNamedBy(t).sort()).toEqual(["src/legacy/b.py", "tests/test_old.py"]);
   });
   it("falls back to the error lines of a hook without a table", () => {
     const d = digestHookOutput("running tests\nhusky - pre-commit script failed (code 1)\nsrc/a.py:3:1: E501 line too long\nall fine here\n");
@@ -130,6 +136,35 @@ describe("aihub commit: a hook that stops the commit or the push", () => {
     expect(lines[lines.length - 1]).toContain("the hooks reformatted 1 file(s); committed on the second try");
     expect(sh(dir, ["show", "HEAD:src/a.py"])).toBe("x = 1");
     expect(sh(dir, ["status", "--porcelain"])).toBe("");
+  });
+
+  it("a line-ending fixer that git does not see as a change: staged again and committed in the same call", async () => {
+    const { dir } = setup();
+    hook(
+      dir,
+      "pre-commit",
+      ["if [ ! -f .git/fixed-once ]; then", "  touch .git/fixed-once", `  echo "mixed line ending${dots}Failed"`, '  echo "- hook id: mixed-line-ending"', '  echo "- exit code: 1"', '  echo ""', '  echo "src/a.py: fixed mixed line endings"', "  exit 1", "fi", "exit 0"].join("\n"),
+    );
+    write(dir, "src/a.py", "x = 1\n");
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(COMMIT, ctx)).toBe(0);
+    expect(errs).toHaveLength(0);
+    expect(lines[lines.length - 1]).toContain("committed on the second try");
+    expect(sh(dir, ["log", "-1", "--format=%s"])).toBe("feat(src): a (AB#77)");
+  });
+
+  it("a pre-push hook that fails on files outside the change says so in one line, with push anyway", async () => {
+    const { dir } = setup();
+    hook(dir, "pre-push", 'echo "src/old.py:1:1: F401 os imported but unused" >&2\nexit 1');
+    write(dir, "src/a.py", "x = 1\n");
+    const a = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main([...COMMIT, "--push"], a.ctx)).toBe(1);
+    expect(a.errs.join("\n")).toContain('the hook failed on files outside this change (src/old.py): it was failing before your commits; to push anyway: aihub commit --type feat --subject "a" --push --no-verify');
+    // a failure in the changed file itself is not inherited
+    hook(dir, "pre-push", 'echo "src/a.py:1:1: F401 os imported but unused" >&2\nexit 1');
+    const b = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main([...COMMIT, "--push"], b.ctx)).toBe(1);
+    expect(b.errs.join("\n")).not.toContain("outside this change");
   });
 
   it("--skip-hooks passes the ids to the hooks (SKIP) and says so", async () => {
