@@ -8,7 +8,7 @@
 // once more, without a model call. The user's answer goes on from there.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { configHome, folderKey } from "./aihub-session-size.js";
+import { configHome, folderKey, suggestAt, suggestion, SUGGEST_AGAIN_AFTER } from "./aihub-session-size.js";
 
 export const agentFile = (directory, env = process.env) => join(configHome(env), "sessions", `${folderKey(directory)}.agent.json`);
 
@@ -195,6 +195,14 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
     mem.quiet.delete(id);
     if (nowMs - at < QUIET_MS) return void act.interrupt(id); // the resume itself: the chat keeps waiting for the answer
   }
+  // how big the chat is (the tokens of its last model call), for the new-chat note in the file: nothing is written here, the
+  // next change of state (the end of the turn) carries it
+  if (type === "session.step.ended" && data.tokens && !mem.kids.has(id)) {
+    const t = data.tokens;
+    const context = [t.input, t.cache && t.cache.read, t.cache && t.cache.write].reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
+    if (context > 0) (mem.context = mem.context || new Map()).set(id, context);
+    return;
+  }
   const now = new Date(nowMs).toISOString();
   // the goal message comes as a session.synthetic event, or (a synthetic message admitted through the chat's inbox, as the
   // HTTP API does) only as session.inbox.enqueued with the message as its item
@@ -260,13 +268,28 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
   return emit(here, mem, put, nowMs);
 }
 
+/**
+ * A big chat: the suggestion of a new chat, in the status file (the bar reads it), without a model turn and without a message
+ * in the chat (opencode 2.4 queues such a message, and `opencode run` waits for it forever). It stays while the chat is big and
+ * the file is written again each time the chat grew by another 50K tokens.
+ */
+function newChatNote(mem, session, nowMs) {
+  const context = mem.context && mem.context.get(session);
+  if (!context) return undefined;
+  // the user's threshold: read at most once a minute
+  if (!mem.suggest || nowMs - mem.suggest.readAt > 60_000) mem.suggest = { at: suggestAt(mem.env || process.env), readAt: nowMs };
+  const at = mem.suggest.at;
+  return at > 0 && context >= at ? { contextTokens: context, line: suggestion(context) } : undefined;
+}
+
 function emit(directory, mem, put, nowMs) {
   const children = childrenNow(mem, nowMs);
   const cur = mem.current || { schema: 1, directory, session: topOf(mem, children[0] ? children[0].session : ""), state: "working", updatedAt: new Date(nowMs).toISOString() };
-  const sig = JSON.stringify([cur.session, cur.goal && [cur.goal.id, cur.goal.status, cur.goal.lastFollowUpAt], cur.state, cur.waitingFor, cur.question && cur.question.text, cur.error, children.map((k) => [k.session, k.state, k.question && k.question.text, k.error])]);
+  const newChat = newChatNote(mem, cur.session, nowMs);
+  const sig = JSON.stringify([cur.session, cur.goal && [cur.goal.id, cur.goal.status, cur.goal.lastFollowUpAt], cur.state, cur.waitingFor, cur.question && cur.question.text, cur.error, children.map((k) => [k.session, k.state, k.question && k.question.text, k.error]), newChat && Math.floor(newChat.contextTokens / SUGGEST_AGAIN_AFTER)]);
   if (sig === mem.sig) return;
   mem.sig = sig;
-  put(children.length ? { ...cur, children } : cur);
+  put({ ...cur, ...(newChat ? { newChat } : {}), ...(children.length ? { children } : {}) });
 }
 
 export default {
