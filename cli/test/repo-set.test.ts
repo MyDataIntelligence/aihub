@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { commands, main } from "../src/router.js";
@@ -80,11 +80,16 @@ describe("aihub worktree open", () => {
     const { ctx } = ctxFor(repos[0].dir, fakeFetch([]).fn);
     await main(["worktree", "groups", "save", "all", "--repos", "repo-a,repo-b,repo-c"], ctx, commands);
     const opened: string[] = [];
+    // the chat that runs this command (the opencode plugin notes it): the new window goes on with that chat
+    mkdirSync(join(ctx.env.AIHUB_CONFIG_HOME!, "sessions"), { recursive: true });
+    writeFileSync(join(ctx.env.AIHUB_CONFIG_HOME!, "sessions", "last-aihub-call.json"), JSON.stringify({ sessionID: "ses_chat", directory: repos[0].dir, at: new Date().toISOString() }));
     const { openSet } = await import("../src/lib/repoSet.js");
     const res = openSet(ctx, { group: "all", branch: "feature/new-story", from: "main", window: "new" }, (file, win) => (opened.push(`${win}:${file}`), true));
     expect(res.repos.every((x) => x.ok && x.state === "created" && x.from === "origin/main")).toBe(true);
     expect(res.opened).toBe(true);
     expect(opened).toEqual([`new:${res.workspace}`]);
+    const { openLinkFile } = await import("../src/lib/newChat.js");
+    for (const f of [res.folder, ...res.repos.map((x) => x.path!)]) expect(JSON.parse(readFileSync(openLinkFile(ctx.env, f), "utf8"))).toMatchObject({ session: "ses_chat" });
     expect(sh(repos[1].dir, ["branch", "--list", "feature/new-story"])).toContain("feature/new-story");
     // nothing was pushed: the branch is local until the first push
     expect(sh(repos[1].dir, ["ls-remote", "--heads", "origin", "feature/new-story"])).toBe("");
