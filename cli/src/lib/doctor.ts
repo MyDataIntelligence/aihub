@@ -10,7 +10,7 @@ import { defaultExec, type Exec, ADO_RESOURCE } from "./auth.js";
 import { CLIENTS, clientDirs, opencodeAgentSource, opencodeVersion } from "./clients.js";
 import type { Ctx } from "./context.js";
 import { originDefaultBranch, remoteUrl, repoRoot, showFile } from "./git.js";
-import { compactionState, permissionState } from "./opencodePermission.js";
+import { COMPACT_AT_TOKENS, compactionState, permissionState } from "./opencodePermission.js";
 import { clientHasAgents, compareVersions, COPILOT_CHEAP_MODEL, installedVersion, subagentModels } from "./install.js";
 import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
 import { cliVersion, packRoot } from "./pack.js";
@@ -241,11 +241,15 @@ export function runChecks(ctx: Ctx): Check[] {
         const c = compactionState(ctx.env, [m.orchestrator, m.cheap, m.strong]);
         const by = (st: string) => c.rows.filter((r) => r.state === st).map((r) => r.model);
         const done = [...by("set"), ...by("own").map((x) => `${x} (own limit)`)];
-        const other = [...by("small").map((x) => `${x} (window too small, left alone)`), ...by("unknown").map((x) => `${x} (not in opencode's model list)`)];
+        const other = by("small").map((x) => `${x} (window too small, left alone)`);
         checks.push(
-          by("unknown").length && !c.catalogFound
-            ? // no models.json and no answer from the opencode service: nothing could be set, so not OK
-              fix("compaction:opencode", `opencode's model list could not be read (no models.json, no answer from 'opencode api GET /api/model'): the window of ${by("unknown").join(", ")} is unknown, so no 150K limit is set and opencode summarises only near the model's window`, "start opencode once (opencode service start), then: aihub skills install --client opencode")
+          by("unknown").length
+            ? // a model opencode does not know has no limit: never OK, the chat would grow to the model's window
+              fix(
+                "compaction:opencode",
+                `no 150K limit for ${by("unknown").join(", ")}: ${c.catalogFound ? "not in opencode's model list" : "opencode's model list could not be read (no models.json, no answer from 'opencode api GET /api/model')"}, so the window is unknown and opencode summarises only near the model's window`,
+                `start opencode once (opencode service start) and run: aihub skills install --client opencode. Still unknown: check the model name (opencode models), or set "limit": {"input": ${COMPACT_AT_TOKENS + 20_000}} for it under provider.<provider>.models.<model> in ${c.file}`,
+              )
             : by("missing").length
             ? fix("compaction:opencode", `opencode summarises ${by("missing").join(", ")} only near the model's window, not at about 150K tokens`, "aihub skills install --client opencode")
             : ok("compaction:opencode", done.length || other.length ? `summarised at about 150K tokens: ${[...done, ...other].join(", ") || "none"}` : "no model known yet (set subagentModels or a chat model, then aihub skills install)"),
