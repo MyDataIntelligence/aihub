@@ -22,6 +22,8 @@ interface AgentStatus {
   error?: string;
   last?: string;
   updatedAt: string;
+  /** the chat is big: the plugin's suggestion of a new chat, again each time the chat grew by another 50K tokens */
+  newChat?: { contextTokens: number; line: string };
   /** the subagents of this agent (opencode's subagent tool), newest first */
   children?: ChildStatus[];
 }
@@ -74,12 +76,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     // the chat budget of the folder (no request: what the last reading of the chat noted), so the bar can show it next to the status
     const budget = readBudgetNote(ctx.env, folder);
     if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}) }));
-    const budgetLine = budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : [];
-    if (!st) return void ctx.out(["no agent status for this folder", ...budgetLine].join("\n"));
+    const extra = [
+      ...(budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : []),
+      // the chat is big and still growing: the plugin's note (no model turn, nothing in the chat)
+      ...(st?.newChat ? [st.newChat.line.replace(/^aihub: /, "new chat: ")] : []),
+    ];
+    if (!st) return void ctx.out(["no agent status for this folder", ...extra].join("\n"));
     const kids = (st.children ?? []).filter((k) => k.state === "running" || k.state === "waiting");
     const head = `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`;
     const lines = kids.map((k) => `  ${k.state} ${k.agent ?? "subagent"}${k.title ? ` - ${k.title}` : ""}${k.question ? `: ${k.question.text} (aihub session answer --session ${k.session})` : ""}`);
-    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...budgetLine].join("\n"));
+    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...extra].join("\n"));
   }
   try {
     if (!st?.session) throw new AihubError(`no agent session known for ${folder} (the opencode 2.0 plugin writes it once the agent works there)`);

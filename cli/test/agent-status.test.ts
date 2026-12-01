@@ -39,6 +39,38 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     expect(out[6]).toMatchObject({ state: "error", error: "EPROTO: TLS handshake failed" });
   });
 
+  it("a big chat: the status file says 'new chat' again each time the chat grew by 50K, without a message in the chat; aihub session status shows it", async () => {
+    const m = await load();
+    const home = tmp("aihub-cfg-");
+    const dir = tmp("aihub-work-");
+    const mem = { ...newMem(), env: { AIHUB_CONFIG_HOME: home } };
+    const out: Record<string, any>[] = [];
+    const said: string[] = [];
+    const act = { interrupt: () => {}, say: (_s: string, t: string) => void said.push(t) };
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, (s) => out.push(s as Record<string, any>), Date.now(), act);
+    const turn = (context: number) => {
+      ev("session.execution.started", { sessionID: "ses_top" });
+      ev("session.step.ended", { sessionID: "ses_top", tokens: { input: 1_000, cache: { read: context - 1_000, write: 0 } } });
+      ev("session.execution.succeeded", { sessionID: "ses_top" });
+    };
+    turn(120_000);
+    expect(out.at(-1)!.newChat).toBeUndefined();
+    turn(251_000);
+    expect(out.at(-1)).toMatchObject({ state: "done", newChat: { contextTokens: 251_000, line: expect.stringMatching(/^aihub: this chat is big \(251K tokens\)/) } });
+    turn(310_000);
+    turn(702_000);
+    expect(out.filter((s) => s.state === "done").map((s) => s.newChat?.contextTokens)).toEqual([undefined, 251_000, 310_000, 702_000]);
+    expect(said).toEqual([]); // nothing in the chat: no model turn, and `opencode run` does not wait for it
+
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    const f = agentStatusFile(c.ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify(out.at(-1)));
+    expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toMatch(/^done\nnew chat: this chat is big \(702K tokens\)/);
+  });
+
   it("the CLI reads the same file (aihub session status); answer without a session says so", async () => {
     const m = await load();
     const home = tmp("aihub-cfg-");
