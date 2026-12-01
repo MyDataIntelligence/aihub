@@ -47,6 +47,9 @@ interface Row {
   result: string;
   failed: boolean;
   status?: Status;
+  /** Everything the command said in this repository, and the whole error when it failed (the table shows one short line). */
+  said: string[];
+  error?: string;
 }
 
 const changedFiles = (dir: string): number => mustGit(dir, ["status", "--porcelain", "--", ".", ...ARTIFACT_EXCLUDES]).split("\n").filter(Boolean).length;
@@ -66,7 +69,7 @@ function table(rows: Row[], withNext: boolean): string[] {
   return [line(head), line(w.map((n) => "-".repeat(n))), ...body.map(line)];
 }
 
-function rowOf(name: string, dir: string, s: Status | undefined, result: string, failed: boolean): Row {
+function rowOf(name: string, dir: string, s: Status | undefined, result: string, failed: boolean, said: string[] = [], error?: string): Row {
   const n = (() => {
     try {
       return changedFiles(dir);
@@ -83,6 +86,8 @@ function rowOf(name: string, dir: string, s: Status | undefined, result: string,
     result,
     failed,
     status: s,
+    said,
+    error,
   };
 }
 
@@ -97,6 +102,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     const child: Ctx = { ...ctx, cwd: d.dir, out: (l) => lines.push(l), err: (l) => lines.push(l) };
     let result = "";
     let failed = false;
+    let error: string | undefined;
     try {
       if (name === "status") {
         result = "";
@@ -106,11 +112,13 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
         result = "skipped: no commits ahead of the target";
       } else {
         await registry[name](rest, child);
-        result = (lines.find((l) => l.trim()) ?? "ok").trim();
+        // the commit line, not a note printed before it
+        result = (lines.find((l) => /^(committed|pushed) /.test(l)) ?? lines.find((l) => l.trim() && !/^(note|git hooks running)\b/.test(l)) ?? lines.find((l) => l.trim()) ?? "ok").trim();
       }
     } catch (e) {
       failed = true;
-      result = `failed: ${(e as Error).message}`;
+      error = (e as Error).message;
+      result = `failed: ${error.split("\n")[0]}`;
     }
     let status: Status | undefined;
     try {
@@ -118,14 +126,27 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     } catch {
       /* the table still shows what git knows */
     }
-    const row = rowOf(d.name, d.dir, status, name === "status" ? (status?.next ?? "") : result.slice(0, 110), failed);
+    const row = rowOf(d.name, d.dir, status, name === "status" ? (status?.next ?? "") : result.slice(0, 110), failed, lines, error);
     // every repository keeps its own journal line (the router does not journal --all-repos itself)
-    if (name !== "status") appendJournal(d.dir, name, rest, !failed, [row.result || (status?.next ?? "")], failed ? result : "", (ctx.now ?? Date.now)());
+    if (name !== "status") appendJournal(d.dir, name, rest, !failed, [row.result || (status?.next ?? "")], failed ? (error ?? result) : "", (ctx.now ?? Date.now)());
     return row;
   });
+  // one repository: what the command itself says, in full (hook digest, choices, notes), no table
+  if (rows.length === 1 && name !== "status") {
+    for (const l of rows[0].said) ctx.out(l);
+    if (rows[0].error) throw new AihubError(rows[0].error);
+    if (!rows[0].said.length) ctx.out(`${rows[0].repo}: ${rows[0].result}`);
+    return;
+  }
   const short = (x: string) => (/^skipped|^failed/.test(x) ? x : x.replace(/ on \S+ and pushed/, " and pushed").split(": ")[0]).slice(0, 60);
   ctx.out(`${name}${sub ? ` ${sub}` : ""} --all-repos${set ? ` (set story-${set.story})` : ""}: ${rows.map((r) => `${r.repo} ${short(r.result) || "done"}`).join("; ")}`);
   for (const l of table(rows, name === "status")) ctx.out(l);
+  // under the table in full: each failure (which check, its lines, the choices, the file with the whole output) and the notes
+  // about switched-off tests, which a short table cell would cut off
+  for (const r of rows) {
+    for (const n of r.said.filter((l) => /^note: .*switch tests off/.test(l))) ctx.out(`${r.repo}: ${n}`);
+    if (r.error) ctx.out([`${r.repo}:`, ...r.error.split("\n").map((l) => `  ${l}`)].join("\n"));
+  }
   if (name === "pr" && sub === "create" && story) {
     if (rows.filter((r) => r.status?.pr).length > 1) {
       try {
@@ -140,7 +161,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     }
   }
   const bad = rows.filter((r) => r.failed);
-  if (bad.length) throw new AihubError(`${name}${sub ? ` ${sub}` : ""} failed in ${bad.map((r) => r.repo).join(", ")} (the other repositories were done; details: ${bad.map((r) => `${r.repo}: ${r.result}`).join("; ")})`);
+  if (bad.length) throw new AihubError(`${name}${sub ? ` ${sub}` : ""} failed in ${bad.map((r) => r.repo).join(", ")} (the other repositories were done; details per repository above: ${bad.map((r) => `${r.repo}: ${r.result}`).join("; ")})`);
 }
 
 /** A line for the end of a single-repository commit or pr create inside a worktree set: the other repositories are not forgotten. */
