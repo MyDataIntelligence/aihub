@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Creates, updates and follows pull requests and adds proof to them. Use when a pull request must be created, updated or followed, or proof must go into it: 'maak een PR', 'create a PR', 'open a pull request', '/pr' (one command: aihub pr create --summary-text \"<1-2 sentences>\"); 'update de PR', 'werk de PR bij', 'voeg onder <sectie> toe', a dev.azure.com pullrequest link, '/pr-update'; 'watch the PR', 'volg de build', 'is de pipeline groen', '/watch', 'laat me weten als iets mijn reactie nodig heeft'; 'zet dit screenshot in de PR', 'voeg bewijs toe', 'attach the screenshot to PR 42'."
+description: "Creates, updates and follows pull requests and adds proof to them. Use when a pull request must be created, updated or followed, or proof must go into it: 'maak een PR', 'create a PR', 'open a pull request', '/pr' (one command: aihub pr create --summary-text \"<1-2 sentences>\"); 'update de PR', 'werk de PR bij', 'voeg onder <sectie> toe', 'vul de release-template in', 'fill the release metadata', a dev.azure.com pullrequest link, '/pr-update'; 'watch the PR', 'volg de build', 'is de pipeline groen', '/watch', 'laat me weten als iets mijn reactie nodig heeft'; 'zet dit screenshot in de PR', 'voeg bewijs toe', 'attach the screenshot to PR 42'."
 ---
 # Pull request: create, update, watch, evidence
 
@@ -25,6 +25,8 @@ An explicit edit of one named section: apply it directly:
 ```sh
 aihub pr update --pr 42 --section "Tests" --append-text "<short addition>"
 ```
+
+Template or release fields ("vul de release-template in", empty release metadata): `aihub pr fill --pr 42`: allowed values only, before -> after, written; another value: `--set "Change type=bugfix"`; fields and values: `aihub pr template --pr 42`. Never search the template yourself.
 
 Long: `--append-file`; a rewritten section (in a file, its other entries kept): `--replace-file s.md`. Evidence against criteria, feedback or linked results: first `aihub pr explain --pr 42` and the source. Keep numbering, headings, manual prose and evidence links. Only the PR's (or template's) headings. Tests, details, user actions, data: [results](references/results.md).
 
