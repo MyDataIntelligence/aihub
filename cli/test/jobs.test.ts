@@ -179,7 +179,10 @@ describe("aihub jobs", () => {
     const go = (a: string[]) => main(["jobs", ...a], ctx);
     expect(await go(["add", "--board", "demo", "--task", "repo-a: build", "--agent", "aihub-repo", "--key", "repo:repo-a", "--start"])).toBe(0);
     expect(lines.at(-1)).toBe("T1 added, not started: aihub-repo starts it itself with aihub jobs start; start the subagent now");
+    // the subagent's shell in opencode has OPENCODE_SESSION_ID: its own start links the job to its session (the bar, jobs answer)
+    ctx.env = { ...ctx.env, OPENCODE_SESSION_ID: "ses_child_1" };
     expect(await go(["start", "--job", "T1", "--board", "demo"])).toBe(0);
+    ctx.env = { ...ctx.env, OPENCODE_SESSION_ID: "" };
     expect(lines.at(-1)).toBe("T1 running: repo-a: build");
     ctx.env = { ...ctx.env, AIHUB_BOARD: "demo", AIHUB_JOB: "T1" };
     expect(await go(["add", "--task", "repo-a: review", "--key", "repo:repo-a", "--start"])).toBe(0);
@@ -197,6 +200,7 @@ describe("aihub jobs", () => {
     const json = JSON.parse(lines.at(-1)!);
     expect(json.jobs.map((j: { id: string; state: string }) => `${j.id}:${j.state}`)).toEqual(["T1:done", "T2:running"]);
     expect(json.jobs[1].session).toBe("ses_child_2");
+    expect(json.jobs[0].session).toBe("ses_child_1");
     expect(json.counts).toEqual({ done: 1, running: 1 });
     expect(await go(["update", "--state", "done"])).toBe(1);
     expect(errs.at(-1)).toContain("aihub jobs done --job T1");

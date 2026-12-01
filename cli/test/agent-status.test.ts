@@ -39,6 +39,38 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     expect(out[6]).toMatchObject({ state: "error", error: "EPROTO: TLS handshake failed" });
   });
 
+  it("a big chat: the status file says 'new chat' again each time the chat grew by 50K, without a message in the chat; aihub session status shows it", async () => {
+    const m = await load();
+    const home = tmp("aihub-cfg-");
+    const dir = tmp("aihub-work-");
+    const mem = { ...newMem(), env: { AIHUB_CONFIG_HOME: home } };
+    const out: Record<string, any>[] = [];
+    const said: string[] = [];
+    const act = { interrupt: () => {}, say: (_s: string, t: string) => void said.push(t) };
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, (s) => out.push(s as Record<string, any>), Date.now(), act);
+    const turn = (context: number) => {
+      ev("session.execution.started", { sessionID: "ses_top" });
+      ev("session.step.ended", { sessionID: "ses_top", tokens: { input: 1_000, cache: { read: context - 1_000, write: 0 } } });
+      ev("session.execution.succeeded", { sessionID: "ses_top" });
+    };
+    turn(120_000);
+    expect(out.at(-1)!.newChat).toBeUndefined();
+    turn(251_000);
+    expect(out.at(-1)).toMatchObject({ state: "done", newChat: { contextTokens: 251_000, line: expect.stringMatching(/^aihub: this chat is big \(251K tokens\)/) } });
+    turn(310_000);
+    turn(702_000);
+    expect(out.filter((s) => s.state === "done").map((s) => s.newChat?.contextTokens)).toEqual([undefined, 251_000, 310_000, 702_000]);
+    expect(said).toEqual([]); // nothing in the chat: no model turn, and `opencode run` does not wait for it
+
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    const f = agentStatusFile(c.ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify(out.at(-1)));
+    expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toMatch(/^done\nnew chat: this chat is big \(702K tokens\)/);
+  });
+
   it("the CLI reads the same file (aihub session status); answer without a session says so", async () => {
     const m = await load();
     const home = tmp("aihub-cfg-");
@@ -104,9 +136,99 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     const kid = { session: "ses_kid", agent: "aihub-repo", title: "orders module", state: "waiting", question: { text: "approval: shell rm -rf build", choices: [{ label: "once" }, { label: "reject" }], kind: "permission" }, startedAt: "", updatedAt: "" };
     writeFileSync(f, JSON.stringify({ schema: 1, directory: dir, session: "ses_top", state: "working", updatedAt: "", children: [kid, { session: "ses_old", state: "done", startedAt: "", updatedAt: "" }] }));
     expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
-    expect(c.lines.join("\n").split("\n")).toEqual(["working (1 subagent)", "  waiting aihub-repo - orders module: approval: shell rm -rf build (aihub session answer --session ses_kid)"]);
+    expect(c.lines.join("\n").split("\n")).toEqual(["working (1 subagent)", "  waiting aihub-repo - orders module: approval: shell rm -rf build (aihub session answer --session ses_kid)", "  done subagent"]);
     expect(await main(["session", "answer", "--folder", dir, "--session", "ses_other", "--choice", "1"], c.ctx)).toBe(1);
     expect(c.errs.join("\n")).toContain("--session ses_other is not a subagent of the agent in");
+  });
+
+  // the event payloads below are those of opencode 2.4.2 (logged live in an isolated world, 2026-12-01): the tool name comes
+  // with session.tool.input.started, session.tool.called carries only the call id and the input
+  it("progress per subagent from its tool events: last action, steps, activeAt, last line and its milestone notes; at most one progress write per 10 s", async () => {
+    const m = (await load()) as Awaited<ReturnType<typeof load>> & { PROGRESS_MS: number };
+    const dir = tmp("aihub-work-");
+    const mem = { ...newMem(), later: (fn: () => void, ms: number) => void pending.push({ fn, ms }), now: () => now } as Mem & { later: unknown };
+    const pending: { fn: () => void; ms: number }[] = [];
+    const out: Record<string, any>[] = [];
+    let now = Date.parse("2026-12-01T10:00:00Z");
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, (s) => out.push(JSON.parse(JSON.stringify(s))), now);
+    const kid = () => out.at(-1)!.children.find((k: { session: string }) => k.session === "ses_kid");
+    ev("session.created", { sessionID: "ses_top" });
+    ev("session.execution.started", { sessionID: "ses_top" });
+    ev("session.created", { sessionID: "ses_kid", parentID: "ses_top", agent: "aihub-repo", title: "orders module" });
+    const writes = out.length;
+    now += 2_000;
+    ev("session.tool.input.started", { sessionID: "ses_kid", id: "c1", name: "shell" });
+    ev("session.tool.called", { sessionID: "ses_kid", id: "c1", input: { command: 'aihub jobs start --id 4088 --job T2' }, executed: false });
+    // within 10 s of the last write: nothing written now, one trailing write planned
+    expect(out.length).toBe(writes);
+    expect(pending).toHaveLength(1);
+    now += 3_000;
+    ev("session.tool.input.started", { sessionID: "ses_kid", id: "c2", name: "edit" });
+    ev("session.tool.called", { sessionID: "ses_kid", id: "c2", input: { path: join(dir, "jobs", "orders.yml"), oldString: "a", newString: "b" } });
+    ev("session.tool.success", { sessionID: "ses_kid", id: "c2", content: [] });
+    expect(out.length).toBe(writes);
+    expect(pending).toHaveLength(1); // still one
+    pending.shift()!.fn(); // the trailing write
+    expect(out.length).toBe(writes + 1);
+    expect(kid()).toMatchObject({ state: "running", job: "T2", board: "4088", tools: 2, action: "edit: jobs/orders.yml" });
+    // more than 10 s after that trailing write (made at 10:00:10): written at once, with the note of its own `aihub jobs update --note`
+    now += 16_000;
+    ev("session.tool.input.started", { sessionID: "ses_kid", id: "c3", name: "shell" });
+    ev("session.tool.called", { sessionID: "ses_kid", id: "c3", input: { command: 'cd test-project; aihub jobs update --id 4088 --job T2 --note "tests running: 44 collected"' } });
+    expect(out.length).toBe(writes + 2);
+    expect(kid().action).toBe('shell: aihub jobs update --id 4088 --job T2 --note "tests ru'); // the leading cd is left out
+    expect(kid()).toMatchObject({ tools: 3, notes: [{ text: "tests running: 44 collected" }], activeAt: new Date(now).toISOString() });
+    // a failed tool says so; a state change (a question) is written at once, also within 10 s
+    ev("session.tool.input.started", { sessionID: "ses_kid", id: "c4", name: "shell" });
+    ev("session.tool.called", { sessionID: "ses_kid", id: "c4", input: { command: "pytest tests/orders" } });
+    ev("session.tool.failed", { sessionID: "ses_kid", id: "c4", error: { message: "exit 1" } });
+    now += 1_000;
+    ev("permission.asked", { sessionID: "ses_kid", action: "shell", resources: ["rm -rf build"] });
+    expect(out.length).toBe(writes + 3);
+    expect(kid()).toMatchObject({ state: "waiting", tools: 4, action: "shell: pytest tests/orders (failed: exit 1)" });
+    now += 20_000;
+    ev("permission.replied", { sessionID: "ses_kid" });
+    ev("session.text.ended", { sessionID: "ses_kid", text: "pushed 70e7838" });
+    ev("session.execution.succeeded", { sessionID: "ses_kid" });
+    expect(kid()).toMatchObject({ state: "done", last: "pushed 70e7838", notes: [{ text: "tests running: 44 collected" }] });
+    expect(m.PROGRESS_MS).toBe(10_000);
+  });
+
+  it("the milestone note is read from the subagent's own aihub jobs command (start, update --note/--last, done --result)", async () => {
+    const m = (await load()) as unknown as { jobNoteOf: (c: string) => unknown; toolGoal: (n: string, i: unknown, d: string) => string };
+    expect(m.jobNoteOf('aihub jobs update --id 4088 --job T1 --note "pushed 70e7838"')).toEqual({ job: "T1", board: "4088", note: "pushed 70e7838" });
+    expect(m.jobNoteOf("aihub jobs update --job T3 --last 'tests 12/12 green'")).toEqual({ job: "T3", note: "tests 12/12 green" });
+    expect(m.jobNoteOf('aihub jobs done --board fix --job T2 --result "PR !12 updated" --link x')).toEqual({ job: "T2", board: "fix", note: "PR !12 updated" });
+    expect(m.jobNoteOf("aihub jobs start --id 4088 --job T1")).toEqual({ job: "T1", board: "4088" });
+    expect(m.jobNoteOf("git status")).toBeUndefined();
+    expect(m.toolGoal("read", { filePath: "C:/w/a/b.py" }, "C:\\w\\a")).toBe("read: b.py");
+    expect(m.toolGoal("subagent", { description: "Add sub", prompt: "long" }, "")).toBe("subagent: Add sub");
+    expect(m.toolGoal("shell", { command: "cd C:\\sets\\4088\\test-project; powershell -NoProfile -Command python -m pytest -q" }, "")).toBe("shell: powershell -NoProfile -Command python -m pytest -q");
+    expect(m.toolGoal("shell", { command: "cd \"C:/a b\" && npm test" }, "")).toBe("shell: npm test");
+  });
+
+  it("aihub session status shows per subagent how long it runs, how long it is quiet, its steps, last action and note", async () => {
+    const home = tmp("aihub-cfg-");
+    const dir = tmp("aihub-work-");
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    c.ctx.now = () => Date.parse("2026-12-01T10:05:00Z");
+    const f = agentStatusFile(c.ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    const run = { session: "ses_a", agent: "aihub-repo", title: "orders module", job: "T1", state: "running", tools: 42, action: "shell: pytest tests/orders", activeAt: "2026-12-01T10:04:20Z", notes: [{ at: "", text: "tests running: 44 collected" }], startedAt: "2026-12-01T10:01:00Z", updatedAt: "" };
+    const quiet = { session: "ses_b", agent: "aihub-tests", title: "criteria tests", state: "running", tools: 3, action: "read: tests/x.py", activeAt: "2026-12-01T10:01:00Z", startedAt: "2026-12-01T10:00:30Z", updatedAt: "" };
+    const done = { session: "ses_c", agent: "aihub-pr-text", state: "done", last: "PR text written", tools: 7, startedAt: "", updatedAt: "" };
+    writeFileSync(f, JSON.stringify({ schema: 1, directory: dir, session: "ses_top", state: "done", updatedAt: "", children: [run, quiet, done] }));
+    expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
+    expect(c.lines.join("\n").split("\n")).toEqual([
+      "done (2 subagents)",
+      "  running aihub-repo - orders module (T1) · running 4m, quiet 40s · 42 steps · last: shell: pytest tests/orders · note: tests running: 44 collected",
+      "  running aihub-tests - criteria tests · running 4m, quiet 4m (!) · 3 steps · last: read: tests/x.py",
+      "  done aihub-pr-text: PR text written · 7 steps",
+    ]);
+    c.lines.length = 0;
+    expect(await main(["session", "status", "--folder", dir, "--json"], c.ctx)).toBe(0);
+    expect(JSON.parse(c.lines[0]).children[0]).toMatchObject({ action: "shell: pytest tests/orders", tools: 42, notes: [{ text: "tests running: 44 collected" }] });
   });
 });
 
@@ -158,6 +280,57 @@ describe("a chat that waited for the user's answer when the opencode server rest
     m.onStatusEvent(dir, mem, { type: "session.synthetic", location: { directory: dir }, data: { sessionID: "ses_q", ...restart } }, () => {}, Date.now(), act);
     expect(stopped).toEqual(["ses_q"]);
     expect(said).toHaveLength(1);
+  });
+
+  it("a chat the user left for another chat in the same folder, a chat left for hours and a big chat are not continued after a restart; the status file says so in one line (live 2.4.2)", async () => {
+    const m = (await load()) as unknown as {
+      stopResumeAtContext: (mem: unknown, s: string, messages: unknown[], act: unknown, nowMs?: number) => boolean;
+      noteNotResumed: (mem: unknown, d: string, s: string, reason: string, line: string, nowMs: number) => Record<string, any>;
+      withNotResumed: (mem: unknown, status: Record<string, unknown>) => Record<string, any>;
+    };
+    const home = tmp("aihub-cfg-");
+    const dir = tmp("aihub-work24-");
+    // the status file knows only the folder's last chat (ses_new, done); the abandoned chats are not in it
+    const fileBefore = { schema: 1, directory: dir, session: "ses_new", state: "done", last: "ok", updatedAt: "2026-12-01T07:00:00.000Z" };
+    const mem = { ...newMem(), before: fileBefore, fileBefore };
+    const stopped: string[] = [];
+    const said: string[] = [];
+    let file: Record<string, any> = fileBefore;
+    const act = { interrupt: (s: string) => void stopped.push(s), say: (_s: string, t: string) => void said.push(t), note: (s: string, reason: string, line: string, nowMs: number) => void (file = m.noteNotResumed(mem, dir, s, reason, line, nowMs)) };
+    const at = Date.parse("2026-12-01T07:59:00Z");
+    const restart = { type: "synthetic", text: "The server restarted while you were working. Continue from where you left off without repeating completed work.", description: "Continuing after restart", metadata: { notice: "restart" }, time: { created: at } };
+    const tokens = (context: number) => ({ input: 1_000, output: 10, cache: { read: context - 1_000, write: 0 } });
+    // what opencode 2.4.2 keeps of a question nobody answered: the tool closed as error/aborted by the restart itself
+    const openQuestion = { type: "tool", name: "question", state: { status: "error", input: { questions: [{ question: "Welke branch?", options: [{ label: "main" }, { label: "staging" }] }] }, error: { type: "aborted" } }, time: { created: at - 60_000, ran: at - 60_000, completed: at + 2_000 } };
+    const asked = { type: "assistant", time: { created: at - 61_000 }, tokens: tokens(40_000), content: [openQuestion] };
+    const working = (agoMs: number, context: number) => ({ type: "assistant", time: { created: at - agoMs }, tokens: tokens(context), content: [{ type: "tool", name: "bash", state: { status: "error", error: { type: "aborted" } }, time: { created: at - agoMs, ran: at - agoMs, completed: at + 2_000 } }] });
+
+    // 1. the abandoned chat with the open question: stopped, although the status file is about another chat
+    expect(m.stopResumeAtContext(mem, "ses_left", [{ type: "user", text: "maak de PR" }, asked, restart], act, at)).toBe(true);
+    expect(said[0]).toBe("aihub: the opencode server restarted while this chat waited for your answer, so nothing was run again. Open question: Welke branch? (main / staging). Answer here to go on.");
+    expect(m.stopResumeAtContext(mem, "ses_left", [asked, restart], act, at)).toBe(false); // once
+    // 2. a chat that worked a minute ago and is small: continued as opencode does
+    expect(m.stopResumeAtContext(mem, "ses_busy", [working(60_000, 90_000), restart], act, at)).toBe(false);
+    // 3. nothing happened in it for 5 hours
+    expect(m.stopResumeAtContext(mem, "ses_old", [working(5 * 3600_000, 90_000), restart], act, at)).toBe(true);
+    expect(said[1]).toMatch(/not continued by itself: nothing had happened in it for 5 hours\. Say "ga door"/);
+    // 4. 420K tokens
+    expect(m.stopResumeAtContext(mem, "ses_big", [working(60_000, 420_000), restart], act, at)).toBe(true);
+    expect(said[2]).toMatch(/not continued by itself: it holds 420K tokens/);
+    expect(stopped).toEqual(["ses_left", "ses_old", "ses_big"]);
+
+    // the status file: the folder's chat as it was, plus one line per chat that was not continued
+    expect(file).toMatchObject({ session: "ses_new", state: "done", last: "ok" });
+    expect(file.notResumed.map((n: { session: string; reason: string }) => [n.session, n.reason])).toEqual([["ses_big", "big"], ["ses_old", "idle"], ["ses_left", "question"]]);
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    const f = agentStatusFile(c.ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify(file));
+    expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toMatch(/^not continued after the restart \(ses_big\): the opencode server restarted and this chat was not continued by itself: it holds 420K tokens[^\n]*\nnot continued[^\n]*5 hours[^\n]*\nnot continued[^\n]*Open question: Welke branch\?[^\n]*\ndone: ok$/);
+    // the user goes on in one of them: its line leaves the file
+    expect(m.withNotResumed(mem, { schema: 1, directory: dir, session: "ses_old", state: "working" }).notResumed.map((n: { session: string }) => n.session)).toEqual(["ses_big", "ses_left"]);
   });
 
   it("'Moved to <worktree>': the status follows the chat to the new folder; 'open dit in VS Code' links that window to the same chat", async () => {

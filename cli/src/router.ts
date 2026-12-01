@@ -4,7 +4,7 @@ import type { Ctx } from "./lib/context.js";
 import { findSet } from "./lib/setInfo.js";
 import { AihubError } from "./lib/errors.js";
 import { cliVersion } from "./lib/pack.js";
-import { setTrace } from "./lib/trace.js";
+import { agentOf, setTrace } from "./lib/trace.js";
 import { runAllRepos, wantsAllRepos } from "./lib/allRepos.js";
 import { appendJournal, isJournaled } from "./lib/journal.js";
 
@@ -242,6 +242,7 @@ export async function main(argv: string[], ctx: Ctx, registry: Record<string, Co
   setTrace({
     dryRun,
     verbose,
+    agent: agentOf(ctx.env),
     log: (l) => ctx.err(l),
     plan: (l) => {
       planned++;

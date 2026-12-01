@@ -4,8 +4,8 @@ import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, repoRoot, workItemFromBranch } from "./git.js";
 import { gitAsync, gitRawAsync } from "./parallel.js";
-import { digestHookOutput, formatHookFailure } from "./hookDigest.js";
-import { ARTIFACT_EXCLUDES } from "./gitx.js";
+import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
+import { ARTIFACT_EXCLUDES, excludeAihubFiles } from "./gitx.js";
 import { isProtected, loadTeam } from "./team.js";
 
 export interface CommitOpts {
@@ -50,7 +50,8 @@ export function inferScope(files: string[]): string | undefined {
   const counts = new Map<string, number>();
   for (const f of files) {
     const i = f.indexOf("/");
-    if (i > 0) counts.set(f.slice(0, i), (counts.get(f.slice(0, i)) ?? 0) + 1);
+    // aihub's own folders (a board `.aihub-jobs-<id>/`) never name the change
+    if (i > 0 && !f.startsWith(".aihub")) counts.set(f.slice(0, i), (counts.get(f.slice(0, i)) ?? 0) + 1);
   }
   let best: string | undefined;
   let n = 0;
@@ -95,7 +96,7 @@ export function worktreeGitEnv(root: string, output: string): boolean {
 }
 
 /** A push the remote refused (not a hook): behind, no rights, no network. */
-const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read from remote|Could not resolve host|TF\d{6}/i;
+export const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read from remote|Could not resolve host|TF\d{6}/i;
 
 /**
  * One call: stage everything (unless --no-add), build the commit message from the team's `commits.format` (story id from the branch name,
@@ -118,7 +119,11 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   const env = hookEnv(root, skip.length ? { SKIP: skip.join(",") } : {});
   const skipNote = o.noVerify ? " (hooks skipped at the user's request)" : skip.length ? ` (skipped at the user's request: ${skip.join(", ")})` : "";
 
-  if (!o.noAdd) git(root, ["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]);
+  if (!o.noAdd) {
+    // a set made before aihub wrote info/exclude still has its workspace file untracked in the worktree
+    excludeAihubFiles(root);
+    git(root, ["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]);
+  }
   const staged = git(root, ["diff", "--cached", "--name-only"]).split("\n").filter(Boolean);
   const pushHooks = o.push && !o.noVerify ? activeHooks(root, PUSH_HOOKS) : [];
   // a test switched off to get green: said before the commit (a fact; the commit goes on)
@@ -132,15 +137,36 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   const push = async (lead: string): Promise<{ pushed: boolean; ms: number }> => {
     const remoteSha = (await gitAsync(root, ["ls-remote", "--heads", "origin", branch], { allowFail: true })).split(/\s+/)[0];
     if (remoteSha === git(root, ["rev-parse", "HEAD"]).trim()) return { pushed: false, ms: 0 };
+    // another chat pushed meanwhile: fetch it first, else a hook that diffs against the remote commit crashes on an unknown sha
+    if (remoteSha && (await gitRawAsync(root, ["cat-file", "-e", `${remoteSha}^{commit}`])).status !== 0) await gitAsync(root, ["fetch", "-q", "origin", branch], { allowFail: true });
+    // a push hook that runs the test suite: aihub runs only the tests of the changed files, then the push skips just those
+    // test hooks (lint, secrets and format hooks still run); the whole suite runs in CI
+    let tested: { ids: string[]; line: string } | undefined;
+    if (pushHooks.length) {
+      const tc = await import("./testChanged.js");
+      try {
+        tested = tc.testsBeforePush(ctx, root, branch);
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (!/^tests failed/.test(msg)) throw e;
+        const again = againCommand({ ...o, push: true });
+        throw new AihubError(`${lead}; not pushed: the tests of the changed files failed before the push (${msg}); the push hook was not started. Fix the code and run again: ${again}; to push anyway (only when the user says so): ${again} --no-verify`);
+      }
+      const script = tested ? undefined : tc.testsInPushScript(root);
+      if (script && !o.json) ctx.out(`note: the pre-push hook (${script}) runs tests itself; to run only the tests of the changed files there, see "Tests on push" in the aihub docs (docs/team-yaml.md)`);
+    }
+    if (tested && !o.json) ctx.out(tested.line);
+    const pushEnv = tested ? hookEnv(root, { SKIP: [...skip, ...tested.ids].join(",") }) : env;
     if (pushHooks.length && !o.json) ctx.out(`git hooks running on push: ${pushHooks.join(", ")}`);
     const t1 = Date.now();
-    const r = await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], env);
+    const r = await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], pushEnv);
     const ms = Date.now() - t1;
     if (r.status === 0) return { pushed: true, ms };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
     if (!pushHooks.length || REMOTE_REFUSAL.test(output)) throw new AihubError(`${lead}; not pushed: ${firstLines(output) || "git push failed"}`);
+    const digest = digestHookOutput(output);
     throw new AihubError(
-      formatHookFailure({ what: "push", stages: pushHooks, digest: digestHookOutput(output), changedByHooks: [], seconds: secs(ms), again: againCommand({ ...o, push: true }), fullOutputFile: saveHookOutput(root, output), lead, worktreeGitEnv: worktreeGitEnv(root, output) }),
+      formatHookFailure({ what: "push", stages: pushHooks, digest, changedByHooks: [], seconds: secs(ms), again: againCommand({ ...o, push: true }), fullOutputFile: saveHookOutput(root, output), lead, worktreeGitEnv: worktreeGitEnv(root, output), inherited: inheritedFailure(root, digest) }),
     );
   };
 
@@ -178,10 +204,12 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     };
     let changed = changedByHooks();
     let digest = digestHookOutput(output);
-    if (changed.length && digest.onlyFixers) {
-      // the hooks only reformatted: take their version and try once more
-      git(root, ["add", "--", ...changed]);
-      secondTry = changed.length;
+    if (digest.onlyFixers) {
+      // the hooks only fixed files (format, line endings): take their version and try once more; git may not see a
+      // line-ending fix as a change (autocrlf), so the staged files are staged again
+      const again = changed.length ? changed : staged.filter((f) => existsSync(join(root, f)));
+      if (again.length) git(root, ["add", "--", ...again]);
+      secondTry = again.length;
       r = await gitRawAsync(root, commitArgs, env);
       if (r.status !== 0) {
         output = [r.stdout, r.stderr].filter(Boolean).join("\n");
@@ -209,6 +237,14 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   return o.json
     ? JSON.stringify({ sha, message, branch, pushed, files: staged.length, hooks, pushHooks, commitMs, pushMs, noVerify: !!o.noVerify, skippedHooks: skip, reformattedByHooks: secondTry })
     : `committed ${sha} on ${branch}${pushed ? " and pushed" : ""}: ${message}${skipNote}${retried}${timing ? ` (${timing})` : ""}`;
+}
+
+/** The files a failed pre-push hook names, when none of them changed in the commits being pushed: the failure is inherited. */
+function inheritedFailure(root: string, digest: ReturnType<typeof digestHookOutput>): string[] | undefined {
+  const named = filesNamedBy(digest);
+  if (!named.length) return undefined;
+  const own = new Set(git(root, ["log", "--name-only", "--format=", "HEAD", "--not", "--remotes=origin"], { allowFail: true }).split("\n").map((f) => f.trim()).filter(Boolean));
+  return own.size && named.every((f) => !own.has(f)) ? named : undefined;
 }
 
 /**

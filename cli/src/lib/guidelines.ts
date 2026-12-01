@@ -505,7 +505,8 @@ function agentsChain(root: string, rel: string): string[] {
 function toRepoPath(root: string, cwd: string, p: string): string {
   const abs = resolve(cwd, p);
   const rel = relative(root, abs);
-  if (rel.startsWith("..") || rel === "") throw new AihubError(`'${p}' is not inside the repository ${root}`);
+  if (rel === "") throw new AihubError(`'${p}' is the whole repository: name the files you change (aihub guidelines show --paths a.py,b.py), or run aihub guidelines check for the changes of this branch`);
+  if (rel.startsWith("..")) throw new AihubError(`'${p}' is not inside the repository ${root}`);
   return norm(rel.split(sep).join("/"));
 }
 

@@ -23,6 +23,8 @@ export interface HookDigest {
 }
 
 const MAX_LINES_PER_CHECK = 6;
+/** pre-commit hooks that only fix files; pre-commit does not always say "files were modified" (line endings under autocrlf). */
+const FIXER_IDS = new Set(["mixed-line-ending", "end-of-file-fixer", "trailing-whitespace", "fix-byte-order-marker", "ruff-format", "black", "isort", "prettier"]);
 const MAX_TAIL = 12;
 const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
 const ERROR_LINE = /(\berror\b|\bfailed\b|\bFAIL\b|✖|✗|\bE\d{3,4}\b|\b[A-Z]{1,4}\d{3,4}\b|^\S+?:\d+(:\d+)?[: ])/i;
@@ -63,8 +65,8 @@ export function digestHookOutput(raw: string): HookDigest {
     if (text && current.lines.length < MAX_LINES_PER_CHECK) current.lines.push(text);
   }
   // A formatter that only says "reformatted x" / "N files reformatted" / "Fixing x" reported no problem of its own.
-  const noise = /^(reformatted\b|\d+ files? (reformatted|left unchanged|fixed)|fixing\b|fixed \d+|all done|oh no|would reformat\b|found \d+ errors? \(\d+ fixed, 0 remaining\))/i;
-  const onlyFixers = checks.length > 0 && checks.every((c) => c.modifiedFiles && c.lines.every((l) => noise.test(l) || /^[✨🍰💥 ]+/u.test(l)));
+  const noise = /^(\S+: fixed\b|reformatted\b|\d+ files? (reformatted|left unchanged|fixed)|fixing\b|fixed \d+|all done|oh no|would reformat\b|found \d+ errors? \(\d+ fixed, 0 remaining\))/i;
+  const onlyFixers = checks.length > 0 && checks.every((c) => (c.modifiedFiles || FIXER_IDS.has(c.id ?? "")) && c.lines.every((l) => noise.test(l) || /^[✨🍰💥 ]+/u.test(l)));
   let tail: string[] = [];
   if (checks.length === 0) {
     const meaningful = lines.map((l) => l.trim()).filter((l) => l && !/^(husky - |hint: |error: failed to push some refs|To https?:|To git@)/i.test(l));
@@ -72,6 +74,19 @@ export function digestHookOutput(raw: string): HookDigest {
     tail = (errors.length ? errors : meaningful).slice(0, MAX_TAIL);
   }
   return { checks, onlyFixers, tail };
+}
+
+/** The relative file paths the failed checks name (`src/a.py:3:1: ...`, `FAILED tests/test_a.py::test_x`), forward slashes. */
+export function filesNamedBy(d: HookDigest): string[] {
+  const lines = [...d.checks.flatMap((c) => c.lines), ...d.tail];
+  const found = new Set<string>();
+  for (const l of lines) {
+    for (const m of l.matchAll(/(?:^|[\s"'(])((?:[\w.-]+[\\/])*[\w-][\w.-]*\.[A-Za-z]{1,5})(?=:\d|::|", line \d)/g)) {
+      const f = m[1].replace(/\\/g, "/").replace(/^\.\//, "");
+      if (!/^([A-Za-z]:|\/)/.test(f)) found.add(f);
+    }
+  }
+  return [...found];
 }
 
 /** The readable message of a hook failure. `stage` is the hook that ran (pre-commit, commit-msg, pre-push). */
@@ -89,6 +104,8 @@ export function formatHookFailure(o: {
   lead?: string;
   /** The repository is a linked worktree and the hook output shows git errors: git's GIT_* variables reach the hook's tests. */
   worktreeGitEnv?: boolean;
+  /** The files the hook failed on, when none of them is part of the change being pushed (the failure was there before). */
+  inherited?: string[];
 }): string {
   const out: string[] = [];
   const stage = o.stages.length ? o.stages.join(", ") : o.what === "push" ? "pre-push" : "pre-commit";
@@ -101,6 +118,7 @@ export function formatHookFailure(o: {
     for (const l of o.digest.tail) out.push(`  ${l}`);
   } else out.push("the hook gave no output");
   if (o.worktreeGitEnv) out.push("note: this is a git worktree, and git gives its hooks GIT_DIR and GIT_INDEX_FILE; tests in the hook that run git in another folder then act on this repository: that is the cause of these git errors, not your change (the tests must clear GIT_DIR, GIT_INDEX_FILE and GIT_WORK_TREE)");
+  if (o.inherited?.length) out.push(`the hook failed on files outside this change (${o.inherited.slice(0, 5).join(", ")}${o.inherited.length > 5 ? ", ..." : ""}): it was failing before your commits; to push anyway: ${o.again} --no-verify`);
   if (o.changedByHooks.length) out.push(`changed by the hook itself: ${o.changedByHooks.slice(0, 8).join(", ")}${o.changedByHooks.length > 8 ? ` (+${o.changedByHooks.length - 8} more)` : ""}`);
   const ids = o.digest.checks.map((c) => c.id).filter(Boolean) as string[];
   out.push("choose:");

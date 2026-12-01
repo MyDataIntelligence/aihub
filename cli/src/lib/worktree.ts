@@ -4,7 +4,7 @@ import { ensureBranch, findStoryBranchName } from "./branches.js";
 import { repoClient, type Ctx } from "./context.js";
 import { repoRoot } from "./git.js";
 import { AihubError } from "./errors.js";
-import { isDirty, listWorktrees, mustGit, pruneIfSafe, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
+import { excludeAihubFiles, isDirty, listWorktrees, mustGit, pruneIfSafe, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
 import { clientForDir, resolveRepoDirs } from "./repos.js";
 import { fetchOrigins } from "./parallel.js";
 import { findSet } from "./setInfo.js";
@@ -124,6 +124,7 @@ export async function createSet(ctx: Ctx, o: CreateSetOpts): Promise<string> {
     const base = await baseFor(d.dir, clientForDir(ctx, d.dir), team, o.base);
     const e = ensureBranch(d.dir, own, base);
     mustGit(d.dir, ["worktree", "add", path, own]);
+    excludeAihubFiles(d.dir);
     meta.repos.push({ name: d.name, source: d.dir, path, ...(own !== meta.branch ? { branch: own } : {}) });
     lines.push(`${d.name}: worktree ${path} on '${own}'${e.created ? ` (new, from ${base})` : ""}`);
     writeAtomic(metaPath, JSON.stringify(meta, null, 2));

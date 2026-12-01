@@ -18,10 +18,14 @@ interface AgentStatus {
   session: string;
   state: "working" | "waiting" | "done" | "error";
   waitingFor?: "input" | "approval";
+  /** chats of this folder that were not continued by themselves after a server restart (they waited, were left for hours, or are big) */
+  notResumed?: { session: string; reason: "question" | "idle" | "big"; line: string; at: string }[];
   question?: JobQuestion;
   error?: string;
   last?: string;
   updatedAt: string;
+  /** the chat is big: the plugin's suggestion of a new chat, again each time the chat grew by another 50K tokens */
+  newChat?: { contextTokens: number; line: string };
   /** the subagents of this agent (opencode's subagent tool), newest first */
   children?: ChildStatus[];
 }
@@ -34,8 +38,40 @@ interface ChildStatus {
   question?: JobQuestion;
   error?: string;
   last?: string;
+  /** progress from opencode's tool events: the last tool with a short goal, the number of tool steps, when it last did something */
+  action?: string;
+  tools?: number;
+  activeAt?: string;
+  /** the job of the board it works on and its milestone notes (its own `aihub jobs update --note`), newest last */
+  job?: string;
+  board?: string;
+  notes?: { at: string; text: string }[];
   startedAt: string;
   updatedAt: string;
+}
+
+/** "45s", "4m", "1h 5m". */
+export const ago = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;
+};
+
+/** A subagent quiet this long (no tool event) is marked quiet in the line. */
+export const QUIET_MS = 3 * 60 * 1000;
+
+/** One line per subagent for the user: what it is, how long it runs and how long it is quiet, its last action, steps and note. */
+export function childLine(k: ChildStatus, nowMs: number): string {
+  const name = `${k.agent ?? "subagent"}${k.title ? ` - ${k.title}` : ""}${k.job ? ` (${k.job})` : ""}`;
+  if (k.question) return `  ${k.state} ${name}: ${k.question.text} (aihub session answer --session ${k.session})`;
+  if (k.state === "done" || k.state === "error") return `  ${k.state} ${name}${k.error ? `: ${k.error}` : k.last ? `: ${k.last}` : ""}${k.tools ? ` · ${k.tools} steps` : ""}`;
+  const start = Date.parse(k.startedAt);
+  const active = Date.parse(k.activeAt ?? k.updatedAt);
+  const quiet = Number.isFinite(active) ? nowMs - active : NaN;
+  const time = [Number.isFinite(start) ? `running ${ago(nowMs - start)}` : "", Number.isFinite(quiet) && quiet >= 30_000 ? `quiet ${ago(quiet)}${quiet >= QUIET_MS ? " (!)" : ""}` : ""].filter(Boolean).join(", ");
+  const note = k.notes?.length ? k.notes[k.notes.length - 1].text : undefined;
+  return `  ${k.state} ${name}${[time, k.tools ? `${k.tools} steps` : "", k.action ? `last: ${k.action}` : "", note ? `note: ${note}` : !k.action && k.last ? k.last : ""].filter(Boolean).map((p) => ` · ${p}`).join("")}`;
 }
 
 /** The agent status the opencode 2.0 plugin keeps for a folder (`<config home>/sessions/<key>.agent.json`). */
@@ -74,12 +110,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     // the chat budget of the folder (no request: what the last reading of the chat noted), so the bar can show it next to the status
     const budget = readBudgetNote(ctx.env, folder);
     if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}) }));
-    const budgetLine = budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : [];
-    if (!st) return void ctx.out(["no agent status for this folder", ...budgetLine].join("\n"));
+    const extra = [
+      ...(budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : []),
+      // the chat is big and still growing: the plugin's note (no model turn, nothing in the chat)
+      ...(st?.newChat ? [st.newChat.line.replace(/^aihub: /, "new chat: ")] : []),
+    ];
+    if (!st) return void ctx.out(["no agent status for this folder", ...extra].join("\n"));
+    const nowMs = (ctx.now ?? Date.now)();
     const kids = (st.children ?? []).filter((k) => k.state === "running" || k.state === "waiting");
-    const head = `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`;
-    const lines = kids.map((k) => `  ${k.state} ${k.agent ?? "subagent"}${k.title ? ` - ${k.title}` : ""}${k.question ? `: ${k.question.text} (aihub session answer --session ${k.session})` : ""}`);
-    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...budgetLine].join("\n"));
+    const ended = (st.children ?? []).filter((k) => k.state === "done" || k.state === "error");
+    const head = [...(st.notResumed ?? []).map((n) => `not continued after the restart (${n.session}): ${n.line}`), `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`].join("\n");
+    const lines = [...kids, ...ended].map((k) => childLine(k, nowMs));
+    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...extra].join("\n"));
   }
   try {
     if (!st?.session) throw new AihubError(`no agent session known for ${folder} (the opencode 2.0 plugin writes it once the agent works there)`);

@@ -1,7 +1,7 @@
 import { spawnSync } from "./proc.js";
 import { AihubError } from "./errors.js";
 import { gitGate } from "./trace.js";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 export interface GitResult {
@@ -34,7 +34,33 @@ export const ARTIFACT_EXCLUDES = [
   ":(exclude,glob)**/node_modules/**",
   ":(exclude,glob)**/.venv/**",
   ":(exclude,glob)**/.DS_Store",
+  // aihub's own state in a set folder that is also the worktree (a set with one repository): set file, board, run state, handover
+  ":(exclude,glob)**/.aihub-*",
+  ":(exclude,glob)**/.aihub-*/**",
 ];
+
+/** What `excludeAihubFiles` puts in `.git/info/exclude`: aihub's state files and the workspace file of a set (untracked files only). */
+export const AIHUB_INFO_EXCLUDE = ["# aihub: its own state files and the workspace file of a set; never part of a commit", ".aihub-*", "/*.code-workspace"];
+
+/**
+ * Keeps aihub's files out of git in this repository and all its worktrees (`info/exclude` is shared), without a global gitignore:
+ * colleagues do not have one. Only untracked files are hidden, so a workspace file the team tracks still commits. Never throws.
+ */
+export function excludeAihubFiles(dir: string): void {
+  try {
+    const rel = tryGit(dir, ["rev-parse", "--git-path", "info/exclude"]).out.trim();
+    if (!rel) return;
+    const file = resolve(dir, rel);
+    const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const have = new Set(text.split(/\r?\n/).map((l) => l.trim()));
+    const missing = AIHUB_INFO_EXCLUDE.filter((l) => !have.has(l));
+    if (!missing.length) return;
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`, "utf8");
+  } catch {
+    // a read-only .git: the pathspec excludes of the commit still keep the .aihub-* files out
+  }
+}
 
 /** Is there anything to commit? Like isDirty, but ignores untracked build output (__pycache__, node_modules, ...). */
 export const hasWorkToCommit = (dir: string): boolean => mustGit(dir, ["status", "--porcelain", "--", ".", ...ARTIFACT_EXCLUDES]) !== "";

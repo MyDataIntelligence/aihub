@@ -117,7 +117,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const job = v.job ?? ctx.env.AIHUB_JOB;
   if (!job) throw new AihubError("which job? --job T1 (or set AIHUB_JOB)");
   if (sub === "start") {
-    const c = setState(board, job, "running", { agent: v.agent, session: v.session, rev, by }, now);
+    // the subagent starts its own job: opencode gives its shell the session id, so the bar and `jobs answer` find its session
+    const c = setState(board, job, "running", { agent: v.agent, session: v.session ?? (ctx.env.OPENCODE_SESSION_ID || undefined), rev, by }, now);
     say(c, "running");
     if (!v.json && !c.held) for (const l of criteriaLines(c.job, "start")) ctx.out(l);
     return;

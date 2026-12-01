@@ -10,12 +10,23 @@ export interface TraceState {
   log: (line: string) => void;
   /** Planned writes (--dry-run). */
   plan: (line: string) => void;
+  /** The agent this command runs under (agentOf), undefined for a person at a terminal. */
+  agent?: string;
 }
 
 export const trace: TraceState = { dryRun: false, verbose: false, log: () => {}, plan: () => {} };
 
 export function setTrace(s: Partial<TraceState>): void {
-  Object.assign(trace, { dryRun: false, verbose: false, log: () => {}, plan: () => {} }, s);
+  Object.assign(trace, { dryRun: false, verbose: false, log: () => {}, plan: () => {}, agent: undefined }, s);
+}
+
+/** The agent a command runs under, from markers only an agent sets (not TERM_PROGRAM: the developer's own VS Code terminal has it too). */
+export function agentOf(env: NodeJS.ProcessEnv): string | undefined {
+  if (env.OPENCODE || env.OPENCODE_SESSION_ID || env.OPENCODE_CLIENT) return "opencode";
+  if (env.CODEX_SESSION_ID || env.CODEX_SANDBOX) return "Codex";
+  if (env.CLAUDECODE || env.CLAUDE_CODE_ENTRYPOINT) return "Claude Code";
+  if (env.COPILOT_AGENT || env.GITHUB_COPILOT_CLI) return "GitHub Copilot";
+  return undefined;
 }
 
 const READ_ONLY = new Set([

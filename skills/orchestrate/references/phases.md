@@ -19,7 +19,9 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 ## Decide at the start, again on the way, and as the user says
 - At the start of every task one line, in the chat and on the board: `approach: alone | N subagents, because <independent parts, estimated minutes per part, long waits for tests, Fabric or pipelines>`.
 - On the way: a part turns out bigger (3+ minutes, many files, a long test or Fabric run): start subagents for the rest and say so in one line (`scale up: 2 subagents for tests + Fabric`). Smaller than thought: start nothing new.
-- The user says "do it with subagents", "parallel" or "only you": follow that at once, whatever the rule says.
+- The user says "do it with subagents", "parallel" or "only you": follow that at once, whatever the rule says. It counts for that request: a later small request in the same chat follows the table again (a quick fix: yourself).
+- While a job runs, "doe gewoon snel" or "doe het zelf": `aihub jobs update --job <job> --state waiting --reason "user takes over"`, then do it yourself.
+- "Waarom doe je X?" about a subagent: first `aihub jobs card` and the `git log` of its repository, then answer with what it really did.
 
 ## Signals to count again after each step
 | Signal | Choice |
@@ -35,7 +37,7 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 The user's "with subagents" on a small task: 1 cheap subagent (you read no code). "Alone" on a big task: no subagent, and say the fact once ("alone, as you asked; 3 repositories one after the other").
 
 ## The board
-Put the session id of each subagent on the board (`aihub jobs update --job <job> --session <id>`): follow-ups go to that session.
+A subagent's own `aihub jobs start` puts its session id on the board (opencode); else `aihub jobs update --job <job> --session <id>`. Follow-ups go to that session.
 
 ## Phases
 - F0, you, one after the other: `aihub doctor` (so a sign-in question does not come halfway), the story and its criteria (`aihub story context`), the plan, the contract, the board.
