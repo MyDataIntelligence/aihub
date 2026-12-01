@@ -115,16 +115,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       // the chat is big and still growing: the plugin's note (no model turn, nothing in the chat)
       ...(st?.newChat ? [st.newChat.line.replace(/^aihub: /, "new chat: ")] : []),
     ];
-    if (!st) return void ctx.out(["no agent status for this folder", ...extra].join("
-"));
+    if (!st) return void ctx.out(["no agent status for this folder", ...extra].join("\n"));
     const nowMs = (ctx.now ?? Date.now)();
     const kids = (st.children ?? []).filter((k) => k.state === "running" || k.state === "waiting");
     const ended = (st.children ?? []).filter((k) => k.state === "done" || k.state === "error");
-    const head = [...(st.notResumed ?? []).map((n) => `not continued after the restart (${n.session}): ${n.line}`), `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`].join("
-");
+    const head = [...(st.notResumed ?? []).map((n) => `not continued after the restart (${n.session}): ${n.line}`), `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`].join("\n");
     const lines = [...kids, ...ended].map((k) => childLine(k, nowMs));
-    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...extra].join("
-"));
+    return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...extra].join("\n"));
   }
   try {
     if (!st?.session) throw new AihubError(`no agent session known for ${folder} (the opencode 2.0 plugin writes it once the agent works there)`);
