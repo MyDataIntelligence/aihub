@@ -2,7 +2,10 @@
 // working, waiting for the user (an answer or an approval, with the question), done, or stopped on an error. One small JSON
 // file per folder in the user's aihub config folder (<config home>/sessions/<key>.agent.json, never in a work folder, so no
 // editor sees a change), written only when the state changes, atomically. The top-level session is the state; its subagents
-// (a session with a parent) are listed in `children`. No process is started, no network is used, nothing else is read or written.
+// (a session with a parent) are listed in `children`, each with its progress from opencode's own tool events: the last action
+// (tool and a short goal), the number of tool steps, when it last did something (activeAt), its last line and its milestone
+// notes (its own `aihub jobs update --note`); progress is written at most once per 10 s per file. No process is started, no
+// network is used, nothing else is read or written.
 // A chat that only waited for the user's answer when the opencode server stopped is not resumed after the restart (opencode
 // would run every check again and ask the same question): the resume is interrupted and the open question is put in the chat
 // once more, without a model call. The user's answer goes on from there. The same for a chat nobody touched for 2 hours and for
@@ -220,6 +223,83 @@ function childrenNow(mem, nowMs) {
   return list.slice(0, CHILD_MAX);
 }
 
+/** At most one progress write per file in this time; a change of a state (start, question, done, error) is written at once. */
+export const PROGRESS_MS = 10_000;
+/** The last milestone notes of a subagent kept in the file (`aihub jobs update --note`), newest last. */
+export const NOTES_MAX = 5;
+
+/** Where a tool works on, short: the command, the file (relative to the folder), the pattern, the subagent's task. */
+export function toolGoal(name, input, directory) {
+  const i = input && typeof input === "object" ? input : {};
+  const rel = (p) => {
+    const s = String(p).replace(/\\/g, "/");
+    const d = String(directory || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    return d && s.toLowerCase().startsWith(`${d.toLowerCase()}/`) ? s.slice(d.length + 1) : s;
+  };
+  // a subagent starts its commands with `cd <its folder>; ` (aihub jobs start prints that): the command itself is what counts
+  const cmd = i.command ?? i.cmd;
+  const command = cmd === undefined ? undefined : String(cmd).replace(/^\s*(?:(?:cd|Set-Location|pushd)\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:;|&&)\s*)+/i, "");
+  const what = command ?? (i.path ?? i.filePath ?? i.file ? rel(i.path ?? i.filePath ?? i.file) : undefined) ?? i.pattern ?? i.query ?? i.url ?? i.description ?? i.name ?? "";
+  return oneLine(`${name || "tool"}${what ? `: ${what}` : ""}`, 60);
+}
+
+const quoted = (cmd, flag) => {
+  const m = new RegExp(`--${flag}(?:=|\\s+)(?:"((?:[^"\\\\]|\\\\.)*)"|'([^']*)'|(\\S+))`).exec(cmd);
+  return m ? (m[1] ?? m[2] ?? m[3]).replace(/\\"/g, '"') : undefined;
+};
+
+/** A milestone note of a subagent, read from its own `aihub jobs start|update|done` command (no file, no process). */
+export function jobNoteOf(command) {
+  const cmd = String(command ?? "");
+  const m = /\baihub(?:\.cmd|\.ps1)?\s+jobs\s+(start|update|done)\b/.exec(cmd);
+  if (!m) return undefined;
+  const rest = cmd.slice(m.index);
+  const job = quoted(rest, "job");
+  const board = quoted(rest, "id") ?? quoted(rest, "board");
+  const note = m[1] === "done" ? quoted(rest, "result") ?? (/\s--failed\b/.test(rest) ? quoted(rest, "reason") : undefined) : quoted(rest, "note") ?? quoted(rest, "last") ?? quoted(rest, "question");
+  return { ...(job ? { job } : {}), ...(board ? { board } : {}), ...(note ? { note: oneLine(note, 120) } : {}) };
+}
+
+/** A tool event of a subagent: its last action, the number of tool steps, when it last did something, its milestone notes. */
+function onKidTool(mem, kid, type, data, nowIso, directory) {
+  mem.tools = mem.tools || new Map();
+  if (type === "session.tool.input.started") {
+    if (data.id) mem.tools.set(data.id, String(data.name || "tool"));
+    return false;
+  }
+  if (type === "session.tool.called") {
+    const name = String(data.name || data.tool || mem.tools.get(data.id) || "tool");
+    kid.tools = (kid.tools || 0) + 1;
+    kid.action = toolGoal(name, data.input, directory);
+    kid.activeAt = nowIso;
+    const j = name === "shell" || name === "bash" ? jobNoteOf(data.input && (data.input.command ?? data.input.cmd)) : undefined;
+    if (j) {
+      if (j.job) kid.job = j.job;
+      if (j.board) kid.board = j.board;
+      if (j.note && (!kid.notes || kid.notes[kid.notes.length - 1].text !== j.note)) kid.notes = [...(kid.notes || []), { at: nowIso, text: j.note }].slice(-NOTES_MAX);
+    }
+    return true;
+  }
+  if (type === "session.tool.failed") {
+    const name = mem.tools.get(data.id);
+    const why = oneLine((data.error && (data.error.message || data.error.type)) || data.message || "failed", 60);
+    kid.action = oneLine(`${kid.action || name || "tool"} (failed: ${why})`, 90);
+    kid.activeAt = nowIso;
+    mem.tools.delete(data.id);
+    return true;
+  }
+  if (type === "session.tool.success") {
+    mem.tools.delete(data.id);
+    kid.activeAt = nowIso;
+    return true;
+  }
+  if (type === "session.step.ended" || type === "session.step.started") {
+    kid.activeAt = nowIso;
+    return true;
+  }
+  return false;
+}
+
 function stateOf(type, data, base, last) {
   if (type === "session.execution.started" || type === "permission.replied" || type === "form.replied" || type === "form.cancelled" || type === "question.replied" || type === "question.rejected") return { ...base, state: "working" };
   if (type === "form.created" || type === "question.asked") return { ...base, state: "waiting", waitingFor: "input", question: questionOf(data) };
@@ -318,15 +398,21 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
     const kid = mem.kids.get(id);
     if (kid) {
       kid.last = line;
-      return;
+      kid.activeAt = now;
+      return emit(dirOf(mem, id, directory), mem, put, nowMs);
     }
     mem.last[id] = line;
     return;
   }
   const kid = mem.kids.get(id);
   if (kid) {
+    if (onKidTool(mem, kid, type, data, now, dirOf(mem, id, directory))) {
+      if (!mem.top.has(topOf(mem, id)) && where === undefined) return;
+      return emit(dirOf(mem, id, directory), mem, put, nowMs);
+    }
     const s = stateOf(type, data, {}, kid.last);
     if (!s) return;
+    kid.activeAt = now;
     kid.state = s.state === "working" ? "running" : s.state;
     if (s.question) kid.question = s.question;
     else delete kid.question;
@@ -360,13 +446,37 @@ function newChatNote(mem, session, nowMs) {
   return at > 0 && context >= at ? { contextTokens: context, line: suggestion(context) } : undefined;
 }
 
+/**
+ * Writes the file when something changed. A change of a state (or a question, an error, a subagent that starts or ends) is
+ * written at once; progress of a subagent (its last action, tool steps, last line, note) at most once per PROGRESS_MS per
+ * file: a change within that time is written by one trailing call (`mem.later`, a one-off timeout), or with the next change.
+ */
 function emit(directory, mem, put, nowMs) {
   const children = childrenNow(mem, nowMs);
   const cur = mem.current || { schema: 1, directory, session: topOf(mem, children[0] ? children[0].session : ""), state: "working", updatedAt: new Date(nowMs).toISOString() };
   const newChat = newChatNote(mem, cur.session, nowMs);
   const sig = JSON.stringify([cur.session, cur.goal && [cur.goal.id, cur.goal.status, cur.goal.lastFollowUpAt], cur.state, cur.waitingFor, cur.question && cur.question.text, cur.error, children.map((k) => [k.session, k.state, k.question && k.question.text, k.error]), newChat && Math.floor(newChat.contextTokens / SUGGEST_AGAIN_AFTER)]);
-  if (sig === mem.sig) return;
+  const prog = JSON.stringify(children.map((k) => [k.action, k.tools, k.last, k.activeAt, k.job, k.notes && k.notes.length && k.notes[k.notes.length - 1].text]));
+  mem.wrote = mem.wrote || new Map();
+  const at = mem.wrote.get(directory);
+  if (sig === mem.sig) {
+    if (prog === mem.prog) return;
+    if (at !== undefined && nowMs - at < PROGRESS_MS) {
+      // too soon after the last write: once, a little later (or with the next event after that)
+      mem.due = mem.due || new Map();
+      if (!mem.due.has(directory) && typeof mem.later === "function") {
+        mem.due.set(directory, true);
+        mem.later(() => {
+          mem.due.delete(directory);
+          emit(directory, mem, put, Math.max(typeof mem.now === "function" ? mem.now() : Date.now(), at + PROGRESS_MS));
+        }, at + PROGRESS_MS - nowMs);
+      }
+      return;
+    }
+  }
   mem.sig = sig;
+  mem.prog = prog;
+  mem.wrote.set(directory, nowMs);
   put({ ...cur, ...(newChat ? { newChat } : {}), ...(children.length ? { children } : {}) });
 }
 
@@ -382,7 +492,12 @@ export default {
     } catch {
       // no status yet
     }
-    const mem = { top: new Set(), parent: new Map(), kids: new Map(), last: {}, sig: "", current: undefined, before, fileBefore: before };
+    // later: the one trailing progress write (emit), never a repeating timer; it does not keep the server alive
+    const later = (fn, ms) => {
+      const t = setTimeout(fn, Math.max(0, ms));
+      if (t && typeof t.unref === "function") t.unref();
+    };
+    const mem = { top: new Set(), parent: new Map(), kids: new Map(), last: {}, sig: "", current: undefined, before, later, fileBefore: before };
     const put = (s) => write(s.directory ? agentFile(s.directory) : file, withNotResumed(mem, s));
     const act = {
       interrupt: (sessionID) => void Promise.resolve(ctx.session.interrupt({ sessionID })).catch(() => {}),

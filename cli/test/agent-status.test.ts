@@ -136,9 +136,99 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     const kid = { session: "ses_kid", agent: "aihub-repo", title: "orders module", state: "waiting", question: { text: "approval: shell rm -rf build", choices: [{ label: "once" }, { label: "reject" }], kind: "permission" }, startedAt: "", updatedAt: "" };
     writeFileSync(f, JSON.stringify({ schema: 1, directory: dir, session: "ses_top", state: "working", updatedAt: "", children: [kid, { session: "ses_old", state: "done", startedAt: "", updatedAt: "" }] }));
     expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
-    expect(c.lines.join("\n").split("\n")).toEqual(["working (1 subagent)", "  waiting aihub-repo - orders module: approval: shell rm -rf build (aihub session answer --session ses_kid)"]);
+    expect(c.lines.join("\n").split("\n")).toEqual(["working (1 subagent)", "  waiting aihub-repo - orders module: approval: shell rm -rf build (aihub session answer --session ses_kid)", "  done subagent"]);
     expect(await main(["session", "answer", "--folder", dir, "--session", "ses_other", "--choice", "1"], c.ctx)).toBe(1);
     expect(c.errs.join("\n")).toContain("--session ses_other is not a subagent of the agent in");
+  });
+
+  // the event payloads below are those of opencode 2.4.2 (logged live in an isolated world, 2026-12-01): the tool name comes
+  // with session.tool.input.started, session.tool.called carries only the call id and the input
+  it("progress per subagent from its tool events: last action, steps, activeAt, last line and its milestone notes; at most one progress write per 10 s", async () => {
+    const m = (await load()) as Awaited<ReturnType<typeof load>> & { PROGRESS_MS: number };
+    const dir = tmp("aihub-work-");
+    const mem = { ...newMem(), later: (fn: () => void, ms: number) => void pending.push({ fn, ms }), now: () => now } as Mem & { later: unknown };
+    const pending: { fn: () => void; ms: number }[] = [];
+    const out: Record<string, any>[] = [];
+    let now = Date.parse("2026-12-01T10:00:00Z");
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, (s) => out.push(JSON.parse(JSON.stringify(s))), now);
+    const kid = () => out.at(-1)!.children.find((k: { session: string }) => k.session === "ses_kid");
+    ev("session.created", { sessionID: "ses_top" });
+    ev("session.execution.started", { sessionID: "ses_top" });
+    ev("session.created", { sessionID: "ses_kid", parentID: "ses_top", agent: "aihub-repo", title: "orders module" });
+    const writes = out.length;
+    now += 2_000;
+    ev("session.tool.input.started", { sessionID: "ses_kid", id: "c1", name: "shell" });
+    ev("session.tool.called", { sessionID: "ses_kid", id: "c1", input: { command: 'aihub jobs start --id 4088 --job T2' }, executed: false });
+    // within 10 s of the last write: nothing written now, one trailing write planned
+    expect(out.length).toBe(writes);
+    expect(pending).toHaveLength(1);
+    now += 3_000;
+    ev("session.tool.input.started", { sessionID: "ses_kid", id: "c2", name: "edit" });
+    ev("session.tool.called", { sessionID: "ses_kid", id: "c2", input: { path: join(dir, "jobs", "orders.yml"), oldString: "a", newString: "b" } });
+    ev("session.tool.success", { sessionID: "ses_kid", id: "c2", content: [] });
+    expect(out.length).toBe(writes);
+    expect(pending).toHaveLength(1); // still one
+    pending.shift()!.fn(); // the trailing write
+    expect(out.length).toBe(writes + 1);
+    expect(kid()).toMatchObject({ state: "running", job: "T2", board: "4088", tools: 2, action: "edit: jobs/orders.yml" });
+    // more than 10 s after that trailing write (made at 10:00:10): written at once, with the note of its own `aihub jobs update --note`
+    now += 16_000;
+    ev("session.tool.input.started", { sessionID: "ses_kid", id: "c3", name: "shell" });
+    ev("session.tool.called", { sessionID: "ses_kid", id: "c3", input: { command: 'cd test-project; aihub jobs update --id 4088 --job T2 --note "tests running: 44 collected"' } });
+    expect(out.length).toBe(writes + 2);
+    expect(kid().action).toBe('shell: aihub jobs update --id 4088 --job T2 --note "tests ru'); // the leading cd is left out
+    expect(kid()).toMatchObject({ tools: 3, notes: [{ text: "tests running: 44 collected" }], activeAt: new Date(now).toISOString() });
+    // a failed tool says so; a state change (a question) is written at once, also within 10 s
+    ev("session.tool.input.started", { sessionID: "ses_kid", id: "c4", name: "shell" });
+    ev("session.tool.called", { sessionID: "ses_kid", id: "c4", input: { command: "pytest tests/orders" } });
+    ev("session.tool.failed", { sessionID: "ses_kid", id: "c4", error: { message: "exit 1" } });
+    now += 1_000;
+    ev("permission.asked", { sessionID: "ses_kid", action: "shell", resources: ["rm -rf build"] });
+    expect(out.length).toBe(writes + 3);
+    expect(kid()).toMatchObject({ state: "waiting", tools: 4, action: "shell: pytest tests/orders (failed: exit 1)" });
+    now += 20_000;
+    ev("permission.replied", { sessionID: "ses_kid" });
+    ev("session.text.ended", { sessionID: "ses_kid", text: "pushed 70e7838" });
+    ev("session.execution.succeeded", { sessionID: "ses_kid" });
+    expect(kid()).toMatchObject({ state: "done", last: "pushed 70e7838", notes: [{ text: "tests running: 44 collected" }] });
+    expect(m.PROGRESS_MS).toBe(10_000);
+  });
+
+  it("the milestone note is read from the subagent's own aihub jobs command (start, update --note/--last, done --result)", async () => {
+    const m = (await load()) as unknown as { jobNoteOf: (c: string) => unknown; toolGoal: (n: string, i: unknown, d: string) => string };
+    expect(m.jobNoteOf('aihub jobs update --id 4088 --job T1 --note "pushed 70e7838"')).toEqual({ job: "T1", board: "4088", note: "pushed 70e7838" });
+    expect(m.jobNoteOf("aihub jobs update --job T3 --last 'tests 12/12 green'")).toEqual({ job: "T3", note: "tests 12/12 green" });
+    expect(m.jobNoteOf('aihub jobs done --board fix --job T2 --result "PR !12 updated" --link x')).toEqual({ job: "T2", board: "fix", note: "PR !12 updated" });
+    expect(m.jobNoteOf("aihub jobs start --id 4088 --job T1")).toEqual({ job: "T1", board: "4088" });
+    expect(m.jobNoteOf("git status")).toBeUndefined();
+    expect(m.toolGoal("read", { filePath: "C:/w/a/b.py" }, "C:\\w\\a")).toBe("read: b.py");
+    expect(m.toolGoal("subagent", { description: "Add sub", prompt: "long" }, "")).toBe("subagent: Add sub");
+    expect(m.toolGoal("shell", { command: "cd C:\\sets\\4088\\test-project; powershell -NoProfile -Command python -m pytest -q" }, "")).toBe("shell: powershell -NoProfile -Command python -m pytest -q");
+    expect(m.toolGoal("shell", { command: "cd \"C:/a b\" && npm test" }, "")).toBe("shell: npm test");
+  });
+
+  it("aihub session status shows per subagent how long it runs, how long it is quiet, its steps, last action and note", async () => {
+    const home = tmp("aihub-cfg-");
+    const dir = tmp("aihub-work-");
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    c.ctx.now = () => Date.parse("2026-12-01T10:05:00Z");
+    const f = agentStatusFile(c.ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    const run = { session: "ses_a", agent: "aihub-repo", title: "orders module", job: "T1", state: "running", tools: 42, action: "shell: pytest tests/orders", activeAt: "2026-12-01T10:04:20Z", notes: [{ at: "", text: "tests running: 44 collected" }], startedAt: "2026-12-01T10:01:00Z", updatedAt: "" };
+    const quiet = { session: "ses_b", agent: "aihub-tests", title: "criteria tests", state: "running", tools: 3, action: "read: tests/x.py", activeAt: "2026-12-01T10:01:00Z", startedAt: "2026-12-01T10:00:30Z", updatedAt: "" };
+    const done = { session: "ses_c", agent: "aihub-pr-text", state: "done", last: "PR text written", tools: 7, startedAt: "", updatedAt: "" };
+    writeFileSync(f, JSON.stringify({ schema: 1, directory: dir, session: "ses_top", state: "done", updatedAt: "", children: [run, quiet, done] }));
+    expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
+    expect(c.lines.join("\n").split("\n")).toEqual([
+      "done (2 subagents)",
+      "  running aihub-repo - orders module (T1) · running 4m, quiet 40s · 42 steps · last: shell: pytest tests/orders · note: tests running: 44 collected",
+      "  running aihub-tests - criteria tests · running 4m, quiet 4m (!) · 3 steps · last: read: tests/x.py",
+      "  done aihub-pr-text: PR text written · 7 steps",
+    ]);
+    c.lines.length = 0;
+    expect(await main(["session", "status", "--folder", dir, "--json"], c.ctx)).toBe(0);
+    expect(JSON.parse(c.lines[0]).children[0]).toMatchObject({ action: "shell: pytest tests/orders", tools: 42, notes: [{ text: "tests running: 44 collected" }] });
   });
 });
 
