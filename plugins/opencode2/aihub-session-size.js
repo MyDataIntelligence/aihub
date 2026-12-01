@@ -215,8 +215,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       // the chat that starts an aihub command: the CLI reads its size, wherever the command runs
       const file = lastCallFile(env);
       const directory = resolve(String(hereOf(id)));
-      const key = `${id}
-${directory}`;
+      const key = `${id}|${directory}`;
       const t = now();
       if (lastCall && lastCall.key === key && t - lastCall.at < LAST_CALL_REWRITE_MS && mtimeOf(file) === lastCall.mtimeMs) return;
       write(file, { sessionID: id, directory, at: new Date(t).toISOString() });
