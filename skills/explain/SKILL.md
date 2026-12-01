@@ -18,7 +18,7 @@ The user wants to understand what a branch, a PR or the repository does and why,
 
 ### The wiki (/wiki)
 1. Write the full new page to a file, in the team language, from the code and story. For an update start from the current text: `aihub wiki update --page Team/Home --body-file page.md` prints it as a diff first.
-2. Show the diff (a few lines). After a yes: the same command with `--publish` (`--wiki <name>` when the project has several). Without `--publish` nothing is written.
+2. Show the diff (a few lines). The user asked for the wiki: publish in the same turn, the same command with `--publish`; no second question, no override (aihub has no stop on it). Else after a yes. `--page` takes the page's browser link (it names the wiki); several wikis: `--wiki <name>`, never guess.
 Pages from source files (repositories, folders, files): [wiki](references/wiki.md).
 
 ## What the CLI fills
