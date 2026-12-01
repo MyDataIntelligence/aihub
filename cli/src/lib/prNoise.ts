@@ -79,6 +79,39 @@ export function noisyLines(text: string): string[] {
   return out;
 }
 
+/** What a double-quoted PowerShell string makes of a backtick and a letter ("`aihub`" -> BEL + "ihub`"): put back as written. */
+const PS_ESCAPE: Record<string, string> = { "\x00": "`0", "\x07": "`a", "\x08": "`b", "\x0b": "`v", "\x0c": "`f", "\x1b": "`e" };
+
+/** Inline code left open on a line (an odd number of single backticks outside a code block), or `"...`" (PowerShell's own quote escape). */
+function looseBacktickLine(text: string): string | undefined {
+  let fence = false;
+  for (const raw of text.split("\n")) {
+    const l = raw.trim();
+    if (/^(```|~~~)/.test(l)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence || !l.includes("`")) continue;
+    const singles = (l.replace(/`{2,}/g, "").match(/`/g) ?? []).length;
+    if (singles % 2 || /`"[^`\n]*`"/.test(l)) return l;
+  }
+  return undefined;
+}
+
+/**
+ * Text of a PR that went through a double-quoted PowerShell string: `a, `b, `f, `v, `0 and `e became control characters (put
+ * back here, so "`aihub test changed`" is checked as written), `n, `t, `" and `$ lost their backtick and leave inline code open
+ * (refused: nothing is sent). Text from a file (--body-file, --append-file, --replace-file) gets the same check.
+ */
+export function shellSafeText(text: string, verb: "created" | "updated", asIs = false): string {
+  const fixed = text.replace(/[\x00\x07\x08\x0b\x0c\x1b]/g, (c) => PS_ESCAPE[c]);
+  const fix = "put the text in a file and pass --body-file, --append-file or --replace-file (or a single-quoted string); nothing was sent";
+  if (/[\x01-\x06\x0e-\x1a\x1c-\x1f]/.test(fixed)) throw new AihubError(`PR not ${verb}: the text holds control characters (a shell changed it): ${fix}`);
+  const loose = asIs ? undefined : looseBacktickLine(fixed);
+  if (loose) throw new AihubError(`PR not ${verb}: code formatting is cut off in "${loose.length > 70 ? loose.slice(0, 67) + "..." : loose}" (PowerShell removes a backtick before n, t, " and $ in double quotes): ${fix}. Only when the text is right as it is: --as-is`);
+  return fixed;
+}
+
 /** Throws a NoisyTextError (short) when the text holds unit-test counts, environment problems or internal coordination. */
 export function checkNoise(text: string, verb: "created" | "updated"): void {
   const bad = noisyLines(text);

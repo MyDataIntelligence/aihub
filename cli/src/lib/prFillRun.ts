@@ -2,10 +2,10 @@ import { spawnSync } from "./proc.js";
 import { getWorkItemTitle, shortBranch, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { currentBranch, git, hasRef, listRefFiles, showFile, workItemFromBranch } from "./git.js";
+import { currentBranch, git, hasRef, showFile, workItemFromBranch } from "./git.js";
 import { teamLanguage } from "./language.js";
 import { resolvePr } from "./pr.js";
-import { resolvePrTemplate, type PrTemplate } from "./prTemplate.js";
+import { refTemplateSource, resolvePrTemplate, type PrTemplate } from "./prTemplate.js";
 import { fillDescription, resultLines, sectionsToFill, suggest, templateSpecs, withRules, currentValue, type Facts, type SectionSpec } from "./prFill.js";
 import { loadTeam } from "./team.js";
 import { emptyFor, headingsMatch, keepMarkedLast, LAST_MARK, markLast, parseSections, splitOverflow } from "./templates.js";
@@ -32,7 +32,7 @@ export function validationFiles(root: string, target: string, names: string[]): 
 /** The template of the PR's target with its field sections and the validation rules. */
 export function specsFor(root: string, target: string): { tpl: PrTemplate | undefined; specs: SectionSpec[] } {
   const team = loadTeam(root);
-  const tpl = resolvePrTemplate(target, { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root }, team);
+  const tpl = resolvePrTemplate(target, refTemplateSource(root), team);
   if (!tpl) return { tpl, specs: [] };
   const specs = templateSpecs(tpl.content, tpl.blockHeadings ?? []);
   const names = [...new Set(specs.flatMap((s) => s.fields.map((f) => f.name)))];

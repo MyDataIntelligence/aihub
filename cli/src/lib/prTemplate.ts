@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { hasRef } from "./git.js";
 import { packRoot } from "./pack.js";
+import { spawnSync } from "./proc.js";
 import { findTemplate, headingsMatch, parseSections, TEMPLATE_DIRS, type ResolvedTemplate, type TemplateSource } from "./templates.js";
 import type { TeamConfig } from "./team.js";
 
@@ -24,6 +26,40 @@ export interface PrTemplate extends ResolvedTemplate {
 }
 
 export const AIHUB_DEFAULT = "aihub default";
+
+/**
+ * The template files of a target branch with few git processes (each costs about half a second on a laptop with antivirus):
+ * the ref is resolved once (origin/<branch>, else <branch>), its file list read once, and only a file in that list is read.
+ * Asking `git show` per candidate path cost 2-3 processes per path, about 18 for one `pr update`; this costs 3 or 4.
+ */
+export function refTemplateSource(root: string): TemplateSource {
+  const refs = new Map<string, { ref: string; files: string[]; has: Set<string> } | null>();
+  const of = (branch: string) => {
+    if (!refs.has(branch)) {
+      let found: { ref: string; files: string[]; has: Set<string> } | null = null;
+      for (const ref of [`origin/${branch}`, branch]) {
+        if (!hasRef(root, ref)) continue;
+        const r = spawnSync("git", ["ls-tree", "-r", "--name-only", ref], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+        if (r.status !== 0) continue;
+        const files = r.stdout.split("\n").filter(Boolean);
+        found = { ref, files, has: new Set(files) };
+        break;
+      }
+      refs.set(branch, found);
+    }
+    return refs.get(branch) ?? null;
+  };
+  return {
+    localRoot: root,
+    listRef: (b) => of(b)?.files,
+    readRef: (b, p) => {
+      const r = of(b);
+      if (!r?.has.has(p)) return undefined;
+      const s = spawnSync("git", ["show", `${r.ref}:${p}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+      return s.status === 0 ? s.stdout.replace(/^\uFEFF/, "") : undefined;
+    },
+  };
+}
 
 /** aihub's own default PR template: the team pack's, in the team's language (nl, else en). */
 export function aihubDefaultTemplate(language: unknown): string | undefined {

@@ -68,6 +68,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (sub === "setup") {
     const p = parse(rest, { refresh: { type: "boolean" }, json: { type: "boolean" } });
+    // a repository that already uses the team's team.yaml from the team repository gets no second, local one
+    const root = repoRoot(ctx.cwd);
+    if (!existsSync(join(root, TEAM_FILE)) && Object.keys(loadTeam(root)).length)
+      return void ctx.out(`this repository uses the team's ${TEAM_FILE} from the team repository (aihub team init --team-repo): nothing written here; change a value there, or with aihub team set`);
     return void ctx.out((await setup(ctx, { refresh: !!p.values.refresh, json: !!p.values.json })).join("\n"));
   }
   if (sub === "validate") return validateCmd(rest, ctx);

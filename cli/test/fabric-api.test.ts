@@ -219,6 +219,33 @@ describe("definitions (long-running operations)", () => {
     expect(sent.definition.parts.map((p: any) => [p.path, p.payload])).toEqual(defParts.map((p) => [p.path, p.payload]).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
   });
 
+  // analysis 1-12 (b-T6): five definitions read one after the other took 120 s; several --item now go side by side
+  it("--item A,B: one block per item, read side by side; an unknown item is a line, not a stop", async () => {
+    const pl = [{ path: "pipeline-content.json", payload: Buffer.from('{"activities":[]}').toString("base64"), payloadType: "InlineBase64" }];
+    const a = await go([itemsRoute, post(/\/items\/nb-1\/getDefinition$/, { definition: { parts: defParts } }), post(/\/items\/pl-1\/getDefinition$/, { definition: { parts: pl } })], ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load,pl_main,nope"]);
+    expect(a.code).toBe(0);
+    expect(a.out).toContain("nb_load: 2 definition part(s)\n  notebook-content.py (16 bytes)");
+    expect(a.out).toContain("pl_main: 1 definition part(s)\n  pipeline-content.json (17 bytes)");
+    expect(a.out).toMatch(/nope: .+/);
+    const b = await go([itemsRoute, post(/\/items\/nb-1\/getDefinition$/, { definition: { parts: defParts } }), post(/\/items\/pl-1\/getDefinition$/, { definition: { parts: pl } })], ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load,pl_main", "--part", "content.json"]);
+    expect(b.out).toContain('pipeline-content.json of pl_main:\n{"activities":[]}');
+    expect(b.out).toContain("nb_load: no part 'content.json'; its parts: notebook-content.py, .platform");
+  });
+
+  it("at most 4 definitions at once, the results in the order asked", async () => {
+    const { mapLimit, DEFINITIONS_AT_ONCE } = await import("../src/commands/fabric.js");
+    let running = 0;
+    let most = 0;
+    const r = await mapLimit([1, 2, 3, 4, 5, 6, 7, 8, 9], DEFINITIONS_AT_ONCE, async (x) => {
+      running++;
+      most = Math.max(most, running);
+      await new Promise((res) => setTimeout(res, 10 - x));
+      running--;
+      return x * 2;
+    });
+    expect(most).toBe(4);
+    expect(r).toEqual([2, 4, 6, 8, 10, 12, 14, 16, 18]);
+  });
   it("lists parts without --out and says when an item has no definition", async () => {
     const a = await go(lro(), ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load"]);
     expect(a.out).toContain("2 definition part(s)");

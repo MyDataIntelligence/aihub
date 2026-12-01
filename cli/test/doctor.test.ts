@@ -23,7 +23,9 @@ describe("aihub doctor", () => {
     expect(by(report, "node").status).toBe("OK");
     expect(by(report, "remote").detail).toBe("ferron-org/test-project/test-repo");
     expect(by(report, "auth")).toMatchObject({ status: "FIX" });
-    expect(by(report, "team.yaml").fix).toContain("aihub init");
+    // no team.yaml is no task for the agent: defaults, and team setup only on the user's request
+    expect(by(report, "team.yaml")).toMatchObject({ status: "OK" });
+    expect(by(report, "team.yaml").detail).toContain("only when the user asks to set up the team");
     expect(by(report, "pr-template").status).toBe("FIX");
     expect(by(report, "skills:codex").fix).toContain("aihub skills install --client codex");
   });

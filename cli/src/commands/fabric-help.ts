@@ -12,7 +12,7 @@ const COMMANDS: [string, string, string][] = [
   ["data", "sql-endpoint refresh", "sql-endpoint refresh --workspace W --lakehouse L   (sync the SQL endpoint with the lakehouse: new tables and rows; done by itself after a copy)"],
   ["look", "branch-workspace", "branch-workspace [--branch B] [--names-only]   (the workspace of a feature branch: found, none, skip, unconfigured)"],
   ["look", "item show", "item show --workspace W --item I"],
-  ["look", "item definition", "item definition --workspace W --item I [--part P] [--out dir]   (a notebook, pipeline, dataflow or semantic model; --part prints one part)"],
+  ["look", "item definition", "item definition --workspace W --item I [--part P] [--out dir]   (a notebook, pipeline, dataflow or semantic model; --part prints one part; --item A,B: side by side, 4 at once)"],
   ["look", "variables", "variables --workspace W --item L   (the values of a variable library per value set, the active one marked)"],
   ["look", "environment libraries", "environment libraries --workspace W --item E   (the libraries of an environment)"],
   ["look", "deployment stages", "deployment list | deployment stages --pipeline P   (deployment pipelines and their stages)"],
