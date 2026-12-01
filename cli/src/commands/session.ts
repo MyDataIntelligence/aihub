@@ -18,6 +18,8 @@ interface AgentStatus {
   session: string;
   state: "working" | "waiting" | "done" | "error";
   waitingFor?: "input" | "approval";
+  /** chats of this folder that were not continued by themselves after a server restart (they waited, were left for hours, or are big) */
+  notResumed?: { session: string; reason: "question" | "idle" | "big"; line: string; at: string }[];
   question?: JobQuestion;
   error?: string;
   last?: string;
@@ -83,7 +85,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ];
     if (!st) return void ctx.out(["no agent status for this folder", ...extra].join("\n"));
     const kids = (st.children ?? []).filter((k) => k.state === "running" || k.state === "waiting");
-    const head = `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`;
+    const head = [...(st.notResumed ?? []).map((n) => `not continued after the restart (${n.session}): ${n.line}`), `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`].join("\n");
     const lines = kids.map((k) => `  ${k.state} ${k.agent ?? "subagent"}${k.title ? ` - ${k.title}` : ""}${k.question ? `: ${k.question.text} (aihub session answer --session ${k.session})` : ""}`);
     return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...extra].join("\n"));
   }
