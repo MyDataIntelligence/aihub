@@ -2,6 +2,12 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.9
+
+- New `aihub pipeline permissions`: what the identity a pipeline runs as may do (Git on its repositories and branch, the pipeline, the resources it uses); `--need` names what is missing, who can grant it (team.yaml `azureDevOps.permissionsContacts` first) and a message to copy; `permissions set` changes one permission only with `--yes` (`--dry-run` shows the call), reads back and prints the undo; ACC/PRD, and force push or bypass on a protected branch or a whole repository, are refused (#636).
+- Functional PR descriptions: branch notes reach Context without technical lines (counts, lint), such lines in the agent's own text make `pr create|update` refuse (`--as-is` stays), `pr update` names a section of an older PR that still holds them, an empty test section names the test still to run with its start command, User actions only for users of the product; the pr skill and the `aihub-pr-text` agent describe the standard (#637).
+- `aihub repos clone <name>` works outside a git repository: found by name in Azure DevOps, cloned next to the other clones, reused when already on this PC; `repos list` works outside a clone; a dry run or `--verbose` never shows the token (#639).
+
 ## 2.0.8
 
 - Answering a waiting agent from outside the chat (`aihub session answer`, the PyCharm Git bar, `aihub jobs`) works on opencode 2.4: the pending form or permission request comes from `/api/session/<id>/form|permission`, with the old location-wide routes as fallback on a 404; the permission answer is sent as `{decision}` (#631).
