@@ -18,12 +18,12 @@ interface AgentStatus {
   session: string;
   state: "working" | "waiting" | "done" | "error";
   waitingFor?: "input" | "approval";
+  /** chats of this folder that were not continued by themselves after a server restart (they waited, were left for hours, or are big) */
+  notResumed?: { session: string; reason: "question" | "idle" | "big"; line: string; at: string }[];
   question?: JobQuestion;
   error?: string;
   last?: string;
   updatedAt: string;
-  /** chats of this folder that were not continued by themselves after a server restart (they waited, were left for hours, or are big) */
-  notResumed?: { session: string; reason: "question" | "idle" | "big"; line: string; at: string }[];
   /** the subagents of this agent (opencode's subagent tool), newest first */
   children?: ChildStatus[];
 }
