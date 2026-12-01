@@ -41,6 +41,6 @@ Never read or edit the journal (`<git dir>/aihub/journal.md`). Nothing recorded 
 The CLI applies `team.yaml` (templates, target, links); never read it or ask for these. On `missing team setting`: ask that one question, run its `aihub team set`, repeat. Read the `guidelines:` files first.
 
 ## If it fails
-Show `aihub doctor`. No `team.yaml`: `aihub team setup`.
+Show `aihub doctor`. `aihub team setup` only on request.
 
 Rules: a direct command runs at once, 0 questions. Unreadable skill: `aihub <command> --help`. No closing question. Local git: your own tools. Content in the team language. Never invent ids.
