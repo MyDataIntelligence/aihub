@@ -22,6 +22,8 @@ interface AgentStatus {
   error?: string;
   last?: string;
   updatedAt: string;
+  /** chats of this folder that were not continued by themselves after a server restart (they waited, were left for hours, or are big) */
+  notResumed?: { session: string; reason: "question" | "idle" | "big"; line: string; at: string }[];
   /** the subagents of this agent (opencode's subagent tool), newest first */
   children?: ChildStatus[];
 }
@@ -77,7 +79,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const budgetLine = budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : [];
     if (!st) return void ctx.out(["no agent status for this folder", ...budgetLine].join("\n"));
     const kids = (st.children ?? []).filter((k) => k.state === "running" || k.state === "waiting");
-    const head = `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`;
+    const head = [...(st.notResumed ?? []).map((n) => `not continued after the restart (${n.session}): ${n.line}`), `${st.state}${st.question ? `: ${st.question.text}` : st.error ? `: ${st.error}` : st.last ? `: ${st.last}` : ""}`].join("\n");
     const lines = kids.map((k) => `  ${k.state} ${k.agent ?? "subagent"}${k.title ? ` - ${k.title}` : ""}${k.question ? `: ${k.question.text} (aihub session answer --session ${k.session})` : ""}`);
     return void ctx.out([kids.length ? `${head} (${kids.length} subagent${kids.length === 1 ? "" : "s"})` : head, ...lines, ...budgetLine].join("\n"));
   }
