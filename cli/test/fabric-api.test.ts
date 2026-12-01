@@ -220,14 +220,14 @@ describe("definitions (long-running operations)", () => {
   });
 
   // analysis 1-12 (b-T6): five definitions read one after the other took 120 s; several --item now go side by side
-  it("several --item: one block per item, read side by side; an unknown item is a line, not a stop", async () => {
+  it("--item A,B: one block per item, read side by side; an unknown item is a line, not a stop", async () => {
     const pl = [{ path: "pipeline-content.json", payload: Buffer.from('{"activities":[]}').toString("base64"), payloadType: "InlineBase64" }];
-    const a = await go([itemsRoute, post(/\/items\/nb-1\/getDefinition$/, { definition: { parts: defParts } }), post(/\/items\/pl-1\/getDefinition$/, { definition: { parts: pl } })], ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load", "--item", "pl_main,nope"]);
+    const a = await go([itemsRoute, post(/\/items\/nb-1\/getDefinition$/, { definition: { parts: defParts } }), post(/\/items\/pl-1\/getDefinition$/, { definition: { parts: pl } })], ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load,pl_main,nope"]);
     expect(a.code).toBe(0);
     expect(a.out).toContain("nb_load: 2 definition part(s)\n  notebook-content.py (16 bytes)");
     expect(a.out).toContain("pl_main: 1 definition part(s)\n  pipeline-content.json (17 bytes)");
     expect(a.out).toMatch(/nope: .+/);
-    const b = await go([itemsRoute, post(/\/items\/nb-1\/getDefinition$/, { definition: { parts: defParts } }), post(/\/items\/pl-1\/getDefinition$/, { definition: { parts: pl } })], ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load", "--item", "pl_main", "--part", "content.json"]);
+    const b = await go([itemsRoute, post(/\/items\/nb-1\/getDefinition$/, { definition: { parts: defParts } }), post(/\/items\/pl-1\/getDefinition$/, { definition: { parts: pl } })], ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load,pl_main", "--part", "content.json"]);
     expect(b.out).toContain('pipeline-content.json of pl_main:\n{"activities":[]}');
     expect(b.out).toContain("nb_load: no part 'content.json'; its parts: notebook-content.py, .platform");
   });

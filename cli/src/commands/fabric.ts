@@ -715,7 +715,7 @@ export async function mapLimit<T, R>(list: readonly T[], limit: number, fn: (x: 
   return out;
 }
 
-/** Several `--item`: their definitions side by side (at most 4 at once), one block per item; one that fails is a line, not a stop. */
+/** Several items (`--item A,B`): their definitions side by side (at most 4 at once), one block per item; one that fails is a line, not a stop. */
 async function itemDefinitions(s: Setup, names: string[]): Promise<void> {
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, false);
@@ -753,7 +753,9 @@ async function itemDefinitions(s: Setup, names: string[]): Promise<void> {
 }
 
 async function itemDefinition(s: Setup): Promise<void> {
-  const names = ((s.v.item as string[] | undefined) ?? []).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
+  // --item A,B (and a repeated --item where the options allow it)
+  const raw = s.v.item as string | string[] | undefined;
+  const names = (Array.isArray(raw) ? raw : raw ? [raw] : []).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
   if (names.length > 1) return itemDefinitions(s, [...new Set(names)]);
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, false);
