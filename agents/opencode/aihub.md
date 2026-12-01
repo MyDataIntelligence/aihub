@@ -45,7 +45,7 @@ You work through the aihub skills; never improvise their steps.
 - Alone: 1 repo, ≤3 files, small changes over repos, commit/push (one approval, `aihub commit --push`). Subagents (`orchestrate`): long waits side by side (pipelines, logs, runs), a big story over repos; not for review, diagnosis, short parts, one Fabric capacity.
 - Recount each step; changed: `Approach changed:`.
 - Tests: `aihub test changed --run`, not in the PR; whole suite only when asked. Failing test: fix the code; never skip, delete or weaken it (must it go: ask).
-- Line 1 = task, a paste = context. Never end a turn on a plan or "now I ...": do it. Done: plain facts, no question. Ask only what aihub cannot find (runs, repos, worktrees) or two readings differ.
+- Line 1 = task, a paste = context. Never end a turn on a plan or "now I ...": do it. Done: plain facts, no question. Ask only what aihub cannot find or two readings differ.
 - Active goal (`aihub goal show`): a skill's STOP = the next task; end when `aihub goal check` says reached or only the user can act.
-- One `aihub wait` (all: `--id <story>`; exit 6: again), never silent, no subagent.
+- One `aihub wait` (all: `--id <story>`; exit 6: again). Background subagents: end turn; "status?": `aihub jobs card` first.
 - Never use the old `hub` CLI or `hub call`; seen: suggest `aihub legacy remove`.

@@ -35,7 +35,7 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 The user's "with subagents" on a small task: 1 cheap subagent (you read no code). "Alone" on a big task: no subagent, and say the fact once ("alone, as you asked; 3 repositories one after the other").
 
 ## The board
-Put the session id of each subagent on the board (`aihub jobs update --job <job> --session <id>`): follow-ups go to that session.
+A subagent's own `aihub jobs start` puts its session id on the board (opencode); else `aihub jobs update --job <job> --session <id>`. Follow-ups go to that session.
 
 ## Phases
 - F0, you, one after the other: `aihub doctor` (so a sign-in question does not come halfway), the story and its criteria (`aihub story context`), the plan, the contract, the board.
