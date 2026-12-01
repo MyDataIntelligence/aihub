@@ -1,11 +1,15 @@
 import { countsOf, localRuns, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
 import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync } from "./proc.js";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { basename, extname, join, resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, mergeBase, originDefaultBranch, repoRoot } from "./git.js";
+import { ARTIFACT_EXCLUDES } from "./gitx.js";
 import { targetFor } from "./baseBranch.js";
 import { repoNameOf } from "./branch.js";
 import { anyGlob } from "./glob.js";
@@ -162,6 +166,8 @@ export interface TestChangedOpts {
   json?: boolean;
   /** the acceptance criterion this run proves (kept with the run for the criteria table) */
   criterion?: number;
+  /** also run a selection of more than half of the suite (the user asked for it) */
+  all?: boolean;
 }
 
 /** The branch this work targets and its merge base: --base, the team's default target for the repository, origin's default branch. */
@@ -171,6 +177,11 @@ export interface TestChangedOpts {
  * call, never a stop: "N commits of origin/<other>; the base looks like <other>". Silent for 3 commits or fewer.
  */
 export function foreignCommits(root: string, base: string, branch: string, target: string): string | undefined {
+  return foreignBase(root, base, branch, target)?.note;
+}
+
+/** foreignCommits with the facts: the other branch and the last commit this branch shares with it (the base of this work). */
+export function foreignBase(root: string, base: string, branch: string, target: string): { note: string; other: string; shared: string } | undefined {
   const count = Number(git(root, ["rev-list", "--count", `${base}..HEAD`], { allowFail: true }).trim()) || 0;
   if (count <= 3) return undefined;
   const oldest = git(root, ["rev-list", "--reverse", `${base}..HEAD`], { allowFail: true }).split("\n")[0]?.trim();
@@ -185,7 +196,97 @@ export function foreignCommits(root: string, base: string, branch: string, targe
   const n = shared ? Number(git(root, ["rev-list", "--count", `${base}..${shared}`], { allowFail: true }).trim()) || 0 : 0;
   if (!n) return undefined;
   const name = other.replace(/^origin\//, "");
-  return `note: ${n} of the ${count} commits on this branch come from ${other}, not from this work; the base looks like ${name} instead of ${target}. Only this work: a new branch from ${target} (aihub worktree open --repos <repo> --branch <new branch> --from ${target}) and cherry-pick your own commits`;
+  return { other, shared, note: `note: ${n} of the ${count} commits on this branch come from ${other}, not from this work; the base looks like ${name} instead of ${target}. Only this work: a new branch from ${target} (aihub worktree open --repos <repo> --branch <new branch> --from ${target}) and cherry-pick your own commits` };
+}
+
+/**
+ * The git tree of the work as it is now (committed, staged, unstaged and new files; build output left out like aihub commit
+ * does): a copy of the index takes the changes, so only changed files are hashed. Equal trees mean equal work. "" on error.
+ */
+export function workTree(root: string): string {
+  // unique per call: test workers share one process id and can start in the same millisecond
+  const idx = join(tmpdir(), `aihub-tree-${process.pid}-${randomUUID()}.idx`);
+  try {
+    const real = resolve(root, git(root, ["rev-parse", "--git-path", "index"], { allowFail: true }).trim() || ".git/index");
+    if (existsSync(real)) {
+      copyFileSync(real, idx);
+      // keep the index time: git re-reads a file changed in the same second as the index only when it can compare the two
+      const st = statSync(real);
+      utimesSync(idx, st.atime, st.mtime);
+    }
+    const env = { ...process.env, GIT_INDEX_FILE: idx };
+    const g = (args: string[]) => spawnSync("git", args, { cwd: root, env, encoding: "utf8" });
+    if (!existsSync(idx) && g(["read-tree", "HEAD"]).status !== 0) return "";
+    if (g(["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]).status !== 0) return "";
+    const r = g(["write-tree"]);
+    return r.status === 0 ? r.stdout.trim() : "";
+  } catch {
+    return "";
+  } finally {
+    rmSync(idx, { force: true });
+  }
+}
+
+/** Hook ids (pre-commit framework, `.pre-commit-config.yaml`) that run tests on push. */
+export function testHooksOnPush(root: string): string[] {
+  const text = readSome(root, ".pre-commit-config.yaml");
+  if (!text) return [];
+  try {
+    type Hook = { id?: string; name?: string; entry?: string; stages?: string[] };
+    const cfg = (parseYaml(text) ?? {}) as { default_stages?: string[]; repos?: { hooks?: Hook[] }[] };
+    const onPush = (s?: string[]) => !!s?.some((x) => x === "pre-push" || x === "push");
+    return (cfg.repos ?? [])
+      .flatMap((r) => r.hooks ?? [])
+      // a hook without stages runs on every installed hook type (pre-commit's default), the push too
+      .filter((h) => h.id && (h.stages ? onPush(h.stages) : !cfg.default_stages || onPush(cfg.default_stages)) && TEST_RUNNER.test(`${h.id} ${h.name ?? ""} ${h.entry ?? ""}`))
+      .map((h) => h.id!);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The test hooks of the push that may be skipped: `aihub test changed --run` passed on exactly the tree being pushed (HEAD),
+ * so nothing changed since. The pipeline still runs everything.
+ */
+export function pushTestsAlreadyGreen(root: string, branch: string): { ids: string[]; at: string } | undefined {
+  const ids = testHooksOnPush(root);
+  if (!ids.length || !branch) return undefined;
+  const tree = git(root, ["rev-parse", "HEAD^{tree}"], { allowFail: true }).trim();
+  const run = tree ? localRuns(root, branch).filter((r) => r.exit === 0 && r.tree === tree).pop() : undefined;
+  return run ? { ids, at: run.at } : undefined;
+}
+
+/**
+ * Before a push whose hook runs tests (pre-commit framework): aihub runs only the tests of the changed files itself, then the
+ * push skips just those test hooks (SKIP); lint, secrets and format hooks still run. The whole suite runs in CI.
+ * undefined: no such hook, the push goes as it is. Throws (AihubError "tests failed ...") when the tests of the changed files fail.
+ */
+export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: (cmd: string, cwd: string) => number | { code: number; output: string } = defaultRunner): { ids: string[]; line: string } | undefined {
+  const ids = testHooksOnPush(root);
+  if (!ids.length) return undefined;
+  const skipped = `push hook tests skipped (${ids.join(", ")}), the other hooks run; the whole suite runs in CI`;
+  const green = pushTestsAlreadyGreen(root, branch);
+  if (green) return { ids, line: `before the push: the tests of the changed files passed already on this work (${green.at.slice(11, 16)} UTC); ${skipped}` };
+  const r = JSON.parse(testChanged({ ...ctx, cwd: root }, { run: true, json: true }, runner)) as { tests: { file: string }[]; runs?: LocalRun[]; tooBroad?: boolean; skipped?: string };
+  const what = r.runs?.length
+    ? `${r.tests.length} test file(s) of the changed files passed (${r.runs.map((x) => outcomeOf(x, false)).join("; ")})`
+    : r.skipped
+      ? `the tests of the changed files passed already (${r.skipped})`
+      : r.tooBroad
+        ? "the changed files touch more than half of the suite: not run here"
+        : "no test belongs to the changed files";
+  return { ids, line: `before the push: ${what}; ${skipped}` };
+}
+
+/** A plain pre-push hook script (not the pre-commit framework) that starts a test runner: its path, or undefined. */
+export function testsInPushScript(root: string): string | undefined {
+  const hooks = git(root, ["rev-parse", "--git-path", "hooks"], { allowFail: true }).trim();
+  for (const f of [hooks ? join(resolve(root, hooks), "pre-push") : "", join(root, ".husky", "pre-push")].filter(Boolean)) {
+    const text = readSome("", f);
+    if (text && !/pre-commit/.test(text) && TEST_RUNNER.test(text)) return f;
+  }
+  return undefined;
 }
 
 export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target: string; base: string; team: ReturnType<typeof loadTeam> } {
@@ -206,8 +307,11 @@ export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target:
 
 export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string) => number | { code: number; output: string } = defaultRunner): string {
   const root = repoRoot(ctx.cwd);
-  const { target, base, team } = resolveBase(ctx, root, o.base);
+  const { target, base: mergeBaseSha, team } = resolveBase(ctx, root, o.base);
   const cfg = ((team as { tests?: TestsConfig }).tests ?? {}) as TestsConfig;
+  // a branch that carries another feature's commits: only this work's own changes choose the tests (--base: as given)
+  const foreign = foreignBase(root, mergeBaseSha, git(root, ["branch", "--show-current"], { allowFail: true }).trim(), target);
+  const base = foreign && !o.base ? foreign.shared : mergeBaseSha;
   const changed = changedFiles(root, base);
   const all = git(root, ["ls-files", "--cached", "--others", "--exclude-standard"], { allowFail: true })
     .split("\n")
@@ -219,9 +323,9 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
 
   const lines: string[] = [];
   if (!o.json) {
-    lines.push(`changed vs ${target} (merge base ${result.base}): ${changed.length} file(s)`);
-    const foreign = foreignCommits(root, base, git(root, ["branch", "--show-current"], { allowFail: true }).trim(), target);
-    if (foreign) lines.push(foreign);
+    lines.push(`changed vs ${target} (merge base ${mergeBaseSha.slice(0, 7)}): ${changed.length} file(s)`);
+    if (foreign) lines.push(foreign.note);
+    if (foreign && !o.base) lines.push(`tests chosen for this work only: the ${changed.length} file(s) changed since ${foreign.other} (all of the branch: --base ${target})`);
     if (plan.tests.length) {
       lines.push(`tests to run (${plan.tests.length}):`, ...plan.tests.map((t) => `  ${t.file}  (for ${t.for.join(", ")})`));
       lines.push(...plan.commands.map((c) => `command: ${c}`));
@@ -233,7 +337,11 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     }
     if (plan.unmapped.length) lines.push(`no test found for: ${plan.unmapped.join(", ")} (add tests.map in team.yaml, or write the test)`);
   }
-  const runnable = [...plan.commands, ...dbt.filter((d) => d.command && !d.needsWorkspace).map((d) => d.command!)];
+  // more than half of the suite is the pipeline's job, not a local check; only when the user asks (--all)
+  const suite = all.filter(isTest).length;
+  const tooBroad = suite >= 20 && plan.tests.length * 2 > suite && !o.all;
+  if (tooBroad && !o.json) lines.push(`not run: ${plan.tests.length} of the ${suite} test files (more than half of the suite) belong to these changes; the pipeline runs them. Only when the user asks: --all`);
+  const runnable = [...(tooBroad ? [] : plan.commands), ...dbt.filter((d) => d.command && !d.needsWorkspace).map((d) => d.command!)];
   // the whole suite only where team.yaml asks for it (tests.wholeSuite.beforePrTo), once per commit
   const whole = cfg.wholeSuite?.command && (cfg.wholeSuite.beforePrTo ?? []).some((b) => b.toLowerCase() === target.toLowerCase()) ? cfg.wholeSuite.command : undefined;
   if (whole) {
@@ -259,7 +367,20 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       }
     }
   }
+  // the same work (git tree) passed these tests already: not again
+  const tree = o.run && runnable.length ? workTree(root) : "";
+  if (tree) {
+    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
+    const green = branch ? localRuns(root, branch).filter((r) => r.exit === 0 && r.tree === tree) : [];
+    if (runnable.every((c) => green.some((r) => r.command === c))) {
+      if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "nothing changed since the tests passed" });
+      lines.push(`not run again: nothing changed since these tests passed (${green[green.length - 1].at.slice(11, 16)} UTC)`);
+      return lines.join("\n");
+    }
+  }
   if (o.run && runnable.length) {
+    // the plan first (how many tests, which command), then the run: a long run is no silent wait
+    if (!o.json) for (const l of lines.splice(0)) ctx.out(l);
     // each outcome is kept on this PC (lib/localTests.ts) for aihub itself (tests.wholeSuite once per commit); never in the PR
     const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
     const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
@@ -269,7 +390,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       const r = runner(c, root);
       const code = typeof r === "number" ? r : r.code;
       const output = typeof r === "number" ? "" : r.output;
-      const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}) };
+      const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}) };
       runs.push(run);
       if (branch) recordLocalRun(root, run);
       if (code !== 0) {
@@ -283,7 +404,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const off = switchedOffIn(root, { base });
   const offNote = switchedOffNote(off);
   if (offNote && !o.json) lines.push(offNote);
-  return o.json ? JSON.stringify({ ...result, ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}), ...(off.length ? { switchedOff: off } : {}) }) : lines.join("\n");
+  return o.json ? JSON.stringify({ ...result, ...(tooBroad ? { tooBroad: true } : {}), ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}), ...(off.length ? { switchedOff: off } : {}) }) : lines.join("\n");
 }
 
 /** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */

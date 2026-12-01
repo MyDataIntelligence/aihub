@@ -148,6 +148,11 @@ const OPENCODE_RESERVED = 20_000;
 const OPENCODE_OUTPUT_CAP = 32_000;
 /** With GitHub Copilot: the cheap and the strong model the team uses. */
 export const COPILOT_COMPACT_MODELS = ["github-copilot/gpt-6-luna", "github-copilot/gpt-6.1-terra"];
+/**
+ * The window and output of those two (models.dev), for when neither models.json nor the opencode service knows them: without
+ * a window no limit could be set, and their chats grew to 500K and more.
+ */
+const COPILOT_COMPACT_LIMIT: Limit = { context: 1_050_000, output: 128_000 };
 
 interface Limit {
   context: number;
@@ -157,7 +162,7 @@ interface Limit {
 
 export interface CompactionRow {
   model: string;
-  /** set: aihub's limit is in place; own: the user's own limit stays; missing: not yet; small: the window leaves no room; unknown: not in opencode's model list */
+  /** set: aihub's limit is in place; own: the user's own limit stays; missing: not yet; small: the window leaves no room; unknown: not in opencode's model list, so no limit can be set */
   state: "set" | "own" | "missing" | "small" | "unknown";
   limit?: Limit;
 }
@@ -182,30 +187,51 @@ export function catalogFromModelList(text: string): Catalog {
 
 let askedModelList: string | undefined;
 
-/** opencode 2.4 and later keep their model list in the background service, not in models.json: asked once. */
+/**
+ * opencode 2.4 and later keep their model list in the background service, not in models.json: asked once. A service that this
+ * call itself just started answers with an empty list for a second or two (seen on 2.4.2), so an empty answer is asked again,
+ * at most 3 times.
+ */
 function serviceModelList(env: NodeJS.ProcessEnv): string {
   if (env.AIHUB_OPENCODE_MODEL_LIST !== undefined) return env.AIHUB_OPENCODE_MODEL_LIST; // tests, overrides ("" = none)
   if (env.AIHUB_OPENCODE_VERSION !== undefined) return ""; // a given version (tests): opencode itself is not asked
   if (askedModelList === undefined) {
-    const r = spawnSync("opencode", ["api", "GET", "/api/model"], { encoding: "utf8", timeout: 20_000, shell: process.platform === "win32", env });
-    askedModelList = r.status === 0 ? String(r.stdout ?? "") : "";
+    askedModelList = "";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = spawnSync("opencode", ["api", "GET", "/api/model"], { encoding: "utf8", timeout: 20_000, shell: process.platform === "win32", env });
+      if (r.status !== 0) break;
+      askedModelList = String(r.stdout ?? "");
+      if (Object.keys(catalogFromModelList(askedModelList)).length) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+    }
   }
   return askedModelList;
 }
 
+const limitIn = (cat: Catalog, model: string): Limit | undefined => {
+  const [provider, ...rest] = model.split("/");
+  return cat[provider]?.models?.[rest.join("/")]?.limit;
+};
+
 /**
  * opencode's model list: the window and output of each provider's models. opencode 1.x and the 2.0 preview cache models.dev in
  * models.json; opencode 2.4 and later do not write that file, so then the running service is asked (`opencode api GET /api/model`).
+ * A models.json an older opencode left behind may not know the models of today: when one of the `wanted` models is not in it,
+ * the service is asked as well, and its answer wins.
  */
-function catalog(env: NodeJS.ProcessEnv): Catalog {
+function catalog(env: NodeJS.ProcessEnv, wanted: string[]): Catalog {
   const base = env.XDG_CACHE_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".cache");
+  let cached: Catalog = {};
   try {
-    const cached = JSON.parse(readFileSync(join(base, "opencode", "models.json"), "utf8")) as Catalog;
-    if (Object.keys(cached).length) return cached;
+    cached = JSON.parse(readFileSync(join(base, "opencode", "models.json"), "utf8")) as Catalog;
   } catch {
     /* no models.json: opencode 2.4 and later */
   }
-  return catalogFromModelList(serviceModelList(env));
+  if (Object.keys(cached).length && wanted.every((m) => limitIn(cached, m))) return cached;
+  const live = catalogFromModelList(serviceModelList(env));
+  const out: Catalog = { ...cached };
+  for (const [provider, p] of Object.entries(live)) out[provider] = { ...out[provider], models: { ...out[provider]?.models, ...p.models } };
+  return out;
 }
 
 /** The models to compact at ~150K: the given ones and the chat's model; with GitHub Copilot among them also Luna and Terra. */
@@ -223,14 +249,15 @@ export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefi
   const raw = readConfig(file);
   const cfg = raw === "unreadable" ? undefined : raw;
   const reserved = typeof (cfg?.compaction as Json | undefined)?.reserved === "number" ? ((cfg!.compaction as Json).reserved as number) : OPENCODE_RESERVED;
-  const cat = catalog(env);
-  const rows = compactionModels(cfg, models).map((model): CompactionRow => {
+  const wanted = compactionModels(cfg, models);
+  const cat = catalog(env, wanted);
+  const rows = wanted.map((model): CompactionRow => {
     const [provider, ...rest] = model.split("/");
     const id = rest.join("/");
     const own = (modelEntry(cfg, provider, id)?.limit as Limit | undefined) ?? undefined;
     // set by aihub before: also without opencode's model list at hand
     if (own && own.input === COMPACT_AT_TOKENS + reserved) return { model, state: "set", limit: own };
-    const known = cat[provider]?.models?.[id]?.limit;
+    const known = limitIn(cat, model) ?? (COPILOT_COMPACT_MODELS.includes(model) ? COPILOT_COMPACT_LIMIT : undefined);
     if (!known || !(known.context > 0) || !(known.output > 0)) return { model, state: "unknown" };
     const want: Limit = { context: known.context, input: COMPACT_AT_TOKENS + reserved, output: known.output };
     if (own) return { model, state: "own", limit: own };

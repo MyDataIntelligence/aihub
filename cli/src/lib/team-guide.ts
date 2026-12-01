@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isMap, isNode, isSeq, parse, parseDocument, type Document } from "yaml";
 import type { Ctx } from "./context.js";
+import { DEFAULT_ALLOWED_PREFIXES } from "./branchPrefix.js";
 import { AihubError } from "./errors.js";
 import { packRoot } from "./pack.js";
 import { requiredPaths, validateTeam } from "./schema.js";
@@ -121,13 +122,16 @@ export function questions(eff: Effective[], max = 5): Question[] {
     if (!spec?.ask) continue;
     const unsure = (e.source === "detected" && e.confidence === "guess") || (e.source === "default" && spec.askWhenUnknown);
     if (!unsure) continue;
-    const choices = [...new Set([show(e.value), ...(e.choices?.length ? e.choices : spec.choices ?? [])])]; // the proposed value first
+    let choices = [...new Set([show(e.value), ...(e.choices?.length ? e.choices : spec.choices ?? [])])]; // the proposed value first
+    // a story branch pattern takes only the allowed prefixes (feature/, hotfix/, release/): "f/{storyId}-{slug}" is not offered
+    if (e.key === "branches.feature") choices = [...new Set([...choices.filter((c) => DEFAULT_ALLOWED_PREFIXES.some((x) => c.startsWith(x))), String(spec.default)])];
     out.push({ key: e.key, text: spec.ask, choices, command: `aihub team set ${e.key} ${quote(choices[0])}` });
   }
   return out.slice(0, max);
 }
 
-const quote = (v: string) => (/^[\w./*{}-]+$/.test(v) ? v : `"${v.replace(/"/g, '\\"')}"`);
+// quoted unless plain: PowerShell reads {storyId} as a script block, bash expands * and $; single quotes keep both literal
+const quote = (v: string) => (/^[\w./-]+$/.test(v) ? v : v.includes("'") ? `"${v.replace(/"/g, '\\"')}"` : `'${v}'`);
 
 /**
  * The one helper commands use for a team setting: team.yaml, else a SURE detection (used silently), else the default

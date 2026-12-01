@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { browseOf, BrowseError, errorJson } from "../lib/browse/core.js";
+import { browseOf, BrowseError, errorJson, type Browse } from "../lib/browse/core.js";
 import { readText } from "../lib/browse/push.js";
 
 export const WIKI_UPDATE_USAGE = `usage: aihub wiki update <sub> [--org O]   (always JSON; a failure is {"error":{"kind","message"}} and exit 1)
@@ -72,10 +72,14 @@ async function answer(sub: string, v: V, ctx: Ctx): Promise<unknown> {
         }
       }
       const pf = str(v, "prompt-file");
-      return u.updateStart(b, { project: need(v, "project"), wiki: need(v, "wiki"), pages: many(v, "path"), sources: u.parseSources(sources), prompt: pf ? readText(pf) : undefined });
+      const l = await linkPaths(b, many(v, "path"), str(v, "project"), str(v, "wiki"));
+      return u.updateStart(b, { project: need({ project: l.project }, "project"), wiki: need({ wiki: l.wiki }, "wiki"), pages: l.paths, sources: u.parseSources(sources), prompt: pf ? readText(pf) : undefined });
     }
-    case "read":
-      return u.updateRead(b, id!, need({ path: many(v, "path")[0] }, "path"));
+    case "read": {
+      const m = u.readUpdate(ctx.env, id!).meta;
+      const l = await linkPaths(b, [need({ path: many(v, "path")[0] }, "path")], m.project, m.wikiId);
+      return u.updateRead(b, id!, l.paths[0]);
+    }
     case "write":
       return u.updateWrite(ctx.env, id!, need({ path: many(v, "path")[0] }, "path"), readText(need(v, "content-file")));
     case "apply": {
@@ -84,4 +88,26 @@ async function answer(sub: string, v: V, ctx: Ctx): Promise<unknown> {
     }
   }
   throw new AihubError(WIKI_UPDATE_USAGE);
+}
+
+/** A page given as its browser link (`.../_wiki/wikis/<wiki>/<page id>/<title>`) becomes its path; the link also names the project and the wiki. */
+async function linkPaths(b: Browse, paths: string[], project?: string, wiki?: string): Promise<{ project?: string; wiki?: string; paths: string[] }> {
+  const { parseWikiLink, pagePathOfId } = await import("../lib/wiki.js");
+  let p = project;
+  let w = wiki;
+  const out: string[] = [];
+  for (const x of paths) {
+    const link = parseWikiLink(x);
+    if (!link) {
+      out.push(x);
+      continue;
+    }
+    p ??= link.project;
+    w ??= link.wiki;
+    const name = link.wiki ?? w;
+    if (link.pageId !== undefined && name) out.push(await pagePathOfId(b.client.forProject(link.project), name, link.pageId));
+    else if (link.path) out.push(link.path);
+    else throw new BrowseError("badInput", "the link names no page: pass the page's own link, or --path /Parent/Page");
+  }
+  return { project: p, wiki: w, paths: out };
 }

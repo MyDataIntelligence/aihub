@@ -217,7 +217,7 @@ export function updateTaskText(meta: UpdateMeta, o: { template: string | null })
     "",
     "## Fixed limits",
     "",
-    "- Do not publish: never run `aihub wiki update apply`, `aihub wiki browse publish`, `create` or `move`. The user reviews the diff and publishes each page.",
+    "- Publish: when the user asked to put or update this on the wiki, show the diff once, then publish at once with `aihub wiki update apply --id " + id + "` (no second question). Otherwise show the diff and publish on the user's go. Never `aihub wiki browse publish`, `create`, `move` or a delete.",
     `- Only wiki ${meta.wiki}; never write to a repository, never commit, push or run git.`,
     "- No secrets (keys, passwords, tokens) in a page.",
     "",
@@ -255,6 +255,7 @@ export function parseSources(raw: unknown): WikiSource[] {
   return raw.map((s, i) => {
     const x = s as Partial<WikiSource>;
     if (typeof x?.project !== "string" || !x.project.trim() || typeof x.repo !== "string" || !x.repo.trim()) throw new BrowseError("badInput", `source ${i + 1} needs a project and a repo`);
+    if (x.local !== undefined && typeof x.local !== "string") throw new BrowseError("badInput", `source ${i + 1}: "local" is the folder of the clone on this PC (a path such as C:/repos/${x.repo}), not ${JSON.stringify(x.local)}`);
     return { project: x.project, repo: x.repo, ...(x.path ? { path: x.path.startsWith("/") ? x.path : `/${x.path}` } : {}), ...(x.ref ? { ref: x.ref } : {}), ...(x.local ? { local: x.local } : {}) };
   });
 }
@@ -291,7 +292,7 @@ export async function updateStart(b: Browse, o: { project: string; wiki: string;
     template: template !== null,
     taskFile,
     // relative to the workspace (the agent starts there): no path, no quote, so it survives every shell
-    agentPrompt: "Read TASK.md and update the wiki pages under ./pages as it describes. Do not publish.",
+    agentPrompt: "Read TASK.md and update the wiki pages under ./pages as it describes; publish only as TASK.md says.",
   };
 }
 

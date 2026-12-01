@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { commands, main } from "../src/router.js";
@@ -93,6 +93,32 @@ describe("worktree set: --all-repos", () => {
     expect(r.errs).toContain("failed in repo-b");
     expect(sh(s.a, ["log", "-1", "--format=%s"])).toContain("both");
     expect(r.out).toMatch(/repo-b .*failed:/);
+  });
+
+  it("a hook failure is shown in full under the table (the check, its lines, the choices), not cut off", async () => {
+    const s = makeSet();
+    write(s.a, "a.txt", "1\n");
+    write(s.b, "b.txt", "2\n");
+    const hooks = resolve(s.b, sh(s.b, ["rev-parse", "--git-path", "hooks"]));
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\necho 'src/b.py:1:1: E501 line too long, and a long explanation that a table cell of one hundred and ten characters would cut off' >&2\nexit 1\n");
+    chmodSync(join(hooks, "pre-commit"), 0o755);
+    const r = await run(s.a, ["commit", "--all-repos", "--type", "feat", "--subject", "both"]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("would cut off");
+    expect(r.out).toContain("skip all hooks this once:");
+  });
+
+  it("--all-repos in a set with one repository prints what the command says itself, in full", async () => {
+    const s = makeSet();
+    const one = JSON.parse(readFileSync(join(s.folder, ".aihub-set.json"), "utf8"));
+    one.repos = one.repos.slice(0, 1);
+    writeFileSync(join(s.folder, ".aihub-set.json"), JSON.stringify(one));
+    write(s.a, "a.txt", "1\n");
+    const r = await run(s.a, ["commit", "--all-repos", "--type", "feat", "--subject", "only a"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^committed \w+ on feature\/5-set-demo/m);
+    expect(r.out).not.toContain("--all-repos (set story-5)");
   });
 
   it("--all-repos outside a set and without sibling checkouts on the same branch explains itself", async () => {
