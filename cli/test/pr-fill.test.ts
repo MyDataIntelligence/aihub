@@ -72,6 +72,7 @@ describe("suggested values", () => {
 
   it("summary from the PR summary, user actions None for a technical change, only allowed values", () => {
     expect(suggest(field("Release summary"), facts())!.value).toBe("De export maakt nu een bestand per dag.");
+    expect(suggest(field("Impact"), facts())).toMatchObject({ value: "Zo vindt de gebruiker een dag sneller terug.", why: "the second sentence of the PR summary" });
     expect(suggest(field("Required user actions"), facts({ files: ["azure-pipelines.yml"] }))).toMatchObject({ value: "None", why: expect.stringContaining("only CI") });
     expect(suggest(field("Required user actions"), facts())!.value).toBe("None");
   });
@@ -153,6 +154,7 @@ describe("aihub pr create / template / fill", { timeout: 60_000 }, () => {
   const prRoutes = (patched: any[], requeued: string[], evals: any[] = []): Route[] => [
     { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing(EMPTY) }) },
     { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+    { match: /repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },
     { match: /policy\/evaluations\?/, respond: () => ({ body: { value: evals } }) },
     { method: "PATCH", match: /policy\/evaluations\/ev-1/, respond: () => (requeued.push("ev-1"), { body: {} }) },
   ];
@@ -193,7 +195,8 @@ describe("aihub pr create / template / fill", { timeout: 60_000 }, () => {
     const { ctx, lines } = ctxFor(dir, fakeFetch(prRoutes(patched, [])).fn);
     expect(await main(["pr", "fill", "--pr", "42", "--dry-run"], ctx, commands)).toBe(0);
     expect(patched).toEqual([]);
-    expect(lines.join("\n")).toContain("dry-run: PR !42");
+    expect(lines.join("\n")).toContain("Change type: (empty) -> feature");
+    expect(lines.join("\n")).toContain("nothing was changed");
     const { ctx: c2, errs } = ctxFor(dir, fakeFetch(prRoutes(patched, [])).fn);
     expect(await main(["pr", "fill", "--pr", "42", "--set", "Change type=chore"], c2, commands)).not.toBe(0);
     expect(errs.join("\n")).toContain("not allowed for Change type");

@@ -232,7 +232,7 @@ const isDocFile = (f: string) => /\.(md|mdx|rst|txt|adoc)$/i.test(f) || /^docs?\
 const kindOfField = (name: string): "type" | "summary" | "impact" | "actions" | "story" | undefined => {
   const n = name.toLowerCase();
   if (/(change|wijziging|release)\s*-?\s*(type|soort|categor)|^(type|soort|categor(y|ie))\b|wijzigingstype|type\s+(of\s+)?(change|wijziging)/.test(n)) return "type";
-  if (userActionValues(`- ${name}: x`).length) return "actions";
+  if (userActionValues(`## x\n- ${name}: x`).length) return "actions";
   if (/(summary|samenvatting|release ?notes?|omschrijving|description|beschrijving)/.test(n)) return "summary";
   if (/(impact|gedrag|behaviou?r|effect|gevolg)/.test(n)) return "impact";
   if (/(work ?item|werk ?item|story|ticket|issue)/.test(n)) return "story";
@@ -240,12 +240,15 @@ const kindOfField = (name: string): "type" | "summary" | "impact" | "actions" | 
 };
 
 /** The first sentence of the PR's summary (its first prose section that is no code section and no field block). */
-function summarySentence(description: string, skip: string[]): string | undefined {
+function summarySentence(description: string, skip: string[], second = false): string | undefined {
   for (const s of parseSections(description).sections) {
     if (codeKindOf(s.heading) || skip.some((h) => headingsMatch(h, s.heading))) continue;
     const text = stripComments(s.body).split(LAST_MARK).join("").replace(/^\s*[-*+]\s+/gm, "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
     if (!text || isNothing(text) || /^(not run yet|nog niet uitgevoerd)/i.test(text) || text.includes("|")) continue;
-    return firstSentence(text);
+    const first = firstSentence(text);
+    // the second sentence usually says what it means for the user ("Support finds ... without ..."): the impact
+    if (second) return text.slice(first.length).trim() ? firstSentence(text.slice(first.length).trim()) : undefined;
+    return first;
   }
   return undefined;
 }
@@ -326,6 +329,8 @@ export function suggest(field: FieldSpec, facts: Facts, skipSections: string[] =
     const own = parseSections(facts.description).sections.find((s) => /impact|gedrag|behaviou?r|wat verandert|what changes|gevolgen/i.test(s.heading) && !skipSections.some((h) => headingsMatch(h, s.heading)));
     const t = own ? stripComments(own.body).replace(/\s+/g, " ").trim() : "";
     if (t && !isNothing(t, facts.emptyText)) return { value: firstSentence(t), why: `from the PR's ${own!.heading}`, alternatives: [] };
+    const two = summarySentence(facts.description, skipSections, true);
+    if (two) return { value: two, why: "the second sentence of the PR summary", alternatives: [] };
     const s = summarySentence(facts.description, skipSections) ?? (facts.storyTitle ? sentence(facts.storyTitle) : undefined);
     return s ? { value: s, why: "the PR summary (no separate impact text): check it says what users notice", alternatives: [] } : undefined;
   }
