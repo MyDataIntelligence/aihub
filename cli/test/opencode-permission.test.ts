@@ -195,7 +195,7 @@ describe("a models.json an older opencode left behind (chats grew to 700K while 
     expect(models["gpt-6.2-sol"].limit).toEqual(want);
     expect(models["gpt-6-luna"].limit).toEqual(want);
     expect(models["gpt-6.1-terra"].limit).toEqual(want); // in neither list: the team's model has a known window
-    expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: summarised at about 150K tokens: github-copilot\/gpt-6.2-sol, github-copilot\/gpt-6-luna, github-copilot\/gpt-6.1-terra$/m);
+    expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: summarised at about 150K tokens: github-copilot\/gpt-6-luna, github-copilot\/gpt-6.2-sol, github-copilot\/gpt-6.1-terra$/m);
 
     // the service does not answer: the chat's model stays unknown, and doctor does not call that OK
     const u = staleHome("github-copilot/gpt-6.2-sol");
