@@ -27,7 +27,7 @@ import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes, type Note }
 import { loadTeam, readUtf8 } from "./team.js";
 import { prTitle } from "./prTitle.js";
 import { checkActionSections } from "./prActions.js";
-import { checkNoise, isNoisyLine, noisyLines } from "./prNoise.js";
+import { checkNoise, isNoisyLine, noisyLines, shellSafeText } from "./prNoise.js";
 import { notRunLine, pendingFunctionalTest, pendingHint } from "./prPendingTest.js";
 import { devOnlyUserActions } from "./prUserActions.js";
 import { describePr } from "./prDescription.js";
@@ -104,6 +104,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     const first = tplHeadings[0];
     given = first ? `## ${first}\n${o.summaryText.trim()}\n\n${given}` : `${o.summaryText.trim()}\n\n${given}`;
   }
+  given = shellSafeText(given, "created", o.asIs);
   const body = weaveNotes(given, tplHeadings, notes);
   // an empty test section names the functional test this branch still needs (Robot suite, integration pipeline, the story)
   const nlTeam = teamLanguage(team, tpl?.content) === "nl";
@@ -313,11 +314,13 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   // the team's own heading for a section of the same kind ("Functionele tests" -> the template's "Testen"), else the heading itself
   const teamHeading = (h: string) => knownHeadings.find((k) => headingsMatch(k, h)) ?? (resultKindOf(h) ? knownHeadings.find((k) => resultKindOf(k) === resultKindOf(h)) : undefined);
   const known = (h: string) => teamHeading(h) !== undefined;
-  const appendText0 = o.appendText ?? (o.appendFile ? readUtf8(o.appendFile) : undefined);
-  const replaceText0 = o.replaceText ?? (o.replaceFile ? readUtf8(o.replaceFile) : undefined);
-  const bodyText = o.bodyFile ? readUtf8(o.bodyFile) : undefined;
+  // each text read once, from the option or its file; a text a shell changed (PowerShell backticks) is put back or refused first
+  const given = (t: string | undefined) => (t === undefined ? undefined : shellSafeText(t, "updated", o.asIs));
+  const appendText = given(o.appendText ?? (o.appendFile ? readUtf8(o.appendFile) : undefined));
+  const replaceText = given(o.replaceText ?? (o.replaceFile ? readUtf8(o.replaceFile) : undefined));
+  const bodyText = given(o.bodyFile ? readUtf8(o.bodyFile) : undefined);
   let leftOut = 0;
-  if (!o.asIs) for (const t of [bodyText, appendText0, replaceText0]) if (t) checkNoise(t, "updated");
+  if (!o.asIs) for (const t of [bodyText, appendText, replaceText]) if (t) checkNoise(t, "updated");
   if (bodyText !== undefined) {
     let patch = bodyText;
     const parsed = parseSections(bodyText);
@@ -347,8 +350,6 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
       changed.push("context");
     }
   }
-  const appendText = o.appendText ?? (o.appendFile ? readUtf8(o.appendFile) : undefined);
-  const replaceText = o.replaceText ?? (o.replaceFile ? readUtf8(o.replaceFile) : undefined);
   if (o.section) {
     if (!o.asIs && !known(o.section)) throw new AihubError(`section "${o.section}" is not in the team template or in this PR; use one of its headings (or --as-is)`);
     if (appendText === undefined && replaceText === undefined) throw new AihubError("--section needs --append-text, --append-file, --replace-text or --replace-file");
@@ -360,7 +361,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
 
   if (!o.asIs && changed.length) {
     const team = loadTeam(root);
-    const touched = [...(o.section ? [o.section] : []), ...(o.bodyFile ? parseSections(readUtf8(o.bodyFile)).sections.map((s) => s.heading) : [])];
+    const touched = [...(o.section ? [o.section] : []), ...(bodyText !== undefined ? parseSections(bodyText).sections.map((s) => s.heading) : [])];
     checkActionSections({ description, only: touched, configured: team.pullRequest?.actionSections, emptyText: emptyFor(team), verb: "updated" });
   }
   const patch: Record<string, unknown> = {};

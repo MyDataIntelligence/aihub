@@ -8,7 +8,7 @@ description: "Routes an Azure DevOps team task, resumes earlier work, gives a st
 Any Azure DevOps team request: route it at once.
 
 ## Steps
-A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-text "..."`; "voeg onder <sectie> toe" with a PR link -> `aihub pr update --pr <url> --section "<heading>" --append-text "..."`. No exploring first. Otherwise map the intent:
+A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-text "..."`; "voeg onder <sectie> toe" with a PR link -> `aihub pr update --pr <url> --section "<heading>" --append-file add.md`. No exploring first. Otherwise map the intent:
 
 | Intent or input | Skill |
 |---|---|
