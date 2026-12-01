@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.11
+
+- `aihub pr template --pr N` lists the fields of a template section (such as a branch template's release metadata) with their allowed values, the value now and a suggestion; `aihub pr fill --pr N [--section h] [--set field=value]` fills the empty fields with allowed values only (others refused), shows before -> after, writes the PR and requeues a validation that failed on the old text; `aihub pr create` fills these sections at once (#649).
+
 ## 2.0.10
 
 - A bare clone (also the `.bare` layout, names with spaces and capitals) counts as the repository: `repos clone/local`, the name lookup of sets and stories, `--repos <folder>` and `repos prefer` find it; a command started in it runs in its worktree, or in a new one in the user's layout. `aihub story start|open <story link or id>` outside a repository takes the repository from the story's linked branches/PRs (or `--repos`), found on this PC or cloned, and gives the story its own worktree; the user's checkout is never switched. `aihub doctor`: not in a repository is OK. The main agent and the repos skill never ask for a path (#643).

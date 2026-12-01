@@ -29,6 +29,10 @@ export const PR_USAGE = [
   "aihub pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f)",
   "    Changes ONE section and keeps the rest. Short text inline, long prose from a file.",
   "aihub pr update [--pr <url|N>] [--body-file f.md] [--title t] [--draft true|false] [--target b]   (--body-file merges the sections it contains)",
+  "aihub pr template [--pr <url|N>] [--section \"<heading>\"] [--json]",
+  "    The template of the PR's target: per field (Change type, Release summary, ...) the allowed values (template text, comments, option lists and the PR-validation script), the value now and a suggestion with why and the alternatives.",
+  "aihub pr fill [--pr <url|N>] [--section \"<heading>\"] [--set \"<field>=<value>\"]... [--overwrite] [--dry-run] [--no-requeue] [--json]",
+  "    Fills the empty fields of the required template sections (the release metadata of a branch template) in one call, only with allowed values; shows before -> after, writes the PR and requeues a PR validation that failed on the old text.",
   "aihub pr impact [--target b] [--json]",
   "    What changed in the platform contract (team.yaml pullRequest.userImpact) and which user files still use removed keys: the facts for the user-actions section.",
   "aihub pr changes [--pr <url|N>]",
@@ -41,6 +45,32 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return;
   }
   if (sub === "changes") return runChanges(rest, ctx);
+  if (sub === "template" || sub === "fill") {
+    let parsed;
+    try {
+      parsed = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          pr: { type: "string" },
+          section: { type: "string" },
+          set: { type: "string", multiple: true },
+          overwrite: { type: "boolean" },
+          "dry-run": { type: "boolean" },
+          "no-requeue": { type: "boolean" },
+          json: { type: "boolean" },
+        },
+      });
+    } catch (e) {
+      throw new AihubError((e as Error).message);
+    }
+    const v = parsed.values;
+    const run = await import("../lib/prFillRun.js");
+    const pr = v.pr ?? parsed.positionals[0];
+    if (sub === "template") return void ctx.out(await run.prTemplateInfo(ctx, { pr, section: v.section, json: v.json }));
+    ctx.out(await run.prFill(ctx, { pr, section: v.section, set: v.set, overwrite: v.overwrite, dryRun: v["dry-run"], noRequeue: v["no-requeue"], json: v.json }));
+    return;
+  }
   if (sub === "impact") {
     const v = parse(rest, { target: { type: "string" }, json: { type: "boolean" } }).values;
     ctx.out(await (await import("../lib/prImpact.js")).prImpact(ctx, { target: v.target as string | undefined, json: v.json as boolean | undefined }));

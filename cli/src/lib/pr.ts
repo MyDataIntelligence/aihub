@@ -144,8 +144,17 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     : tplSource;
   // a template section nobody filled that is not optional and not filled by code (the release metadata of a branch template):
   // said with the command that fills it, so the PR is not reported as ready while it is empty
-  const requiredEmpty = by("empty").filter((h) => !codeKindOf(h) && !/\b(optional|optioneel)\b/i.test(h));
-  if (requiredEmpty.length) summary = [summary, `required and empty: ${requiredEmpty.map((h) => `${h} (fill with: aihub pr update --section "${h}" --replace-file <file>)`).join(", ")}`].filter(Boolean).join("; ");
+  let requiredEmpty = by("empty").filter((h) => !codeKindOf(h) && !/\b(optional|optioneel)\b/i.test(h));
+  // its fields (Change type, Release summary, Required user actions) are filled at once from the branch, commits, files, story
+  // and the summary, only with allowed values (template + PR validation); what cannot be derived stays required and empty
+  if (requiredEmpty.length && tpl) {
+    const { fillOnCreate } = await import("./prFillRun.js");
+    const f = fillOnCreate(description, tpl, root, target, { branch, commits: commits.map((c) => c.subject), files, storyId: wi, storyTitle: wiTitle, prTitle: title, description, nl: nlTeam, emptyText }, requiredEmpty);
+    description = f.description;
+    requiredEmpty = f.stillEmpty;
+    if (f.note) summary = [summary, f.note].filter(Boolean).join("; ");
+  }
+  if (requiredEmpty.length) summary = [summary, `required and empty: ${requiredEmpty.map((h) => `${h} (fill with: aihub pr fill --section "${h}"; a value: --set "<field>=<value>"; prose: aihub pr update --section "${h}" --replace-file <file>)`).join(", ")}`].filter(Boolean).join("; ");
   // the story's acceptance criteria with their test status: "N/M proven" on top; not all proven stops here (nothing written)
   // unless the user chose --draft or --anyway
   const crit = d.criteria;
