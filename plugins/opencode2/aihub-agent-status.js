@@ -132,6 +132,9 @@ function topOf(mem, id) {
   return cur;
 }
 
+/** The folder a chat is in now (its top-level session's, after "Moved to"), else this plugin's folder. */
+const dirOf = (mem, id, directory) => (mem.dirs && mem.dirs.get(topOf(mem, id))) || directory;
+
 /** The subagents for the file: running and waiting ones, finished ones for 10 minutes; at most 20, the newest first. */
 function childrenNow(mem, nowMs) {
   const list = [...mem.kids.values()].filter((k) => (k.state !== "done" && k.state !== "error") || nowMs - Date.parse(k.updatedAt) < CHILD_KEEP_MS);
@@ -164,17 +167,19 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
   // "Moved to <folder>" (opencode 2.0 session.moved): the status follows the chat; the old folder's file says where it went
   if (type === "session.moved" && mem.top.has(topOf(mem, id))) {
     const to = data.location && data.location.directory;
-    const from = mem.where || directory;
+    const top = topOf(mem, id);
+    mem.dirs = mem.dirs || new Map();
+    const from = mem.dirs.get(top) || directory;
     if (!to || same(to, from)) return;
-    mem.where = to;
+    mem.dirs.set(top, to);
     const at = new Date(nowMs).toISOString();
     put({ schema: 1, directory: from, session: id, state: "done", last: oneLine(`moved to ${to}`, 120), movedTo: to, updatedAt: at });
-    if (!mem.current) return; // nothing ran yet: the first event in the new folder writes its file
+    if (!mem.current || mem.current.session !== top) return; // nothing of this chat yet: its first event in the new folder writes its file
     mem.current = { ...mem.current, directory: to, updatedAt: at };
     mem.sig = "";
     return emit(to, mem, put, nowMs);
   }
-  if (where !== undefined && !same(where, directory) && !same(where, mem.where)) return;
+  if (where !== undefined && !same(where, directory) && !same(where, dirOf(mem, id, directory))) return;
   // the server restarted while this chat only waited for the user's answer (`mem.before`: the file before the restart)
   const before = mem.before;
   if (act && type === "session.synthetic" && restartResume(data) && before && before.session === id && before.state === "waiting" && before.waitingFor === "input" && before.question) {
@@ -197,7 +202,7 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
   if (type === "rpc.opencode.goal.changed" && !mem.kids.has(id)) {
     mem.top.add(id);
     setGoal(mem, id, goalFromRpc(data.goal, now, goalFor(mem, id)), now);
-    return emit(mem.where || directory, mem, put, nowMs);
+    return emit(dirOf(mem, id, directory), mem, put, nowMs);
   }
   const item = type === "session.inbox.enqueued" && data.item && data.item.type === "synthetic" ? data.item.payload || {} : undefined;
   if ((type === "session.synthetic" || item) && mem.top.has(id)) {
@@ -207,14 +212,14 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
       // the rpc state (2.4+) of the same goal stays; a new goal starts active
       const keep = before && before.id === g.id && before.status ? { status: before.status, ...(before.reachedAt ? { reachedAt: before.reachedAt } : {}), ...(before.reason ? { reason: before.reason } : {}) } : {};
       setGoal(mem, id, { ...g, ...keep }, now);
-      return emit(mem.where || directory, mem, put, nowMs);
+      return emit(dirOf(mem, id, directory), mem, put, nowMs);
     }
   }
   if (type === "session.created") {
     if (data.parentID) {
       mem.parent.set(id, data.parentID);
       mem.kids.set(id, { session: id, ...(data.agent ? { agent: String(data.agent) } : {}), ...(data.title ? { title: oneLine(data.title, 60) } : {}), state: "running", startedAt: now, updatedAt: now });
-      return emit(mem.where || directory, mem, put, nowMs);
+      return emit(dirOf(mem, id, directory), mem, put, nowMs);
     }
     mem.top.add(id);
     return;
@@ -243,11 +248,11 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
     else delete kid.error;
     kid.updatedAt = now;
     if (!mem.top.has(topOf(mem, id)) && where === undefined) return;
-    return emit(mem.where || directory, mem, put, nowMs);
+    return emit(dirOf(mem, id, directory), mem, put, nowMs);
   }
   if (where === undefined && !mem.top.has(id)) return;
   mem.top.add(id);
-  const here = mem.where || directory;
+  const here = dirOf(mem, id, directory);
   const next = stateOf(type, data, { schema: 1, directory: here, session: id, updatedAt: now }, mem.last[id]);
   if (!next) return;
   const goal = goalFor(mem, id);

@@ -121,23 +121,25 @@ function write(file, size) {
  */
 export function tracker(directory, env = process.env, now = () => Date.now(), notify = undefined, opts = {}) {
   const chatLine = opts.chatLine !== false;
-  // the folder the chat is in now: "Moved to <folder>" (session.moved) moves the size file with it
-  let here = directory;
-  let file = sizeFile(directory, env);
+  // the folder each chat is in now: "Moved to <folder>" (session.moved) moves that chat's size file; another chat in this folder
+  // (a new one after the move) stays in this folder
+  const dirs = new Map();
+  const hereOf = (sessionID) => dirs.get(sessionID) || directory;
+  const fileOf = (sessionID) => sizeFile(hereOf(sessionID), env);
   const ours = new Set(); // sessions of this folder
   const children = new Set(); // subagent sessions: their context is not counted, their cost is
   const childCost = new Map();
   const ourChildren = new Set();
   const state = { current: undefined };
   const fresh = (sessionID) => {
-    const old = read(file);
+    const old = read(fileOf(sessionID));
     // after a restart of the server the same session goes on with what was counted
     if (old && old.sessionID === sessionID) return { ...old };
-    return { schema: 1, directory: resolve(String(here)), sessionID, contextTokens: 0, costUsd: 0, compactions: 0, turns: 0, updatedAt: "" };
+    return { schema: 1, directory: resolve(String(hereOf(sessionID))), sessionID, contextTokens: 0, costUsd: 0, compactions: 0, turns: 0, updatedAt: "" };
   };
   const save = () => {
     state.current.updatedAt = new Date(now()).toISOString();
-    write(file, state.current);
+    write(fileOf(state.current.sessionID), state.current);
   };
   const onEvent = (event) => {
     const type = event && event.type;
@@ -161,6 +163,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
     const where = event.location && event.location.directory;
     const to = type === "session.moved" && data.location && data.location.directory;
     if (to && ours.has(id)) {
+      const here = hereOf(id);
       if (same(to, here)) return;
       // the chat's budget (its first reading, warnings) goes along; another chat's budget in the old folder stays
       const budget = read(budgetFile(here, env));
@@ -172,8 +175,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
           // gone already
         }
       }
-      here = to;
-      file = sizeFile(to, env);
+      dirs.set(id, to);
       if (state.current && state.current.sessionID === id) {
         state.current.directory = resolve(String(to));
         save();
@@ -181,7 +183,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       return;
     }
     if (where !== undefined) {
-      if (!same(where, directory) && !same(where, here)) return;
+      if (!same(where, directory) && !same(where, dirs.get(id))) return;
       ours.add(id);
     } else if (!ours.has(id)) return;
     if (type === "session.inbox.enqueued" && data.item && data.item.type === "user") {
@@ -196,7 +198,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
     }
     if (type === "session.tool.called" && /\baihub\b/.test(String((data.input && (data.input.command || data.input.cmd)) || ""))) {
       // the chat that starts an aihub command: the CLI reads its size, wherever the command runs
-      write(lastCallFile(env), { sessionID: id, directory: resolve(String(here)), at: new Date(now()).toISOString() });
+      write(lastCallFile(env), { sessionID: id, directory: resolve(String(hereOf(id))), at: new Date(now()).toISOString() });
       return;
     }
     if (type === "session.execution.started") {
@@ -242,7 +244,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
     onEvent,
     state,
     get file() {
-      return file;
+      return fileOf(state.current ? state.current.sessionID : "");
     },
   };
 }
