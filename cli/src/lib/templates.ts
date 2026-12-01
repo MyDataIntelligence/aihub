@@ -350,6 +350,32 @@ function capLength(text: string, commits?: string): string {
   return t.length > MAX_DESCRIPTION ? t.slice(0, MAX_DESCRIPTION - 4).trimEnd() + "\n..." : t;
 }
 
+/**
+ * A replaced section keeps the team's HTML comments of its old text (template hints, markers a release pipeline looks for, such
+ * as `<!-- AUTO_RELEASE_NOTES_START -->`): those before the text stay on top, the others at the end, a START...END pair with
+ * what it holds as one block. Only the prose between them is replaced; a comment the new text has itself is not doubled.
+ */
+export function withTeamMarkers(old: string, text: string): string {
+  const head: string[] = [];
+  const tail: string[] = [];
+  const re = /<!--([\s\S]*?)-->/g;
+  for (let m = re.exec(old); m; m = re.exec(old)) {
+    if (m[0] === LAST_MARK) continue;
+    let piece = m[0];
+    const start = /^\s*([\w-]*?)[_-]?START\s*$/i.exec(m[1]);
+    if (start) {
+      const end = new RegExp(`<!--\\s*${start[1].replace(/[-]/g, "\\-")}[_-]?END\\s*-->`, "i").exec(old.slice(re.lastIndex));
+      if (end) {
+        piece = old.slice(m.index, re.lastIndex + end.index + end[0].length);
+        re.lastIndex += end.index + end[0].length;
+      }
+    }
+    if (text.includes(piece)) continue;
+    (stripComments(old.slice(0, m.index)) ? tail : head).push(piece);
+  }
+  return [head.join("\n"), text, tail.join("\n\n")].filter(Boolean).join("\n\n");
+}
+
 /** Replace/append content of one section in an existing description; other sections stay intact. */
 export function editSection(
   description: string,
@@ -372,7 +398,7 @@ export function editSection(
     const marked = cur.body.includes(LAST_MARK);
     cur.body =
       change.replace !== undefined
-        ? change.replace.trim()
+        ? withTeamMarkers(cur.body, change.replace.trim())
         : placeholder
           ? (change.append ?? "").trim()
           : `${cur.body}\n\n${(change.append ?? "").trim()}`;
