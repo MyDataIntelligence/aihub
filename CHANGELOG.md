@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.10
+
+- A bare clone (also the `.bare` layout, names with spaces and capitals) counts as the repository: `repos clone/local`, the name lookup of sets and stories, `--repos <folder>` and `repos prefer` find it; a command started in it runs in its worktree, or in a new one in the user's layout. `aihub story start|open <story link or id>` outside a repository takes the repository from the story's linked branches/PRs (or `--repos`), found on this PC or cloned, and gives the story its own worktree; the user's checkout is never switched. `aihub doctor`: not in a repository is OK. The main agent and the repos skill never ask for a path (#643).
+- A chat started in a terminal goes on in VS Code: the opencode 2.0 plugins keep each chat's folder, every VS Code window aihub opens (`aihub open vscode`, a story or worktree set) is linked to the chat, and the main agent names `aihub open vscode` (#645). The VS Code side is PyCharm Git 1.0.5.
+
 ## 2.0.9
 
 - New `aihub pipeline permissions`: what the identity a pipeline runs as may do (Git on its repositories and branch, the pipeline, the resources it uses); `--need` names what is missing, who can grant it (team.yaml `azureDevOps.permissionsContacts` first) and a message to copy; `permissions set` changes one permission only with `--yes` (`--dry-run` shows the call), reads back and prints the undo; ACC/PRD, and force push or bypass on a protected branch or a whole repository, are refused (#636).
