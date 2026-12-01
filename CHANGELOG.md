@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.12
+
+- Commit and push: aihub's own files and a set's workspace file never go into a commit (#656); "override" wins on hooks, fixer hooks in one call, an inherited pre-push is named (#659); `--all-repos` shows a failed hook in full and `branch update` names its pre-push hook (#662); only this work's tests, never twice, and on push only the tests of the changed files while the push test hook is skipped (the whole suite runs in CI) (#666); one line when another chat works on the same branch (#667).
+- PRs: PowerShell backticks never break the text or bypass the noise filter (#663); a section update keeps the team's markers (#679); `pr update` reads the target's template with a few git processes (#683).
+- Agents and opencode 2.4: subagent progress without model turns (bar, milestone notes, `jobs card`) (#657); ACC only on the user's explicit ask, PRD never by an agent (#675); no team setup in the middle of a task, `team set` commands that work as pasted (#678); the new-chat suggestion again while the chat keeps growing (#672); a stale models.json no longer leaves the 150K limit unset (#676); a chat the user left is not resumed after a restart (#681).
+- Wiki: publish when the user asked, the right wiki, links with a page id (#670). `fabric item definition` for several items (#668). Small CLI answers: `status` outside a repository, a pipeline by id or YAML path, guidelines (#685).
+
 ## 2.0.11
 
 - `aihub pr template --pr N` lists the fields of a template section (such as a branch template's release metadata) with their allowed values, the value now and a suggestion; `aihub pr fill --pr N [--section h] [--set field=value]` fills the empty fields with allowed values only (others refused), shows before -> after, writes the PR and requeues a validation that failed on the old text; `aihub pr create` fills these sections at once (#649).
