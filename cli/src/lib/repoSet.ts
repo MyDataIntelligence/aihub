@@ -6,7 +6,7 @@ import { ensureBranch } from "./branches.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { originDefaultBranch, repoRoot } from "./git.js";
-import { hasTrackedChanges, listWorktrees, mustGit, refSha, samePath, tryGit, type Worktree } from "./gitx.js";
+import { excludeAihubFiles, hasTrackedChanges, listWorktrees, mustGit, refSha, samePath, tryGit, type Worktree } from "./gitx.js";
 import { checkExisting, moveAside, moveExisting, readWhenExists, recreateExisting, type WhenExists } from "./existingWorktree.js";
 import { findGroup, groupDirs, resolveRepos } from "./repoGroups.js";
 import { fetchOrigin, type RepoDir } from "./repos.js";
@@ -153,6 +153,7 @@ export function openRepo(
     }
     mkdirSync(dirname(path), { recursive: true });
     mustGit(r.dir, ["worktree", "add", path, o.branch]);
+    excludeAihubFiles(r.dir);
     return out(created ? "created" : "existing", true, `worktree, ${made}${aside ? `; the folder that was there is now ${aside}` : ""}`, { path, from: from || undefined });
   } catch (e) {
     return out("failed", false, (e as Error).message.split("\n")[0]);

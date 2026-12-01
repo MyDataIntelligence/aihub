@@ -29,6 +29,7 @@ describe("formatCommit", () => {
   it("infers the scope from the most common top-level folder", () => {
     expect(inferScope(["bench/a.py", "bench/b.py", "docs/x.md", "README.md"])).toBe("bench");
     expect(inferScope(["README.md"])).toBeUndefined();
+    expect(inferScope([".aihub-jobs-7/T1.json", ".aihub-jobs-7/T2.json", "src/a.py"])).toBe("src");
   });
 });
 
@@ -45,6 +46,28 @@ describe("aihub commit", () => {
     expect(hasWorkToCommit(dir)).toBe(false);
     write(dir, "bench/new.py", "y = 2\n");
     expect(hasWorkToCommit(dir)).toBe(true);
+  });
+
+  it("keeps aihub's own files (set, board, handover, workspace of the set) out of the commit and its scope; a tracked workspace still commits", async () => {
+    const { dir } = setup(TEAM);
+    write(dir, "team.code-workspace", "{}\n");
+    sh(dir, ["add", "team.code-workspace"]);
+    sh(dir, ["commit", "-m", "chore: workspace"]);
+    write(dir, "team.code-workspace", '{ "folders": [] }\n');
+    write(dir, ".aihub-set.json", "{}\n");
+    write(dir, ".aihub-handoff-77.md", "x\n");
+    write(dir, ".aihub-jobs-77/T1.json", "{}\n");
+    write(dir, ".aihub-jobs-77/T2.json", "{}\n");
+    write(dir, "story-77.code-workspace", "{}\n");
+    write(dir, "src/a.py", "x = 1\n");
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--type", "feat", "--subject", "iets"], ctx)).toBe(0);
+    expect(sh(dir, ["log", "-1", "--format=%s"])).toBe("feat(src): iets (AB#77)");
+    const files = sh(dir, ["show", "--name-only", "--format=", "HEAD"]).split("\n").filter(Boolean).sort();
+    expect(files).toEqual(["src/a.py", "team.code-workspace"]);
+    // git itself ignores them too (info/exclude, no global gitignore needed), so a plain git status stays clean
+    expect(sh(dir, ["status", "--porcelain"])).toBe("");
+    expect(hasWorkToCommit(dir)).toBe(false);
   });
 
   it("stages everything, builds the message from team.yaml and the branch, and does not push without --push", async () => {
