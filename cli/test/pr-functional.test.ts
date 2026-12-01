@@ -199,6 +199,8 @@ describe("the user's pair: before (noise, developer steps as user actions) and a
 
   it("after: nothing to say (branch and pipeline names in code are fine; 'None' is the right user actions)", () => {
     expect(noisyLines(AFTER)).toEqual([]);
+    expect(noisyLines("## Context\nDe run op `origin/feature/orders` gaat voor; pipeline `int-tests` op `integration` start daarna.\n")).toEqual([]);
+    expect(noisyLines("## Context\nVergeleken met origin/staging blijft het gedrag gelijk.\n")).toHaveLength(1);
     expect(devOnlyUserActions(AFTER, CI_ONLY)).toBeUndefined();
     expect(userActionValues(AFTER)).toEqual([{ key: "Required user actions", value: "None" }]);
   });

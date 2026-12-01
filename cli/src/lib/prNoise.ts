@@ -41,7 +41,6 @@ const TOOLING = [
   /\b(?:totale?|total|totaal|whole|hele)\s+(?:PR|pull request|diff)\b[^.\n]{0,20}\b\d+\s+(?:files?|bestand(?:en)?)\b/i,
   /\b(?:raakt|touches|changes|wijzigt)\s+\d+\s+(?:\w+\s+){0,2}(?:files?|bestand(?:en)?)\b/i,
   /\bfiles? changed\b|\bgewijzigde bestanden\b/i,
-  /\borigin\/[\w./-]+/,
   /\b(?:false positives?|fout-?positieven?)\b/i,
 ];
 
@@ -60,7 +59,10 @@ const ENVIRONMENT = [
 const NOISE = [...TEST_COUNT, ...ENVIRONMENT, ...TOOLING];
 
 /** One line of the author's text that a reviewer does not need (counts, tools, environment, coordination). */
-export const isNoisyLine = (line: string): boolean => NOISE.some((re) => re.test(line));
+/** A remote-tracking ref in prose ("9 files against origin/staging"); a branch or pipeline name in `code` is fine. */
+const REF = /\borigin\/[\w./-]+/;
+
+export const isNoisyLine = (line: string): boolean => NOISE.some((re) => re.test(line)) || REF.test(line.replace(/`[^`\n]*`/g, ""));
 
 const stripComments = (s: string) => s.replace(/<!--[\s\S]*?-->/g, "");
 
