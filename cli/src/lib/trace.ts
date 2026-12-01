@@ -52,14 +52,17 @@ export function isGitWrite(args: string[]): boolean {
   }
 }
 
+/** A git command line as shown in a trace: the value of an Authorization header (a PAT or an az token) is hidden. */
+export const shownGitArgs = (args: string[]): string => args.map((a) => a.replace(/^(http\.extraheader=Authorization:\s*\S+\s+).+$/i, "$1***")).join(" ");
+
 /** Called before running git. Returns true when the command must be skipped (dry-run write). */
 export function gitGate(cwd: string, args: string[]): boolean {
   const write = isGitWrite(args);
   if (trace.dryRun && write) {
-    trace.plan(`would run: git ${args.join(" ")}   (in ${cwd})`);
+    trace.plan(`would run: git ${shownGitArgs(args)}   (in ${cwd})`);
     return true;
   }
-  if (trace.verbose) trace.log(`+ git ${args.join(" ")}   (in ${cwd})`);
+  if (trace.verbose) trace.log(`+ git ${shownGitArgs(args)}   (in ${cwd})`);
   return false;
 }
 
