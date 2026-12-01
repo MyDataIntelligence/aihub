@@ -96,7 +96,7 @@ export function worktreeGitEnv(root: string, output: string): boolean {
 }
 
 /** A push the remote refused (not a hook): behind, no rights, no network. */
-const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read from remote|Could not resolve host|TF\d{6}/i;
+export const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read from remote|Could not resolve host|TF\d{6}/i;
 
 /**
  * One call: stage everything (unless --no-add), build the commit message from the team's `commits.format` (story id from the branch name,
