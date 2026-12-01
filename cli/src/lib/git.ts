@@ -102,9 +102,16 @@ export function listRefFiles(cwd: string, branch: string): string[] | undefined 
   return undefined;
 }
 
+/**
+ * Where origin's branch was at the last push or fetch: `refs/remotes/origin/<branch>`, which git keeps itself. Asking origin
+ * (`git ls-remote`) for it was a network call before every push: on the work laptop about 30 processes with the credential
+ * manager. When origin moved since, the push says so (rejected, fetch first), as it would after a stale ls-remote.
+ */
+export const originSha = (cwd: string, branch: string): string => git(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { allowFail: true }).trim();
+
 /** Push the branch when origin does not have it or is behind. Returns true if a push happened. */
 export function pushIfNeeded(cwd: string, branch: string, noVerify = false): boolean {
-  const remoteSha = git(cwd, ["ls-remote", "--heads", "origin", branch], { allowFail: true }).split(/\s+/)[0];
+  const remoteSha = originSha(cwd, branch);
   const local = git(cwd, ["rev-parse", "HEAD"]).trim();
   if (remoteSha === local) {
     // already on origin (a push before, from another tool): still make origin/<branch> the upstream, or the branch keeps
