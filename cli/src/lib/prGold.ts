@@ -5,6 +5,7 @@ import { AihubError } from "./errors.js";
 import { fallbackKindOf, editSection, overflowTitle, parseSections, splitOverflow } from "./templates.js";
 import { resolvePr } from "./pr.js";
 import { getThreads } from "./comments.js";
+import { shellSafeText } from "./prNoise.js";
 import { loadTeam, readUtf8 } from "./team.js";
 
 /**
@@ -352,6 +353,8 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   if (given.length !== 1) throw new AihubError("pass exactly one of --from-run <build id>, --from-robot <build id>, --from-fabric-job <workspace>/<item>/<job> or --link <url> --name <test>");
   if (o.link && !o.name?.trim()) throw new AihubError("--link needs --name \"<test>\"");
   if (!o.asIs && !(o.checked?.trim() && o.actual?.trim())) throw new AihubError(NEEDS_FACTS);
+  // inline text through a PowerShell string: lost backticks are put back or refused before anything is written
+  o = { ...o, ...Object.fromEntries((["checked", "expected", "actual"] as const).filter((k) => o[k]).map((k) => [k, shellSafeText(o[k]!, "updated", o.asIs)])) };
   const { root, client } = repoClient(ctx);
   const team = loadTeam(root);
   const pr = await resolvePr(ctx, client, root, o.pr);
