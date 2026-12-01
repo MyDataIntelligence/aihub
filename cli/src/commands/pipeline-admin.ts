@@ -4,21 +4,22 @@ import { join } from "node:path";
 import { readUtf8, TEAM_FILE, type TeamConfig } from "../lib/team.js";
 import { authorize, compare, coverage, scheduleList, tests, timeline, triggerShow, vars } from "../lib/pipelineInsight.js";
 import { AihubError } from "../lib/errors.js";
+import { permissionsSet, permissionsShow } from "../lib/pipelinePermissions.js";
 import { confirmDelete, devopsClient, flags, requireFlag } from "../lib/devops.js";
 import { posInt } from "../lib/cliargs.js";
 import { approvalsDecide, approvalsList, artifacts, cancel, connections, defCreate, defDelete, defList, defShow, defUpdate, envChecks, envCreate, envDelete, envDeployments, envList, envShow, pipelineForFile, secureFiles, validate } from "../lib/pipelineAdmin.js";
 
-export const PIPELINE_ADMIN_SUBS = ["def", "validate", "expand", "cancel", "artifacts", "env", "approvals", "securefiles", "connections", "timeline", "tests", "coverage", "vars", "compare", "schedule", "trigger", "authorize"];
+export const PIPELINE_ADMIN_SUBS = ["def", "validate", "expand", "cancel", "artifacts", "env", "approvals", "securefiles", "connections", "timeline", "tests", "coverage", "vars", "compare", "schedule", "trigger", "authorize", "permissions"];
 
 export const USAGE =
-  "aihub pipeline def list|show|create|update|delete [--pipeline P] | validate|expand [--pipeline P] [--file f.yml] [--branch b] [--show-yaml] [--full] | timeline --run N [--tasks|--failed] | tests --run N [--history 5] | coverage --run N | vars --run N | compare --run A --with B | schedule list | trigger show --pipeline P | authorize --pipeline P --resource environment:dev|variablegroup:vg|endpoint:n|securefile:f [--revoke] | cancel --run N | artifacts list|download --run N [--artifact a --out dir] | env list|show|create|delete|deployments|checks [--env E] | approvals list|approve|reject [--approval id] | securefiles list | connections list|show [--name N]";
+  "aihub pipeline def list|show|create|update|delete [--pipeline P] | validate|expand [--pipeline P] [--file f.yml] [--branch b] [--show-yaml] [--full] | timeline --run N [--tasks|--failed] | tests --run N [--history 5] | coverage --run N | vars --run N | compare --run A --with B | schedule list | trigger show --pipeline P | authorize --pipeline P --resource environment:dev|variablegroup:vg|endpoint:n|securefile:f|queue:pool|repository:r [--revoke] | permissions --pipeline P|<run link> [--branch b] [--resource kind:name] [--need a,b,kind:name [--why t] [--copy]] (read: what the build identity may do; a missing need: who to ask and a message) | permissions set --pipeline P --scope git|build|resource --target repo[/branch]|kind:name --allow|--deny|--reset <action> [--dry-run] --yes | cancel --run N | artifacts list|download --run N [--artifact a --out dir] | env list|show|create|delete|deployments|checks [--env E] | approvals list|approve|reject [--approval id] | securefiles list | connections list|show [--name N]";
 
 /** Pipeline administration: definitions, YAML validation, cancel, artifacts, environments, approvals, secure files, service connections. */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...r1] = argv;
-  const grouped = ["def", "artifacts", "env", "approvals", "securefiles", "connections", "schedule", "trigger"].includes(sub);
-  // artifacts may be written without an action: `pipeline artifacts --run N [--download name]`
-  const noAction = sub === "artifacts" && (r1[0] === undefined || r1[0].startsWith("--"));
+  const grouped = ["def", "artifacts", "permissions", "env", "approvals", "securefiles", "connections", "schedule", "trigger"].includes(sub);
+  // artifacts may be written without an action: `pipeline artifacts --run N [--download name]`; permissions reads without one
+  const noAction = (sub === "artifacts" || sub === "permissions") && (r1[0] === undefined || r1[0].startsWith("--"));
   const action = grouped && !noAction ? r1[0] : undefined;
   const rest = grouped && !noAction ? r1.slice(1) : r1;
   if (grouped && !noAction && !action) throw new AihubError(`usage: ${USAGE}`);
@@ -48,8 +49,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     history: { type: "string" },
     resource: { type: "string" },
     revoke: { type: "boolean" },
+    scope: { type: "string" },
+    target: { type: "string" },
+    allow: { type: "string" },
+    deny: { type: "string" },
+    reset: { type: "string" },
+    need: { type: "string" },
+    why: { type: "string" },
+    copy: { type: "boolean" },
   });
-  const { client } = devopsClient(ctx, v);
+  const { client, root } = devopsClient(ctx, v);
   const pipelineRef = () => requireFlag(v, "pipeline", "a pipeline name or id");
   const envRef = () => requireFlag(v, "env", "an environment name or id");
   switch (sub) {
@@ -89,6 +98,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       return compare(client, ctx, v, posInt(v.run, "--run"), posInt(v.with, "--with"));
     case "authorize":
       return authorize(client, ctx, v);
+    case "permissions":
+      if (!action) return permissionsShow(client, ctx, v, pipelineRef(), root);
+      if (action === "set") return permissionsSet(client, ctx, v, pipelineRef(), root);
+      break;
     case "schedule":
       if (action === "list") return scheduleList(client, ctx, v);
       break;

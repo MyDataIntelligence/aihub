@@ -111,6 +111,7 @@ Column **Old Hub** names the legacy tool (`-` = the old Hub did not have it). Co
 | Triggers (CI, PR), resources and parameters of a YAML pipeline | - | the YAML in the repository | `aihub pipeline trigger show --pipeline P` | built |
 | Schedules (YAML cron and classic) | - | the YAML, `build/definitions` | `aihub pipeline schedule list` | exists (live in ferron-test on a synthetic YAML pipeline with a cron schedule) |
 | Authorize a pipeline for an environment, variable group, service connection, secure file | - | `pipelines/pipelinePermissions/{type}/{id}` | `aihub pipeline authorize --pipeline P --resource environment:dev` | built |
+| What the build identity of a pipeline may do (Git, Build, resources) and one change with the user's go | - | `accesscontrollists/{ns}`, `accesscontrolentries/{ns}`, `pipelines/pipelinePermissions/{type}/{id}` | `aihub pipeline permissions --pipeline P`, `permissions set ... --yes` | built |
 | Team conventions for pipelines (names, branches they validate, required templates) | - | team.yaml `pipelines:` | `aihub pipeline validate` (reports a missing required template) | built |
 | Pipeline knowledge for the agent | - | skill `pipeline` + `references/azure-pipelines.md`, it reads timeline and tests first | skills | built |
 | Release pipelines (classic, `vsrm.dev.azure.com`) | - | `release/definitions`, `release/releases` | - | out: classic release pipelines are retired in favour of YAML environments; read them in the portal |

@@ -283,32 +283,65 @@ export async function scheduleList(c: AdoClient, ctx: Ctx, v: Flags): Promise<vo
 
 // ---- pipeline permissions (authorize a pipeline to use a resource) ---------------------------------------------------------
 
+export const RESOURCE_KINDS = ["environment", "variablegroup", "endpoint", "securefile", "queue", "repository"] as const;
+export type ResourceKind = (typeof RESOURCE_KINDS)[number];
+
+/** The id Azure DevOps uses for a pipeline resource of one kind (a repository is `<projectId>.<repoId>`). */
+export async function resourceId(c: AdoClient, kind: ResourceKind, name: string): Promise<string> {
+  const same = (x: { name: string }) => x.name.toLowerCase() === name.toLowerCase();
+  if (kind === "variablegroup") return String((await findGroup(c, name)).id);
+  if (kind === "environment") {
+    const e = (await c.list<{ id: number; name: string }>("pipelines/environments", { name, "api-version": "7.1-preview.1" })).find(same);
+    if (!e) throw new AihubError(`environment '${name}' not found`);
+    return String(e.id);
+  }
+  if (kind === "endpoint") {
+    const e = (await c.list<{ id: string; name: string }>("serviceendpoint/endpoints", { endpointNames: name, "api-version": "7.1" })).find(same);
+    if (!e) throw new AihubError(`service connection '${name}' not found`);
+    return e.id;
+  }
+  if (kind === "securefile") {
+    const r = await c.get<{ value?: { id: string; name: string }[] }>("distributedtask/securefiles", { "api-version": "7.1-preview.1" });
+    const e = (r.value ?? []).find(same);
+    if (!e) throw new AihubError(`secure file '${name}' not found`);
+    return e.id;
+  }
+  if (kind === "queue") {
+    if (/^\d+$/.test(name)) return name;
+    const e = (await c.list<{ id: number; name: string }>("distributedtask/queues", { queueNames: name, "api-version": "7.1-preview.1" })).find(same);
+    if (!e) throw new AihubError(`agent pool '${name}' not found in this project`);
+    return String(e.id);
+  }
+  const r = await c.get<{ id: string; project?: { id?: string } }>(`git/repositories/${encode(name)}`);
+  return `${r.project?.id}.${r.id}`;
+}
+
+export function parseResource(spec: string): { kind: ResourceKind; name: string } {
+  const m = /^(environment|variablegroup|endpoint|securefile|queue|repository):(.+)$/.exec(spec);
+  if (!m) throw new AihubError("--resource <environment|variablegroup|endpoint|securefile|queue|repository>:<name>, for example environment:dev or variablegroup:vg-dev");
+  return { kind: m[1] as ResourceKind, name: m[2] };
+}
+
+/** Whether a pipeline may use a resource: authorized for all pipelines, for this one, or not. */
+export async function resourceAuthorization(c: AdoClient, kind: ResourceKind, rid: string, pipelineId: number): Promise<{ authorized: boolean; via: "all pipelines" | "this pipeline" | "" }> {
+  const r = await c.get<{ allPipelines?: { authorized?: boolean }; pipelines?: { id: number; authorized?: boolean }[] }>(`pipelines/pipelinePermissions/${kind}/${encode(rid)}`, { "api-version": "7.1-preview.1" });
+  if (r.allPipelines?.authorized) return { authorized: true, via: "all pipelines" };
+  if ((r.pipelines ?? []).some((p) => p.id === pipelineId && p.authorized)) return { authorized: true, via: "this pipeline" };
+  return { authorized: false, via: "" };
+}
+
+export async function setResourceAuthorization(c: AdoClient, kind: ResourceKind, rid: string, pipelineId: number, authorized: boolean): Promise<void> {
+  await c.patch(`pipelines/pipelinePermissions/${kind}/${encode(rid)}`, { pipelines: [{ id: pipelineId, authorized }] }, { "api-version": "7.1-preview.1" });
+}
+
 export async function authorize(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
   const spec = typeof v.resource === "string" ? v.resource : "";
-  const m = /^(environment|variablegroup|endpoint|securefile|queue):(.+)$/.exec(spec);
-  if (!m) throw new AihubError("--resource <environment|variablegroup|endpoint|securefile|queue>:<name>, for example environment:dev or variablegroup:vg-dev");
-  const [, kind, name] = m;
+  const { kind, name } = parseResource(spec);
   guardStage(name, v, `${kind}`);
   const defs = await c.list<{ id: number; name: string }>("build/definitions", { name: String(v.pipeline ?? "") });
   const pipe = defs.find((d) => d.name.toLowerCase() === String(v.pipeline ?? "").toLowerCase() || String(d.id) === v.pipeline);
   if (!pipe) throw new AihubError(`pipeline '${v.pipeline ?? ""}' not found; see: aihub pipeline def list`);
-  let rid: string;
-  if (kind === "variablegroup") rid = String((await findGroup(c, name)).id);
-  else if (kind === "environment") {
-    const e = (await c.list<{ id: number; name: string }>("pipelines/environments", { name, "api-version": "7.1-preview.1" })).find((x) => x.name.toLowerCase() === name.toLowerCase());
-    if (!e) throw new AihubError(`environment '${name}' not found`);
-    rid = String(e.id);
-  } else if (kind === "endpoint") {
-    const e = (await c.list<{ id: string; name: string }>("serviceendpoint/endpoints", { endpointNames: name, "api-version": "7.1" })).find((x) => x.name.toLowerCase() === name.toLowerCase());
-    if (!e) throw new AihubError(`service connection '${name}' not found`);
-    rid = e.id;
-  } else if (kind === "securefile") {
-    const r = await c.get<{ value?: { id: string; name: string }[] }>("distributedtask/securefiles", { "api-version": "7.1-preview.1" });
-    const e = (r.value ?? []).find((x) => x.name.toLowerCase() === name.toLowerCase());
-    if (!e) throw new AihubError(`secure file '${name}' not found`);
-    rid = e.id;
-  } else rid = name;
-  await c.patch(`pipelines/pipelinePermissions/${kind}/${encode(rid)}`, { pipelines: [{ id: pipe.id, authorized: !v.revoke }] }, { "api-version": "7.1-preview.1" });
+  await setResourceAuthorization(c, kind, await resourceId(c, kind, name), pipe.id, !v.revoke);
   emit(ctx, v, { pipeline: pipe.name, resource: spec, authorized: !v.revoke }, `${trace.dryRun ? "dry-run: would " : ""}${v.revoke ? "revoke" : "authorize"} pipeline '${pipe.name}' for ${spec}`);
 }
 
