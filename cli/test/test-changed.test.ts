@@ -1,4 +1,4 @@
-import { chmodSync } from "node:fs";
+import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
@@ -270,12 +270,38 @@ describe("aihub test changed", () => {
     const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(["commit", "--subject", "other", "--push"], ctx)).toBe(0);
     expect(errs).toEqual([]);
-    expect(lines.join("\n")).toMatch(/push hook tests skipped \(pytest-push\): nothing changed since aihub test changed passed/);
-    // other work than what was tested: the hook runs (and here stops the push)
+    expect(lines.join("\n")).toMatch(/before the push: the tests of the changed files passed already on this work \(\d\d:\d\d UTC\); push hook tests skipped \(pytest-push\)/);
+    // other work: aihub runs its tests first, then the push skips the hook's suite
     write(dir, "src/orders/other.py", "def o(): return 9\n");
     const b = ctxFor(dir, fakeFetch([]).fn);
-    expect(await main(["commit", "--subject", "more", "--push"], b.ctx)).toBe(1);
-    expect(b.lines.join("\n")).not.toContain("push hook tests skipped");
+    expect(await main(["commit", "--subject", "more", "--push"], b.ctx)).toBe(0);
+    expect(b.lines.join("\n")).toContain("before the push: 1 test file(s) of the changed files passed");
+    // the tests of the changed files fail: not pushed, the push hook is not started
+    write(dir, "ok.js", "process.exit(1);\n");
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--subject", "broken", "--push"], c.ctx)).toBe(1);
+    expect(c.errs.join("\n")).toContain("not pushed: the tests of the changed files failed before the push");
+  });
+
+  it("aihub commit --push: only the tests of the changed files run, the lint hook of the push still runs, the suite hook is skipped", async () => {
+    const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node rec.js {tests}"\n');
+    sh(dir, ["config", "user.name", "Test"]);
+    sh(dir, ["config", "user.email", "test@example.invalid"]);
+    write(dir, "rec.js", "require('fs').appendFileSync('.git/ran-tests.txt', process.argv.slice(2).join(' ') + '\\n');\n");
+    write(dir, ".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n      - id: lint-check\n        name: lint\n        entry: ruff check\n        language: system\n        stages: [pre-push]\n      - id: pytest-all\n        name: whole suite\n        entry: python -m pytest tests\n        language: system\n        pass_filenames: false\n        stages: [pre-push]\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "chore: tools"]);
+    // stands in for pre-commit: each hook id runs unless SKIP holds it
+    write(dir, ".git/hooks/pre-push", '#!/bin/sh\nfor id in lint-check pytest-all; do\n  case ",$SKIP," in *,$id,*) continue;; esac\n  echo $id >> .git/ran-hooks.txt\ndone\nexit 0\n');
+    chmodSync(join(dir, ".git", "hooks", "pre-push"), 0o755);
+    write(dir, "src/orders/other.py", "def o(): return 10\n");
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--subject", "other", "--push"], ctx)).toBe(0);
+    expect(errs).toEqual([]);
+    expect(lines.join("\n")).toContain("before the push: 1 test file(s) of the changed files passed");
+    expect(lines.join("\n")).toContain("push hook tests skipped (pytest-all), the other hooks run; the whole suite runs in CI");
+    expect(readFileSync(join(dir, ".git", "ran-tests.txt"), "utf8").trim()).toBe("tests/unit/test_other.py");
+    expect(readFileSync(join(dir, ".git", "ran-hooks.txt"), "utf8").trim()).toBe("lint-check");
   });
 
   it("usage", async () => {

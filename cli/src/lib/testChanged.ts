@@ -230,7 +230,8 @@ export function testHooksOnPush(root: string): string[] {
     const onPush = (s?: string[]) => !!s?.some((x) => x === "pre-push" || x === "push");
     return (cfg.repos ?? [])
       .flatMap((r) => r.hooks ?? [])
-      .filter((h) => h.id && (h.stages ? onPush(h.stages) : onPush(cfg.default_stages)) && TEST_RUNNER.test(`${h.id} ${h.name ?? ""} ${h.entry ?? ""}`))
+      // a hook without stages runs on every installed hook type (pre-commit's default), the push too
+      .filter((h) => h.id && (h.stages ? onPush(h.stages) : !cfg.default_stages || onPush(cfg.default_stages)) && TEST_RUNNER.test(`${h.id} ${h.name ?? ""} ${h.entry ?? ""}`))
       .map((h) => h.id!);
   } catch {
     return [];
@@ -247,6 +248,38 @@ export function pushTestsAlreadyGreen(root: string, branch: string): { ids: stri
   const tree = git(root, ["rev-parse", "HEAD^{tree}"], { allowFail: true }).trim();
   const run = tree ? localRuns(root, branch).filter((r) => r.exit === 0 && r.tree === tree).pop() : undefined;
   return run ? { ids, at: run.at } : undefined;
+}
+
+/**
+ * Before a push whose hook runs tests (pre-commit framework): aihub runs only the tests of the changed files itself, then the
+ * push skips just those test hooks (SKIP); lint, secrets and format hooks still run. The whole suite runs in CI.
+ * undefined: no such hook, the push goes as it is. Throws (AihubError "tests failed ...") when the tests of the changed files fail.
+ */
+export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: (cmd: string, cwd: string) => number | { code: number; output: string } = defaultRunner): { ids: string[]; line: string } | undefined {
+  const ids = testHooksOnPush(root);
+  if (!ids.length) return undefined;
+  const skipped = `push hook tests skipped (${ids.join(", ")}), the other hooks run; the whole suite runs in CI`;
+  const green = pushTestsAlreadyGreen(root, branch);
+  if (green) return { ids, line: `before the push: the tests of the changed files passed already on this work (${green.at.slice(11, 16)} UTC); ${skipped}` };
+  const r = JSON.parse(testChanged({ ...ctx, cwd: root }, { run: true, json: true }, runner)) as { tests: { file: string }[]; runs?: LocalRun[]; tooBroad?: boolean; skipped?: string };
+  const what = r.runs?.length
+    ? `${r.tests.length} test file(s) of the changed files passed (${r.runs.map((x) => outcomeOf(x, false)).join("; ")})`
+    : r.skipped
+      ? `the tests of the changed files passed already (${r.skipped})`
+      : r.tooBroad
+        ? "the changed files touch more than half of the suite: not run here"
+        : "no test belongs to the changed files";
+  return { ids, line: `before the push: ${what}; ${skipped}` };
+}
+
+/** A plain pre-push hook script (not the pre-commit framework) that starts a test runner: its path, or undefined. */
+export function testsInPushScript(root: string): string | undefined {
+  const hooks = git(root, ["rev-parse", "--git-path", "hooks"], { allowFail: true }).trim();
+  for (const f of [hooks ? join(resolve(root, hooks), "pre-push") : "", join(root, ".husky", "pre-push")].filter(Boolean)) {
+    const text = readSome("", f);
+    if (text && !/pre-commit/.test(text) && TEST_RUNNER.test(text)) return f;
+  }
+  return undefined;
 }
 
 export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target: string; base: string; team: ReturnType<typeof loadTeam> } {
