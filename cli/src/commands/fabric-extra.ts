@@ -70,7 +70,9 @@ export async function connectionsCmd(s: Setup, what: "connections" | "gateways")
   const rows = await makeClient(s.ctx, s.v).list<{ id: string; displayName?: string; connectivityType?: string; type?: string }>(`/${what}`);
   const f = (s.v.filter as string | undefined)?.toLowerCase();
   const out = rows.filter((r) => !f || `${r.displayName ?? ""} ${r.id}`.toLowerCase().includes(f));
-  const table = out.length ? toTable([["id", "name", "kind"], ...out.map((r) => [r.id, r.displayName ?? "-", r.connectivityType ?? r.type ?? "-"])]) : `no ${what} visible for this account`;
+  // a filter without a match is not "none visible": that reads as missing access
+  const none = f && rows.length ? `no ${what} match '${f}' (${rows.length} visible; without --filter all are listed)` : `no ${what} visible for this account`;
+  const table = out.length ? toTable([["id", "name", "kind"], ...out.map((r) => [r.id, r.displayName ?? "-", r.connectivityType ?? r.type ?? "-"])]) : none;
   // every connection of the tenant can be tens of thousands of characters: a long list goes to a file, --filter narrows, --full prints all
   if (!s.v.json && !s.v.full && table.length > LONG_OUTPUT) {
     const file = saveOutput(s.ctx.cwd, `fabric-${what}.txt`, table);

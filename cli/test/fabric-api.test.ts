@@ -454,6 +454,10 @@ describe("workspace, capacity, schedules, shortcuts, connections", () => {
     expect(long.out).toMatch(/^200 connections: the list is in .*fabric-connections\.txt; narrow it with --filter/);
     expect(long.out.length).toBeLessThan(500);
     expect((await go([get(/\/connections$/, { value: many })], ["connections", "--full"])).out).toContain("sql-test-199");
+    // a filter without a match names the filter and how many are visible, never "none visible for this account"
+    const nomatch = await go([get(/\/connections$/, { value: many })], ["connections", "--filter", "zz-nomatch"]);
+    expect(nomatch.out).toContain("no connections match 'zz-nomatch' (200 visible; without --filter all are listed)");
+    expect(nomatch.out).not.toContain("visible for this account");
     const c = await go([get(/\/gateways$/, { value: [] })], ["gateways"]);
     expect(c.out).toContain("no gateways");
   });
@@ -766,5 +770,50 @@ describe("Fabric for a new colleague (persona round 3)", () => {
     const body = { errorCode: "InvalidInput", moreDetails: [{ errorCode: "InvalidParameter", message: "Artifact request failed due to invalid input. Error: DisplayName is Invalid for ArtifactType. DisplayName: <pi>x y</pi>" }], message: "The request has an invalid input" };
     const r = await go([items, { method: "POST", match: new RegExp(`/workspaces/${WS}/items$`), respond: () => ({ status: 400, body }) } as any], ["item", "create", "--workspace", "DEV-test-project", "--type", "Notebook", "--name", "nb_x"]);
     expect(r.errs.join(" ")).toContain("InvalidInput: The request has an invalid input (Artifact request failed due to invalid input. Error: DisplayName is Invalid for ArtifactType. DisplayName: x y)");
+  });
+});
+
+describe("ACC/PRD: refused before any lookup, never proposed", () => {
+  const LIST = get(/\/workspaces$/, { value: [{ id: OTHER, displayName: "ws-synth-orders-prd" }, { id: WS, displayName: "ws-synth-orders-dev" }, { id: "44444444-4444-4444-4444-444444444444", displayName: "ws-synth-orders acc" }] });
+
+  it("fabric sql --override on an ACC/PRD name: refused before the workspace lookup (no Fabric call)", async () => {
+    for (const name of ["ws-synth-orders-prd", "ws-synth-orders acc"]) {
+      const r = await go([LIST], ["sql", "--workspace", name, "--item", "lh", "--query", "delete from t", "--override"]);
+      expect(r.code).toBe(1);
+      expect(r.errs.join("\n")).toMatch(/Refused: '.*' is (PRD|ACC); .*Nothing was looked up or run/);
+      expect(r.calls).toHaveLength(0);
+    }
+    // --allow-env does not let an override through either
+    const allowed = await go([LIST], ["sql", "--workspace", "ws-synth-orders-prd", "--item", "lh", "--query", "delete from t", "--override", "--allow-env", "prd"]);
+    expect(allowed.code).toBe(1);
+    expect(allowed.calls).toHaveLength(0);
+    // reads in ACC/PRD stay possible (logs, failures): a select there still looks the workspace up
+    const read = await go([LIST], ["sql", "--workspace", "ws-synth-orders-prd", "--item", "lh", "--query", "select 1"]);
+    expect(read.calls.length).toBeGreaterThan(0);
+    // livy with --override too
+    const l = await go([LIST], ["livy", "run", "--workspace", "ws-synth-orders-prd", "--lakehouse", "lh", "--code", "select 1", "--override"]);
+    expect(l.code).toBe(1);
+    expect(l.calls).toHaveLength(0);
+  });
+
+  it("did you mean never names an ACC or PRD workspace", async () => {
+    const r = await go([LIST], ["items", "--workspace", "ws-synth-orders"]);
+    expect(r.code).toBe(1);
+    const err = r.errs.join("\n");
+    expect(err).toContain("not found for your account");
+    expect(err).toContain("ws-synth-orders-dev");
+    expect(err).not.toMatch(/ws-synth-orders-prd|ws-synth-orders acc/);
+  });
+
+  it("the team.yaml choices for a missing workspace never list an ACC or PRD workspace", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", `version: 1\nfabric:\n  workspaces:\n    - { name: ws-synth-int, environment: test, branches: [feature/int] }\n    - { name: ws-synth-acc, environment: acc }\n    - { name: ws-synth-prd, environment: prd }\n`);
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "team"]);
+    const r = await go([LIST], ["run", "--item", "nb"], dir);
+    const err = r.errs.join("\n");
+    expect(err).toContain("missing team setting fabric.workspaces");
+    expect(err).not.toMatch(/ws-synth-acc|ws-synth-prd/);
+    expect(r.calls).toHaveLength(0);
   });
 });

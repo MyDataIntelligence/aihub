@@ -403,23 +403,36 @@ export async function target(s: Setup, client: FabricClient, write: boolean): Pr
     ws = selectWorkspaces(s.list, s.groups, { branch: s.branch, noWorkspaceBranch: branchWhenNoWorkspaceLinked(s.team) })[0];
     if (!ws) throw noWorkspace(s);
   }
-  // refuse ACC/PRD by name before any Fabric call; a bare id is classified after its name is read
+  // refuse ACC/PRD by name before any Fabric call (also the workspace lookup); a bare id is classified after its name is read.
+  // --override is a change the user allowed: it never reaches ACC/PRD, so it is refused there like a write
   const byId = adhoc && isGuidLike(ws.name);
-  if (write && !byId) guardEnv(ws, s.v["allow-env"] as string | undefined);
+  const guarded = write || !!s.v.override;
+  if (s.v.override && !byId) refuseOverrideInAccPrd(ws);
+  if (guarded && !byId) guardEnv(ws, s.v["allow-env"] as string | undefined);
   client.identity?.hint(ws.servicePrincipal);
   const id = await client.workspaceId(ws);
-  if (adhoc && write && byId) {
+  if (adhoc && guarded && byId) {
     // a bare id says nothing about the stage: read the name and classify that
     const info = (await client.request("GET", `/workspaces/${id}`)).data as { displayName?: string };
     if (info.displayName) ws = { ...ws, name: info.displayName, id, environment: inferEnv(info.displayName) };
   }
-  if (write && byId) guardEnv(ws, s.v["allow-env"] as string | undefined);
+  if (s.v.override && byId) refuseOverrideInAccPrd(ws);
+  if (guarded && byId) guardEnv(ws, s.v["allow-env"] as string | undefined);
   return { ws, id, adhoc };
+}
+
+/** --override never reaches ACC or PRD, also not with --allow-env (#562): refused on the name, before any Fabric call. */
+function refuseOverrideInAccPrd(ws: FabricWorkspace): void {
+  const env = ws.environment === "acc" || ws.environment === "prd" ? ws.environment : inferEnv(ws.name);
+  if (env !== "acc" && env !== "prd") return;
+  const E = env.toUpperCase();
+  throw new AihubError(`Refused: '${ws.name}' is ${E}; removing data there is never done, also not with --override, and no other override reaches ${E}. Nothing was looked up or run.`);
 }
 
 /** No --workspace and team.yaml names none for this branch: one question for the user (exit 3), before any Fabric call. */
 function noWorkspace(s: Setup): AihubError {
-  const e = missingSetting("fabric.workspaces", s.list.map((w) => w.name));
+  // the choices offered never include an ACC or PRD workspace from team.yaml
+  const e = missingSetting("fabric.workspaces", s.list.filter((w) => w.environment !== "acc" && w.environment !== "prd" && inferEnv(w.name) === "dev").map((w) => w.name));
   e.message += `; or pass --workspace <name|id> when the user named one${branchWhenNoWorkspaceLinked(s.team) ? "" : NO_WORKSPACE_HINT}`;
   return e;
 }
