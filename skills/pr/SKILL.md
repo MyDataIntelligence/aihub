@@ -23,12 +23,12 @@ Write functionally, in plain language, only under the template's headings: summa
 One named section: apply it directly:
 
 ```sh
-aihub pr update --pr 42 --section "Tests" --append-text "<short addition>"
+aihub pr update --pr 42 --section "Tests" --append-file add.md
 ```
 
 Release/template fields: `aihub pr fill --pr 42` (other value: `--set "Change type=bugfix"`); never search the template yourself.
 
-Long: `--append-file`; rewritten: `--replace-file s.md`. Evidence against criteria, feedback or linked results: first `aihub pr explain --pr 42` and the source. Keep numbering, headings, prose and evidence links; only the PR's (or template's) headings. Tests, details, user actions, data: [results](references/results.md).
+Text in a file (PowerShell eats backticks); rewritten: `--replace-file s.md`; several sections: one `--body-file pr.md`. Evidence, feedback or linked results: first `aihub pr explain --pr 42`. Keep numbering, headings, prose and evidence links; only the PR's (or template's) headings. Tests, details, user actions, data: [results](references/results.md).
 
 ### Watch (a PR link, "volg de build", /watch)
 `aihub pipeline follow` (a link: `--pr 42`) until the checks finish; state, threads: `aihub work`, `aihub comments get`. Green, no threads: say so. Red: skill `pipeline`. New comments: skill `review`. "Laat het me weten", "hou het in de gaten": a background watch, [watch](references/watch.md). Never poll by hand; final state: one line per check.
@@ -40,7 +40,7 @@ No path: ask for the image. Per image:
 aihub evidence add --pr 42 --file shot.png --caption "<what it shows, in the team language>"
 ```
 
-Report its section. Only synthetic or non-sensitive screens: no secrets or personal data.
+Report its section. Only synthetic, non-sensitive screens.
 
 ## What the CLI fills
 Push, target, title, story link, commits, empty sections, template fields; ids, the failing step's log; the image upload.

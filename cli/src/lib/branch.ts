@@ -5,6 +5,8 @@ import { AihubError } from "./errors.js";
 import { currentBranch, fetchBranch, git, gitRaw, hasRef, originDefaultBranch, remoteUrl, repoRoot, withTempWorktree } from "./git.js";
 import { isProtected, loadTeam } from "./team.js";
 import { targetFor } from "./baseBranch.js";
+import { activeHooks, PUSH_HOOKS, REMOTE_REFUSAL } from "./commit.js";
+import { digestHookOutput, formatHookFailure } from "./hookDigest.js";
 
 export interface UpdateBranchOpts {
   branch?: string;
@@ -12,6 +14,8 @@ export interface UpdateBranchOpts {
   rebase?: boolean;
   /** merge or rebase here and leave the push to the user (the extension's buttons never publish by themselves) */
   noPush?: boolean;
+  /** also push a branch that is not on origin yet (the user said "push") */
+  push?: boolean;
   json?: boolean;
 }
 
@@ -99,7 +103,10 @@ export async function branchUpdate(ctx: Ctx, o: UpdateBranchOpts): Promise<strin
   let res: UpdateResult;
   if (here) {
     if (git(root, ["status", "--porcelain", "--untracked-files=no"]) !== "") throw new AihubError("uncommitted changes in this checkout; commit or stash them first");
-    res = doUpdate(root, branch, target, !!o.rebase, "HEAD", !!o.noPush);
+    // a branch that is not on origin yet is published only when the user says push
+    const unpublished = !remoteBranchKnown && !o.noPush && !o.push;
+    res = doUpdate(root, branch, target, !!o.rebase, "HEAD", !!o.noPush || unpublished);
+    if (unpublished && res.result === "updated") res = { ...res, detail: `${res.detail}; '${branch}' is not on origin yet: to publish it, run again with --push or use aihub commit --push` };
   } else {
     if (!remoteBranchKnown) throw new AihubError(`branch '${branch}' not found on origin`);
     res = await withTempWorktree(root, `origin/${branch}`, (wt) => doUpdate(wt, branch, target, !!o.rebase, "HEAD", !!o.noPush));
@@ -132,6 +139,7 @@ function doUpdate(dir: string, branch: string, target: string, rebase: boolean, 
     return { branch, target, result: "conflict", detail: `conflict in ${files.join(", ")}; nothing changed or pushed` };
   }
   const made = git(dir, ["rev-parse", "HEAD"]);
+  const t0 = Date.now();
   if (noPush) return { branch, target, result: "updated", detail: `${behind} commit(s) from ${target} ${rebase ? "rebased onto" : "merged into"} ${branch}, not pushed` };
   const push = gitRaw(dir, [
     "push",
@@ -144,7 +152,16 @@ function doUpdate(dir: string, branch: string, target: string, rebase: boolean, 
     // put the branch back only when it is still exactly what this update made, and keep what was saved meanwhile (--keep, never --hard)
     const stillMine = git(dir, ["rev-parse", "HEAD"], { allowFail: true }) === made;
     const back = stillMine && gitRaw(dir, ["reset", "--keep", before]).status === 0;
-    throw new AihubError(`push of '${branch}' rejected (someone pushed meanwhile?); ${back ? "local branch restored" : "the local branch was left as it is (it changed meanwhile)"}: ${push.stderr.split("\n").pop()}`);
+    const restored = back ? "local branch restored" : "the local branch was left as it is (it changed meanwhile)";
+    const output = [push.stdout, push.stderr].filter(Boolean).join("\n");
+    const hooks = activeHooks(dir, PUSH_HOOKS);
+    // a pre-push hook stopped it: the same digest and choices as aihub commit --push, not a guess about other pushes
+    if (hooks.length && !REMOTE_REFUSAL.test(output)) {
+      const again = `aihub branch update --branch ${branch} --target ${target}${rebase ? " --rebase" : ""}`;
+      throw new AihubError(formatHookFailure({ what: "push", stages: hooks, digest: digestHookOutput(output), changedByHooks: [], seconds: `${((Date.now() - t0) / 1000).toFixed(1)} s`, again, lead: `${branch} <- ${target}: ${restored}` }));
+    }
+    const why = /non-fast-forward|fetch first|stale info|\[rejected\]/i.test(output) ? "someone pushed meanwhile" : "git push failed";
+    throw new AihubError(`push of '${branch}' rejected (${why}); ${restored}: ${output.trim().split("\n").pop()}`);
   }
   return { branch, target, result: "updated", detail: `${behind} commit(s) from ${target} ${rebase ? "rebased onto" : "merged into"} ${branch}, pushed` };
 }

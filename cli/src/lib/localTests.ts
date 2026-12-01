@@ -25,6 +25,8 @@ export interface LocalRun {
   files: string[];
   /** the acceptance criterion this run proves (test changed --run --criterion N) */
   criterion?: number;
+  /** the git tree of the work that was tested (committed and uncommitted): the same tree needs no second run */
+  tree?: string;
 }
 
 interface Store {

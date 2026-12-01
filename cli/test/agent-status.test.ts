@@ -39,6 +39,38 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     expect(out[6]).toMatchObject({ state: "error", error: "EPROTO: TLS handshake failed" });
   });
 
+  it("a big chat: the status file says 'new chat' again each time the chat grew by 50K, without a message in the chat; aihub session status shows it", async () => {
+    const m = await load();
+    const home = tmp("aihub-cfg-");
+    const dir = tmp("aihub-work-");
+    const mem = { ...newMem(), env: { AIHUB_CONFIG_HOME: home } };
+    const out: Record<string, any>[] = [];
+    const said: string[] = [];
+    const act = { interrupt: () => {}, say: (_s: string, t: string) => void said.push(t) };
+    const ev = (type: string, data: Record<string, unknown>) => m.onStatusEvent(dir, mem, { type, location: { directory: dir }, data }, (s) => out.push(s as Record<string, any>), Date.now(), act);
+    const turn = (context: number) => {
+      ev("session.execution.started", { sessionID: "ses_top" });
+      ev("session.step.ended", { sessionID: "ses_top", tokens: { input: 1_000, cache: { read: context - 1_000, write: 0 } } });
+      ev("session.execution.succeeded", { sessionID: "ses_top" });
+    };
+    turn(120_000);
+    expect(out.at(-1)!.newChat).toBeUndefined();
+    turn(251_000);
+    expect(out.at(-1)).toMatchObject({ state: "done", newChat: { contextTokens: 251_000, line: expect.stringMatching(/^aihub: this chat is big \(251K tokens\)/) } });
+    turn(310_000);
+    turn(702_000);
+    expect(out.filter((s) => s.state === "done").map((s) => s.newChat?.contextTokens)).toEqual([undefined, 251_000, 310_000, 702_000]);
+    expect(said).toEqual([]); // nothing in the chat: no model turn, and `opencode run` does not wait for it
+
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    const f = agentStatusFile(c.ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify(out.at(-1)));
+    expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toMatch(/^done\nnew chat: this chat is big \(702K tokens\)/);
+  });
+
   it("the CLI reads the same file (aihub session status); answer without a session says so", async () => {
     const m = await load();
     const home = tmp("aihub-cfg-");
@@ -248,6 +280,57 @@ describe("a chat that waited for the user's answer when the opencode server rest
     m.onStatusEvent(dir, mem, { type: "session.synthetic", location: { directory: dir }, data: { sessionID: "ses_q", ...restart } }, () => {}, Date.now(), act);
     expect(stopped).toEqual(["ses_q"]);
     expect(said).toHaveLength(1);
+  });
+
+  it("a chat the user left for another chat in the same folder, a chat left for hours and a big chat are not continued after a restart; the status file says so in one line (live 2.4.2)", async () => {
+    const m = (await load()) as unknown as {
+      stopResumeAtContext: (mem: unknown, s: string, messages: unknown[], act: unknown, nowMs?: number) => boolean;
+      noteNotResumed: (mem: unknown, d: string, s: string, reason: string, line: string, nowMs: number) => Record<string, any>;
+      withNotResumed: (mem: unknown, status: Record<string, unknown>) => Record<string, any>;
+    };
+    const home = tmp("aihub-cfg-");
+    const dir = tmp("aihub-work24-");
+    // the status file knows only the folder's last chat (ses_new, done); the abandoned chats are not in it
+    const fileBefore = { schema: 1, directory: dir, session: "ses_new", state: "done", last: "ok", updatedAt: "2026-12-01T07:00:00.000Z" };
+    const mem = { ...newMem(), before: fileBefore, fileBefore };
+    const stopped: string[] = [];
+    const said: string[] = [];
+    let file: Record<string, any> = fileBefore;
+    const act = { interrupt: (s: string) => void stopped.push(s), say: (_s: string, t: string) => void said.push(t), note: (s: string, reason: string, line: string, nowMs: number) => void (file = m.noteNotResumed(mem, dir, s, reason, line, nowMs)) };
+    const at = Date.parse("2026-12-01T07:59:00Z");
+    const restart = { type: "synthetic", text: "The server restarted while you were working. Continue from where you left off without repeating completed work.", description: "Continuing after restart", metadata: { notice: "restart" }, time: { created: at } };
+    const tokens = (context: number) => ({ input: 1_000, output: 10, cache: { read: context - 1_000, write: 0 } });
+    // what opencode 2.4.2 keeps of a question nobody answered: the tool closed as error/aborted by the restart itself
+    const openQuestion = { type: "tool", name: "question", state: { status: "error", input: { questions: [{ question: "Welke branch?", options: [{ label: "main" }, { label: "staging" }] }] }, error: { type: "aborted" } }, time: { created: at - 60_000, ran: at - 60_000, completed: at + 2_000 } };
+    const asked = { type: "assistant", time: { created: at - 61_000 }, tokens: tokens(40_000), content: [openQuestion] };
+    const working = (agoMs: number, context: number) => ({ type: "assistant", time: { created: at - agoMs }, tokens: tokens(context), content: [{ type: "tool", name: "bash", state: { status: "error", error: { type: "aborted" } }, time: { created: at - agoMs, ran: at - agoMs, completed: at + 2_000 } }] });
+
+    // 1. the abandoned chat with the open question: stopped, although the status file is about another chat
+    expect(m.stopResumeAtContext(mem, "ses_left", [{ type: "user", text: "maak de PR" }, asked, restart], act, at)).toBe(true);
+    expect(said[0]).toBe("aihub: the opencode server restarted while this chat waited for your answer, so nothing was run again. Open question: Welke branch? (main / staging). Answer here to go on.");
+    expect(m.stopResumeAtContext(mem, "ses_left", [asked, restart], act, at)).toBe(false); // once
+    // 2. a chat that worked a minute ago and is small: continued as opencode does
+    expect(m.stopResumeAtContext(mem, "ses_busy", [working(60_000, 90_000), restart], act, at)).toBe(false);
+    // 3. nothing happened in it for 5 hours
+    expect(m.stopResumeAtContext(mem, "ses_old", [working(5 * 3600_000, 90_000), restart], act, at)).toBe(true);
+    expect(said[1]).toMatch(/not continued by itself: nothing had happened in it for 5 hours\. Say "ga door"/);
+    // 4. 420K tokens
+    expect(m.stopResumeAtContext(mem, "ses_big", [working(60_000, 420_000), restart], act, at)).toBe(true);
+    expect(said[2]).toMatch(/not continued by itself: it holds 420K tokens/);
+    expect(stopped).toEqual(["ses_left", "ses_old", "ses_big"]);
+
+    // the status file: the folder's chat as it was, plus one line per chat that was not continued
+    expect(file).toMatchObject({ session: "ses_new", state: "done", last: "ok" });
+    expect(file.notResumed.map((n: { session: string; reason: string }) => [n.session, n.reason])).toEqual([["ses_big", "big"], ["ses_old", "idle"], ["ses_left", "question"]]);
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    const f = agentStatusFile(c.ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify(file));
+    expect(await main(["session", "status", "--folder", dir], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toMatch(/^not continued after the restart \(ses_big\): the opencode server restarted and this chat was not continued by itself: it holds 420K tokens[^\n]*\nnot continued[^\n]*5 hours[^\n]*\nnot continued[^\n]*Open question: Welke branch\?[^\n]*\ndone: ok$/);
+    // the user goes on in one of them: its line leaves the file
+    expect(m.withNotResumed(mem, { schema: 1, directory: dir, session: "ses_old", state: "working" }).notResumed.map((n: { session: string }) => n.session)).toEqual(["ses_big", "ses_left"]);
   });
 
   it("'Moved to <worktree>': the status follows the chat to the new folder; 'open dit in VS Code' links that window to the same chat", async () => {

@@ -98,8 +98,8 @@ describe("wiki update: chosen pages", () => {
     expect(task).toMatch(/a clone on this PC at .*orders-api.*never change, commit or push it/);
     expect(task).toMatch(/Write in Dutch/);
     expect(task).toMatch(/## Purpose/); // the team's page template
-    expect(task).toMatch(/never run `aihub wiki update apply`/);
-    expect(r.agentPrompt).toBe("Read TASK.md and update the wiki pages under ./pages as it describes. Do not publish.");
+    expect(task).toMatch(/when the user asked to put or update this on the wiki, show the diff once, then publish at once with `aihub wiki update apply --id /);
+    expect(r.agentPrompt).toBe("Read TASK.md and update the wiki pages under ./pages as it describes; publish only as TASK.md says.");
     expect(s.calls.some((c) => c.method !== "GET")).toBe(false); // nothing written to the wiki
   });
 

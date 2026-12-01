@@ -1,5 +1,6 @@
 import { isVariableLibrary, refuseDelete } from "../lib/refusedDeletes.js";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { changedFiles } from "../lib/changes.js";
 import type { Ctx } from "../lib/context.js";
@@ -697,7 +698,65 @@ async function itemShow(s: Setup): Promise<void> {
   emit(s, full, lines.join("\n"));
 }
 
+/** At most this many definitions are fetched at the same time (each is a long-running operation of Fabric, 20-30 s). */
+export const DEFINITIONS_AT_ONCE = 4;
+
+/** `fn` over `list` with at most `limit` running at once; the results in the order of `list`. */
+export async function mapLimit<T, R>(list: readonly T[], limit: number, fn: (x: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(list.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++;
+      out[i] = await fn(list[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+  return out;
+}
+
+/** Several items (`--item A,B`): their definitions side by side (at most 4 at once), one block per item; one that fails is a line, not a stop. */
+async function itemDefinitions(s: Setup, names: string[]): Promise<void> {
+  const client = makeClient(s.ctx, s.v);
+  const t = await target(s, client, false);
+  const fmt = s.v.format as string | undefined;
+  const part = s.v.part as string | undefined;
+  const out = s.v.out as string | undefined;
+  const max = num(s.v, "max-bytes", 20_000);
+  type One = { item: string; error?: string; path?: string; truncated?: boolean; text?: string; out?: string; files?: string[]; parts?: { path: string; bytes: number }[] };
+  const results = await mapLimit(names, DEFINITIONS_AT_ONCE, async (name): Promise<One> => {
+    try {
+      const it = await client.resolveItem(t.id, name, typeArg(s));
+      const r = await client.lro("POST", `/workspaces/${t.id}/items/${it.id}/getDefinition${fmt ? `?format=${encodeURIComponent(fmt)}` : ""}`);
+      const parts = (r.data?.definition?.parts ?? []) as { path: string; payload: string; payloadType?: string }[];
+      if (!parts.length) return { item: it.displayName, error: `${it.type} '${it.displayName}' has no definition` };
+      if (part) {
+        const hit = parts.find((p) => p.path === part) ?? parts.find((p) => p.path.toLowerCase().endsWith(part.toLowerCase()));
+        if (!hit) return { item: it.displayName, error: `no part '${part}'; its parts: ${parts.map((p) => p.path).join(", ")}` };
+        const body = Buffer.from(hit.payload ?? "", "base64").toString("utf8");
+        return { item: it.displayName, path: hit.path, truncated: body.length > max, text: body.slice(0, max) };
+      }
+      if (out) return { item: it.displayName, out: join(out, it.displayName), files: writeDefinitionParts(parts, join(out, it.displayName)) };
+      return { item: it.displayName, parts: parts.map((p) => ({ path: p.path, bytes: Buffer.from(p.payload ?? "", "base64").length })) };
+    } catch (e) {
+      return { item: name, error: (e as Error).message.split("\n")[0] };
+    }
+  });
+  const text = results.map((r) => {
+    if (r.error) return `${r.item}: ${r.error}`;
+    if (r.text !== undefined) return `${r.path} of ${r.item}${r.truncated ? ` (first ${max} characters; --max-bytes for more)` : ""}:\n${r.text}`;
+    if (r.files) return `wrote ${r.files.length} file(s) of ${r.item} to ${r.out}`;
+    return [`${r.item}: ${(r.parts ?? []).length} definition part(s)`, ...(r.parts ?? []).map((p) => `  ${p.path} (${p.bytes} bytes)`)].join("\n");
+  });
+  emit(s, results, text.join("\n\n"));
+  if (results.every((r) => r.error)) throw new AihubError(`no definition read for ${names.join(", ")}`);
+}
+
 async function itemDefinition(s: Setup): Promise<void> {
+  // --item A,B (and a repeated --item where the options allow it)
+  const raw = s.v.item as string | string[] | undefined;
+  const names = (Array.isArray(raw) ? raw : raw ? [raw] : []).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
+  if (names.length > 1) return itemDefinitions(s, [...new Set(names)]);
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, false);
   const it = await itemArg(s, client, t.id);

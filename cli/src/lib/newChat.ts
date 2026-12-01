@@ -167,6 +167,13 @@ export function passed(s: SessionSize, t: Thresholds): Reason[] {
   return out;
 }
 
+/** How many steps of the context and cost thresholds this chat has passed: the suggestion comes again at every further one. */
+export function growthSteps(s: SessionSize, t: Thresholds): number {
+  const context = t.contextTokens > 0 ? Math.floor(s.contextTokens / t.contextTokens) : 0;
+  const cost = t.costEuro > 0 ? Math.floor((s.costUsd * EURO_PER_DOLLAR) / t.costEuro) : 0;
+  return Math.max(context, cost);
+}
+
 const toldFile = (ctx: Ctx, s: SessionSize) => join(sessionsDir(ctx.env), `${folderKey(s.directory)}.told.json`);
 
 /** The user's corrections and prohibitions in the chat of this run, word for word (plugins/opencode2/aihub-session-size.js). */
@@ -429,8 +436,8 @@ export function isNaturalPoint(name: string, args: string[]): boolean {
 const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
 
 /**
- * After a natural point: the lines that suggest a new chat, once per threshold per chat; [] when the chat is small, has no
- * size (not opencode 2.0) or was told already. With an active goal the agent goes on and the run state carries the suggestion.
+ * After a natural point: the lines that suggest a new chat, once per threshold per chat and again each time the chat passed
+ * another step of the context or cost threshold; [] when the chat is small, has no size (not opencode 2.0) or was told already. With an active goal the agent goes on and the run state carries the suggestion.
  */
 export function newChatHint(ctx: Ctx, nowMs = (ctx.now ?? Date.now)()): string[] {
   const s = sessionSize(ctx);
@@ -438,17 +445,22 @@ export function newChatHint(ctx: Ctx, nowMs = (ctx.now ?? Date.now)()): string[]
   const reasons = passed(s, thresholds(ctx.env));
   if (!reasons.length) return [];
   const tf = toldFile(ctx, s);
-  let told: { sessionID?: string; reasons?: string[] } = {};
+  let told: { sessionID?: string; reasons?: string[]; steps?: number } = {};
   try {
     told = JSON.parse(readFileSync(tf, "utf8")) as typeof told;
   } catch {
     /* never told */
   }
-  const before = told.sessionID === s.sessionID ? (told.reasons ?? []) : [];
-  if (reasons.every((r) => before.includes(r))) return [];
+  const sameChat = told.sessionID === s.sessionID;
+  const before = sameChat ? (told.reasons ?? []) : [];
+  // a chat that goes on growing is told again at every further step (150K, 300K, 450K ...; €3, €6 ...), not only the first time
+  const steps = growthSteps(s, thresholds(ctx.env));
+  const toldSteps = sameChat ? (told.steps ?? 1) : 0;
+  // the same step as when it was told: quiet. Fewer steps means it was summarised and is big again: told again
+  if (reasons.every((r) => before.includes(r)) && steps === toldSteps) return [];
   const h = writeHandoff(ctx);
   mkdirSync(dirname(tf), { recursive: true });
-  writeFileSync(tf, JSON.stringify({ sessionID: s.sessionID, reasons: [...new Set([...before, ...reasons])], at: new Date(nowMs).toISOString() }) + "\n", "utf8");
+  writeFileSync(tf, JSON.stringify({ sessionID: s.sessionID, reasons: [...new Set([...before, ...reasons])], steps, at: new Date(nowMs).toISOString() }) + "\n", "utf8");
   const w = where(ctx);
   const t = T[w.lang];
   const euro = s.costUsd * EURO_PER_DOLLAR;

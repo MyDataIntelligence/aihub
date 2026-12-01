@@ -52,6 +52,12 @@ permissions:
     resource: "*git push * *:release/*"
     effect: deny
   - action: shell
+    resource: "*--allow-env prd*"
+    effect: deny
+  - action: shell
+    resource: "*--allow-env=prd*"
+    effect: deny
+  - action: shell
     resource: "*rm -rf /*"
     effect: ask
   - action: shell

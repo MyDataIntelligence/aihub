@@ -154,6 +154,25 @@ describe("the suggestion at a natural point", () => {
     expect(lines.filter((l) => l.startsWith("Nieuw gesprek:"))).toHaveLength(1);
   });
 
+  it("a chat that goes on growing is told again at 300K, 450K and further, and again when it is big again after a summary", () => {
+    const dir = storyRepo();
+    const { ctx } = ctxFor(dir, fakeFetch([]));
+    const home = ctx.env.AIHUB_CONFIG_HOME!;
+    size(home, dir, { contextTokens: 251_000 });
+    expect(newChatHint(ctx)[0]).toMatch(/251K tokens/);
+    size(home, dir, { contextTokens: 290_000 });
+    expect(newChatHint(ctx)).toEqual([]); // the same step
+    size(home, dir, { contextTokens: 310_000 });
+    expect(newChatHint(ctx)[0]).toMatch(/310K tokens/);
+    size(home, dir, { contextTokens: 702_000 });
+    expect(newChatHint(ctx)[0]).toMatch(/702K tokens/);
+    // summarised, then big again: told again
+    size(home, dir, { contextTokens: 40_000 });
+    expect(newChatHint(ctx)).toEqual([]);
+    size(home, dir, { contextTokens: 160_000 });
+    expect(newChatHint(ctx)[0]).toMatch(/160K tokens/);
+  });
+
   it("a small chat, a stale size or no size at all (another client) says nothing", () => {
     const dir = storyRepo();
     const { ctx } = ctxFor(dir, fakeFetch([]));

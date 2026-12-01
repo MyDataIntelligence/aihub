@@ -289,6 +289,38 @@ describe("branch update without a push, and a refused push", () => {
     expect(readFileSync(join(dir, "x.txt"), "utf8").trim()).toBe("saved-meanwhile");
   });
 
+  it("a pre-push hook that stops the push is named as the hook, with its lines and the choices; no guess about other pushes", async () => {
+    const { dir } = onFeature();
+    const hook = join(dir, ".git", "hooks", "pre-push");
+    const { writeFileSync, chmodSync } = await import("node:fs");
+    writeFileSync(hook, "#!/bin/sh\necho 'tests/test_x.py:4: AssertionError: expected 2' >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+    const { ctx, errs } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["branch", "update"], ctx, commands)).toBe(1);
+    const text = errs.join("\n");
+    expect(text).toContain("feature/1-x <- main: local branch restored; not pushed: the pre-push hook stopped it");
+    expect(text).toContain("tests/test_x.py:4: AssertionError: expected 2");
+    expect(text).toContain("skip all hooks this once: aihub branch update --branch feature/1-x --target main --no-verify");
+    expect(text).not.toContain("someone pushed meanwhile");
+  });
+
+  it("a branch that is not on origin yet is updated but not published, unless --push", async () => {
+    const { dir, bare } = onFeature();
+    sh(dir, ["checkout", "-q", "-b", "feature/2-new", "feature/1-x~1"]);
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["branch", "update", "--target", "main"], ctx, commands)).toBe(0);
+    expect(lines.join("\n")).toContain("'feature/2-new' is not on origin yet: to publish it, run again with --push");
+    expect(sh(bare, ["branch", "--list", "feature/2-new"])).toBe("");
+    commit(dir, "n.txt", "n\n", "feat: n");
+    sh(dir, ["checkout", "-q", "main"]);
+    commit(dir, "m2.txt", "m2\n", "feat: main moved again");
+    sh(dir, ["push", "origin", "main"]);
+    sh(dir, ["checkout", "-q", "feature/2-new"]);
+    const b = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["branch", "update", "--target", "main", "--push"], b.ctx, commands)).toBe(0);
+    expect(sh(bare, ["branch", "--list", "feature/2-new"])).toContain("feature/2-new");
+  });
+
   it("a refused push leaves the branch alone when the user committed meanwhile", async () => {
     const { dir } = onFeature();
     const hook = join(dir, ".git", "hooks", "pre-push");

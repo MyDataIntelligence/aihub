@@ -8,7 +8,7 @@ description: "Routes an Azure DevOps team task, resumes earlier work, gives a st
 Any Azure DevOps team request: route it at once.
 
 ## Steps
-A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-text "..."`; "voeg onder <sectie> toe" with a PR link -> `aihub pr update --pr <url> --section "<heading>" --append-text "..."`. No exploring first. Otherwise map the intent:
+A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-text "..."`; "voeg onder <sectie> toe" with a PR link -> `aihub pr update --pr <url> --section "<heading>" --append-file add.md`. No exploring first. Otherwise map the intent:
 
 | Intent or input | Skill |
 |---|---|
@@ -41,6 +41,6 @@ Never read or edit the journal (`<git dir>/aihub/journal.md`). Nothing recorded 
 The CLI applies `team.yaml` (templates, target, links); never read it or ask for these. On `missing team setting`: ask that one question, run its `aihub team set`, repeat. Read the `guidelines:` files first.
 
 ## If it fails
-Show `aihub doctor`. No `team.yaml`: `aihub team setup`.
+Show `aihub doctor`. `aihub team setup` only on request.
 
 Rules: a direct command runs at once, 0 questions. Unreadable skill: `aihub <command> --help`. No closing question. Local git: your own tools. Content in the team language. Never invent ids.

@@ -8,10 +8,13 @@
 // network is used, nothing else is read or written.
 // A chat that only waited for the user's answer when the opencode server stopped is not resumed after the restart (opencode
 // would run every check again and ask the same question): the resume is interrupted and the open question is put in the chat
-// once more, without a model call. The user's answer goes on from there.
+// once more, without a model call. The user's answer goes on from there. The same for a chat nobody touched for 2 hours and for
+// a chat of 150K tokens or more: opencode would send all of it again at every restart. Whether a chat waited is read from the
+// chat itself, so it also holds for a chat the user left for another chat in the same folder; the status file says in one line
+// which chat was not continued (`notResumed`).
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { configHome, folderKey } from "./aihub-session-size.js";
+import { configHome, folderKey, suggestAt, suggestion, SUGGEST_AGAIN_AFTER } from "./aihub-session-size.js";
 
 export const agentFile = (directory, env = process.env) => join(configHome(env), "sessions", `${folderKey(directory)}.agent.json`);
 
@@ -106,23 +109,98 @@ export function askAgain(question) {
 /** opencode's resume of a chat after a server restart. */
 const restartResume = (data) => (data.metadata && data.metadata.notice === "restart") || data.description === "Continuing after restart";
 
+/** A chat nobody touched for this long before the server restarted is not continued by itself. */
+export const RESUME_MAX_IDLE_MS = 2 * 3600_000;
+/** A chat that holds this many tokens or more is not continued by itself: every turn sends them all again. */
+export const RESUME_MAX_CONTEXT_TOKENS = 150_000;
+
+const finite = (list) => list.filter((n) => typeof n === "number" && Number.isFinite(n));
+
+/**
+ * Why opencode's resume of a chat after a server restart must not run, read from the chat's own messages (`messages`: its
+ * context, opencode's restart message last) and, when it is about this chat, the folder's status file before the restart
+ * (`before`). Undefined: the resume runs as opencode does.
+ * - question: the chat waited for the user's answer. Its last step is a question that was never answered (the restart closes
+ *   the question tool as error/aborted), or the status file says it waited.
+ * - idle: nothing happened in the chat for 2 hours or more before the restart.
+ * - big: the chat holds 150K tokens or more.
+ */
+export function whyNoResume(messages, before) {
+  const list = Array.isArray(messages) ? messages : [];
+  const last = list[list.length - 1];
+  if (!last || last.type !== "synthetic" || !restartResume(last)) return undefined;
+  const earlier = list.slice(0, -1).reverse();
+  if (before && before.state === "waiting" && before.waitingFor === "input" && before.question) return { reason: "question", question: before.question };
+  const prev = earlier.find((m) => m && (m.type === "assistant" || m.type === "user"));
+  const parts = prev && prev.type === "assistant" && Array.isArray(prev.content) ? prev.content : [];
+  const asked = parts.filter((p) => p && p.type === "tool" && p.name === "question" && !(p.state && p.state.status === "completed")).pop();
+  if (asked) return { reason: "question", question: questionOf((asked.state && asked.state.input) || {}) };
+  // the time a tool finished is the restart itself (it was cut off): when it was created and started counts
+  const active = prev ? finite([prev.time && prev.time.created, prev.time && prev.time.firstToken, prev.time && prev.time.streamed, ...parts.flatMap((part) => (part && part.time ? [part.time.created, part.time.ran] : []))]) : [];
+  const at = last.time && last.time.created;
+  if (active.length && typeof at === "number" && at - Math.max(...active) >= RESUME_MAX_IDLE_MS) return { reason: "idle", idleMs: at - Math.max(...active) };
+  const call = earlier.find((m) => m && m.type === "assistant" && m.tokens);
+  const contextTokens = call ? finite([call.tokens.input, call.tokens.cache && call.tokens.cache.read, call.tokens.cache && call.tokens.cache.write]).reduce((x, y) => x + y, 0) : 0;
+  if (contextTokens >= RESUME_MAX_CONTEXT_TOKENS) return { reason: "big", contextTokens };
+  return undefined;
+}
+
+/** The line for the chat and the status file: why it was not continued and how the user goes on. */
+export function notResumedLine(why) {
+  if (why.reason === "question") return askAgain(why.question);
+  const what = why.reason === "idle" ? `nothing had happened in it for ${Math.round(why.idleMs / 3600_000)} hours` : `it holds ${Math.round(why.contextTokens / 1000)}K tokens, and every turn sends them all again`;
+  return `aihub: the opencode server restarted and this chat was not continued by itself: ${what}. Say "ga door" (go on) to continue here, or "nieuw gesprek" (new chat) for a handoff to a new chat.`;
+}
+
 /**
  * opencode 2.4 and later write the restart message and start the resume before a plugin's event stream is open, so the
  * plugin sees neither the message nor the start. The session "context" hook does run before the resume's first model call:
- * when the chat's last message is opencode's restart message and the file before the restart says this chat waited for the
- * user's answer, the resume is interrupted and the open question is put back, once. True when it acted.
+ * when the chat's last message is opencode's restart message and the chat waited for the user, was left alone for hours or
+ * is big (whyNoResume), the resume is interrupted and the chat says why, once, without a model call. True when it acted.
  */
 export function stopResumeAtContext(mem, sessionID, messages, act, nowMs = Date.now()) {
-  const before = mem.before;
-  if (!act || !before || before.session !== sessionID || before.state !== "waiting" || before.waitingFor !== "input" || !before.question) return false;
-  const last = Array.isArray(messages) ? messages[messages.length - 1] : undefined;
-  if (!last || last.type !== "synthetic" || !restartResume(last)) return false;
-  mem.before = undefined; // once: the event path below does nothing more for this restart
+  mem.resumeStopped = mem.resumeStopped || new Set();
+  if (!act || mem.resumeStopped.has(sessionID)) return false;
+  const before = mem.before && mem.before.session === sessionID ? mem.before : undefined;
+  const why = whyNoResume(messages, before);
+  if (!why) return false;
+  mem.resumeStopped.add(sessionID); // once: a second context call does nothing more
+  if (before) mem.before = undefined; // the event path below does nothing more for this restart
   mem.quiet = mem.quiet || new Map();
   mem.quiet.set(sessionID, nowMs);
   act.interrupt(sessionID);
-  act.say(sessionID, askAgain(before.question));
+  const line = notResumedLine(why);
+  act.say(sessionID, line);
+  if (act.note) act.note(sessionID, why.reason, line, nowMs);
   return true;
+}
+
+/** At most this many chats that were not continued are kept in the status file. */
+export const NOT_RESUMED_MAX = 5;
+
+/**
+ * The status for the file with the chats that were not continued after a restart (`notResumed`, the newest first): one line
+ * each for the bar. A chat leaves the list when it works again (the user went on in it).
+ */
+export function withNotResumed(mem, status) {
+  if (!mem.notResumed || !mem.notResumed.length) return status;
+  if (status.state === "working") mem.notResumed = mem.notResumed.filter((n) => n.session !== status.session);
+  return mem.notResumed.length ? { ...status, notResumed: mem.notResumed } : status;
+}
+
+/**
+ * A chat was not continued: noted for the file. When it is the folder's own chat, the file no longer says it works: it is
+ * done, with the line as what it said last. Returns the status to write.
+ */
+export function noteNotResumed(mem, directory, sessionID, reason, line, nowMs) {
+  const at = new Date(nowMs).toISOString();
+  const text = oneLine(line.replace(/^aihub: /, ""), 300);
+  mem.notResumed = [{ session: sessionID, reason, line: text, at }, ...(mem.notResumed || []).filter((n) => n.session !== sessionID)].slice(0, NOT_RESUMED_MAX);
+  const cur = mem.current || mem.fileBefore || { schema: 1, directory, session: sessionID, state: "done", updatedAt: at };
+  const own = cur.session === sessionID && cur.state === "working";
+  if (own) mem.current = { ...cur, state: "done", last: oneLine(text, 120), updatedAt: at };
+  mem.sig = "";
+  return { ...(own ? mem.current : cur), notResumed: mem.notResumed };
 }
 
 export const CHILD_KEEP_MS = 10 * 60 * 1000;
@@ -275,6 +353,14 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
     mem.quiet.delete(id);
     if (nowMs - at < QUIET_MS) return void act.interrupt(id); // the resume itself: the chat keeps waiting for the answer
   }
+  // how big the chat is (the tokens of its last model call), for the new-chat note in the file: nothing is written here, the
+  // next change of state (the end of the turn) carries it
+  if (type === "session.step.ended" && data.tokens && !mem.kids.has(id)) {
+    const t = data.tokens;
+    const context = [t.input, t.cache && t.cache.read, t.cache && t.cache.write].reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
+    if (context > 0) (mem.context = mem.context || new Map()).set(id, context);
+    return;
+  }
   const now = new Date(nowMs).toISOString();
   // the goal message comes as a session.synthetic event, or (a synthetic message admitted through the chat's inbox, as the
   // HTTP API does) only as session.inbox.enqueued with the message as its item
@@ -347,6 +433,20 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
 }
 
 /**
+ * A big chat: the suggestion of a new chat, in the status file (the bar reads it), without a model turn and without a message
+ * in the chat (opencode 2.4 queues such a message, and `opencode run` waits for it forever). It stays while the chat is big and
+ * the file is written again each time the chat grew by another 50K tokens.
+ */
+function newChatNote(mem, session, nowMs) {
+  const context = mem.context && mem.context.get(session);
+  if (!context) return undefined;
+  // the user's threshold: read at most once a minute
+  if (!mem.suggest || nowMs - mem.suggest.readAt > 60_000) mem.suggest = { at: suggestAt(mem.env || process.env), readAt: nowMs };
+  const at = mem.suggest.at;
+  return at > 0 && context >= at ? { contextTokens: context, line: suggestion(context) } : undefined;
+}
+
+/**
  * Writes the file when something changed. A change of a state (or a question, an error, a subagent that starts or ends) is
  * written at once; progress of a subagent (its last action, tool steps, last line, note) at most once per PROGRESS_MS per
  * file: a change within that time is written by one trailing call (`mem.later`, a one-off timeout), or with the next change.
@@ -354,7 +454,8 @@ export function onStatusEvent(directory, mem, event, put, nowMs = Date.now(), ac
 function emit(directory, mem, put, nowMs) {
   const children = childrenNow(mem, nowMs);
   const cur = mem.current || { schema: 1, directory, session: topOf(mem, children[0] ? children[0].session : ""), state: "working", updatedAt: new Date(nowMs).toISOString() };
-  const sig = JSON.stringify([cur.session, cur.goal && [cur.goal.id, cur.goal.status, cur.goal.lastFollowUpAt], cur.state, cur.waitingFor, cur.question && cur.question.text, cur.error, children.map((k) => [k.session, k.state, k.question && k.question.text, k.error])]);
+  const newChat = newChatNote(mem, cur.session, nowMs);
+  const sig = JSON.stringify([cur.session, cur.goal && [cur.goal.id, cur.goal.status, cur.goal.lastFollowUpAt], cur.state, cur.waitingFor, cur.question && cur.question.text, cur.error, children.map((k) => [k.session, k.state, k.question && k.question.text, k.error]), newChat && Math.floor(newChat.contextTokens / SUGGEST_AGAIN_AFTER)]);
   const prog = JSON.stringify(children.map((k) => [k.action, k.tools, k.last, k.activeAt, k.job, k.notes && k.notes.length && k.notes[k.notes.length - 1].text]));
   mem.wrote = mem.wrote || new Map();
   const at = mem.wrote.get(directory);
@@ -376,7 +477,7 @@ function emit(directory, mem, put, nowMs) {
   mem.sig = sig;
   mem.prog = prog;
   mem.wrote.set(directory, nowMs);
-  put(children.length ? { ...cur, children } : cur);
+  put({ ...cur, ...(newChat ? { newChat } : {}), ...(children.length ? { children } : {}) });
 }
 
 export default {
@@ -396,24 +497,32 @@ export default {
       const t = setTimeout(fn, Math.max(0, ms));
       if (t && typeof t.unref === "function") t.unref();
     };
-    const mem = { top: new Set(), parent: new Map(), kids: new Map(), last: {}, sig: "", current: undefined, before, later };
+    const mem = { top: new Set(), parent: new Map(), kids: new Map(), last: {}, sig: "", current: undefined, before, later, fileBefore: before };
+    const put = (s) => write(s.directory ? agentFile(s.directory) : file, withNotResumed(mem, s));
     const act = {
       interrupt: (sessionID) => void Promise.resolve(ctx.session.interrupt({ sessionID })).catch(() => {}),
       // a synthetic message without resume: the user sees it, no model call starts
       say: (sessionID, text) => void Promise.resolve(ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description: "aihub: open question", resume: false })).catch(() => {}),
+      // one line in the status file: this chat was not continued after the restart
+      note: (sessionID, reason, line, nowMs) => write(file, noteNotResumed(mem, directory, sessionID, reason, line, nowMs)),
     };
-    // opencode 2.4+: the resume after a restart is stopped before its model call (see stopResumeAtContext)
-    if (before && before.state === "waiting" && ctx.session && typeof ctx.session.hook === "function" && typeof ctx.session.context === "function") {
+    // opencode 2.4+: the resume after a restart is stopped before its model call (see stopResumeAtContext). opencode resumes a
+    // chat right after the restart, so only the first model call of each chat that existed before is looked at: one read of
+    // its messages per chat per server start.
+    const looked = new Set();
+    if (ctx.session && typeof ctx.session.hook === "function" && typeof ctx.session.context === "function") {
       try {
         await ctx.session.hook("context", async (input) => {
-          if (!mem.before || !input || input.sessionID !== mem.before.session) return;
+          const sessionID = input && input.sessionID;
+          if (!sessionID || looked.has(sessionID)) return;
+          looked.add(sessionID);
           let messages;
           try {
-            messages = await ctx.session.context({ sessionID: input.sessionID });
+            messages = await ctx.session.context({ sessionID });
           } catch {
             return;
           }
-          stopResumeAtContext(mem, input.sessionID, messages, act);
+          stopResumeAtContext(mem, sessionID, messages, act);
         });
       } catch {
         // no context hook in this opencode: the event path below still works where the event comes in time
@@ -422,7 +531,11 @@ export default {
     const events = ctx.event.subscribe();
     void (async () => {
       try {
-        for await (const event of events) onStatusEvent(directory, mem, event, (s) => write(s.directory ? agentFile(s.directory) : file, s), Date.now(), act);
+        for await (const event of events) {
+          // a chat made after the start is no resume of a restart
+          if (event && event.type === "session.created" && event.data && event.data.sessionID) looked.add(event.data.sessionID);
+          onStatusEvent(directory, mem, event, put, Date.now(), act);
+        }
       } catch {
         // the event stream ended (the server stops): nothing to clean up
       }

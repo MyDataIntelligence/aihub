@@ -70,7 +70,8 @@ export function correctionsIn(text) {
 export const saidAgain = (said) =>
   `aihub: what the user said in this chat, word for word (it still holds after the summary):\n${said.map((l) => `- ${l}`).join("\n")}`;
 
-function suggestAt(env) {
+/** The context size from which a new chat is suggested (settings.json suggestNewChatAtContextTokens, 0 = off). */
+export function suggestAt(env) {
   const v = read(join(configHome(env), "settings.json"))?.suggestNewChatAtContextTokens;
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : SUGGEST_AT;
 }

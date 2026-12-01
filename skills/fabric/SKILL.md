@@ -30,8 +30,8 @@ Example: "Zet in notebook nb_orders de regio op noord en draai hem opnieuw" -> `
 Ids, the token, waiting, the root cause, a commit message.
 
 ## If it fails
-The error gives the one usage line or a "did you mean". ACC/PRD writes are refused. 403: no access. Not signed in: `az login`. No port 1433: `sql` uses Livy. Else: `aihub fabric help`, [reference](references/fabric-commands.md).
+The error gives the one usage line or a "did you mean". ACC/PRD writes are refused without `--allow-env`. 403: no access. Not signed in: `az login`. No port 1433: `sql` uses Livy. Else: `aihub fabric help`, [reference](references/fabric-commands.md).
 
 Never ask the user to look something up in Fabric that aihub can read: you have the same rights (their az login). Only a look-up that really fails (403, not found): say so with the error line and what you tried.
 
-Rules: 0 questions, no ACC/PRD; a delete only after the user's "ga door" for it (`--override`).
+Rules: 0 questions; ACC only on the user's explicit ask (one line what happens, then `--allow-env acc`); PRD never: show the command for their own terminal; a delete only after the user's "ga door" for it (`--override`).
