@@ -19,6 +19,8 @@ function fakeApi(routes: Record<string, unknown>) {
     const body = data ? JSON.parse(data) : undefined;
     calls.push({ method, path, body, line });
     const hit = routes[`${method} ${path}`];
+    // a route this opencode does not have: `opencode api` fails with the HTTP status
+    if (hit === undefined && method === "GET") return { status: 1, stdout: "", stderr: "HTTP 404 Not Found" };
     return { status: 0, stdout: hit === undefined ? "" : JSON.stringify(hit), stderr: "" };
   };
   return { run, calls };
@@ -31,7 +33,17 @@ describe("answering a waiting session from outside the chat", () => {
     expect(JSON.parse(s)).toEqual({ answer: { q0: 'Ja & "nee" | 100% <ok> !' } });
   });
 
-  it("an open form gets the answer under its first field; the Windows command line quotes the JSON", () => {
+  it("opencode 2.4: the session's own form and permission routes (no /api/form/request any more); the permission reply carries decision (live 2.4.2)", () => {
+    const form = fakeApi({ "GET /api/session/ses_abc/form": { data: [{ id: "frm_24", sessionID: "ses_abc", title: "Questions", fields: [{ key: "q0", type: "string", options: [{ value: "rood", label: "rood" }] }] }] } });
+    expect(answerSession("ses_abc", "rood", { choice: 1 }, form.run)).toEqual({ ok: true, kind: "question", sessionID: "ses_abc", answer: "rood" });
+    expect(form.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/session/ses_abc/form", "POST /api/session/ses_abc/form/frm_24/reply"]);
+    expect(form.calls.at(-1)!.body).toEqual({ answer: { q0: "rood" } });
+    const perm = fakeApi({ "GET /api/session/ses_abc/form": { data: [] }, "GET /api/session/ses_abc/permission": { data: [{ id: "per_24", sessionID: "ses_abc" }] } });
+    expect(answerSession("ses_abc", "", { choice: 1 }, perm.run).answer).toBe("once");
+    expect(perm.calls.at(-1)).toMatchObject({ path: "/api/session/ses_abc/permission/per_24/reply", body: { decision: "once", reply: "once" } });
+  });
+
+  it("an open form gets the answer under its first field; the Windows command line quotes the JSON (2.0 preview: /api/form/request)", () => {
     const api = fakeApi({ "GET /api/form/request": { data: [{ id: "frm_1", sessionID: "ses_abc", fields: [{ id: "q0" }] }] } });
     expect(answerSession("ses_abc", "test-project eerst", {}, api.run)).toEqual({ ok: true, kind: "question", sessionID: "ses_abc", answer: "test-project eerst" });
     const reply = api.calls.at(-1)!;
@@ -42,7 +54,7 @@ describe("answering a waiting session from outside the chat", () => {
   it("a permission request gets once (choice 1) or reject (choice 2); without either the text becomes a message", () => {
     const perm = fakeApi({ "GET /api/form/request": { data: [] }, "GET /api/permission/request": { data: [{ id: "per_9", sessionID: "ses_abc" }] } });
     expect(answerSession("ses_abc", "reject", { choice: 2 }, perm.run).answer).toBe("reject");
-    expect(perm.calls.at(-1)).toMatchObject({ path: "/api/session/ses_abc/permission/per_9/reply", body: { reply: "reject" } });
+    expect(perm.calls.at(-1)).toMatchObject({ path: "/api/session/ses_abc/permission/per_9/reply", body: { decision: "reject", reply: "reject" } });
     const none = fakeApi({ "GET /api/form/request": { data: [] }, "GET /api/permission/request": { data: [] } });
     expect(answerSession("ses_abc", "ga door met test-consumer", {}, none.run).kind).toBe("chat");
     expect(none.calls.at(-1)).toMatchObject({ path: "/api/session/ses_abc/prompt", body: { text: "ga door met test-consumer" } });
