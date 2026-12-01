@@ -22,6 +22,26 @@ const TEST_COUNT = [
   /\b\d+\s+(?:passed|geslaagd)\b.*\b\d*\s*(?:failed|skipped|mislukt)\b/i,
   /\b(?:all\s+)?unit[- ]?tests?\s+(?:passed|pass|green|geslaagd|groen)\b/i,
   /\b(?:vitest|pytest|jest|npm test|dotnet test|pester)\b.*\b(?:passed|green|geslaagd|groen)\b/i,
+  // "272 passed, 5 skips" (not "run 123 passed": a run id is evidence)
+  /(?<!\b(?:run|build|id|nr|#)\s{0,2})\b\d+\s+(?:passed|geslaagd)\b/i,
+  /\b\d+\s+(?:\w+\s+){0,2}skips\b/i,
+  /\baihub\s+test\s+changed\b/i,
+];
+
+/** Lint, format and guideline checks, exit codes, file counts and refs: how the author worked, never what changes for a user. */
+const TOOLING = [
+  /\b(?:ruff|mypy|eslint|prettier|flake8|pylint|isort|typecheck|type-check)\b/i,
+  /\blint(?:ing|er|s)?\b/i,
+  /\bformat(?:ting)?[- ]?(?:check|schoon|clean|ok)\b/i,
+  /\bdiff[- ]?check\b|\bgit diff --check\b/i,
+  /\bguidelines?[- ]?(?:check|notities|notes)\b|\baihub guidelines\b/i,
+  /\bexit(?:[- ]?code)?\s*[=:]?\s*\d+\b/i,
+  // the size of the change ("9 bestanden tegenover ...", "totale PR 16 bestanden"); a user action naming its files stays
+  /\b\d+\s+(?:\w+\s+){0,2}(?:files?|bestand(?:en)?)\s+(?:changed|gewijzigd|touched|geraakt|tegenover|against|vs\b)/i,
+  /\b(?:totale?|total|totaal|whole|hele)\s+(?:PR|pull request|diff)\b[^.\n]{0,20}\b\d+\s+(?:files?|bestand(?:en)?)\b/i,
+  /\b(?:raakt|touches|changes|wijzigt)\s+\d+\s+(?:\w+\s+){0,2}(?:files?|bestand(?:en)?)\b/i,
+  /\bfiles? changed\b|\bgewijzigde bestanden\b/i,
+  /\b(?:false positives?|fout-?positieven?)\b/i,
 ];
 
 /** Problems of the author's own machine or run: PATH, missing tools, hooks, isolation, runs that were started without an outcome. */
@@ -36,6 +56,14 @@ const ENVIRONMENT = [
   /\b(?:coordinator|hand-?over|sub-?agents?|agent team|coordination)\b/i,
 ];
 
+const NOISE = [...TEST_COUNT, ...ENVIRONMENT, ...TOOLING];
+
+/** One line of the author's text that a reviewer does not need (counts, tools, environment, coordination). */
+/** A remote-tracking ref in prose ("9 files against origin/staging"); a branch or pipeline name in `code` is fine. */
+const REF = /\borigin\/[\w./-]+/;
+
+export const isNoisyLine = (line: string): boolean => NOISE.some((re) => re.test(line)) || REF.test(line.replace(/`[^`\n]*`/g, ""));
+
 const stripComments = (s: string) => s.replace(/<!--[\s\S]*?-->/g, "");
 
 /** The offending lines of a text written by the author (the CLI's own sections, such as the commit list, are not checked). */
@@ -46,7 +74,7 @@ export function noisyLines(text: string): string[] {
   for (const b of bodies)
     for (const raw of stripComments(b).split("\n")) {
       const l = raw.trim();
-      if (l && [...TEST_COUNT, ...ENVIRONMENT].some((re) => re.test(l))) out.push(l);
+      if (l && isNoisyLine(l)) out.push(l);
     }
   return out;
 }
@@ -57,7 +85,7 @@ export function checkNoise(text: string, verb: "created" | "updated"): void {
   if (!bad.length) return;
   const shown = bad.slice(0, 3).map((l) => `"${l.length > 70 ? l.slice(0, 67) + "..." : l}"`);
   throw new NoisyTextError(
-    `PR not ${verb}: ${bad.length} line(s) are process noise: ${shown.join("; ")}. A reviewer needs what changes and why, and the functional tests that were really done with their result (or "not run yet"); leave out unit-test counts, pre-push or environment problems, tools that could not run, runs without an outcome and internal coordination. Only when the user says so: --as-is`,
+    `PR not ${verb}: ${bad.length} line(s) are process noise: ${shown.join("; ")}. A reviewer needs what changes and why, and the functional tests that were really done with their result (or "not run yet"); leave out unit-test, lint and format counts (Ruff, guidelines), numbers of files, exit codes, pre-push or environment problems, tools that could not run, runs without an outcome and internal coordination; a detail a reviewer needs goes in a closed PR comment (aihub pr comment --closed). Only when the user says so: --as-is`,
     bad,
   );
 }
