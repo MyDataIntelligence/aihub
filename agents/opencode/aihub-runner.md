@@ -21,6 +21,8 @@ permission:
     "*git push * *:staging": deny
     "*git push * release/*": deny
     "*git push * *:release/*": deny
+    "*--allow-env prd*": deny
+    "*--allow-env=prd*": deny
     "*rm -rf /*": ask
     "*rm -rf ~*": ask
     "*az * delete*": ask

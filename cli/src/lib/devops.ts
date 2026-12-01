@@ -6,7 +6,7 @@ import { resolveOrg } from "./browse/core.js";
 import { remoteOf } from "./pipelineView.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { inferEnv } from "./fabric.js";
+import { inferEnv, refusePrdForAgent } from "./fabric.js";
 import { parseFlags } from "./cliargs.js";
 
 /** Flags every Azure DevOps admin command accepts. */
@@ -86,7 +86,7 @@ export function guardStage(name: string, v: Flags, what: string): void {
   const env = inferEnv(name);
   if (env === "dev") return;
   const allow = typeof v["allow-env"] === "string" ? (v["allow-env"] as string).toLowerCase() : "";
-  if (allow === env) return;
+  if (allow === env) return refusePrdForAgent(env, `${what} '${name}'`);
   const E = env.toUpperCase();
   throw new AihubError(`${what} '${name}' is ${E}: the developer runs ${E}, the CLI only changes dev and feature stages (--allow-env ${env} only when the developer asked for it)`);
 }
