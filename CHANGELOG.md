@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.13
+
+- The PR title follows the PR: every `pr update` and `pr fill` writes aihub's own title again from the team pattern (now also `{summary}` and `{type}`), the story or the summary's first sentence; a title changed by hand keeps its words (aihub remembers its own title in the PR property `aihub.title`). The release level `[Release major|minor|patch]` is on by default for a template with a section of fields (such as a branch template's release metadata); a team switches it off in team.yaml. `aihub pr template` shows the level as a field (#653).
+
 ## 2.0.12
 
 - Commit and push: aihub's own files and a set's workspace file never go into a commit (#656); "override" wins on hooks, fixer hooks in one call, an inherited pre-push is named (#659); `--all-repos` shows a failed hook in full and `branch update` names its pre-push hook (#662); only this work's tests, never twice, and on push only the tests of the changed files while the push test hook is skipped (the whole suite runs in CI) (#666); one line when another chat works on the same branch (#667).

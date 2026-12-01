@@ -225,11 +225,11 @@ const CLASS_OF: [Cls, RegExp][] = [
   ["docs", /^(docs?|documentation|documentatie)$/i],
   ["tech", /^(chore|refactor|refactoring|ci|cicd|ci\/cd|build|test|tests|tech|technical|technisch|tech debt|maintenance|onderhoud|infra|infrastructure|config|configuration|configuratie|perf|performance|style|dependencies|deps)$/i],
 ];
-const classOfValue = (v: string): Cls | undefined => CLASS_OF.find(([, re]) => re.test(v.trim()) || re.test(v.trim().split(/[\s/_-]+/)[0]))?.[0];
+export const classOfValue = (v: string): Cls | undefined => CLASS_OF.find(([, re]) => re.test(v.trim()) || re.test(v.trim().split(/[\s/_-]+/)[0]))?.[0];
 const COMMIT_CLASS: Record<string, Cls> = { feat: "feature", feature: "feature", fix: "fix", bugfix: "fix", hotfix: "fix", docs: "docs", doc: "docs", chore: "tech", refactor: "tech", ci: "tech", build: "tech", test: "tech", perf: "tech", style: "tech" };
 const isDocFile = (f: string) => /\.(md|mdx|rst|txt|adoc)$/i.test(f) || /^docs?\//i.test(f);
 
-const kindOfField = (name: string): "type" | "summary" | "impact" | "actions" | "story" | undefined => {
+export const kindOfField = (name: string): "type" | "summary" | "impact" | "actions" | "story" | undefined => {
   const n = name.toLowerCase();
   if (/(change|wijziging|release)\s*-?\s*(type|soort|categor)|^(type|soort|categor(y|ie))\b|wijzigingstype|type\s+(of\s+)?(change|wijziging)/.test(n)) return "type";
   if (userActionValues(`## x\n- ${name}: x`).length) return "actions";
@@ -240,7 +240,7 @@ const kindOfField = (name: string): "type" | "summary" | "impact" | "actions" | 
 };
 
 /** The first sentence of the PR's summary (its first prose section that is no code section and no field block). */
-function summarySentence(description: string, skip: string[], second = false): string | undefined {
+export function summarySentence(description: string, skip: string[], second = false): string | undefined {
   for (const s of parseSections(description).sections) {
     if (codeKindOf(s.heading) || skip.some((h) => headingsMatch(h, s.heading))) continue;
     const text = stripComments(s.body).split(LAST_MARK).join("").replace(/^\s*[-*+]\s+/gm, "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
