@@ -9,10 +9,11 @@ import { mustGit, refSha, tryGit } from "./gitx.js";
 import type { TeamConfig } from "./team.js";
 import { findStoryBranchName } from "./branches.js";
 import { samePath } from "./cloneChoice.js";
-import { readLookIn, remoteOf } from "./machineScan.js";
+import { readLookIn, remoteOf, remoteOfFolder } from "./machineScan.js";
 import { repoNameOfUrl } from "./repoName.js";
 import { readPreferredClones } from "./repoPicker.js";
-import { cloneNotFoundMessage, findCloneByIdentity } from "./findClone.js";
+import { cloneNotFoundMessage, findCloneByIdentity, looseName } from "./findClone.js";
+import { isCloneDir, mainCloneOf, mainGitDir } from "./bareClone.js";
 
 export interface RepoDir {
   name: string;
@@ -31,7 +32,9 @@ export function clientForDir(ctx: Ctx, dir: string): AdoClient {
  */
 export function resolveRepoDirs(names: string[], currentRoot: string, team: TeamConfig, roots: string[] = [], env: NodeJS.ProcessEnv = process.env): RepoDir[] {
   const prefer = readPreferredClones(env);
-  const searchRoots = [...roots.map((r) => resolve(r)), dirname(currentRoot)];
+  // a worktree (of a bare clone, in its own folder) counts with its main clone: that one and its siblings are searched too
+  const main = mainCloneOf(currentRoot);
+  const searchRoots = [...roots.map((r) => resolve(r)), dirname(currentRoot), ...(main ? [dirname(main)] : [])];
   const aliasOf = (n: string): string[] => {
     const hit = (team.repositories ?? []).find((r) => r.name?.toLowerCase() === n.toLowerCase() || (r as { aliases?: string[] }).aliases?.some((a) => a.toLowerCase() === n.toLowerCase()));
     return hit?.name ? [n, hit.name] : [n];
@@ -39,16 +42,16 @@ export function resolveRepoDirs(names: string[], currentRoot: string, team: Team
   const out: RepoDir[] = [];
   for (const n of names) {
     if (isAbsolute(n) || /^[A-Za-z]:[\\/]/.test(n)) {
-      if (!existsSync(join(n, ".git"))) throw new AihubError(`${n} is not a git clone`);
-      out.push({ name: repoNameOfUrl(remoteOf(join(resolve(n), ".git"))) ?? basename(n), dir: resolve(n) });
+      if (!isCloneDir(n)) throw new AihubError(`${n} is not a git clone`);
+      out.push({ name: repoNameOfUrl(remoteOf(mainGitDir(resolve(n))?.gitDir ?? join(resolve(n), ".git"))) ?? basename(n), dir: resolve(n) });
       continue;
     }
     const pref = Object.keys(prefer).find((p) => p.toLowerCase() === n.toLowerCase());
-    if (pref && existsSync(join(prefer[pref], ".git")) && !samePath(prefer[pref], currentRoot)) {
+    if (pref && isCloneDir(prefer[pref]) && !samePath(prefer[pref], currentRoot)) {
       out.push({ name: n, dir: resolve(prefer[pref]) });
       continue;
     }
-    if (basename(currentRoot).toLowerCase() === n.toLowerCase()) {
+    if (basename(currentRoot).toLowerCase() === n.toLowerCase() || (main && looseName(repoNameOfUrl(remoteOfFolder(currentRoot)) ?? "") === looseName(n))) {
       out.push({ name: n, dir: currentRoot });
       continue;
     }
@@ -57,7 +60,7 @@ export function resolveRepoDirs(names: string[], currentRoot: string, team: Team
     for (const cand of aliasOf(n)) {
       const hit = (team.repositories ?? []).find((r) => r.name?.toLowerCase() === cand.toLowerCase()) as { path?: string } | undefined;
       const d = hit?.path ? resolve(currentRoot, hit.path) : undefined;
-      if (d && existsSync(join(d, ".git"))) {
+      if (d && isCloneDir(d)) {
         found = d;
         break;
       }
@@ -65,7 +68,7 @@ export function resolveRepoDirs(names: string[], currentRoot: string, team: Team
     for (const cand of found ? [] : aliasOf(n)) {
       for (const r of searchRoots) {
         const d = join(r, cand);
-        if (existsSync(join(d, ".git"))) {
+        if (isCloneDir(d)) {
           found = d;
           break;
         }
@@ -76,7 +79,7 @@ export function resolveRepoDirs(names: string[], currentRoot: string, team: Team
     if (!found) {
       const names = aliasOf(n);
       const lookIn = (readLookIn(env) ?? []).map((r) => resolve(r));
-      const known = [currentRoot, ...Object.values(prefer)];
+      const known = [currentRoot, ...(main ? [main] : []), ...Object.values(prefer)];
       for (const cand of names) {
         found = findCloneByIdentity(cand, [...searchRoots, ...lookIn], known);
         if (found) break;

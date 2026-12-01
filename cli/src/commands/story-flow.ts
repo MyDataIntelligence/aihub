@@ -40,6 +40,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         activeState: v["active-state"] as string | undefined,
       }),
     );
+    // started outside a repository or in a bare clone: the story gets its own worktree (its set), never the user's checkout
+    if (ctx.storyWorktree) {
+      const { openStory } = await import("../lib/storyBranches.js");
+      const r = await openStory(ctx, { id, mode: "worktree", window: "none", existing: "reuse" });
+      const paths = r.repos.filter((x) => x.ok && x.path).map((x) => x.path as string);
+      if (!json) ctx.out(`work on in: ${paths.join(", ") || r.folder}`);
+    }
   } else if (sub === "link") {
     ctx.out(await linkStory(ctx, { id, branch: v.branch as string | undefined, json }));
   } else {

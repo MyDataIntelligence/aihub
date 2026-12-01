@@ -78,6 +78,41 @@ export const SIZE_FRESH_MS = 2 * 3600_000;
 /** The plugin notes which chat just started an aihub command; younger than this it is the chat of this run. */
 export const LAST_CALL_FRESH_MS = 60_000;
 
+/**
+ * "Open this in VS Code": the link of a window's folder to a chat, `<config home>/sessions/<folder key>.open.json`
+ * ({ folder, session, at }), never in the work folder. PyCharm Git takes it once when that window starts and opens its opencode
+ * terminal on that chat (`opencode --session <id>`) instead of a new one.
+ */
+export const openLinkFile = (env: NodeJS.ProcessEnv, folder: string) => join(sessionsDir(env), `${folderKey(folder)}.open.json`);
+
+/**
+ * Every way aihub opens a VS Code window (`open vscode`, `worktree open`, a story's set) links it to the chat that runs the command
+ * (the plugin notes it at every aihub call), else to the chat of `statusFolder` (its agent status). Returns the session, if any.
+ */
+export function linkChatToWindow(ctx: Ctx, folders: string[], statusFolder?: string): string | undefined {
+  const now = (ctx.now ?? Date.now)();
+  const read = <T>(f: string): T | undefined => {
+    try {
+      return JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, "")) as T;
+    } catch {
+      return undefined;
+    }
+  };
+  const call = read<{ sessionID?: string; at?: string }>(join(sessionsDir(ctx.env), "last-aihub-call.json"));
+  let session = call?.sessionID && now - Date.parse(call.at ?? "") < LAST_CALL_FRESH_MS ? call.sessionID : undefined;
+  if (!session && statusFolder) session = read<{ session?: string }>(join(sessionsDir(ctx.env), `${folderKey(statusFolder)}.agent.json`))?.session || undefined;
+  if (!session) return undefined;
+  for (const f of new Set(folders.filter(Boolean).map((x) => resolve(x)))) {
+    try {
+      mkdirSync(sessionsDir(ctx.env), { recursive: true });
+      writeFileSync(openLinkFile(ctx.env, f), JSON.stringify({ schema: 1, folder: f, session, at: new Date(now).toISOString() }) + "\n", "utf8");
+    } catch {
+      /* the link is a convenience: the window still opens */
+    }
+  }
+  return session;
+}
+
 function readSize(f: string, now: number): SessionSize | undefined {
   try {
     const s = JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, "")) as SessionSize;

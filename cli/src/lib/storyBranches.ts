@@ -4,6 +4,7 @@ import type { AdoClient, PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, repoRoot } from "./git.js";
+import { linkChatToWindow } from "./newChat.js";
 import { listWorktrees, refSha, samePath, tryGit, isDirty } from "./gitx.js";
 import { launchCode, openSet, storyPatternOf, worktreeRootOf, defaultSetsRootFor, type OpenMode, type OpenSetResult, type OpenWindow } from "./repoSet.js";
 import { scanThisPc } from "./machineFolders.js";
@@ -366,6 +367,7 @@ export function storySetOnThisPc(ctx: Ctx, id: number): ScanSet | undefined {
 export function reopenSet(ctx: Ctx, s: ScanSet, window: OpenWindow): OpenSetResult {
   const target = s.id.endsWith(".code-workspace") ? s.id : s.folder;
   const opened = window !== "none" && launchCode(target, window, ctx.env);
+  if (opened) linkChatToWindow(ctx, [s.folder, ...s.repos.map((r) => r.path)]);
   try {
     rememberUse(ctx.env, { kind: "set", id: target, label: `#${s.story}`, detail: s.repos.map((r) => r.name).join(", "), story: s.story }, (ctx.now ?? Date.now)());
   } catch {

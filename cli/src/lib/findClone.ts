@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { chooseClone, samePath, usedAt as lastUsedOf } from "./cloneChoice.js";
 import { remoteOf } from "./machineScan.js";
 import { repoNameOfUrl } from "./repoName.js";
+import { isCloneDir, mainGitDir } from "./bareClone.js";
 
 /** "Repo X", "repo_x" and "repo-x" are the same name: case, spaces, `_` and `-` do not count. */
 export const looseName = (s: string): string => s.toLowerCase().replace(/[\s_-]+/g, "");
@@ -11,7 +12,7 @@ export const looseName = (s: string): string => s.toLowerCase().replace(/[\s_-]+
 export const cloneRepoName = (dir: string): string | undefined => {
   const hit = memo.get(dir);
   if (hit && Date.now() - hit.at < MEMO_MS) return hit.name;
-  const name = repoNameOfUrl(remoteOf(join(dir, ".git")));
+  const name = repoNameOfUrl(remoteOf(mainGitDir(dir)?.gitDir ?? join(dir, ".git")));
   memo.set(dir, { at: Date.now(), name });
   return name;
 };
@@ -44,7 +45,7 @@ export function findCloneByIdentity(name: string, roots: string[], known: string
   const seen = new Set<string>();
   const add = (dir: string, rank: number) => {
     const key = resolve(dir).toLowerCase();
-    if (seen.has(key) || !existsSync(join(dir, ".git"))) return;
+    if (seen.has(key) || !isCloneDir(dir)) return;
     seen.add(key);
     const byRemote = cloneIsOf(dir, name);
     const byFolder = looseName(basename(dir) ?? "") === looseName(name);

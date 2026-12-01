@@ -16,6 +16,7 @@ import { linkBranch, currentOf, readStoryWorktrees, storyFolderFor, storyIdFromB
 import { defaultSetsRoot, removeWorktreeSafely, slugOfBranch } from "./worktree.js";
 import { readSetFile, repoBranch, saveSetMeta, TASK_FILE, taskIdOf, writeSetFile, type SetKind, type SetMeta } from "./setFile.js";
 import { removeWorktreeSafely as removeSafely } from "./safeWorktree.js";
+import { linkChatToWindow } from "./newChat.js";
 
 /**
  * `aihub worktree open`: several repositories on the SAME branch at once, in one VS Code window.
@@ -300,6 +301,8 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
   }
   const win = o.window ?? "new";
   const opened = !!workspace && win !== "none" && launcher(workspace, win, ctx.env);
+  // the chat that asked for this window goes on in it (PyCharm Git opens its terminal on that chat)
+  if (opened) linkChatToWindow(ctx, [folder, ...okRepos.map((r) => r.path!)]);
   return { story: storyId, group: o.group, branch, mode, folder, workspace, repos, opened, ...(task && okRepos.length ? { task: { ...task, instructionsFile: join(folder, TASK_FILE) } } : {}) };
 }
 
