@@ -25,7 +25,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ctx.out(`Status per repository: aihub status --all-repos (run in one of them), or cd <folder> && aihub status`);
     return;
   }
-  const s = await getStatus(ctx);
+  let s: Awaited<ReturnType<typeof getStatus>>;
+  try {
+    s = await getStatus(ctx);
+  } catch (e) {
+    // outside a repository (the start of many chats) is a fact, not a failure: no error, no "same answer" count
+    if (!/not a git repository/i.test((e as Error).message)) throw e;
+    const next = "aihub repos local";
+    return void ctx.out(v.json ? JSON.stringify({ repository: null, folder: ctx.cwd, next }) : `no repository here (${ctx.cwd}): fine for a question; for work in a repository go to its clone (${next} lists them) or name it`);
+  }
   // another chat on this branch (another copy of the repository, or another chat here): one line, from the plugin's status files
   const others = otherChatsOnBranch(ctx.env, ctx.cwd, (ctx.now ?? Date.now)());
   ctx.out(v.json ? JSON.stringify(others.length ? { ...s, otherChats: others } : s) : formatStatus(s));

@@ -29,6 +29,13 @@ const findDef = (c: AdoClient, ref: string): Promise<Definition> => resolveDefin
  */
 export async function resolveDefinition<T extends { id: number; name: string; path?: string; repository?: { name?: string } }>(c: AdoClient, ref: string): Promise<T> {
   if (/^\d+$/.test(ref)) return c.get<T>(`build/definitions/${ref}`);
+  // a YAML path (`pipelines/ci.yml`): the definitions that run that file
+  if (/\.ya?ml$/i.test(ref)) {
+    const byFile = await c.list<T>("build/definitions", { yamlFilename: ref.replace(/\\/g, "/").replace(/^\/+/, ""), includeAllProperties: "true", queryOrder: "definitionNameAscending" });
+    if (byFile.length === 1) return c.get<T>(`build/definitions/${byFile[0].id}`);
+    if (byFile.length > 1) throw new AihubError(`${byFile.length} pipelines run '${ref}': ${byFile.map((d) => `${d.id} (${d.name})`).join(", ")}; pass the id`);
+    throw new AihubError(`no pipeline runs '${ref}' in project ${c.remote.project}; see: aihub pipeline def list`);
+  }
   // a sort order: Azure DevOps refuses a continuation token without one (400 "ambiguous")
   const defs = await c.list<T>("build/definitions", { name: ref, queryOrder: "definitionNameAscending" });
   const hit = defs.filter((d) => d.name.toLowerCase() === ref.toLowerCase());

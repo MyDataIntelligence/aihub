@@ -46,11 +46,18 @@ const stateOf = (b: Build) => (b.status === "completed" ? (b.result ?? "complete
 const defName = (b: Build) => b.definition?.name ?? "pipeline";
 const stamp = (t?: string) => (t ? t.slice(0, 16).replace("T", " ") : "-");
 
+/** A pipeline by id, name or YAML path: the same resolver as `pipeline def` (a name used twice is never picked silently). */
 async function definitionId(client: AdoClient, name: string): Promise<number> {
-  const defs = await client.list<{ id: number; name: string }>("build/definitions", { name });
-  const hit = defs.find((d) => d.name.toLowerCase() === name.toLowerCase()) ?? defs[0];
-  if (!hit) throw new AihubError(`no pipeline named '${name}'`);
-  return hit.id;
+  const ref = name.trim();
+  if (/^\d+$/.test(ref)) return Number(ref);
+  if (!/\.ya?ml$/i.test(ref)) {
+    const defs = await client.list<{ id: number; name: string }>("build/definitions", { name: ref });
+    const hit = defs.filter((d) => d.name.toLowerCase() === ref.toLowerCase());
+    if (hit.length === 1) return hit[0].id;
+    if (!hit.length && defs.length === 1) return defs[0].id;
+  }
+  // a YAML path, a name used twice (its ids) or none: the resolver of pipeline def says which
+  return (await (await import("./pipelineAdmin.js")).resolveDefinition(client, ref)).id;
 }
 
 async function buildsFor(client: AdoClient, branchName: string | undefined, def: number | undefined, top: number): Promise<Build[]> {
