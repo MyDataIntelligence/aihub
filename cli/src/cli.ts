@@ -1,19 +1,11 @@
 #!/usr/bin/env node
-// Entry point. Commands are registered in src/router.ts.
-import { flushPerf, perfRecord, startPerf, timedFetch } from "./lib/perf.js";
-import { main } from "./router.js";
+// Entry point. Kept tiny: it switches on Node's compile cache (Node 22.1+; older Node skips it) before the rest of the
+// CLI is loaded, so later starts reuse the compiled code. The commands are registered in src/router.ts.
+import module from "node:module";
 
-const argv = process.argv.slice(2);
-startPerf(process.env, argv);
-const t0 = performance.now();
-const code = await main(argv, {
-  cwd: process.cwd(),
-  env: process.env,
-  fetch: timedFetch(fetch),
-  out: (l) => process.stdout.write(l + "\n"),
-  err: (l) => process.stderr.write(l + "\n"),
-});
-// startupMs: node start plus loading the modules, before the command ran
-perfRecord("cli.run", { ms: Math.round(performance.now() - t0), startupMs: Math.round(t0), code });
-flushPerf();
-process.exitCode = code;
+try {
+  (module as { enableCompileCache?: () => unknown }).enableCompileCache?.();
+} catch {
+  /* the cache is only a speed-up */
+}
+await import("./run.js");

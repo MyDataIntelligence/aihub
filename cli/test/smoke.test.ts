@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { makeRepo } from "./helpers.js";
@@ -10,8 +10,7 @@ const bin = join(cli, "dist", "cli.js");
 const version = (JSON.parse(readFileSync(join(cli, "package.json"), "utf8")) as { version: string }).version;
 
 beforeAll(() => {
-  const tsc = join(cli, "node_modules", "typescript", "bin", "tsc");
-  expect(spawnSync(process.execPath, [tsc, "-p", "tsconfig.json"], { cwd: cli, encoding: "utf8" }).status).toBe(0);
+  expect(spawnSync(process.execPath, [join(cli, "scripts", "bundle.mjs")], { cwd: cli, encoding: "utf8" }).status).toBe(0);
   expect(spawnSync(process.execPath, [join(cli, "scripts", "copy-pack.mjs")], { cwd: cli, encoding: "utf8" }).status).toBe(0);
 }, 120_000);
 
@@ -23,6 +22,12 @@ describe("built cli", () => {
     const r = run(["--version"], cli);
     expect(r.stdout.trim()).toBe(version);
     expect(run(["--help"], cli).stdout).toContain(`aihub ${version}:`);
+  });
+
+  it("is one bundle: a start opens dist/cli.js and dist/run.js only, a command's code is inside run.js", () => {
+    const js = (readdirSync(join(cli, "dist"), { recursive: true }) as string[]).map((f) => f.split(sep).join("/")).filter((f) => f.endsWith(".js")).sort();
+    expect(js).toEqual(["cli.js", "run.js", "tools/lintSkills.js"]);
+    expect(readFileSync(join(cli, "dist", "run.js"), "utf8")).toContain('import("tedious")'); // only the SQL commands load it
   });
 
   it("doctor --json works in a temp repository", () => {
