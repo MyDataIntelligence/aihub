@@ -23,7 +23,7 @@ Own branch behind its target: `aihub branch update` (any git remote; it prints t
 `aihub release plan --stories 12,13 --target main --also-cherry-pick-to staging --out plan.yaml`; show the plan, ask once only when something was skipped; `aihub release run --plan-file plan.yaml`. Options, environments, batches: [release](references/release.md).
 
 ### Another repository
-In the project: `aihub repos list --filter billing`; needed and not cloned: `aihub repos clone --name billing-api` (next to this one, never an existing folder), then search there with your own tools; say which you cloned and where; clone nothing nobody needs. Where is it: `aihub search all "<text>"`. Without a clone (read, ask, change): [remote](references/remote.md). Port a change or test resources: [cross-repo](references/cross-repo.md).
+`aihub repos list --filter billing`; needed and not cloned: `aihub repos clone billing-api` (also outside a repo: it finds it in Azure DevOps or reuses the clone on this PC; never ask the user to open a repo), then work in the folder it prints with your own tools; say which you cloned and where; clone nothing nobody needs. Where is it: `aihub search all "<text>"`. Without a clone (read, ask, change): [remote](references/remote.md). Port a change or test resources: [cross-repo](references/cross-repo.md).
 
 ### Worktree sets
 Several repositories on one branch, a set per story, switching a repository in a set: skill `worktrees`.
