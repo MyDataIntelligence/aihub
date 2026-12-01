@@ -31,7 +31,7 @@ describe("built cli", () => {
     expect(r.status).toBe(0);
     const j = JSON.parse(r.stdout) as { checks: { name: string; status: string }[] };
     expect(j.checks.find((c) => c.name === "auth")?.status).toBe("OK");
-    expect(j.checks.find((c) => c.name === "team.yaml")?.status).toBe("FIX");
+    expect(j.checks.find((c) => c.name === "team.yaml")?.status).toBe("OK"); // no team.yaml is no task: defaults, setup only on request
   });
 
   it("npm pack lists the bundled skills and commands", () => {
