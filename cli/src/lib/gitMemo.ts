@@ -8,7 +8,7 @@ import { isGitWrite } from "./trace.js";
  * - Answers that only a configuration change can change (`rev-parse --show-toplevel`, `--git-common-dir`, `--git-path x`,
  *   `config --get key`) are kept until the command ends or git changes the configuration.
  * - Answers that depend on HEAD or the refs (`rev-parse HEAD`, `--abbrev-ref HEAD`, `--verify ref`, `branch --show-current`,
- *   `merge-base`, `symbolic-ref`) are kept until any other process starts (a commit, checkout, fetch or push, or a test or hook
+ *   `merge-base`, `symbolic-ref`, `worktree list`) are kept until any other process starts (a commit, checkout, fetch or push, or a test or hook
  *   that may run git itself), and at most 5 seconds, for the commands that wait.
  *
  * Only on while `aihub <command>` runs (router `main`); a library call outside a command always asks git.
@@ -60,6 +60,8 @@ function kindOf(args: string[]): Kind | undefined {
   if (sub === "config") return rest.length === 2 && rest[0] === "--get" ? "stable" : undefined;
   if (sub === "branch") return rest.length === 1 && rest[0] === "--show-current" ? "volatile" : undefined;
   if (sub === "merge-base") return "volatile";
+  // the worktrees of a clone: `worktree open` of a set asked three times; a `worktree add` or `remove` is a write and clears it
+  if (sub === "worktree") return rest[0] === "list" ? "volatile" : undefined;
   if (sub === "symbolic-ref") return isGitWrite(args) ? undefined : "volatile";
   return undefined;
 }

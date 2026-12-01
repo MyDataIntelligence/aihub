@@ -40,7 +40,9 @@ function adoRoutes(extra: Route[] = [], opts: { existing?: any } = {}): Route[] 
     {
       match: /_apis\/wit\/workitems\/1234\?.*expand=relations|%24expand=relations/,
       respond: () => ({
+        // $expand=relations returns all fields too (Azure DevOps): pr create reads the work item once
         body: {
+          fields: { "System.Title": "Zoekfunctie bouwen" },
           relations: [
             { rel: "ArtifactLink", url: "vstfs:///Git/PullRequestId/proj%2Frepo%2F55" },
             { rel: "Hyperlink", url: "https://example.com" },

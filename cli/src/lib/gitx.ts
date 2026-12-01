@@ -108,6 +108,35 @@ export const refSha = (dir: string, ref: string): string => {
   return r.ok ? r.out.trim() : "";
 };
 
+export interface DiffEntry {
+  /** A, C, D, M, R, T (the first letter of git's status; R100 -> R). */
+  status: string;
+  /** The path after the change (the new name of a rename). */
+  path: string;
+}
+
+/**
+ * One `git diff --raw -p -U0` against `range` (a commit, or `--cached`): the patch and the status of every file, where the
+ * checks asked git separately for the names, the status and the lines (four or five processes for one diff).
+ */
+export function diffWithStatus(dir: string, range: string[]): { patch: string; files: DiffEntry[]; nameStatus: string } {
+  const out = tryGit(dir, ["diff", "--no-color", "-U0", "--raw", "-p", ...range]).out;
+  const files: DiffEntry[] = [];
+  const nameStatus: string[] = [];
+  for (const l of out.split("\n")) {
+    if (!l.startsWith(":")) {
+      if (l.startsWith("diff --git")) break; // the raw lines come first, the patch after them
+      continue;
+    }
+    const [meta, ...paths] = l.split("\t");
+    const status = meta.split(" ").pop() ?? "";
+    files.push({ status: status.charAt(0), path: paths[paths.length - 1] ?? "" });
+    nameStatus.push([status, ...paths].join("\t"));
+  }
+  const at = out.indexOf("diff --git");
+  return { patch: at >= 0 ? out.slice(at) : "", files, nameStatus: nameStatus.join("\n") };
+}
+
 export const isAncestor = (dir: string, a: string, b: string): boolean => tryGit(dir, ["merge-base", "--is-ancestor", a, b]).ok;
 
 export interface Worktree {

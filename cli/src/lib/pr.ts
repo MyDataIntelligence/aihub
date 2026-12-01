@@ -80,7 +80,9 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
 
   const wi = o.workItem ?? workItemFromBranch(branch);
   const wiTitle = wi ? await getWorkItemTitle(client, wi) : undefined;
-  const commits = commitsSince(root, mergeBase(root, target));
+  // the branch point once: the commits, the changed files and the impact warning all start from it
+  const base = mergeBase(root, target);
+  const commits = commitsSince(root, base);
   const title = prTitle({ given: o.title, pattern: team?.pullRequest?.title, storyId: wi, storyTitle: wiTitle, branch, firstCommit: commits[0]?.subject });
 
   const existing = o.dryRun ? undefined : await findActivePr(client, branch);
@@ -106,7 +108,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const body = weaveNotes(given, tplHeadings, notes);
   // an empty test section names the functional test this branch still needs (Robot suite, integration pipeline, the story)
   const nlTeam = teamLanguage(team, tpl?.content) === "nl";
-  const files = changedSince(root, mergeBase(root, target));
+  const files = changedSince(root, base);
   const pending = pendingFunctionalTest(root, team, { files, branch, storyId: wi, nl: nlTeam });
   // one rule for every PR description (also a PR made without a clone): prDescription.ts
   const d = await describePr(ctx, client, team, {
@@ -166,7 +168,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   if (devOnly) summary = [summary, devOnly].filter(Boolean).join("; ");
   const note = derivedNote(derived);
   if (note) summary = [summary, note].filter(Boolean).join("; ");
-  const warn = impactWarning(root, mergeBase(root, target), team, description);
+  const warn = impactWarning(root, base, team, description);
   if (warn) summary = [summary, warn].filter(Boolean).join("; ");
   // over the Azure DevOps cap: shortened, the rest goes to one PR comment once the PR exists
   const lang = teamLanguage(team, tpl?.content);

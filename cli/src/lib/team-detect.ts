@@ -1,9 +1,10 @@
+import { refTemplateSource } from "./prTemplate.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseRemote, type AdoRemote } from "./ado.js";
 import { repoClientAt, type Ctx } from "./context.js";
-import { git, originDefaultBranch, remoteUrl, showFile } from "./git.js";
+import { git, originDefaultBranch, remoteUrl } from "./git.js";
 import { resolveTemplate } from "./templates.js";
 
 /**
@@ -117,7 +118,7 @@ export function featurePattern(branches: string[]): Detection | undefined {
 
 /** The PR template Azure DevOps already uses, and a language guess from its headings. No network. */
 export function detectTemplate(root: string, target: string): Detection[] {
-  const tpl = resolveTemplate(target, { readRef: (b, p) => showFile(root, b, p), localRoot: root });
+  const tpl = resolveTemplate(target, refTemplateSource(root));
   if (!tpl) return [];
   const out: Detection[] = [{ key: "pullRequest.template", value: tpl.path, confidence: "sure", source: tpl.from === "ref" ? `origin/${target}` : "working tree" }];
   const nl = (tpl.content.match(/\b(samenvatting|wijzigingen|beschrijving|testen|niet van toepassing|gewijzigd|waarom)\b/gi) ?? []).length;
