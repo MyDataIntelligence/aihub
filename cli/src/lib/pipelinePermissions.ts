@@ -7,6 +7,8 @@ import { emit, encode, table, type Flags } from "./devops.js";
 import { inferEnv } from "./fabric.js";
 import { parseRunRef, runLinkPlace } from "./pipeline.js";
 import { resolveDefinition } from "./pipelineAdmin.js";
+import { askFor, isNoAdminRight, renderAsks, type Ask, type Need } from "./permissionAsk.js";
+import { systemClipboard } from "./standup.js";
 import { parseResource, resourceAuthorization, resourceId, setResourceAuthorization, type ResourceKind } from "./pipelineInsight.js";
 
 // What the identity a pipeline runs as may do (Git, Build, resources), and one change with the user's go.
@@ -221,6 +223,8 @@ interface Report {
   build: { permissions: Row[] };
   resources: { kind: string; name: string; authorized: boolean | null; via: string }[];
   notes: string[];
+  /** missing permissions: who to ask and a message to copy */
+  ask: Ask[];
 }
 
 async function policiesOn(c: AdoClient, repoId: string, branch: string): Promise<string[]> {
@@ -237,7 +241,7 @@ async function repoRef(c: AdoClient, name: string): Promise<{ id: string; name: 
   return c.get(`git/repositories/${encode(name)}`);
 }
 
-export async function permissionsShow(c0: AdoClient, ctx: Ctx, v: Flags, ref: string): Promise<void> {
+export async function permissionsShow(c0: AdoClient, ctx: Ctx, v: Flags, ref: string, root = ctx.cwd): Promise<void> {
   const { c, def } = await pipelineOf(c0, ref);
   const projectId = def.project?.id ?? "";
   const who = await identityOf(c, def);
@@ -247,6 +251,12 @@ export async function permissionsShow(c0: AdoClient, ctx: Ctx, v: Flags, ref: st
   const { list, note } = await usedResources(c, def, branch);
   if (note) notes.push(note);
   for (const extra of typeof v.resource === "string" ? v.resource.split(",").map((s) => s.trim()).filter(Boolean) : []) list.push(parseResource(extra));
+  // --need: the permissions the work needs; a missing one gets who to ask and a message
+  const needKeys = typeof v.need === "string" ? v.need.split(",").map((s) => s.trim()).filter(Boolean) : [];
+  for (const k of needKeys) {
+    if (k.includes(":")) list.push(parseResource(k));
+    else if (![...GIT_ACTIONS, ...BUILD_ACTIONS].some((a) => a.key === k)) throw new AihubError(`--need takes ${[...GIT_ACTIONS, ...BUILD_ACTIONS].map((a) => a.key).join(", ")} or kind:name (a resource)`);
+  }
   // Git: the repository of the pipeline and the Git repositories it checks out
   const repos = [def.repository?.type === "TfsGit" ? def.repository.name : undefined, ...list.filter((r) => r.kind === "repository").map((r) => r.name)].filter((x): x is string => !!x);
   const git: Report["git"] = [];
@@ -264,16 +274,26 @@ export async function permissionsShow(c0: AdoClient, ctx: Ctx, v: Flags, ref: st
   }
   const build = { permissions: await evaluate(c, BUILD_NS, buildLevels(projectId, def), who.identity, groups, BUILD_ACTIONS) };
   const resources: Report["resources"] = [];
+  const needs: Need[] = [];
   for (const r of list) {
     try {
-      const a = await resourceAuthorization(c, r.kind, await resourceId(c, r.kind, r.name), def.id);
+      const rid = await resourceId(c, r.kind, r.name);
+      const a = await resourceAuthorization(c, r.kind, rid, def.id);
       resources.push({ kind: r.kind, name: r.name, authorized: a.authorized, via: a.via });
+      if (!a.authorized && !needs.some((n) => n.place === `${r.kind} ${r.name}`)) needs.push({ action: "use", label: "authorization to use it (Pipeline permissions)", place: `${r.kind} ${r.name}`, resource: { kind: r.kind, rid, projectId } });
     } catch (e) {
       resources.push({ kind: r.kind, name: r.name, authorized: null, via: (e as Error).message.split("\n")[0] });
     }
   }
-  const report: Report = { pipeline: { id: def.id, name: def.name, project: def.project?.name ?? c.remote.project }, identity: { name: who.name, scope: who.scope, why: who.why, descriptor: who.identity.descriptor }, git, build, resources, notes };
-  emit(ctx, v, report, render(report));
+  for (const k of needKeys) {
+    const g = git[0];
+    const isGit = GIT_ACTIONS.some((a) => a.key === k);
+    const row = isGit ? g?.permissions.find((p) => p.action === k) : build.permissions.find((p) => p.action === k);
+    if (row && row.state !== "allowed") needs.push({ action: k, label: row.label, place: isGit ? `repository ${g.repository}, branch ${g.branch}` : `pipeline ${def.name}` });
+  }
+  const ask = await askFor(c, root, { pipeline: def.name, identity: who.name, needs, why: typeof v.why === "string" ? v.why : undefined });
+  const report: Report = { pipeline: { id: def.id, name: def.name, project: def.project?.name ?? c.remote.project }, identity: { name: who.name, scope: who.scope, why: who.why, descriptor: who.identity.descriptor }, git, build, resources, notes, ask };
+  emit(ctx, v, report, render(report) + copied(ctx, v, ask));
 }
 
 const stateWord = (s: State) => (s === "allowed" ? "allowed" : s === "denied" ? "DENIED" : "not set");
@@ -289,8 +309,17 @@ function render(r: Report): string {
   if (!r.resources.length) out.push("  none found");
   for (const x of r.resources) out.push(`  ${x.authorized === null ? "unknown" : x.authorized ? "authorized" : "NOT authorized"}  ${x.kind}:${x.name}${x.via ? `  (${x.via})` : ""}`);
   for (const n of r.notes) out.push(`note: ${n}`);
-  out.push("", "change one (after the user's go): aihub pipeline permissions set --pipeline <p> --scope git|build|resource --target <t> --allow|--deny|--reset <action> --dry-run");
+  out.push(...renderAsks(r.ask));
+  out.push("", "check what the work needs: --need contribute,stop-builds,environment:dev (a missing one gets who to ask and a message)");
+  out.push("change one (after the user's go): aihub pipeline permissions set --pipeline <p> --scope git|build|resource --target <t> --allow|--deny|--reset <action> --dry-run");
   return out.join("\n");
+}
+
+/** --copy: the messages to the clipboard (never sent anywhere). */
+function copied(ctx: Ctx, v: Flags, ask: Ask[]): string {
+  if (!v.copy || !ask.length) return "";
+  const copy = (ctx as { clipboard?: (t: string) => boolean }).clipboard ?? systemClipboard;
+  return copy(ask.map((a) => a.message).join("\n\n")) ? "\n(the message is on the clipboard)" : "\n(no clipboard tool found; nothing copied)";
 }
 
 // ---- set (one permission, with the user's go) ---------------------------------------------------------------------------
@@ -303,7 +332,7 @@ function refuseAccPrd(...names: (string | undefined)[]): void {
   }
 }
 
-export async function permissionsSet(c0: AdoClient, ctx: Ctx, v: Flags, ref: string): Promise<void> {
+export async function permissionsSet(c0: AdoClient, ctx: Ctx, v: Flags, ref: string, root = ctx.cwd): Promise<void> {
   const scope = String(v.scope ?? "");
   if (!["git", "build", "resource"].includes(scope)) throw new AihubError("--scope git|build|resource is required");
   const modes = (["allow", "deny", "reset"] as const).filter((m) => typeof v[m] === "string");
@@ -323,7 +352,9 @@ export async function permissionsSet(c0: AdoClient, ctx: Ctx, v: Flags, ref: str
     const want = mode === "allow";
     const plan = { pipeline: def.name, scope, target, before: before.authorized ? `authorized (${before.via})` : "not authorized", after: want ? "authorized (this pipeline)" : before.via === "all pipelines" ? "authorized (all pipelines; this pipeline's own entry removed)" : "not authorized" };
     const undo = `${command.replace(/--(allow|deny|reset) \S+$/, before.via === "this pipeline" ? "--allow use" : "--deny use")} --yes`;
-    return apply(ctx, v, plan, command, undo, () => setResourceAuthorization(c, kind, rid, def.id, want), async () => {
+    const need: Need = { action: "use", label: "authorization to use it (Pipeline permissions)", place: `${kind} ${name}`, resource: { kind, rid, projectId: def.project?.id ?? "" } };
+    const ask = (e: unknown) => noRight(c, ctx, v, root, e, { pipeline: def.name, identity: `pipeline ${def.name}`, needs: [need] });
+    return apply(ctx, v, plan, command, undo, () => setResourceAuthorization(c, kind, rid, def.id, want).catch(ask), async () => {
       const a = await resourceAuthorization(c, kind, rid, def.id);
       return a.authorized ? `authorized (${a.via})` : "not authorized";
     });
@@ -360,14 +391,23 @@ export async function permissionsSet(c0: AdoClient, ctx: Ctx, v: Flags, ref: str
   const plan = { pipeline: def.name, identity: who.name, scope, target: where, action: action.key, before: describe(allow0, deny0, current.extendedInfo?.effectiveAllow), after: describe(allow1, deny1, mode === "reset" ? current.extendedInfo?.inheritedAllow : undefined) };
   const undoMode = deny0 & action.bits ? "deny" : allow0 & action.bits ? "allow" : "reset";
   const undo = `${command.replace(/--(allow|deny|reset) \S+$/, `--${undoMode} ${action.key}`)} --yes`;
+  const ask = (e: unknown) => noRight(c, ctx, v, root, e, { pipeline: def.name, identity: who.name, needs: [{ action: action.key, label: action.label, place: where }] });
   return apply(ctx, v, plan, command, undo, async () => {
     // a reset removes the bits (an ACE posted with allow 0 and deny 0 is ignored by the server: seen live)
-    if (mode === "reset") await c.request("DELETE", `permissions/${ns}/${action.bits}`, { orgLevel: true, query: { descriptor: who.identity.descriptor, token, "api-version": "7.1" } });
-    else await c.request("POST", `accesscontrolentries/${ns}`, { orgLevel: true, body: { token, merge: false, accessControlEntries: [{ descriptor: who.identity.descriptor, allow: allow1, deny: deny1, extendedInfo: {} }] }, query: { "api-version": "7.1" } });
+    if (mode === "reset") await c.request("DELETE", `permissions/${ns}/${action.bits}`, { orgLevel: true, query: { descriptor: who.identity.descriptor, token, "api-version": "7.1" } }).catch(ask);
+    else await c.request("POST", `accesscontrolentries/${ns}`, { orgLevel: true, body: { token, merge: false, accessControlEntries: [{ descriptor: who.identity.descriptor, allow: allow1, deny: deny1, extendedInfo: {} }] }, query: { "api-version": "7.1" } }).catch(ask);
   }, async () => {
     const now = (await acesOf(c, ns, token, [who.identity.descriptor]))[who.identity.descriptor] ?? {};
     return describe(now.allow ?? 0, now.deny ?? 0, now.extendedInfo?.effectiveAllow);
   });
+}
+
+/** The account may not change the permission itself: who may, and the message to send them; then stop. */
+async function noRight(c: AdoClient, ctx: Ctx, v: Flags, root: string, e: unknown, o: { pipeline: string; identity: string; needs: Need[] }): Promise<never> {
+  if (!isNoAdminRight(e)) throw e;
+  const ask = await askFor(c, root, { ...o, self: true, why: typeof v.why === "string" ? v.why : undefined });
+  emit(ctx, v, { written: false, reason: (e as Error).message, ask }, [`you may not change this permission yourself: ${(e as Error).message.split("\n")[0]}`, ...renderAsks(ask)].join("\n") + copied(ctx, v, ask));
+  throw new AihubError("nothing written: ask someone above to grant it (aihub does not send the message)");
 }
 
 /** Show before/after; write only with --yes (a --dry-run only prints the call); read back after the write. */

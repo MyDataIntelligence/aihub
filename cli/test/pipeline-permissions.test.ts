@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { branchToken, resourcesInYaml } from "../src/lib/pipelinePermissions.js";
-import { ctxFor, fakeFetch, makeRepo, type Call, type Route } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, sh, write, type Call, type Route } from "./helpers.js";
 
 const NL = String.fromCharCode(10);
 const GIT = "2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87";
 const BUILD = "33344d9c-fc72-4d6f-aba5-fa317101a7e9";
 const ME = "Microsoft.TeamFoundation.ServiceIdentity;h1:Build:P1";
 const GROUP = "Microsoft.TeamFoundation.Identity;S-1-9-group";
+const ADMINS = "Microsoft.TeamFoundation.Identity;S-1-9-admins";
+const ALEX = "Microsoft.IdentityModel.Claims.ClaimsIdentity;t\\alex@example.test";
 const MAIN = `repoV2/P1/R1/refs/heads/${branchToken("main")}`;
 const INTEG = `repoV2/P1/R1/refs/heads/${branchToken("integration")}`;
 
@@ -38,8 +40,13 @@ function world(aces: Record<string, Record<string, { allow?: number; deny?: numb
     { match: /_apis\/build\/definitions\/5\?/, respond: () => ({ body: def }) },
     { match: /_apis\/build\/builds\/77\?/, respond: () => ({ body: { id: 77, definition: { id: 5 } } }) },
     { match: /_apis\/build\/generalsettings\?/, respond: () => ({ body: { enforceJobAuthScope: true } }) },
-    { match: /vssps\.dev\.azure\.com\/ferron-org\/_apis\/identities\?.*searchFilter=General/, respond: () => ({ body: { value: [{ descriptor: ME, memberOf: [GROUP] }] } }) },
-    { match: /vssps\.dev\.azure\.com\/ferron-org\/_apis\/identities\?descriptors=/, respond: () => ({ body: { value: [{ descriptor: GROUP, providerDisplayName: "[test-project]\\Builders" }] } }) },
+    { match: /vssps\.dev\.azure\.com\/ferron-org\/_apis\/identities\?.*searchFilter=General/, respond: (c) => ({ body: { value: /Project Administrators/.test(new URL(c.url).searchParams.get("filterValue") ?? "") ? [{ descriptor: ADMINS, providerDisplayName: "[test-project]\\Project Administrators", isContainer: true, members: [ALEX] }] : [{ descriptor: ME, memberOf: [GROUP] }] } }) },
+    { match: /vssps\.dev\.azure\.com\/ferron-org\/_apis\/identities\?descriptors=/, respond: (c) => ({ body: { value: [
+      { descriptor: GROUP, providerDisplayName: "[test-project]\\Builders" },
+      { descriptor: ALEX, providerDisplayName: "Alex Admin", properties: { Mail: { $value: "alex@example.test" } } },
+    ].filter((i) => (new URL(c.url).searchParams.get("descriptors") ?? "").split(",").includes(i.descriptor)) } }) },
+    { match: /securityroles\/scopes\/distributedtask\.serviceendpointrole\/roleassignments\/resources\/P1_E1/, respond: () => ({ body: { value: [{ identity: { displayName: "Robin Resource", uniqueName: "robin@example.test" }, role: { name: "Administrator" } }, { identity: { displayName: "Uma User" }, role: { name: "User" } }] } }) },
+    { match: /_apis\/git\/repositories\/test-repo\/pullrequests\?/, respond: () => ({ body: { value: [{ pullRequestId: 45 }] } }) },
     { method: "POST", match: /_apis\/pipelines\/5\/runs\?/, respond: () => ({ body: { finalYaml } }) },
     { match: /_apis\/git\/repositories\/test-repo\?/, respond: () => ({ body: { id: "R1", name: "test-repo", defaultBranch: "refs/heads/main", project: { id: "P1" } } }) },
     { match: /_apis\/policy\/configurations\?/, respond: () => ({ body: { value: [
@@ -188,6 +195,42 @@ describe("aihub pipeline permissions set (with the user's go)", () => {
     expect(await main(["pipeline", "permissions", "set", "--pipeline", "5", "--scope", "resource", "--target", "endpoint:sc-dev", "--allow", "use", "--yes"], g.ctx)).toBe(0);
     expect(patched).toEqual([{ pipelines: [{ id: 5, authorized: true }] }]);
     expect(g.lines.join(NL)).toContain("before: not authorized");
+  });
+});
+
+describe("a missing permission: who to ask and a message to copy", () => {
+  it("--need: names what is missing where, team.yaml contacts first, then resource and project administrators, and a Dutch message with story and PR", async () => {
+    const { dir } = makeRepo();
+    sh(dir, ["checkout", "-q", "-b", "feature/4711-tags"]);
+    write(dir, ".agents/skills/_shared/references/team.yaml", ["language: nl", "azureDevOps:", "  permissionsContacts:", "    - name: Sam Beheer", "      email: sam@example.test"].join(NL));
+    let copied = "";
+    const { ctx, lines } = ctxFor(dir, fakeFetch(world(base())).fn);
+    (ctx as any).clipboard = (t: string) => ((copied = t), true);
+    expect(await main(["pipeline", "permissions", "--pipeline", "5", "--branch", "integration", "--need", "contribute,stop-builds", "--copy"], ctx)).toBe(0);
+    const out = lines.join(NL);
+    expect(out).toContain("MISSING: stop builds (cancel a run) on pipeline ci");
+    expect(out).not.toContain("MISSING: contribute"); // allowed: nothing to ask
+    expect(out).toContain("ask: Sam Beheer <sam@example.test> (team.yaml); Alex Admin <alex@example.test> (Project Administrators)");
+    expect(out).toContain("Hoi Sam, voor story 4711 (PR !45) heeft de pipeline ci het recht 'builds stoppen (een run annuleren)' nodig op pipeline ci. Kun je dat toekennen aan test-project Build Service (ferron-org)? Waarom: de pipeline annuleert een run die niet meer nodig is. Alvast bedankt.");
+    // a resource the YAML uses and that is not authorized: its administrator is asked too
+    expect(out).toContain("MISSING: authorization to use it (Pipeline permissions) on endpoint sc-dev");
+    expect(out).toContain("Robin Resource <robin@example.test> (administrator of the endpoint)");
+    expect(out).not.toContain("Uma User");
+    expect(out).toContain("(the message is on the clipboard)");
+    expect(copied).toContain("Hoi Sam, voor story 4711 (PR !45)");
+  });
+
+  it("a set the account may not do (403): who may, and a message saying so; nothing written, exit 1", async () => {
+    const { dir } = makeRepo();
+    const routes: Route[] = [{ method: "POST", match: /_apis\/accesscontrolentries\//, respond: () => ({ status: 403, body: { message: "Access Denied: needs the following permission(s) on the resource: Manage permissions" } }) }, ...world(base())];
+    const g = ctxFor(dir, fakeFetch(routes).fn);
+    expect(await main(["pipeline", "permissions", "set", "--pipeline", "5", "--scope", "build", "--allow", "stop-builds", "--yes"], g.ctx)).toBe(1);
+    const out = g.lines.join(NL);
+    expect(out).toContain("you may not change this permission yourself");
+    expect(out).toContain("ask: Alex Admin <alex@example.test> (Project Administrators)");
+    expect(out).toContain("Hi Alex, for ");
+    expect(out).toContain("I want to give pipeline ci the permission 'stop builds (cancel a run)' on pipeline ci, but I may not change that myself. Could you grant it to test-project Build Service (ferron-org)?");
+    expect(g.errs.join(NL)).toContain("aihub does not send the message");
   });
 });
 

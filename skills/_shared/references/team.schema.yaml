@@ -10,6 +10,9 @@ teamName: <team>                   # name of the team, shown on the Team setting
 azureDevOps:                       # where the CLI talks to (required)
   organization: <organization>     # Azure DevOps organization name (required)
   project: <project>               # project name (required)
+  permissionsContacts:             # list: people the team asks first for a missing Azure DevOps permission (pipeline identity, resource, or your own); aihub only shows a message to copy, it never sends one (optional)
+    - name: <name>                 # display name used in the message (optional)
+      email: <email>               # e-mail address (optional)
 
 repositories:                      # list (required, at least one)
   - name: <repository>             # exact repository name in Azure DevOps (required)

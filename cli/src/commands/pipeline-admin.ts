@@ -12,7 +12,7 @@ import { approvalsDecide, approvalsList, artifacts, cancel, connections, defCrea
 export const PIPELINE_ADMIN_SUBS = ["def", "validate", "expand", "cancel", "artifacts", "env", "approvals", "securefiles", "connections", "timeline", "tests", "coverage", "vars", "compare", "schedule", "trigger", "authorize", "permissions"];
 
 export const USAGE =
-  "aihub pipeline def list|show|create|update|delete [--pipeline P] | validate|expand [--pipeline P] [--file f.yml] [--branch b] [--show-yaml] [--full] | timeline --run N [--tasks|--failed] | tests --run N [--history 5] | coverage --run N | vars --run N | compare --run A --with B | schedule list | trigger show --pipeline P | authorize --pipeline P --resource environment:dev|variablegroup:vg|endpoint:n|securefile:f|queue:pool|repository:r [--revoke] | permissions --pipeline P|<run link> [--branch b] [--resource kind:name] (read: what the build identity may do) | permissions set --pipeline P --scope git|build|resource --target repo[/branch]|kind:name --allow|--deny|--reset <action> [--dry-run] --yes | cancel --run N | artifacts list|download --run N [--artifact a --out dir] | env list|show|create|delete|deployments|checks [--env E] | approvals list|approve|reject [--approval id] | securefiles list | connections list|show [--name N]";
+  "aihub pipeline def list|show|create|update|delete [--pipeline P] | validate|expand [--pipeline P] [--file f.yml] [--branch b] [--show-yaml] [--full] | timeline --run N [--tasks|--failed] | tests --run N [--history 5] | coverage --run N | vars --run N | compare --run A --with B | schedule list | trigger show --pipeline P | authorize --pipeline P --resource environment:dev|variablegroup:vg|endpoint:n|securefile:f|queue:pool|repository:r [--revoke] | permissions --pipeline P|<run link> [--branch b] [--resource kind:name] [--need a,b,kind:name [--why t] [--copy]] (read: what the build identity may do; a missing need: who to ask and a message) | permissions set --pipeline P --scope git|build|resource --target repo[/branch]|kind:name --allow|--deny|--reset <action> [--dry-run] --yes | cancel --run N | artifacts list|download --run N [--artifact a --out dir] | env list|show|create|delete|deployments|checks [--env E] | approvals list|approve|reject [--approval id] | securefiles list | connections list|show [--name N]";
 
 /** Pipeline administration: definitions, YAML validation, cancel, artifacts, environments, approvals, secure files, service connections. */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -54,8 +54,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     allow: { type: "string" },
     deny: { type: "string" },
     reset: { type: "string" },
+    need: { type: "string" },
+    why: { type: "string" },
+    copy: { type: "boolean" },
   });
-  const { client } = devopsClient(ctx, v);
+  const { client, root } = devopsClient(ctx, v);
   const pipelineRef = () => requireFlag(v, "pipeline", "a pipeline name or id");
   const envRef = () => requireFlag(v, "env", "an environment name or id");
   switch (sub) {
@@ -96,8 +99,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     case "authorize":
       return authorize(client, ctx, v);
     case "permissions":
-      if (!action) return permissionsShow(client, ctx, v, pipelineRef());
-      if (action === "set") return permissionsSet(client, ctx, v, pipelineRef());
+      if (!action) return permissionsShow(client, ctx, v, pipelineRef(), root);
+      if (action === "set") return permissionsSet(client, ctx, v, pipelineRef(), root);
       break;
     case "schedule":
       if (action === "list") return scheduleList(client, ctx, v);
