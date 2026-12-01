@@ -19,6 +19,7 @@ Read first, write second. Reads run at once; writes take `--dry-run`, deletes ne
 | Search | `aihub search code\|wiki\|items --text "..."` |
 | Wiki | `aihub wiki read\|pages\|create\|move\|history` |
 | Who may do what | `aihub devops permissions check --namespace Git --token T --actions A` |
+| What a pipeline (its build identity) may do: push, tag, cancel, resources | `aihub pipeline permissions --pipeline P [--branch b]`; a change only after the user's go: `permissions set ... --dry-run`, then `--yes` |
 | Work items, boards, test plans, feeds | `aihub workitem`, `aihub boards`, `aihub testplan`, `aihub artifacts`: [boards](references/boards.md) |
 
 Example: "wie moet hier goedkeuren" is `aihub policy list --branch main`, then `aihub pr reviewers list`.
