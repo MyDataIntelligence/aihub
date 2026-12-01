@@ -104,7 +104,12 @@ export function runChecks(ctx: Ctx): Check[] {
   if (root) {
     const teamPath = join(root, TEAM_FILE);
     if (!existsSync(teamPath)) {
-      checks.push(fix("team.yaml", `${TEAM_FILE} not found`, "run 'aihub team setup' (detects what it can and asks the rest), then 'aihub init'"));
+      // no work for the agent: aihub runs on its defaults (or the team repository's file); the team is set up only on request
+      checks.push(
+        Object.keys(loadTeam(root)).length
+          ? ok("team.yaml", `the team's ${TEAM_FILE} from the team repository`)
+          : ok("team.yaml", `none in this repository: aihub uses its defaults; only when the user asks to set up the team, in a repository of the team: aihub team setup`),
+      );
     } else {
       try {
         const data = parse(readUtf8(teamPath));

@@ -67,7 +67,7 @@ describe("aihub team setup", () => {
     expect(out).toContain("none, wrote a proposal");
     expect(out).toMatch(/detected: org ferron-org, project test-project, repo test-repo, target main, story type Issue, start state Doing, finish state Done, branch pattern feature\/\{storyId\}-\{slug\}, protected main/);
     expect(out).toContain("1. Language of stories, PR text and comments? en | nl -> aihub team set language en");
-    expect(out).toContain("aihub team set repositories[0].releaseBranches release/*");
+    expect(out).toContain("aihub team set repositories[0].releaseBranches 'release/*'"); // quoted: bash expands an unquoted *
     expect(out).not.toMatch(/^3\. /m);
     const text = readFileSync(join(dir, TEAM), "utf8");
     expect(text).toMatch(/^# Proposed by 'aihub init'/);

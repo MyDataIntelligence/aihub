@@ -25,7 +25,7 @@ Read first, write second. Reads run at once; writes take `--dry-run`, deletes ne
 Example: "wie moet hier goedkeuren" is `aihub policy list --branch main`, then `aihub pr reviewers list`.
 
 ### Team settings
-Never read or edit `team.yaml` yourself: `aihub team show` prints the values aihub uses with their source (`--missing`: only the open ones). No `team.yaml`: `aihub team setup`; a command stopped with `missing team setting <key>` (exit 3): ask that one question with the choices shown, never guess, then `aihub team set <key> <value>` and repeat the command. Setup, templates, sharing the change: [team](references/team.md).
+Never read or edit `team.yaml` yourself: `aihub team show` prints the values aihub uses with their source (`--missing`: only the open ones). No `team.yaml`: `aihub team setup`, only when the user asks for it; a command stopped with `missing team setting <key>` (exit 3): ask that one question with the choices shown, never guess, then `aihub team set <key> <value>` and repeat the command. Setup, templates, sharing the change: [team](references/team.md).
 
 ## What the CLI fills
 Organisation, project, repository, team and the default branch from the remote and team.yaml; types and ids looked up by name; field names, link types, paging.
