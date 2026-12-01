@@ -132,9 +132,13 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   const push = async (lead: string): Promise<{ pushed: boolean; ms: number }> => {
     const remoteSha = (await gitAsync(root, ["ls-remote", "--heads", "origin", branch], { allowFail: true })).split(/\s+/)[0];
     if (remoteSha === git(root, ["rev-parse", "HEAD"]).trim()) return { pushed: false, ms: 0 };
+    // the tests in the push hook passed on exactly this tree with aihub test changed: not again (the pipeline runs them)
+    const green = pushHooks.length ? (await import("./testChanged.js")).pushTestsAlreadyGreen(root, branch) : undefined;
+    if (green && !o.json) ctx.out(`push hook tests skipped (${green.ids.join(", ")}): nothing changed since aihub test changed passed (${green.at.slice(11, 16)} UTC)`);
+    const pushEnv = green ? hookEnv(root, { SKIP: [...skip, ...green.ids].join(",") }) : env;
     if (pushHooks.length && !o.json) ctx.out(`git hooks running on push: ${pushHooks.join(", ")}`);
     const t1 = Date.now();
-    const r = await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], env);
+    const r = await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], pushEnv);
     const ms = Date.now() - t1;
     if (r.status === 0) return { pushed: true, ms };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");

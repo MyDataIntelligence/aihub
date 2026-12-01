@@ -1,3 +1,5 @@
+import { chmodSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { commandsFor, planTests } from "../src/lib/testChanged.js";
@@ -145,6 +147,9 @@ describe("aihub test changed", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain("note: 4 of the 5 commits on this branch come from origin/feature/7-other, not from this work; the base looks like feature/7-other instead of main");
     expect(r.out).toContain("tests/unit/test_discount.py");
+    // only this work's own change chooses the tests: the other feature's module is not tested here
+    expect(r.out).toContain("tests chosen for this work only: the 1 file(s) changed since origin/feature/7-other");
+    expect(r.out).not.toContain("tests/unit/test_other.py");
   });
 
   it("--json and --base", async () => {
@@ -217,6 +222,60 @@ describe("aihub test changed", () => {
     expect(docs.out).not.toContain("running:");
     write(dir, "src/orders/other.py", "def o(): return 5\n");
     expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js tests/unit/test_other.py");
+  });
+
+  it("the same work that passed is not run again; the plan is printed before the run", async () => {
+    const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n');
+    write(dir, "ok.js", "process.exit(0);\n");
+    write(dir, "src/orders/other.py", "def o(): return 6\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["test", "changed", "--run"], ctx)).toBe(0);
+    expect(lines.findIndex((l) => l.startsWith("tests to run (1):"))).toBeLessThan(lines.findIndex((l) => l.startsWith("running:")));
+    const again = await run(dir, ["changed", "--run"]);
+    expect(again.out).toMatch(/not run again: nothing changed since these tests passed \(\d\d:\d\d UTC\)/);
+    expect(again.out).not.toContain("running:");
+    write(dir, "src/orders/other.py", "def o(): return 7\n");
+    expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js tests/unit/test_other.py");
+  });
+
+  it("a selection of more than half of the suite does not run without --all", async () => {
+    const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n');
+    write(dir, "ok.js", "process.exit(0);\n");
+    write(dir, "src/orders/shared.py", "X = 1\n");
+    for (let i = 0; i < 20; i++) write(dir, `tests/unit/test_flow${i}.py`, "from src.orders import shared\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: flows"]);
+    sh(dir, ["push", "origin", "HEAD:main"]);
+    write(dir, "src/orders/shared.py", "X = 2\n");
+    const r = await run(dir, ["changed", "--run"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("not run: 20 of the 22 test files (more than half of the suite) belong to these changes; the pipeline runs them. Only when the user asks: --all");
+    expect(r.out).not.toContain("running:");
+    expect((await run(dir, ["changed", "--run", "--all"])).out).toContain("running: node ok.js");
+  });
+
+  it("aihub commit --push skips the test hook of the push when exactly this work passed aihub test changed", async () => {
+    const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n');
+    sh(dir, ["config", "user.name", "Test"]);
+    sh(dir, ["config", "user.email", "test@example.invalid"]);
+    write(dir, "ok.js", "process.exit(0);\n");
+    write(dir, ".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n      - id: pytest-push\n        name: tests\n        entry: python -m pytest\n        language: system\n        stages: [pre-push]\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "chore: tools"]);
+    // the push hook passes only when pre-commit's SKIP holds its test id
+    write(dir, ".git/hooks/pre-push", '#!/bin/sh\ncase ",$SKIP," in *,pytest-push,*) exit 0;; esac\necho "pytest: 1 failed" >&2\nexit 1\n');
+    chmodSync(join(dir, ".git", "hooks", "pre-push"), 0o755);
+    write(dir, "src/orders/other.py", "def o(): return 8\n");
+    expect((await run(dir, ["changed", "--run"])).code).toBe(0);
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--subject", "other", "--push"], ctx)).toBe(0);
+    expect(errs).toEqual([]);
+    expect(lines.join("\n")).toMatch(/push hook tests skipped \(pytest-push\): nothing changed since aihub test changed passed/);
+    // other work than what was tested: the hook runs (and here stops the push)
+    write(dir, "src/orders/other.py", "def o(): return 9\n");
+    const b = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--subject", "more", "--push"], b.ctx)).toBe(1);
+    expect(b.lines.join("\n")).not.toContain("push hook tests skipped");
   });
 
   it("usage", async () => {
