@@ -211,6 +211,9 @@ export function inferEnv(name: string): Env {
   return "dev";
 }
 
+/** Workspace names that may be proposed to the user or an agent: never one whose name says ACC or PRD. */
+export const notAccPrd = (names: string[]): string[] => names.filter((n) => inferEnv(n) === "dev");
+
 export function guardEnv(w: FabricWorkspace, allowEnv: string | undefined): void {
   if (SAFE_ENVS.includes(w.environment)) return;
   if (allowEnv && allowEnv.toLowerCase() === w.environment) return;
@@ -501,7 +504,8 @@ export class FabricClient {
     if (isGuid(w.name)) return w.name;
     const all = await this.workspaces();
     const hit = all.find((x) => x.displayName.toLowerCase() === w.name.toLowerCase());
-    if (!hit) throw new AihubError(`Fabric workspace '${w.name}' not found for your account${hint(w.name, all.map((x) => x.displayName))}`);
+    // "did you mean" never proposes an ACC or PRD workspace: an agent would take the hint
+    if (!hit) throw new AihubError(`Fabric workspace '${w.name}' not found for your account${hint(w.name, notAccPrd(all.map((x) => x.displayName)))}`);
     return hit.id;
   }
 
