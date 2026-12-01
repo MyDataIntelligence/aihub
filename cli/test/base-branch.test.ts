@@ -91,7 +91,8 @@ describe("aihub pr create without team.yaml", () => {
     commit(dir, "c.txt", "add csv");
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(["pr", "create", "--dry-run", "--summary-text", "Adds CSV"], ctx)).toBe(0);
-    expect(lines[0].split("\n")[0]).toMatch(/^dry-run: 'add csv' feature\/csv -> develop \(.*target: develop \(derived from the branch point\)\)$/);
+    // the title is the summary (what the PR does), no longer the first commit
+    expect(lines[0].split("\n")[0]).toMatch(/^dry-run: 'Adds CSV' feature\/csv -> develop \(.*target: develop \(derived from the branch point\)\)$/);
 
     const t = makeRepo().dir;
     sh(t, ["push", "origin", "main:refs/heads/develop"]);

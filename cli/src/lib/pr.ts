@@ -83,7 +83,9 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   // the branch point once: the commits, the changed files and the impact warning all start from it
   const base = mergeBase(root, target);
   const commits = commitsSince(root, base);
-  const title = prTitle({ given: o.title, pattern: team?.pullRequest?.title, storyId: wi, storyTitle: wiTitle, branch, firstCommit: commits[0]?.subject });
+  // the summary's first sentence names what the PR does: the title when there is no story (and for a {summary} pattern)
+  const summaryLine = o.summaryText?.trim() ? (await import("./prFill.js")).summarySentence(`## s\n${o.summaryText}`, []) : undefined;
+  let title = prTitle({ given: o.title, pattern: team?.pullRequest?.title, storyId: wi, storyTitle: wiTitle, branch, firstCommit: commits[0]?.subject, summary: summaryLine });
 
   const existing = o.dryRun ? undefined : await findActivePr(client, branch);
   const linkedIds = wi ? (await getWorkItemPrIds(client, wi)).filter((id) => id !== existing?.pullRequestId) : [];
@@ -155,6 +157,14 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     requiredEmpty = f.stillEmpty;
     if (f.note) summary = [summary, f.note].filter(Boolean).join("; ");
   }
+  // team.yaml pullRequest.titleReleaseLevel: the release level in the title ("[Release minor] ..."), from the change type;
+  // a level the title already has stays (a mismatch is one line)
+  if (team?.pullRequest?.titleReleaseLevel?.enabled !== false) {
+    const { titleOnWrite } = await import("./prFillRun.js");
+    const t = titleOnWrite(root, target, tpl, title, { branch, commits: commits.map((c) => c.subject), files, storyId: wi, storyTitle: wiTitle, prTitle: title, description, nl: nlTeam, emptyText });
+    title = t.title;
+    if (t.note) summary = [summary, t.note].filter(Boolean).join("; ");
+  }
   if (requiredEmpty.length) summary = [summary, `required and empty: ${requiredEmpty.map((h) => `${h} (fill with: aihub pr fill --section "${h}"; a value: --set "<field>=<value>"; prose: aihub pr update --section "${h}" --replace-file <file>)`).join(", ")}`].filter(Boolean).join("; ");
   // the story's acceptance criteria with their test status: "N/M proven" on top; not all proven stops here (nothing written)
   // unless the user chose --draft or --anyway
@@ -204,6 +214,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   });
   // the story link: Azure DevOps can drop it when several PRs link the same story at once (--all-repos); checked, else added
   const linkNote = wi ? await ensureStoryLink(client, created, wi, ctx.sleep) : undefined;
+  // aihub's own title (not --title): remembered, so pr update/fill keep it in line with the PR later
+  if (!o.title) await (await import("./prTitleCurrent.js")).rememberTitle(client, created.pullRequestId, title);
   const rest = await postRest(created.pullRequestId);
   const after = [...(linkNote ? [linkNote] : []), ...(rest ? [rest] : []), ...(await runAfterCreate(ctx, team, created.pullRequestId, wi, target))];
   return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after, requiredEmpty }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : ""));
@@ -374,12 +386,33 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   const fit = changed.length ? splitOverflow(description, lang) : { description };
   if (changed.length) patch.description = fit.description;
   if (o.title) (patch.title = o.title), changed.push("title");
+  // the title follows what the PR does now: aihub's own title is written again (team pattern, story, summary, release
+  // level); a title written by hand keeps its words (only the level is added, and aihub says what it would give)
+  let ownTitle: string | undefined;
+  if (!o.asIs && changed.length && !o.title) try {
+    const { titleForPr } = await import("./prFillRun.js");
+    const source = shortBranch(pr.sourceRefName);
+    // the PR's commits from Azure DevOps (one HTTP call, oldest first): no extra git process per update (pr-update-speed)
+    const commits = (await client.list<{ comment?: string }>(`${client.repoPath()}/pullRequests/${pr.pullRequestId}/commits`).catch(() => [])).map((c) => String(c.comment ?? "").split("\n")[0]).filter(Boolean).reverse();
+    const local = { commits, files: [] as string[] };
+    const team = loadTeam(root);
+    const storyId = workItemFromBranch(source);
+    const storyTitle = storyId ? await getWorkItemTitle(client, storyId).catch(() => undefined) : undefined;
+    const t = await titleForPr(client, root, { pr, tpl: tplOfTarget, target: shortBranch(pr.targetRefName), oldDescription: pr.description ?? "", facts: { branch: source, ...local, storyId, storyTitle, prTitle: pr.title, description: String(patch.description ?? description), nl: lang === "nl", emptyText: emptyFor(team) } });
+    if (t.changed) patch.title = t.title;
+    if (t.note) changed.push(t.note);
+    if (t.owned) ownTitle = t.title;
+  } catch (e) {
+    // the title is a convenience: a clone without a checkout or commits never stops the update
+    if (e instanceof Error && /is not allowed for/.test(e.message)) throw e;
+  }
   if (o.draft !== undefined) (patch.isDraft = o.draft), changed.push(o.draft ? "draft" : "ready");
   if (o.target) (patch.targetRefName = branchRef(o.target)), changed.push(`target ${shortBranch(branchRef(o.target))}`);
   if (!changed.length && leftOut) throw new AihubError("nothing updated: every section of the body is not in the team template (see the warnings)");
   if (!changed.length) throw new AihubError("nothing to update: pass --body-file, --section, --title, --draft or --target");
 
   await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
+  if (ownTitle) await (await import("./prTitleCurrent.js")).rememberTitle(client, pr.pullRequestId, ownTitle);
   if (fit.overflow) changed.push(`description over 4000 characters, the rest is in a PR comment: ${await (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang)}`);
   const url = client.prUrl(pr.pullRequestId);
   // a check that failed on the old description (a PR-validation pipeline reads it) does not run again by itself

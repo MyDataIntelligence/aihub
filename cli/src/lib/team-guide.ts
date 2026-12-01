@@ -9,6 +9,15 @@ import { requiredPaths, validateTeam } from "./schema.js";
 import { loadTeam, readUtf8, TEAM_FILE, type TeamConfig } from "./team.js";
 import { detectKey, type Detection } from "./team-detect.js";
 import { trace } from "./trace.js";
+import { nodeAt, splitKey, teamSchema } from "./teamSchema.js";
+
+const schemaKind = (key: string) => {
+  try {
+    return nodeAt(teamSchema(), splitKey(key))?.kind;
+  } catch {
+    return undefined; // no schema in this install: the value stays as typed
+  }
+};
 
 /** Exit code of a command that stopped because one team setting is unclear: the agent asks the user one question. */
 export const MISSING_SETTING_EXIT = 3;
@@ -154,7 +163,8 @@ export function parseValue(key: string, raw: string[]): unknown {
   const text = raw.join(" ").trim();
   if (!text) throw new AihubError(`aihub team set ${key} needs a value`);
   if (/^[[{]/.test(text)) return parse(text);
-  if (specOf(key)?.list) return text.split(",").map((s) => s.trim()).filter(Boolean);
+  // a list key (the helped keys, or any key the schema documents as a list): "a,b" -> [a, b]
+  if (specOf(key)?.list || schemaKind(key) === "list") return text.split(",").map((s) => s.trim()).filter(Boolean);
   if (/^(true|false)$/.test(text)) return text === "true";
   return text;
 }
