@@ -161,6 +161,6 @@ describe("aihub pr fill / create / template / update with the title level", { ti
     expect(await main(["team", "set", "pullRequest.titleReleaseLevel.enabled", "true"], ctx, commands)).toBe(0);
     expect(await main(["team", "set", "pullRequest.titleReleaseLevel.levels", "major,minor,patch"], ctx, commands)).toBe(0);
     const text = readFileSync(join(dir, ".agents/skills/_shared/references/team.yaml"), "utf8");
-    expect(text).toMatch(/titleReleaseLevel:\n\s+enabled: true\n\s+levels:\n\s+- major\n\s+- minor\n\s+- patch/);
+    expect(text).toMatch(/titleReleaseLevel:\n\s+enabled: true\n\s+levels: \[ major, minor, patch \]/);
   });
 });
