@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.8
+
+- Answering a waiting agent from outside the chat (`aihub session answer`, the PyCharm Git bar, `aihub jobs`) works on opencode 2.4: the pending form or permission request comes from `/api/session/<id>/form|permission`, with the old location-wide routes as fallback on a 404; the permission answer is sent as `{decision}` (#631).
+
 ## 2.0.7
 
 - `aihub fabric connections|gateways --filter <x>` without a match says "no connections match '<x>' (N visible; ...)", not "no connections visible for this account" (#625).
