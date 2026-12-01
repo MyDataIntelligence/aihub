@@ -65,6 +65,7 @@ const routes = (title: string, stored: string | undefined, patched: any[], props
   { match: /pullRequests\/42\/properties/, respond: () => ({ body: { count: 1, value: stored ? { "aihub.title": { $type: "System.String", $value: stored } } : {} } }) },
   { method: "PATCH", match: /pullRequests\/\d+\/properties/, respond: (c) => (props.push(c.body), { body: {} }) },
   { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+  { match: /pullRequests\/42\/commits/, respond: () => ({ body: { value: [{ commitId: "c1", comment: "feat: export per dag" }] } }) },
 ];
 const NEW = "De export geeft voor een lege dag nu een leeg bestand. Zo faalt de nachtelijke run niet meer.";
 

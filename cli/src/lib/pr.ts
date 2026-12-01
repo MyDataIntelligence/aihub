@@ -388,9 +388,11 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   // level); a title written by hand keeps its words (only the level is added, and aihub says what it would give)
   let ownTitle: string | undefined;
   if (!o.asIs && changed.length && !o.title) try {
-    const { titleForPr, branchFacts } = await import("./prFillRun.js");
+    const { titleForPr } = await import("./prFillRun.js");
     const source = shortBranch(pr.sourceRefName);
-    const local = currentBranch(root) === source ? branchFacts(root, source, shortBranch(pr.targetRefName), { fetch: false }) : { commits: [], files: [] };
+    // the PR's commits from Azure DevOps (one HTTP call, oldest first): no extra git process per update (pr-update-speed)
+    const commits = (await client.list<{ comment?: string }>(`${client.repoPath()}/pullRequests/${pr.pullRequestId}/commits`).catch(() => [])).map((c) => String(c.comment ?? "").split("\n")[0]).filter(Boolean).reverse();
+    const local = { commits, files: [] as string[] };
     const team = loadTeam(root);
     const storyId = workItemFromBranch(source);
     const storyTitle = storyId ? await getWorkItemTitle(client, storyId).catch(() => undefined) : undefined;
