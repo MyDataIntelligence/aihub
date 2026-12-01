@@ -5,6 +5,7 @@ import { azToken, defaultExec, REFRESH_AHEAD_MS, refreshTokenInBackground, type 
 import { AihubError } from "./errors.js";
 import { redact } from "./fabric-redact.js";
 import { anyGlob } from "./glob.js";
+import { trace } from "./trace.js";
 import type { TeamConfig } from "./team.js";
 
 export const FABRIC_API = "https://api.fabric.microsoft.com/v1";
@@ -214,9 +215,18 @@ export function inferEnv(name: string): Env {
 /** Workspace names that may be proposed to the user or an agent: never one whose name says ACC or PRD. */
 export const notAccPrd = (names: string[]): string[] => names.filter((n) => inferEnv(n) === "dev");
 
+/**
+ * PRD is the developer's own: an agent never runs it, also not with --allow-env prd, also not when the user asks. The agent
+ * shows the command; the developer runs it in a terminal, where it works. ACC with --allow-env acc runs for an agent too.
+ */
+export function refusePrdForAgent(env: string, what: string): void {
+  if (env !== "prd" || !trace.agent) return;
+  throw new AihubError(`${what} is PRD: an agent (${trace.agent}) never runs PRD, also not when asked. Show the developer this same command (with --allow-env prd) to run in their own terminal`);
+}
+
 export function guardEnv(w: FabricWorkspace, allowEnv: string | undefined): void {
   if (SAFE_ENVS.includes(w.environment)) return;
-  if (allowEnv && allowEnv.toLowerCase() === w.environment) return;
+  if (allowEnv && allowEnv.toLowerCase() === w.environment) return refusePrdForAgent(w.environment, `workspace '${w.name}'`);
   const E = w.environment.toUpperCase();
   throw new AihubError(`workspace '${w.name}' is ${E}: the developer runs ${E}, the CLI only runs dev/feature (--allow-env ${w.environment} only when the developer asked for it)`);
 }
