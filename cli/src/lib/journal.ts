@@ -1,8 +1,7 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { aihubDir, ensureDir } from "./aihubDir.js";
-import { repoRoot } from "./git.js";
-import { tryGit } from "./gitx.js";
+import { aihubDir, ensureDir, gitFolders, headBranch } from "./aihubDir.js";
+import { git } from "./git.js";
 
 /**
  * One line per aihub command in `<git common dir>/aihub/journal.md`: local memory that is never committed, shared by all
@@ -20,13 +19,16 @@ export interface JournalEntry {
 }
 
 /** Commands that only read: they would drown the journal in noise. */
-const READ_ONLY = new Set(["status", "doctor", "watch", "update", "skills", "search", "repos", "open", "explain", "work", "probe", "research", "standup", "handoff", "resume", "budget", "library", "policy", "repo", "browse"]);
+const READ_ONLY = new Set(["wait", "bar", "status", "doctor", "watch", "update", "skills", "search", "repos", "open", "explain", "work", "probe", "research", "standup", "handoff", "resume", "budget", "library", "policy", "repo", "browse"]);
 
 export function isJournaled(name: string, args: string[]): boolean {
   if (args.includes("--help") || args.includes("--dry-run")) return false;
   if (READ_ONLY.has(name)) return false;
   const sub = args[0];
   if (name === "note") return sub === "add";
+  if (name === "session") return sub !== "status";
+  if (name === "jobs") return !["list", "card"].includes(sub ?? "");
+  if (name === "guidelines") return sub === "init";
   if (name === "story") return !["recall", "search", "template", "show", "context"].includes(sub ?? "");
   if (name === "pr") return ["create", "update", "complete", "requeue", "abandon", "reopen"].includes(sub ?? "");
   if (name === "pipeline") return ["follow", "run", "rerun", "retry"].includes(sub ?? "");
@@ -70,14 +72,16 @@ export function nextHint(name: string, args: string[], ok: boolean, result: stri
   }
 }
 
+/** Without starting git when the files tell the folder and the branch (gitFolders); otherwise git, remembered per command. */
 export function appendJournal(cwd: string, name: string, args: string[], ok: boolean, outLines: string[], err: string, nowMs: number): void {
   try {
-    const root = repoRoot(cwd);
+    const folders = gitFolders(cwd);
+    const root = folders?.root ?? git(cwd, ["rev-parse", "--show-toplevel"]).trim();
     const first = ok ? (outLines.find((l) => l.trim()) ?? "") : err; // pipeline follow passes its lines reversed: the verdict is the last line
     const result = clip(oneLine(first), 160);
     const command = clip(oneLine(`aihub ${name} ${args.join(" ")}`), 200);
     const at = new Date(nowMs).toISOString().replace(/\.\d+Z$/, "Z");
-    const branch = oneLine(tryGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]).out) || "-";
+    const branch = oneLine((folders && headBranch(folders.gitDir)) ?? git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true })) || "-";
     const f = journalFile(root);
     ensureDir(dirname(f));
     appendFileSync(f, `- ${at} | ${branch} | ${command} | ${ok ? "ok" : "failed"} | ${result || "(no output)"} | next: ${nextHint(name, args, ok, result)}\n`, "utf8");

@@ -1,6 +1,5 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
-import { memoGitReads } from "../lib/git.js";
 
 /**
  * aihub bar --json [--fabric] [--events N]: everything the VS Code status bar shows, in one process: status, the checks
@@ -36,13 +35,8 @@ async function read(args: string[], ctx: Ctx): Promise<Part> {
 const value = (p: Part) => (p.ok ? p.json : { error: p.error });
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
-  // bar changes nothing: its parts share one answer per git read (root, branch, remote) instead of asking git again each
-  memoGitReads(true);
-  try {
-    await readBar(argv, ctx);
-  } finally {
-    memoGitReads(false);
-  }
+  // its parts share one answer per git read (root, branch, remote): the memo of every command (gitMemo.ts)
+  await readBar(argv, ctx);
 }
 
 async function readBar(argv: string[], ctx: Ctx): Promise<void> {

@@ -9,6 +9,7 @@ import { answerSession } from "../lib/opencodeApi.js";
 import { teamLanguage } from "../lib/language.js";
 import { loadTeam } from "../lib/team.js";
 import { repoRoot } from "../lib/git.js";
+import { gitFolders } from "../lib/aihubDir.js";
 
 /** --criteria-file: the part's criteria word for word (a contract section, the story's criteria); never summarised. */
 function readCriteria(file: string): string {
@@ -25,7 +26,7 @@ function readCriteria(file: string): string {
 /** The team language for the card (nl or en); outside a repository, or without a team: English. */
 function cardLanguage(cwd: string): string | undefined {
   try {
-    return teamLanguage(loadTeam(repoRoot(cwd)));
+    return teamLanguage(loadTeam(gitFolders(cwd)?.root ?? repoRoot(cwd))); // from the files: a card needs no git process
   } catch {
     return undefined;
   }
