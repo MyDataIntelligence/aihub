@@ -166,9 +166,45 @@ describe("opencode 2.4 keeps no models.json (live check 2.0.5)", () => {
     writeFileSync(t.cfg, JSON.stringify({ model: "opencode/seaglass-alpha-free" }));
     expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
     expect(read(t.cfg).provider).toBeUndefined(); // nothing known, nothing set
-    expect(await doctorOf(env)).toMatch(/FIX\s+compaction:opencode: opencode's model list could not be read .*opencode\/seaglass-alpha-free is unknown/);
+    expect(await doctorOf(env)).toMatch(/FIX\s+compaction:opencode: no 150K limit for opencode\/seaglass-alpha-free: opencode's model list could not be read /);
     writeFileSync(t.cfg, JSON.stringify({ model: "opencode/seaglass-alpha-free", provider: { opencode: { models: { "seaglass-alpha-free": { limit: { context: 1_048_576, input: 170_000, output: 131_072 } } } } } }));
     expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: summarised at about 150K tokens: opencode\/seaglass-alpha-free$/m);
+  });
+});
+
+describe("a models.json an older opencode left behind (chats grew to 700K while doctor said OK)", () => {
+  // the stale file knows other models, not the team's
+  function staleHome(chatModel: string) {
+    const t = fakeHome();
+    mkdirSync(join(t.h, ".cache", "opencode"), { recursive: true });
+    writeFileSync(join(t.h, ".cache", "opencode", "models.json"), JSON.stringify({ "github-copilot": { models: { "gpt-5.3-codex": { limit: { context: 400_000, input: 272_000, output: 128_000 } } } } }));
+    mkdirSync(t.cfgDir, { recursive: true });
+    writeFileSync(t.cfg, JSON.stringify({ model: chatModel }));
+    return t;
+  }
+  const big = { context: 1_050_000, input: 922_000, output: 128_000 };
+
+  it("the service is asked for the models the file misses; Luna and Terra get the 150K limit also when nobody knows them; any other unknown model is a FIX", { timeout: 60_000 }, async () => {
+    // the service knows the chat's model and Luna
+    const t = staleHome("github-copilot/gpt-6.2-sol");
+    const list = { data: [{ providerID: "github-copilot", id: "gpt-6.2-sol", limit: big }, { providerID: "github-copilot", id: "gpt-6-luna", limit: big }] };
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: JSON.stringify(list) };
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    const want = { context: 1_050_000, input: 170_000, output: 128_000 };
+    const models = read(t.cfg).provider["github-copilot"].models;
+    expect(models["gpt-6.2-sol"].limit).toEqual(want);
+    expect(models["gpt-6-luna"].limit).toEqual(want);
+    expect(models["gpt-6.1-terra"].limit).toEqual(want); // in neither list: the team's model has a known window
+    expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: summarised at about 150K tokens: github-copilot\/gpt-6.2-sol, github-copilot\/gpt-6-luna, github-copilot\/gpt-6.1-terra$/m);
+
+    // the service does not answer: the chat's model stays unknown, and doctor does not call that OK
+    const u = staleHome("github-copilot/gpt-6.2-sol");
+    const silent = { ...u.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: "" };
+    expect((await router(["skills", "install", "--client", "opencode"], silent)).code).toBe(0);
+    expect(Object.keys(read(u.cfg).provider["github-copilot"].models).sort()).toEqual(["gpt-6-luna", "gpt-6.1-terra"]);
+    const doctor = await doctorOf(silent);
+    expect(doctor).toMatch(/FIX\s+compaction:opencode: no 150K limit for github-copilot\/gpt-6.2-sol: not in opencode's model list.* -> start opencode once/);
+    expect(doctor).not.toMatch(/OK\s+compaction:opencode/);
   });
 });
 
