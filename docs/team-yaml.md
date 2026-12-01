@@ -158,6 +158,38 @@ uncommitted and untracked files) and with `--run` runs only those. Without `test
 files that import the module; for JS/TS `<name>.test.ts`, `<name>.spec.ts` and specs that import the file; a changed test file runs itself. Code without a test is
 listed, docs and config are ignored, and it never falls back to the whole suite: the pipeline runs that.
 
+### Tests on push
+
+When the repository's pre-push hook runs tests through the pre-commit framework (a hook in `.pre-commit-config.yaml` with
+`stages: [pre-push]`, or no stages, whose id, name or entry starts a test runner), `aihub commit --push` first runs only the tests
+of the changed files itself (as `aihub test changed --run`), then pushes with `SKIP=<those hook ids>`: lint, secrets and format
+hooks still run, and one line says how many test files ran and that the whole suite runs in CI. Failing tests stop the push
+before the hook starts. The same work that passed already is not run again. A plain hook script that runs tests is left alone
+(one note).
+
+A team that wants the same without aihub can let its own hook run only the changed tests. Two examples for
+`.pre-commit-config.yaml` (pick one):
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      # pre-commit passes the files changed in the pushed commits; only changed test files run
+      - id: pytest-changed
+        name: tests of the changed test files
+        entry: python -m pytest
+        language: system
+        files: ^tests/.*test_[^/]*\.py$
+        stages: [pre-push]
+      # or: the tests that belong to the changed code too (needs aihub on the PC)
+      - id: aihub-tests-changed
+        name: tests of the changed files
+        entry: aihub test changed --run
+        language: system
+        pass_filenames: false
+        stages: [pre-push]
+```
+
 ## Preflight: the deploy job on your PC (optional)
 
 ```yaml

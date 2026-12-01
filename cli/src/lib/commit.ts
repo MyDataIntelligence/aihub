@@ -137,9 +137,27 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   const push = async (lead: string): Promise<{ pushed: boolean; ms: number }> => {
     const remoteSha = (await gitAsync(root, ["ls-remote", "--heads", "origin", branch], { allowFail: true })).split(/\s+/)[0];
     if (remoteSha === git(root, ["rev-parse", "HEAD"]).trim()) return { pushed: false, ms: 0 };
+    // a push hook that runs the test suite: aihub runs only the tests of the changed files, then the push skips just those
+    // test hooks (lint, secrets and format hooks still run); the whole suite runs in CI
+    let tested: { ids: string[]; line: string } | undefined;
+    if (pushHooks.length) {
+      const tc = await import("./testChanged.js");
+      try {
+        tested = tc.testsBeforePush(ctx, root, branch);
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (!/^tests failed/.test(msg)) throw e;
+        const again = againCommand({ ...o, push: true });
+        throw new AihubError(`${lead}; not pushed: the tests of the changed files failed before the push (${msg}); the push hook was not started. Fix the code and run again: ${again}; to push anyway (only when the user says so): ${again} --no-verify`);
+      }
+      const script = tested ? undefined : tc.testsInPushScript(root);
+      if (script && !o.json) ctx.out(`note: the pre-push hook (${script}) runs tests itself; to run only the tests of the changed files there, see "Tests on push" in the aihub docs (docs/team-yaml.md)`);
+    }
+    if (tested && !o.json) ctx.out(tested.line);
+    const pushEnv = tested ? hookEnv(root, { SKIP: [...skip, ...tested.ids].join(",") }) : env;
     if (pushHooks.length && !o.json) ctx.out(`git hooks running on push: ${pushHooks.join(", ")}`);
     const t1 = Date.now();
-    const r = await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], env);
+    const r = await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], pushEnv);
     const ms = Date.now() - t1;
     if (r.status === 0) return { pushed: true, ms };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
