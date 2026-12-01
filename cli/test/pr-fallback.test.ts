@@ -79,16 +79,18 @@ describe("aihub pr create without Changes/Tests in the body", () => {
     return { code, text: lines.join("\n") };
   }
 
-  it("English team: Changes from the commits and the diff size, Tests 'Not run yet.'", async () => {
+  it("English team: Changes from the commits (no file counts), Tests 'Not run yet.'", async () => {
     const r = await dry(repoWith(EN, "en"));
     expect(r.code).toBe(0);
-    expect(r.text).toMatch(/## Changes\n\n- feat: eerste wijziging \(\w+\)\n- fix: tweede wijziging \(\w+\)\n\n2 files changed, \+3 -0/);
-    expect(r.text).toContain("## Tests\n\nNot run yet.");
+    expect(r.text).toMatch(/## Changes\n\n- feat: eerste wijziging \(\w+\)\n- fix: tweede wijziging \(\w+\)\n\n## /);
+    expect(r.text).not.toContain("files changed");
+    // the honest not-run line names the functional test the story still needs
+    expect(r.text).toContain("## Tests\n\nNot run yet: the functional test of the acceptance criteria of story #9.");
   });
 
   it("Dutch team: the not-run line is Dutch", async () => {
     const r = await dry(repoWith("## Beschrijving\n\n## Wijzigingen\n\n## Tests\n", "nl"));
     expect(r.text).toContain("## Wijzigingen\n\n- feat: eerste wijziging");
-    expect(r.text).toContain("## Tests\n\nNog niet uitgevoerd.");
+    expect(r.text).toContain("## Tests\n\nNog niet uitgevoerd: de functionele test van de acceptatiecriteria van story #9.");
   });
 });
