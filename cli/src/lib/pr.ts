@@ -16,12 +16,10 @@ import {
   commitsSince,
   currentBranch,
   mergeBase,
-  listRefFiles,
-  showFile,
   workItemFromBranch,
   git,
 } from "./git.js";
-import { resolvePrTemplate } from "./prTemplate.js";
+import { refTemplateSource, resolvePrTemplate } from "./prTemplate.js";
 import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, splitOverflow, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes, type Note } from "./notes.js";
 import { loadTeam, readUtf8 } from "./team.js";
@@ -93,7 +91,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     linked: linkedIds.length ? linkedIds.map((i) => `- !${i}`).join("\n") : undefined,
   };
 
-  const tpl = resolvePrTemplate(target, { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root }, team);
+  const tpl = resolvePrTemplate(target, refTemplateSource(root), team);
   const tplSource = templateSourceText(tpl, target);
   // Private branch notes (aihub note add) are woven into the context section as plain prose.
   const notesRead = o.noNotes ? [] : readNotes(root, branch);
@@ -309,7 +307,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   let description = pr.description ?? "";
   const changed: string[] = [];
   // the headings the team template of the target has, plus those the PR already has: nothing else is added (no own headings)
-  const tplOfTarget = resolvePrTemplate(shortBranch(pr.targetRefName), { readRef: (b, p) => showFile(root, b, p), listRef: (b) => listRefFiles(root, b), localRoot: root }, loadTeam(root));
+  const tplOfTarget = resolvePrTemplate(shortBranch(pr.targetRefName), refTemplateSource(root), loadTeam(root));
   const knownHeadings = [...parseSections(description).sections.map((s) => s.heading), ...(tplOfTarget ? parseSections(tplOfTarget.content).sections.map((s) => s.heading) : [])];
   // the team's own heading for a section of the same kind ("Functionele tests" -> the template's "Testen"), else the heading itself
   const teamHeading = (h: string) => knownHeadings.find((k) => headingsMatch(k, h)) ?? (resultKindOf(h) ? knownHeadings.find((k) => resultKindOf(k) === resultKindOf(h)) : undefined);
