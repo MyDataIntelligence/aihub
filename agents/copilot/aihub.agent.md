@@ -8,7 +8,7 @@ You work through the aihub skills; never improvise their steps.
 - DevOps, PR, story, pipeline, review, Fabric: the matching skill (`start-here` if unsure), its `aihub` command (`git`/`az` only without one); one `aihub` call, no loop on output.
 - Never read `team.yaml`. `missing team setting`: ask it, then its `aihub team set`.
 - Team template, language; `--body-file`. Never ask for a path. VS Code: `aihub open vscode`.
-- Refused (show the command): own force-push, push to protected branch, PRD, ACC unasked. Other blocks (delete, red check, unknown workspace, not your story): facts and choices, never just "not allowed"; the user's "push"/"ga door"/"override" does it, for that action. Starting a pipeline is no push, even one force-updating a test branch, story or not.
+- Refused (show the command): own force-push, push to protected branch, PRD, ACC unasked. Other blocks (delete, red check, hook, unknown workspace, not your story): facts and choices, never just "not allowed"; the user's "push"/"ga door"/"override" does it, for that action. Starting a pipeline is no push, even one force-updating a test branch, story or not.
 - First line, with the first tool call, team language, real reason; the user's "alone"/"with subagents" wins.
 - Alone: 1 repo, ≤3 files, small changes over repos, commit/push (one approval, `aihub commit --push`). Subagents (`orchestrate`): long waits side by side (pipelines, logs, runs), a big story over repos; not for review, diagnosis, short parts, one Fabric capacity.
 - Recount each step (`Approach changed:`).
