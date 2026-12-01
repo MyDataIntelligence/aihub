@@ -14,7 +14,7 @@ const run = async () =>
   (await import(pathToFileURL(join(plugins, "aihub-run-state.js")).href)) as {
     newTodoMem: () => TodoMem;
     todoEvent: (m: TodoMem, type: string, data: Record<string, unknown>) => void;
-    todoFollowUp: (m: TodoMem, session: string, todo: Todo | undefined, handed?: boolean) => string | undefined;
+    todoFollowUp: (m: TodoMem, session: string, todo: Todo | undefined, handed?: boolean, unseen?: string[]) => string | undefined;
     onEvent: (dir: string, sessions: Set<string>, e: unknown, act: Act) => void;
   };
 const size = async () =>
@@ -113,5 +113,34 @@ describe("the to-do list after a summary (compaction)", () => {
     ev("session.compaction.ended", { sessionID: "ses_1" });
     expect(said).toHaveLength(1);
     expect(readFileSync(pointerFile(env, "ses_1"), "utf8")).toContain('"rev":3');
+  });
+});
+
+describe("the user's messages of a chat (opencode plugin)", () => {
+  it("are kept word for word with the turn they came in; a status question and a plugin's own follow-up are not", async () => {
+    const s = (await import(pathToFileURL(join(plugins, "aihub-session-size.js")).href)) as unknown as {
+      asksFile: (session: string, env: NodeJS.ProcessEnv) => string;
+      tracker: (dir: string, env: NodeJS.ProcessEnv) => { onEvent: (e: unknown) => void };
+    };
+    const env = { AIHUB_CONFIG_HOME: tmp("aihub-cfg-") };
+    const dir = tmp("aihub-work-");
+    const t = s.tracker(dir, env);
+    const ev = (type: string, data: Record<string, unknown>) => t.onEvent({ type, location: { directory: dir }, data });
+    const user = (text: string) => ev("session.inbox.enqueued", { sessionID: "ses_1", item: { type: "user", payload: { text } } });
+    user("taak A");
+    ev("session.execution.started", { sessionID: "ses_1" });
+    user("taak B");
+    user("Hoe staat het?");
+    user("aihub: the to-do list still has 1 open point(s) (0/1 done):\n[ ] 1 x");
+    ev("session.execution.succeeded", { sessionID: "ses_1" });
+    user("taak D");
+    const asks = JSON.parse(readFileSync(s.asksFile("ses_1", env), "utf8")).asks as { turn: number; text: string }[];
+    expect(asks.map((a) => [a.turn, a.text])).toEqual([[1, "taak A"], [1, "taak B"], [2, "taak D"]]);
+  });
+
+  it("a message the list has not seen at a turn end gets the follow-up, also when no point is open", async () => {
+    const m = await run();
+    const text = m.todoFollowUp(m.newTodoMem(), "ses_1", { ...TODO, open: 0, lines: [] }, false, ["Voeg aan CHANGELOG.md een regel toe."]);
+    expect(text).toBe('aihub: the user also asked this, and it is not on the to-do list yet:\n- "Voeg aan CHANGELOG.md een regel toe."\nRun aihub todo list now (it adds them), then close each point with what was done (aihub todo done <n> --note "<result>") or do it.');
   });
 });

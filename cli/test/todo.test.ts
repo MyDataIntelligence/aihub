@@ -237,3 +237,64 @@ describe("the to-do list in status, resume and the goal", () => {
     expect(JSON.parse(w.lines[0])).toMatchObject({ reached: true, openJobs: 0 });
   });
 });
+
+describe("the user's own words (the opencode plugin keeps the chat's messages)", () => {
+  /** The chat's messages as the plugin keeps them: `turn` is the turn of the agent a message came in. */
+  const asks = (w: ReturnType<typeof world>, session: string, list: [turn: number, text: string][]) => {
+    w.ctx.env = { ...w.ctx.env, OPENCODE_SESSION_ID: session };
+    mkdirSync(join(w.ctx.env.AIHUB_CONFIG_HOME!, "sessions"), { recursive: true });
+    const entries = list.map(([turn, text], i) => ({ at: new Date(NOW - 600_000 + i * 1000).toISOString(), turn, text }));
+    writeFileSync(join(w.ctx.env.AIHUB_CONFIG_HOME!, "sessions", `asks-${session}.json`), JSON.stringify({ sessionID: session, asks: entries }));
+  };
+  const texts = (w: ReturnType<typeof world>) => readList(listFor(w.ctx)).items.map((i) => i.text);
+  const A = "Voeg in calc.py een functie sub(a, b) toe die a - b teruggeeft, met een test test_sub in test_calc.py.";
+  const B = "Zet in README.md onderaan de regel 'Licentie: MIT'.";
+  const C = "Zet in het bestand VERSION de versie op 1.1.0.";
+  const K = "Kleine correctie op de eerste taak: noem de functie subtract in plaats van sub, ook in de test (test_subtract).";
+  const D = "Voeg aan CHANGELOG.md de regel '- 1.1.0: subtract toegevoegd' toe.";
+
+  it("a point that rewords one message of the user becomes that message, word for word", async () => {
+    const w = world();
+    asks(w, "ses_1", [[1, C], [1, K]]);
+    expect(await w.go("add", "Zet in VERSION de versie op 1.1.0", "Hernoem sub naar subtract, ook test_sub -> test_subtract")).toBe(0);
+    expect(texts(w)).toEqual([C, K]);
+    expect(w.text()).not.toContain("the user also asked");
+  });
+
+  it("one message with several asks stays split in the agent's points and is not added whole", async () => {
+    const w = world();
+    asks(w, "ses_1", [[1, "Vier dingen: 1) voeg in calc.py een functie sub toe. 2) voeg een test test_sub toe. 3) zet in README.md een regel Functies. 4) zet VERSION op 1.1.0."]]);
+    expect(await w.go("add", "voeg in calc.py een functie sub toe", "voeg een test test_sub toe", "zet in README.md een regel Functies", "zet VERSION op 1.1.0")).toBe(0);
+    expect(texts(w)).toEqual(["voeg in calc.py een functie sub toe", "voeg een test test_sub toe", "zet in README.md een regel Functies", "zet VERSION op 1.1.0"]);
+  });
+
+  it("asks that come one by one: the list starts at the second, and the first (what the agent was working on) goes on it too, first", async () => {
+    const w = world();
+    asks(w, "ses_1", [[1, A], [1, B]]);
+    expect(await w.go("add", "Zet in README.md onderaan de regel 'Licentie: MIT'")).toBe(0);
+    expect(w.text().split("\n")[0]).toBe('note: the user also asked this in the chat; added as 2 in the user\'s words: do it, or close it with what was done (aihub todo done <n> --note "<result>")');
+    expect(texts(w)).toEqual([A, B]);
+    // every later message of the user is on the list at the next aihub todo call, whether the agent adds it or not
+    asks(w, "ses_1", [[1, A], [1, B], [1, C], [2, K], [3, D]]);
+    expect(await w.go("done", "2", "--note", "sub en test_sub, 2 passed")).toBe(0);
+    expect(texts(w)).toEqual([A, B, C, K, D]);
+    expect(w.text()).toContain("added as 3, 4, 5 in the user's words");
+    // nothing twice: the agent adds one of them itself afterwards
+    expect(await w.go("add", "CHANGELOG.md: regel '- 1.1.0: subtract toegevoegd' toevoegen")).toBe(0);
+    expect(texts(w)).toEqual([A, B, C, K, D]);
+    expect(await w.go("list")).toBe(0);
+    expect(w.text()).not.toContain("the user also asked");
+  });
+
+  it("a new chat on an existing list starts from now: its first message is no point, its later ones are", async () => {
+    const w = world();
+    await w.go("add", "a", "b");
+    asks(w, "ses_new", [[1, 'Ga verder met map proj: draai eerst "aihub resume" en ga door met de volgende stap.']]);
+    expect(await w.go("list")).toBe(0);
+    expect(texts(w)).toEqual(["a", "b"]);
+    asks(w, "ses_new", [[1, "Ga verder"], [1, D]]);
+    // the helper wrote new times: only the message after the one the list saw counts
+    expect(await w.go("next")).toBe(0);
+    expect(texts(w)).toEqual(["a", "b", D]);
+  });
+});

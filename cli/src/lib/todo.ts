@@ -47,6 +47,8 @@ export interface TodoList {
   rev: number;
   next: number;
   items: TodoItem[];
+  /** per chat: up to which message of the user (its time) the chat's messages are on the list */
+  asksAt?: Record<string, string>;
   updatedAt: string;
 }
 
@@ -170,6 +172,8 @@ export interface TodoPointer {
   current?: { n: number; text: string };
   /** the points that are not closed, as the list shows them */
   lines: string[];
+  /** the time of the last message of the user in this chat that the list has seen */
+  asksAt?: string;
   updatedAt: string;
 }
 
@@ -198,7 +202,7 @@ function writePointer(ctx: Ctx, ref: ListRef, l: TodoList): void {
   const sessionID = callerSession(ctx);
   if (!sessionID) return;
   try {
-    const next: Omit<TodoPointer, "updatedAt"> = { schema: 1, sessionID, key: ref.key, label: l.label || ref.label, file: ref.file, rev: l.rev, ...summaryOf(l), lines: l.items.filter(notClosed).map(row) };
+    const next: Omit<TodoPointer, "updatedAt"> = { schema: 1, sessionID, key: ref.key, label: l.label || ref.label, file: ref.file, rev: l.rev, ...summaryOf(l), lines: l.items.filter(notClosed).map(row), ...(l.asksAt?.[sessionID] ? { asksAt: l.asksAt[sessionID] } : {}) };
     const old = readPointer(ctx.env, sessionID);
     if (old) {
       const { updatedAt: _at, ...rest } = old;
@@ -256,11 +260,13 @@ function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: st
   mkdirSync(dirname(ref.file), { recursive: true });
   const c = withFileLock(`${ref.file}.lock`, `the to-do list ${ref.label}`, () => {
     const l = readList(ref);
-    const before = JSON.stringify(l.items);
+    const before = JSON.stringify([l.items, l.asksAt]);
+    const wasEmpty = !l.items.length;
     const out: TodoChange = { list: l, touched: [], notes: [], changed: false };
     const now = new Date((ctx.now ?? Date.now)()).toISOString();
     fn(l, out, now);
-    out.changed = JSON.stringify(l.items) !== before;
+    syncAsks(ctx, l, out, now, wasEmpty);
+    out.changed = JSON.stringify([l.items, l.asksAt]) !== before;
     if (out.changed) {
       l.rev = (l.rev ?? 0) + 1;
       l.updatedAt = now;
@@ -273,6 +279,83 @@ function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: st
 }
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** A message of the user in the chat of this run: its time, its words, and the turn of the agent it came in (a message while the agent works has the turn of the message that started the work). */
+interface Ask {
+  at: string;
+  text: string;
+  turn?: number;
+}
+
+/** The messages of the user in the chat of this run, word for word, oldest first (the opencode plugin keeps the last ones). */
+function askEntries(ctx: Ctx): { session?: string; asks: Ask[] } {
+  const session = callerSession(ctx);
+  if (!session) return { asks: [] };
+  const asks = readJson<{ asks?: Ask[] }>(join(sessionsDir(ctx.env), `asks-${safe(session)}.json`))?.asks;
+  return { session, asks: Array.isArray(asks) ? asks.filter((a) => typeof a?.text === "string" && a.text.trim() && typeof a.at === "string").map((a) => ({ ...a, text: a.text.trim() })) : [] };
+}
+export const userAsks = (ctx: Ctx): string[] => askEntries(ctx).asks.map((a) => a.text);
+
+/**
+ * Every message of the user belongs on the list once the chat has one, whether the agent added it or not. At every `aihub todo`
+ * call the messages the list has not seen yet are added as points, word for word: for a list that starts now, the messages of
+ * this turn (what the agent was already working on comes first); later, every message since the last call. A message the
+ * points of this call were made from is not added again. A chat that meets an existing list (a new chat) starts from now.
+ */
+function syncAsks(ctx: Ctx, l: TodoList, c: TodoChange, now: string, wasEmpty: boolean): void {
+  const { session, asks } = askEntries(ctx);
+  if (!session || !asks.length || !l.items.length) return;
+  const last = asks[asks.length - 1];
+  const seen = l.asksAt?.[session];
+  const pending = wasEmpty ? asks.filter((a) => a.turn === last.turn) : seen ? asks.filter((a) => a.at > seen) : [];
+  const mine = l.items.filter((i) => c.touched.includes(i.n)).map((i) => i.text);
+  const covered = wordsOf(mine.join(" "));
+  const have = new Set(l.items.map((x) => norm(x.text)));
+  const added: TodoItem[] = [];
+  for (const a of pending) {
+    if (have.has(norm(a.text)) || (mine.length && share(wordsOf(a.text), covered) >= 0.5)) continue;
+    have.add(norm(a.text));
+    added.push({ n: l.next++, text: a.text.slice(0, TEXT_MAX), state: "open", addedAt: now });
+  }
+  if (wasEmpty) l.items.unshift(...added);
+  else l.items.push(...added);
+  if (added.length) c.notes.push(`the user also asked this in the chat; added as ${added.map((i) => i.n).join(", ")} in the user's words: do it, or close it with what was done (aihub todo done <n> --note "<result>")`);
+  l.asksAt = { ...(l.asksAt ?? {}), [session]: last.at };
+}
+
+const wordsOf = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}_.]+/u).map((w) => w.replace(/^\.+|\.+$/g, "")).filter((w) => w.length > 1));
+/** How much of `a` is in `b`, by words (0..1). */
+function share(a: Set<string>, b: Set<string>): number {
+  if (!a.size) return 0;
+  let n = 0;
+  for (const w of a) if (b.has(w)) n++;
+  return n / a.size;
+}
+/** A message of the user that is one ask: short, and not much longer than the point made from it. */
+const ONE_ASK_MAX = 400;
+
+/**
+ * The point as the user wrote it: when the agent's text is a rewording of one short message of the user (half of its words are
+ * in that message, and the message is one ask: short, and no other point of the same call comes from it), the message itself
+ * becomes the point.
+ */
+export function inUserWords(text: string, asks: string[], others: string[] = []): string {
+  const p = wordsOf(text);
+  const rest = others.map(wordsOf);
+  let best: string | undefined;
+  let bestShare = 0.5;
+  for (const m of asks) {
+    if (m.length > ONE_ASK_MAX) continue;
+    if (norm(m) === norm(text)) return text;
+    const mw = wordsOf(m);
+    if (mw.size > p.size * 2.5 + 4) continue;
+    // a message that another point of this call was made from as well holds several asks: the agent's split stays
+    if (rest.some((o) => share(o, mw) >= 0.5)) continue;
+    const s = share(p, mw);
+    if (s >= bestShare) [best, bestShare] = [m, s];
+  }
+  return best ?? text;
+}
 
 export interface AddOpts {
   texts: string[];
@@ -290,13 +373,16 @@ export function addTodos(ctx: Ctx, ref: ListRef, o: AddOpts): TodoChange {
   if (!texts.length) throw new AihubError('what did the user ask? aihub todo add "<the user\'s own words for one thing>" ["<the next thing>" ...] (one point per thing)');
   const long = texts.find((t) => t.length > TEXT_MAX);
   if (long) throw new AihubError(`a point has ${long.length} characters, at most ${TEXT_MAX}: one point per thing the user asked; a pasted log or file is context, not a point`);
+  const asks = userAsks(ctx);
   return change(ctx, ref, (l, c, now) => {
     if (o.instead !== undefined) {
       const old = find(l, o.instead);
       if (old.state !== "done" && old.state !== "dropped") Object.assign(old, { state: "dropped", note: `replaced by ${l.next}`, closedAt: now });
     }
     const added: TodoItem[] = [];
-    texts.forEach((text, i) => {
+    texts.forEach((own, i) => {
+      // the user's own words, when this point is one message of the user reworded
+      const text = inUserWords(own, asks, texts.filter((_, k) => k !== i));
       const same = l.items.find((x) => notClosed(x) && norm(x.text) === norm(text));
       if (same) return void c.notes.push(`${same.n} is on the list already (${same.state}): not added twice`);
       const item: TodoItem = { n: l.next++, text, ...(o.checks?.[i]?.trim() ? { check: o.checks[i].trim() } : {}), state: "open", ...(o.job ? { job: o.job } : {}), addedAt: now };
@@ -353,10 +439,11 @@ export function clearTodos(ctx: Ctx, ref: ListRef): { removed: number; list: Tod
 }
 
 /** Notes the list for this chat without changing it (`aihub todo list`): the bar and the plugin then know it. */
-export function showTodos(ctx: Ctx, ref: ListRef): TodoList {
+export function showTodos(ctx: Ctx, ref: ListRef): TodoChange {
   const l = readList(ref);
-  if (l.items.length && !ctx.env.AIHUB_JOB?.trim()) writePointer(ctx, ref, l);
-  return l;
+  // a list that exists takes the user's new messages of this chat along; a subagent only reads
+  if (!l.items.length || ctx.env.AIHUB_JOB?.trim()) return { list: l, touched: [], notes: [], changed: false };
+  return change(ctx, ref, () => {});
 }
 
 /** The open points of a story's or free task's list: they hold its goal open (`aihub goal check`). */

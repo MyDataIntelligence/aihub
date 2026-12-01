@@ -18,6 +18,9 @@
 // - <config home>/sessions/said-<session>.json: the user's own corrections and prohibitions in this chat ("geen unit tests"),
 //   verbatim. A summary (compaction) tends to soften them, so after each compaction they go back into the chat word for word,
 //   and `aihub handoff --new-chat` puts them in the handoff.
+// - <config home>/sessions/asks-<session>.json: the last messages of the user in this chat, word for word (one write per
+//   message of the user). `aihub todo add` reads them: a point gets the user's own words, and an earlier ask that is not on
+//   the list is named.
 // - <config home>/sessions/todo-<session>.json (written by `aihub todo`, only read here): the to-do list of this chat. After a
 //   summary in the middle of a turn its points that are not closed go back into the chat, word for word, with the user's words.
 import { createHash } from "node:crypto";
@@ -51,6 +54,15 @@ export const lastCallFile = (env = process.env) => join(configHome(env), "sessio
 
 export const saidFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `said-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
 export const SAID_MAX = 12;
+
+/** The user's own messages in a chat, newest last: at most ASKS_KEEP, each cut at ASK_MAX characters. */
+export const asksFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `asks-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
+export const ASKS_KEEP = 12;
+export const ASK_MAX = 2000;
+/** A follow-up a plugin sent as a message (the to-do list, a goal, a retry) is not the user speaking. */
+/** "Hoe staat het?", "status?": a question about the work, not work. */
+export const STATUS_QUESTION = /^(hoe staat het( ermee)?|hoe ver( ben je| is het)?|status|how far( are you)?|how is it going|where are we)[\s?.!]*$/i;
+const notTheUser = (text) => /^(aihub: |The goal is not reached yet|Still not reached and no progress|The last attempt stopped on an error)/.test(text);
 
 /** The to-do list of a chat as `aihub todo` notes it (cli/src/lib/todo.ts): counts, the current point and the lines that are not closed. */
 export const todoFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `todo-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
@@ -202,7 +214,16 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       ours.add(id);
     } else if (!ours.has(id)) return;
     if (type === "session.inbox.enqueued" && data.item && data.item.type === "user") {
-      const found = correctionsIn(data.item.payload && data.item.payload.text);
+      const text = String((data.item.payload && data.item.payload.text) || "").trim();
+      if (text && !notTheUser(text) && !STATUS_QUESTION.test(text)) {
+        const old = (read(asksFile(id, env)) || {}).asks;
+        const asks = Array.isArray(old) ? old : [];
+        const before = asks.length ? Number(asks[asks.length - 1].turn) || 0 : 0;
+        // a message while the agent works belongs to the turn of the message that started the work
+        const turn = busy.has(id) && before ? before : before + 1;
+        write(asksFile(id, env), { sessionID: id, asks: [...asks, { at: new Date(now()).toISOString(), turn, text: text.slice(0, ASK_MAX) }].slice(-ASKS_KEEP) });
+      }
+      const found = notTheUser(text) ? [] : correctionsIn(text);
       if (found.length) {
         const f = saidFile(id, env);
         const said = (read(f) || { said: [] }).said;
