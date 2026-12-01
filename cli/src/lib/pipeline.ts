@@ -46,11 +46,9 @@ const stateOf = (b: Build) => (b.status === "completed" ? (b.result ?? "complete
 const defName = (b: Build) => b.definition?.name ?? "pipeline";
 const stamp = (t?: string) => (t ? t.slice(0, 16).replace("T", " ") : "-");
 
+/** A pipeline by id, name or YAML path: the same resolver as `pipeline def` (a name used twice is never picked silently). */
 async function definitionId(client: AdoClient, name: string): Promise<number> {
-  const defs = await client.list<{ id: number; name: string }>("build/definitions", { name });
-  const hit = defs.find((d) => d.name.toLowerCase() === name.toLowerCase()) ?? defs[0];
-  if (!hit) throw new AihubError(`no pipeline named '${name}'`);
-  return hit.id;
+  return (await (await import("./pipelineAdmin.js")).resolveDefinition(client, name.trim())).id;
 }
 
 async function buildsFor(client: AdoClient, branchName: string | undefined, def: number | undefined, top: number): Promise<Build[]> {
