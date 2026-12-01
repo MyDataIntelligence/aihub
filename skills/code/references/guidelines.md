@@ -34,7 +34,9 @@ for them yourself.
 
 ## A git hook stopped the commit
 `not committed` or `not pushed: the ... hook stopped it`: the error names the failed check, its lines and the choices.
-- Something you can fix (lint, format, a failing test): fix it and run the same command again, without asking.
-- Otherwise give the user the choices in one line: fix it, `--skip-hooks <id>` or `--no-verify`. Use those two flags only after
-  the user says so ("commit toch", "sla de hook over").
+- Something in your own change (lint, format, a failing test): fix it and run the same command again, without asking.
+- `failed on files outside this change`, a missing tool or a crash in the hook itself: do not fix other files; give that one
+  line with the choice "toch pushen" (`--no-verify`).
+- Otherwise give the user the choices in one line: fix it, `--skip-hooks <id>` or `--no-verify`. The user's "push toch",
+  "sla de hook over", "override", "ga door" or `--no-verify` is enough: run it at once, never refuse it.
 - `not pushed`: the commit is there; the same command again only pushes.

@@ -15,7 +15,7 @@ Run this ONE command, nothing before it:
 aihub commit --type <feat|fix|docs|test|chore|refactor> --subject "<what changed, in the team language>" [--push]
 ```
 
-`--push` when asked: after own tests, never wait for a tester. One commit takes every changed and new file. In a worktree set (a `note: set story-N` line) or for "in alle repos": `--all-repos`, one call for every repository with changes. No `git status`, `git log` or commit template read first; no questions.
+`--push` when asked: after own tests, never wait for a tester. One commit takes every changed and new file. In a worktree set (a `note: set story-N` line) or for "in alle repos": `--all-repos`, one call for every repository with changes. No `git status`, `git log` or commit template read first; no questions. The user says `--no-verify` or "override"/"ga door" on a hook: add `--no-verify` at once, even while tests run.
 
 Example: "commit mijn wijzigingen en push ze" -> `aihub commit --type feat --subject "toon het totaal van een order" --push`
 
@@ -25,13 +25,13 @@ Example: "commit mijn wijzigingen en push ze" -> `aihub commit --type feat --sub
 3. Before the first edit: `aihub guidelines show --paths src/a.py,src/a.sql`: the rules for those files with their source (nearest AGENTS.md first). Write by them; do not open those files yourself. Minimal change: no extra comments, docs or new files; a removed flag stays gone (no backwards compatibility unless asked). No new tests unless the user or the story asks: prove it functionally, never more test than code. Test only what changed: `aihub test changed --run`, never the whole suite. A failing test: fix the code; never skip, deselect, delete or weaken it (must it go: ask). dbt project: skill `dbt`. YAML under `preflight.watch`: `aihub preflight` first.
 4. After editing: `aihub guidelines check`. Exit 1: do what each finding asks, again. Never reword or hide code only to silence a linter. Exit 0: check the changed lines against the listed rules yourself. `notes` never fail it: fix them or say why not. A rule overrides the task: follow it, say so.
 5. One logical change per commit. With `commits.format` in `team.yaml`: the command above. Without: plain git with the commit template of `team.yaml` (else `<type>: <summary> (#<story id>)`), story id in the message.
-6. Push (`--push`, or git). `aihub commit` prints the hooks and their time: tell the user when slow. In a set (`Set:` in `aihub status`): `--all-repos`. Then skill `pr`.
+6. Push (`--push`, or git). `aihub commit` prints the hooks and their time: tell the user when slow. Then skill `pr`.
 
 ### Only the guidelines ("volg de richtlijnen")
 Steps 3 and 4, again until exit 0. Example: [guidelines](references/guidelines.md).
 
 ## What the CLI fills
-Message format (`commits.format`), scope from the changed folder, story id from the branch, staging, protected branches; the story text, links and branch pattern. Never ask for the story or the commit format.
+Message format (`commits.format`), scope from the changed folder, story id from the branch, staging, protected branches; the story text, links and branch pattern.
 
 ## If it fails
 A commit error (unknown type, nothing to commit, protected branch): read it; never invent a story id. A hook stopped it, or `guidelines check` cannot run: [guidelines](references/guidelines.md). Unknown id: `aihub doctor`. Requirement unclear: decide and note the assumption in the PR.
