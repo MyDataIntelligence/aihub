@@ -29,6 +29,7 @@ import { prTitle } from "./prTitle.js";
 import { checkActionSections } from "./prActions.js";
 import { checkNoise, isNoisyLine, noisyLines } from "./prNoise.js";
 import { notRunLine, pendingFunctionalTest, pendingHint } from "./prPendingTest.js";
+import { devOnlyUserActions } from "./prUserActions.js";
 import { describePr } from "./prDescription.js";
 import { teamLanguage } from "./language.js";
 import { impactWarning } from "./prImpact.js";
@@ -106,8 +107,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const body = weaveNotes(given, tplHeadings, notes);
   // an empty test section names the functional test this branch still needs (Robot suite, integration pipeline, the story)
   const nlTeam = teamLanguage(team, tpl?.content) === "nl";
-  const base = mergeBase(root, target);
-  const pending = pendingFunctionalTest(root, team, { base, branch, storyId: wi, nl: nlTeam });
+  const files = changedSince(root, mergeBase(root, target));
+  const pending = pendingFunctionalTest(root, team, { files, branch, storyId: wi, nl: nlTeam });
   // one rule for every PR description (also a PR made without a clone): prDescription.ts
   const d = await describePr(ctx, client, team, {
     tpl,
@@ -153,6 +154,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     if (crit.status.proven < crit.status.total && !o.dryRun && !o.draft && !o.anyway) throw (await import("./e2e/prSection.js")).notProvenError(crit.status, wi!, crit.lang);
   }  if (noteNoise.length) summary = [summary, `left out of the branch notes (technical detail, not for the reviewer): ${noteNoise.length} line(s)`].filter(Boolean).join("; ");
   if (pending && testsNotRun(description)) summary = [summary, pendingHint(pending)].filter(Boolean).join("; ");
+  const devOnly = o.asIs ? undefined : devOnlyUserActions(description, files, emptyText);
+  if (devOnly) summary = [summary, devOnly].filter(Boolean).join("; ");
   const note = derivedNote(derived);
   if (note) summary = [summary, note].filter(Boolean).join("; ");
   const warn = impactWarning(root, mergeBase(root, target), team, description);
@@ -383,16 +386,25 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   const final = String(patch.description ?? description);
   const noise = o.asIs ? [] : noisySections(final);
   let pending: ReturnType<typeof pendingFunctionalTest>;
-  if (!o.asIs && testsNotRun(final)) {
+  let devOnly: string | undefined;
+  if (!o.asIs) {
+    // the changed files of the branch, when it is checked out here (else nothing is said about them)
     const team = loadTeam(root);
-    const target = shortBranch(pr.targetRefName);
-    pending = pendingFunctionalTest(root, team, { base: mergeBase(root, target), branch: shortBranch(pr.sourceRefName), storyId: workItemFromBranch(shortBranch(pr.sourceRefName)), nl: lang === "nl" });
+    let files: string[] = [];
+    try {
+      if (currentBranch(root) === shortBranch(pr.sourceRefName)) files = changedSince(root, mergeBase(root, shortBranch(pr.targetRefName)));
+    } catch {
+      /* no checkout of the branch (an empty clone, a detached HEAD): nothing to say about its files */
+    }
+    if (testsNotRun(final)) pending = pendingFunctionalTest(root, team, { files, branch: shortBranch(pr.sourceRefName), storyId: workItemFromBranch(shortBranch(pr.sourceRefName)), nl: lang === "nl" });
+    devOnly = devOnlyUserActions(final, files, emptyFor(team));
   }
-  if (o.json) return JSON.stringify({ id: pr.pullRequestId, url, changed, ...(rerun.length ? { failedBeforeUpdate: rerun } : {}), ...(noise.length ? { noise } : {}), ...(pending ? { testsPending: pending } : {}) });
+  if (o.json) return JSON.stringify({ id: pr.pullRequestId, url, changed, ...(rerun.length ? { failedBeforeUpdate: rerun } : {}), ...(noise.length ? { noise } : {}), ...(pending ? { testsPending: pending } : {}), ...(devOnly ? { userActions: devOnly } : {}) });
   const again = rerun.length ? `\n${rerun.join(", ")} failed on the old description: run it again with 'aihub pr requeue --pr ${pr.pullRequestId}'` : "";
   const noiseLine = noise.length ? `\n${noiseText(noise, pr.pullRequestId)}` : "";
   const pendingLine = pending ? `\n${pendingHint(pending)}` : "";
-  return `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${again}${noiseLine}${pendingLine}`;
+  const devLine = devOnly ? `\n${devOnly}` : "";
+  return `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${again}${noiseLine}${pendingLine}${devLine}`;
 }
 
 /** Branch notes without the lines a reviewer does not need (counts, lint, files, refs): those stay private, the rest is woven in. */
@@ -409,6 +421,12 @@ export function withoutNoise(notes: Note[]): { notes: Note[]; dropped: string[] 
     })
     .filter((n) => n.text);
   return { notes: kept, dropped };
+}
+
+/** The files this branch changed since the merge base (one git process; none without a base). */
+export function changedSince(root: string, base: string): string[] {
+  if (!base) return [];
+  return git(root, ["diff", "--name-only", base, "HEAD"], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean);
 }
 
 /** Per section of a description the lines a reviewer does not need (the CLI's own code sections are not checked). */

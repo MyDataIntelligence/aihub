@@ -1,4 +1,3 @@
-import { git } from "./git.js";
 import { robotConfig, robotNeeded } from "./robot.js";
 import type { TeamConfig } from "./team.js";
 
@@ -13,14 +12,13 @@ const FUNCTIONAL = /integrat|functional|functione|e2e|end-to-end|robot|acceptan|
 /**
  * Which functional test the PR waits for: the Robot suites whose flow files this branch changed (team.yaml robot), else a
  * pipeline whose purpose or name says it is a functional/integration test (team.yaml pipelines), else the story's criteria.
- * Read only: one `git diff --name-only` when Robot suites are configured, nothing otherwise.
+ * Read only: the changed files are given by the caller (one `git diff --name-only`).
  */
-export function pendingFunctionalTest(root: string, team: TeamConfig, o: { base?: string; branch: string; storyId?: number; nl: boolean }): PendingTest | undefined {
+export function pendingFunctionalTest(root: string, team: TeamConfig, o: { files: string[]; branch: string; storyId?: number; nl: boolean }): PendingTest | undefined {
   const robot = robotConfig(team);
   if (robot.pipeline) {
     if (!robot.suites.length) return { what: o.nl ? `de Robot-integratietest (pipeline ${robot.pipeline}) voor deze branch` : `the Robot integration test (pipeline ${robot.pipeline}) for this branch`, command: "aihub robot run" };
-    const files = o.base ? git(root, ["diff", "--name-only", o.base, "HEAD"], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean) : [];
-    const needs = robotNeeded(files, robot);
+    const needs = robotNeeded(o.files, robot);
     if (needs.length) {
       const suites = needs.map((n) => n.suite).join(", ");
       return {

@@ -23,7 +23,9 @@ From `aihub pr impact`: per action their files, field old -> new and how to chec
 "- jobs/x.yaml: rename target_table -> destination.table; check: make validate-jobs".
 
 ## Template rules
-- A branch template's block ("Release metadata") stays last: fill its lines, never empty them.
+- A branch template's block ("Release metadata") stays last: fill its lines, never empty them. Follow the notes the template gives per field.
+- User actions, user impact that asks something of users, communication to users: only when the users of the product notice something or must act. A change only developers notice (CI/CD, tests, tooling): "None" (or the template's empty value); developer steps go in the result or a closed comment. `pr create`/`pr update` say it when user actions are filled while only CI, test or tooling files changed.
+- A well filled description (shape): summary in 2-3 sentences, what changes functionally and why; context with a short paragraph per situation (what happens when two runs start, when a step is skipped and when not, what a developer sees locally), branch and pipeline names in `code`; release metadata: change type, a one-sentence release summary, the impact in behaviour, "Required user actions: None" for a technical change; tests: "Nog niet uitgevoerd: <the functional test, e.g. an integration run on the feature branch with two runs at once>" until it ran.
 - `--as-is` (skip the checks on the text) only when requested.
 
 ## Evidence
