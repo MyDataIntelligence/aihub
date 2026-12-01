@@ -90,6 +90,22 @@ describe("the agent status of a folder, for the bar (opencode 2.0 plugin)", () =
     void readFileSync;
   });
 
+  it("session status of several folders in one call: a block per folder, --json an array", async () => {
+    const home = tmp("aihub-cfg-");
+    const [a, b] = [tmp("aihub-work-a-"), tmp("aihub-work-b-")];
+    const c = ctxFor(a, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_CONFIG_HOME: home };
+    const f = agentStatusFile(c.ctx.env, a);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ schema: 1, directory: a, session: "ses_a", state: "working", last: "running the tests", updatedAt: "" }));
+    expect(await main(["session", "status", "--folder", a, "--folder", b], c.ctx)).toBe(0);
+    expect(c.lines.join("\n")).toBe(`${a}:\n  working: running the tests\n${b}:\n  no agent status for this folder`);
+    c.lines.length = 0;
+    expect(await main(["session", "status", "--folder", a, "--folder", b, "--json"], c.ctx)).toBe(0);
+    expect((JSON.parse(c.lines.join("")) as { directory: string; state: string | null }[]).map((s) => [s.directory, s.state])).toEqual([[a, "working"], [b, null]]);
+    expect(await main(["session", "answer", "--folder", a, "--folder", b, "--choice", "1"], c.ctx)).toBe(1);
+  });
+
   it("subagents (opencode's subagent tool, grandchildren too) are children: agent, title, state, question, last line; done ones stay 10 minutes, at most 20", async () => {
     const m = await load();
     const dir = tmp("aihub-work-");
