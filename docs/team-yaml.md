@@ -349,6 +349,28 @@ robot:                                   # Robot integration tests for `aihub ro
 
 `aihub robot run --no-merge` skips the merge for one run. Fabric items are found by the git-integration folder convention (`<name>.Notebook/`, `<name>.DataPipeline/`). Fabric auth: `az login` or the environment variable `AIHUB_FABRIC_TOKEN`.
 
+## Known errors of the team's work (optional)
+
+`aihub errors` keeps a log of the errors of your WORK on your own PC: a failed pipeline, Fabric job or notebook, a failing Robot, pytest or dbt test. Never an error of aihub itself. The log is written where aihub already shows the failure (`pipeline logs --failed`, `pipeline follow`, `robot logs`, `fabric failures`, `fabric logs --job`, `dbt failures`, `test changed --run`); an error that came by before gets one line under it with the known cause and fix. Nothing leaves the PC until the user approves it.
+
+| Where | What |
+|---|---|
+| `<aihub config folder>/errors/<yyyy-mm>.jsonl` | The raw log, one line per error: time, source, repository, branch, story, the error line (secrets removed) and its fingerprint (the line without times, ids, GUIDs, paths and numbers). A file per month; after 90 days a month becomes counts in `summary.json`. |
+| `<aihub config folder>/errors/index.json` | One entry per fingerprint: first, last, count and, once written down with `aihub errors learn`, when, cause, fix and links. The only file a lookup reads (plus `team-index.json`, the copy of the team's approved errors). |
+| team repository `known-errors/<area>/<name>.md` | One file per approved error (When, Cause, Fix, Seen, Status, Links), with an `INDEX.md` per area, most seen first. Written only by the pull request of `aihub errors approve <id>`. |
+| team repository `FAQ.md` | Generated from the approved errors in the same pull request. `aihub errors publish --wiki "/Page"` puts it on an existing wiki page, only when the user asks. |
+
+```yaml
+knownErrors:
+  folderInTeamRepository: known-errors   # folder with one file per approved error and an INDEX.md per area
+  faqFileInTeamRepository: FAQ.md        # the FAQ generated from the approved errors
+  wikiProject: test-project              # project of the wiki that gets the FAQ (default: the team repository's project)
+  wikiName: test-project.wiki            # name of that wiki (default: the only project wiki of that project)
+  wikiPage: /Fabric FAQ                  # an EXISTING page; aihub never creates it
+```
+
+The team repository is the one of `aihub team init --team-repo <project>/<repository>`, else the repository that keeps its own team.yaml, else `--team-repo`. `AIHUB_ERROR_LOG=off` switches the log off.
+
 ## Cross-repo (optional)
 
 ```yaml

@@ -822,7 +822,10 @@ async function logsCmd(s: Setup): Promise<void> {
     }
     const d = digestJob(job, sections);
     const small = sections.filter((x) => !x.raw && x.title !== "job instance").map((x) => ({ ...x, lines: x.lines.slice(0, 30) }));
-    emit(s, { item: it.displayName, job, digest: d, sections: small, ...(out ? { fullLog: out } : {}) }, formatDigest(job, `${it.type} ${it.displayName} in ${where(t)}`, sections, d, more));
+    // the work error log: seen before? then its known cause and fix come right under the digest
+    const failure = job.status === "Failed" ? (d.cell?.exception ?? d.failure) : undefined;
+    const known = failure ? await (await import("../lib/workErrors.js")).noteWorkErrors(s.ctx, [{ source: it.type === "Notebook" ? "notebook" : "fabric-job", message: failure, branch: s.branch || undefined, ref: `job ${job.id}` }]) : [];
+    emit(s, { item: it.displayName, job, digest: d, sections: small, ...(known.length ? { known } : {}), ...(out ? { fullLog: out } : {}) }, [formatDigest(job, `${it.type} ${it.displayName} in ${where(t)}`, sections, d, more), ...known].join("\n"));
     return;
   }
 

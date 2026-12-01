@@ -100,6 +100,7 @@ export const commands: Record<string, CommandFn> = {
   preflight: lazy(() => import("./commands/preflight.js")),
   legacy: lazy(() => import("./commands/legacy.js")),
   fix: lazy(() => import("./commands/fix.js")),
+  errors: lazy(() => import("./commands/errors.js")),
   team: lazy(() => import("./commands/team.js")),
   probe: lazy(() => import("./commands/probe.js")),
   research: lazy(() => import("./commands/research.js")),

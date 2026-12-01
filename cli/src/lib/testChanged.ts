@@ -15,6 +15,8 @@ import { repoNameOf } from "./branch.js";
 import { anyGlob } from "./glob.js";
 import { dbtPlans, type DbtPlan, type DbtTestsConfig } from "./dbt-changed.js";
 import { loadTeam } from "./team.js";
+import { firstErrorOf, parseLines } from "./pipelineLog.js";
+import { noteWorkErrorsNow } from "./workErrors.js";
 
 /**
  * `aihub test changed`: the tests that belong to what this branch changed, so the agent never runs the whole suite
@@ -395,6 +397,10 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       if (branch) recordLocalRun(root, run);
       if (code !== 0) {
         if (!o.json) for (const l of lines) ctx.out(l);
+        // the work error log: the first real error of the test output; seen before? its known cause and fix
+        const failure = firstErrorOf(parseLines(output.slice(-200_000)));
+        const known = failure ? noteWorkErrorsNow(ctx, [{ source: /\bdbt\b/.test(c) ? "dbt" : /pytest/.test(c) ? "pytest" : /robot/.test(c) ? "robot" : "test", message: failure.text, branch: branch || undefined, ref: `${head} ${c}` }]) : [];
+        if (!o.json) for (const l of known) ctx.out(l);
         throw new AihubError(`tests failed (exit ${code}): ${c}`);
       }
     }
