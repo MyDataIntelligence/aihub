@@ -25,6 +25,8 @@ export interface Ctx {
   spawn?: (cmd: string, args: string[], cwd: string, timeoutMs: number) => { status: number; stdout: string; stderr: string };
   /** Test hook: the measured facts of `aihub doctor --perf` (default: real probes). */
   perfFacts?: (repoRoots: string[]) => import("./perfAdvisor.js").Facts;
+  /** story start ran in a worktree aihub chose (outside a repository, or in a bare clone): give the story its own worktree */
+  storyWorktree?: boolean;
   out: (line: string) => void;
   err: (line: string) => void;
 }
