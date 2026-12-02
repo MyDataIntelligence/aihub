@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.16
+
+- aihub's own Changes text (from the commits) is never reported as noise by `pr update`; `commit --push` no longer prints raw test output above its summary (#738).
+- Guidelines before writing; `aihub commit` checks them as the safety net (#740).
+- SonarCloud comments in a PR become to-do points (`aihub sonar`); frequent Sonar rules in the guidelines (#743).
+- Your own rules from repeated corrections: `aihub prefs` (a correction given in two chats becomes a proposal; accepted rules hold on this PC; the repository wins on a conflict; to the team only on request) (#744).
+
 ## 2.0.15
 
 - Fewer process starts: git answers from the .git files and several questions in one call (#731); Azure DevOps answers kept a short time, so a repeated `status` costs no network call (`--fresh` asks again; a push or `pr update` drops the PR answers) (#717).
