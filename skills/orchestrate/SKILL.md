@@ -5,7 +5,7 @@ description: "Splits one request over subagents and keeps the job board. Use whe
 # Orchestrate: subagents and the board
 
 ## When
-The agent chose subagents (its rule, or the user asked). "With subagents" counts for that request only; on a small fix: one `aihub-repo`, local tests, no story or pipeline id needed. Phases, contract, scaling: [reference](references/phases.md).
+The agent chose subagents (its rule, or the user asked). "With subagents" counts for that request only; small fix: one `aihub-repo`, local tests, no story or pipeline id. Phases, contract, scaling: [reference](references/phases.md).
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
