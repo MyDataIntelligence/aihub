@@ -24,7 +24,7 @@
 // - <config home>/sessions/todo-<session>.json (written by `aihub todo`, only read here): the to-do list of this chat. After a
 //   summary in the middle of a turn its points that are not closed go back into the chat, word for word, with the user's words.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -57,13 +57,6 @@ export const lastCallFile = (env = process.env) => join(configHome(env), "sessio
  * up to a minute still finds its chat. Another chat or folder, or a file another process wrote since, is written at once.
  */
 export const LAST_CALL_REWRITE_MS = 30_000;
-const mtimeOf = (file) => {
-  try {
-    return statSync(file).mtimeMs;
-  } catch {
-    return undefined;
-  }
-};
 
 export const saidFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `said-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
 export const SAID_MAX = 12;
@@ -252,9 +245,13 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       const directory = resolve(String(hereOf(id)));
       const key = `${id}|${directory}`;
       const t = now();
-      if (lastCall && lastCall.key === key && t - lastCall.at < LAST_CALL_REWRITE_MS && mtimeOf(file) === lastCall.mtimeMs) return;
-      write(file, { sessionID: id, directory, at: new Date(t).toISOString() });
-      lastCall = { key, at: t, mtimeMs: mtimeOf(file) };
+      // skipped only while the file still holds this tracker's own note: its content, not its time (on Windows two writes in
+      // the same moment can leave the same modification time)
+      const cur = lastCall && lastCall.key === key && t - lastCall.at < LAST_CALL_REWRITE_MS ? read(file) : undefined;
+      if (cur && cur.sessionID === id && cur.directory === directory && cur.at === lastCall.iso) return;
+      const iso = new Date(t).toISOString();
+      write(file, { sessionID: id, directory, at: iso });
+      lastCall = { key, at: t, iso };
       return;
     }
     if (type === "session.execution.succeeded" || type === "session.execution.failed") busy.delete(id);
