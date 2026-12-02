@@ -21,7 +21,7 @@
 // server restart are interrupted for that chat (the marker <config home>/sessions/handed-off-<session>.json).
 import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { asksFile, configHome, readTodo } from "./aihub-session-size.js";
+import { asksFile, configHome, onceForEvent, readTodo } from "./aihub-session-size.js";
 
 const RUN_FILE = /^\.aihub-run-(\d+|task-[a-z0-9-]+)\.json$/; // a story run or a free task (task-<slug>)
 
@@ -574,7 +574,8 @@ export function onEvent(directory, sessions, event, act) {
     // open points on the chat's to-do list: one follow-up with them (one read of a small file, only at a turn end)
     const todo = act && act.todo ? readTodo(data.sessionID, act.env) : undefined;
     const more = todo ? todoFollowUp(act.todo, data.sessionID, todo, handedOff(data.sessionID, act.env), unseenAsks(data.sessionID, todo, act.env)) : undefined;
-    if (more) return void act.send(data.sessionID, more);
+    // one follow-up per turn end, also when the plugins of several folders see it (a chat that moved)
+    if (more) return void (onceForEvent(event, "todo", act.env) && act.send(data.sessionID, more));
     update(directory, (run) => (run.error || run.waiting ? false : wait("input", "idle")(run)));
   }
   else if (type === "session.execution.started") update(directory, resume);
