@@ -404,6 +404,8 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   let target = o.target;
   const said: string[] = [];
   if (isTargetBranch(root, team, branch)) {
+    // nothing changed on the target: no branch is made for nothing
+    if (!git(root, ["status", "--porcelain", "--untracked-files=normal"], { allowFail: true }).trim()) throw new AihubError(`nothing to commit on ${branch}: make the fix first, then aihub commit --pr`);
     // the fix starts on the target itself: a feature branch from here, the uncommitted changes come along
     const { repoNameOf } = await import("./branch.js");
     target ??= defaultTargetFor(team, repoNameOf(root)) ?? branch;
@@ -419,7 +421,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   // a commit format with {type} and no --type: a fix (or the team's first type)
   const types = team.commits?.types ?? [];
   const type = o.type ?? (/\{type\}/.test(team.commits?.format || DEFAULT_COMMIT_FORMAT) ? (types.includes("fix") || !types.length ? "fix" : types[0]) : undefined);
-  let committed: { sha?: string; tested?: string; ruff?: string; pushed?: boolean } = {};
+  let committed: { sha?: string; tested?: string; ruff?: string; pushed?: boolean; files?: number } = {};
   try {
     committed = JSON.parse(await commitChanges(ctx, { ...o, type, push: true, asPr: true, testsFirst: true, json: true }));
   } catch (e) {
@@ -429,7 +431,8 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   }
   if (!o.json) {
     if (committed.ruff) ctx.out(committed.ruff);
-    if (committed.sha) ctx.out(`committed ${committed.sha} on ${branch} and pushed`);
+    if (committed.tested) ctx.out(`tests before the commit: ${committed.tested}`);
+    if (committed.sha) ctx.out(committed.files ? `committed ${committed.sha} on ${branch} and pushed` : `pushed ${committed.sha} on ${branch} (nothing new to commit)`);
   }
   const { createPr } = await import("./pr.js");
   const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText ?? o.subject, target, anyway: true, json: true, ...(type ? { kind: type } : {}) })) as { id: number; url: string; action: string; requiredEmpty?: string[] };
