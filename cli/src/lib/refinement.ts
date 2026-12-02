@@ -278,8 +278,8 @@ function itemsOf(r: Refinement, key: SectionKey, prefix: string, raw: unknown, u
 }
 
 /**
- * The next version. Lines keep their ids; what changed is what the agent says (`changes`), else it is worked out from the
- * ids. The comments that were sent to the chat are processed in this version.
+ * The next version. Lines keep their ids; what changed is what the agent says (`changes`); when it says nothing it is
+ * worked out from the ids. The comments that were sent to the chat are processed in this version.
  */
 export function addVersion(r: Refinement, input: VersionInput, session: string | undefined, now: number): Version {
   if (r.status === "ready" || r.status === "running") throw new AihubError(`refinement v${r.currentVersion} of story ${r.storyId} is approved; a new version needs the user to reopen it (Reopen for changes in the Refine page, or aihub refine reopen --id ${r.storyId})`);
@@ -300,16 +300,23 @@ export function addVersion(r: Refinement, input: VersionInput, session: string |
   let changes: Version["changes"] = [];
   if (prev) {
     const said = (input.changes ?? []).map((c) => ({ itemId: String(c.itemId ?? "").trim(), text: String(c.text ?? "").trim() })).filter((c) => c.itemId && c.text);
+    const now_ = new Set(SECTIONS.flatMap((s) => (sections[s.key] ?? []).map((it) => it.id)));
     const old = new Map(SECTIONS.flatMap((s) => (prev.sections[s.key] ?? []).map((it) => [it.id, it] as const)));
-    for (const s of SECTIONS) {
-      for (const it of sections[s.key] ?? []) {
-        const was = old.get(it.id);
-        old.delete(it.id);
-        const same = was && was.text === it.text && (was.options ?? []).join("|") === (it.options ?? []).join("|") && was.repo === it.repo && was.criterion === it.criterion;
-        if (!same) changes.push({ itemId: it.id, text: said.find((c) => c.itemId === it.id)?.text ?? (was ? "Changed." : "New.") });
+    if (said.length) {
+      // the agent's own list: a line of this version, or one the version before had
+      changes = said.filter((c) => now_.has(c.itemId) || old.has(c.itemId));
+    } else {
+      for (const s of SECTIONS) {
+        for (const it of sections[s.key] ?? []) {
+          const was = old.get(it.id);
+          old.delete(it.id);
+          const same = was && was.text === it.text && (was.options ?? []).join("|") === (it.options ?? []).join("|") && was.repo === it.repo && was.criterion === it.criterion;
+          if (!same) changes.push({ itemId: it.id, text: was ? "Changed." : "New." });
+        }
       }
+      // an answered question goes without saying
+      for (const gone of old.keys()) if (!gone.startsWith("q-")) changes.push({ itemId: gone, text: "Removed." });
     }
-    for (const gone of old.keys()) changes.push({ itemId: gone, text: said.find((c) => c.itemId === gone)?.text ?? "Removed." });
   } else changes = [];
 
   const made: Version = { version, createdAt: new Date(now).toISOString(), author: "agent", ...(session ? { session } : {}), sections, changes };

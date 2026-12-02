@@ -107,7 +107,7 @@ describe("aihub refine: a story's refinement as a review, tied to the chat that 
     const after = w.last();
     expect(after.story).toMatchObject({ status: "waiting_user", currentVersion: 2 });
     expect(after.refs[1].sections.criteria.map((c) => c.id)).toEqual(["ac-1", "ac-2", "ac-3"]);
-    expect(after.refs[1].changes).toEqual([{ itemId: "ac-2", text: "From a full rebuild to incremental." }, { itemId: "ac-3", text: "New." }, { itemId: "q-1", text: "Removed." }]);
+    expect(after.refs[1].changes).toEqual([{ itemId: "ac-2", text: "From a full rebuild to incremental." }]);
     expect(after.comments.every((c) => c.status === "processed" && c.processedInVersion === 2)).toBe(true);
 
     // approve: the run starts in the same chat, with what was agreed
@@ -220,6 +220,8 @@ describe("aihub refine: a story's refinement as a review, tied to the chat that 
       // the chat sees what send wrote first: the comment is sent and the story waits for the agent
       expect(r.status).toBe("waiting_agent");
       addVersion(r, { sections: { ...V1.sections, criteria: [V1.sections.criteria[0], { id: "ac-2", text: "The model is incremental." }] } }, WRITER, NOW + 60_000);
+      // the agent named no changes: they are worked out from the ids
+      expect(r.versions[1].changes).toEqual([{ itemId: "ac-2", text: "Changed." }]);
       saveRefinement(w.ctx.env, r, NOW + 60_000);
     };
     await refine(["send", "--id", "4827", "--json"], page, api.run);
