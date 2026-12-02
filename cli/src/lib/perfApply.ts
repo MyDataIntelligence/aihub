@@ -42,7 +42,8 @@ export type Runner = (command: string, admin: boolean) => { ok: boolean; output:
 export const runCommand: Runner = (command, admin) => {
   const win = process.platform === "win32";
   const r = admin
-    ? spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", `Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-Command',${psQuote(command)}`], { encoding: "utf8", timeout: 300_000 })
+    ? // the elevated window's exit code comes back (it used to be lost: a refused change looked like a success)
+      spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", `$p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-Command',${psQuote(command)}; if ($p.ExitCode) { "administrator command exit code $($p.ExitCode)"; exit $p.ExitCode }`], { encoding: "utf8", timeout: 300_000 })
     : win
       ? spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${command}"`], { encoding: "utf8", windowsVerbatimArguments: true, timeout: 300_000 })
       : spawnSync("sh", ["-c", command], { encoding: "utf8", timeout: 300_000 });
@@ -62,6 +63,8 @@ export interface ApplyOptions {
 /** Applies a finding; returns the lines to show. */
 export function applyFinding(env: NodeJS.ProcessEnv, f: Finding, o: ApplyOptions = {}): string[] {
   if (f.scope === "info" || !f.apply.length) throw new AihubError(`${f.id} has nothing to apply: ${f.change}`);
+  // hard limit: a Defender exclusion is a folder, never a program or a file type (those skip scanning everywhere on the PC)
+  if (f.apply.some((c) => /-Exclusion(Process|Extension)/i.test(c))) throw new AihubError(`${f.id}: aihub never excludes programs or file types from Defender, only folders`);
   if (f.scope === "admin" && !o.elevate && !o.dryRun) throw new AihubError(`${f.id} needs an administrator: run it with --elevate (one UAC prompt), or ask IT. Command: ${f.apply.join("; ")}`);
   if (o.dryRun) return [`dry-run: would run${f.scope === "admin" ? " as administrator (UAC prompt)" : ""}:`, ...f.apply.map((c) => `  ${c}`), "undo:", ...f.revert.map((c) => `  ${c}`)];
   const run = o.run ?? runCommand;

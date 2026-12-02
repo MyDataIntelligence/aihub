@@ -49,7 +49,7 @@ function subOf(args: string[]): string {
 }
 
 /** `https://dev.azure.com/` or `https://<org>.visualstudio.com/` of origin, read from the config file (no git process), or undefined. */
-function azureDevOpsHost(cwd: string): string | undefined {
+export function azureDevOpsHost(cwd: string): string | undefined {
   const where = gitFolders(cwd);
   if (!where) return undefined;
   let text: string;
@@ -71,7 +71,7 @@ function azureDevOpsHost(cwd: string): string | undefined {
 }
 
 /** The Authorization value aihub has without starting anything: the PAT, else a cached az token that is valid for 2 more minutes. */
-function tokenHeader(env: NodeJS.ProcessEnv, now: number): string | undefined {
+export function tokenHeader(env: NodeJS.ProcessEnv, now: number): string | undefined {
   const pat = env.AIHUB_ADO_PAT || env.AZURE_DEVOPS_EXT_PAT;
   if (pat) return `Basic ${Buffer.from(`:${pat}`).toString("base64")}`;
   const file = join(tmpdir(), "aihub-az-token.json"); // the cache file of makeAuth (auth.ts)
