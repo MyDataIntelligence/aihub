@@ -643,7 +643,8 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   const r = collectGuidelines(root, paths);
   if (o.json) return JSON.stringify(r);
   const text = formatGuidelines(r);
-  if (shownBefore(root, `show\u0000${[...paths].sort().join(",")}`, text, ctx.now?.() ?? Date.now(), !!o.full))
+  // per chat when the chat is known: a new chat in the same folder has not seen them yet
+  if (shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""}\u0000show\u0000${[...paths].sort().join(",")}`, text, ctx.now?.() ?? Date.now(), !!o.full))
     return `Same ${r.rules.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: aihub guidelines show --paths ${paths.join(",")} --full).`;
   return text;
 }
@@ -975,7 +976,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   }
   if (rules.length) {
     // the same rules in full once per session (8 hours): after that one line, so ten checks do not put them in the context ten times
-    const shown = shownBefore(root, "check", rules.map((r) => `${r.text}\u0000${r.source}`).join("\n"), ctx.now?.() ?? Date.now(), !!o.full);
+    const shown = shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""}\u0000check`, rules.map((r) => `${r.text}\u0000${r.source}`).join("\n"), ctx.now?.() ?? Date.now(), !!o.full);
     if (shown) out.push(`Check the changed lines against the same ${rules.length} rules as before (all of them again: aihub guidelines check --full).`);
     else {
       out.push("Check the changed lines against these rules yourself:");

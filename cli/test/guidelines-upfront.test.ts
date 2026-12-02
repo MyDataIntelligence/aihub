@@ -21,9 +21,9 @@ function teamRepo() {
 }
 
 const configHome = tmp("aihub-cfg-");
-const run = async (dir: string, argv: string[], routes: Route[] = []) => {
+const run = async (dir: string, argv: string[], routes: Route[] = [], env: Record<string, string> = {}) => {
   const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes).fn);
-  ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: configHome };
+  ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: configHome, ...env };
   const code = await main(argv, ctx, commands);
   return { code, out: lines.join("\n"), err: errs.join("\n") };
 };
@@ -47,6 +47,8 @@ describe("guidelines before writing, commit as the safety net", () => {
     expect(again.out.split("\n")).toHaveLength(1);
     expect(again.out).toMatch(/^Same \d+ rule\(s\) as before for src\/orders\/export\.py, src\/orders\/report\.sql/);
     expect((await run(dir, ["guidelines", "show", "--paths", "src/orders/export.py,src/orders/report.sql", "--full"])).out).toContain("Function names start with a verb");
+    // another chat in the same folder has not seen them: it gets them in full
+    expect((await run(dir, ["guidelines", "show", "--paths", "src/orders/export.py,src/orders/report.sql"], [], { OPENCODE_SESSION_ID: "ses_other" })).out).toContain("Function names start with a verb");
   });
 
   it("commit stops on a violation on its own lines, commits after the fix, and an old violation is not the commit's", async () => {
