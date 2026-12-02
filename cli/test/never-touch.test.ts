@@ -80,6 +80,15 @@ describe("fabric.neverTouchWorkspaces: a hard block", () => {
     expect(lines.join("\n")).toContain("1 workspace(s) not shown: team.yaml fabric.neverTouchWorkspaces");
   });
 
+  it("a branch rule that names it is refused with the reason, never swapped silently for another workspace", async () => {
+    const { fn, calls } = world();
+    const { ctx, errs } = ctxFor(dir, fn);
+    ctx.env = env;
+    expect(await main(["fabric", "items"], ctx)).toBe(1);
+    expect(errs.join("\n")).toContain(`'${BLOCKED}' is in team.yaml fabric.neverTouchWorkspaces`);
+    expect(calls).toEqual([]);
+  });
+
   it("another workspace works as before", async () => {
     const { fn } = world();
     const { ctx, lines } = ctxFor(dir, fn);

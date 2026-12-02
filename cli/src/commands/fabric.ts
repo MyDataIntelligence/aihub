@@ -43,7 +43,7 @@ import { FabricIdentity, identityJson } from "../lib/fabric-auth.js";
 import { redact } from "../lib/fabric-redact.js";
 import { buildTestPlan, testStrategy } from "../lib/fabric-testplan.js";
 import { loadTeam, loadTeamNear } from "../lib/team.js";
-import { hasNeverTouch, refuseNeverTouch, refuseNeverTouchCall } from "../lib/never-touch.js";
+import { hasNeverTouch, isNeverTouchWorkspace, refuseNeverTouch, refuseNeverTouchCall } from "../lib/never-touch.js";
 import { heartbeat } from "../lib/jobs.js";
 import { releaseWarmSessions } from "../lib/fabric-livy-warm.js";
 import { lastRefresh, refreshAfterCopyRun, refreshSqlEndpoint } from "../lib/fabric-sql-refresh.js";
@@ -450,7 +450,7 @@ function refuseOverrideInAccPrd(ws: FabricWorkspace): void {
 /** No --workspace and team.yaml names none for this branch: one question for the user (exit 3), before any Fabric call. */
 function noWorkspace(s: Setup): AihubError {
   // the choices offered never include an ACC or PRD workspace from team.yaml
-  const e = missingSetting("fabric.workspaces", s.list.filter((w) => w.environment !== "acc" && w.environment !== "prd" && inferEnv(w.name) === "dev").map((w) => w.name));
+  const e = missingSetting("fabric.workspaces", s.list.filter((w) => w.environment !== "acc" && w.environment !== "prd" && inferEnv(w.name) === "dev" && !isNeverTouchWorkspace(w)).map((w) => w.name));
   e.message += `; or pass --workspace <name|id> when the user named one${branchWhenNoWorkspaceLinked(s.team) ? "" : NO_WORKSPACE_HINT}`;
   return e;
 }

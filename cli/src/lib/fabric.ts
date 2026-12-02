@@ -31,9 +31,8 @@ export interface FabricWorkspace {
 export function fabricWorkspaces(team: TeamConfig): FabricWorkspace[] {
   const f = (team as { fabric?: { workspaces?: Partial<FabricWorkspace>[] } }).fabric;
   registerNeverTouch(team);
-  // a never-touch workspace is never chosen for a branch and never offered as a choice
   return (f?.workspaces ?? [])
-    .filter((w) => !!w?.name && ENVS.includes(String(w.environment).toLowerCase() as Env) && !isNeverTouchWorkspace(w))
+    .filter((w) => !!w?.name && ENVS.includes(String(w.environment).toLowerCase() as Env))
     .map((w) => ({ ...w, environment: String(w.environment).toLowerCase() as Env }) as FabricWorkspace);
 }
 
@@ -98,7 +97,9 @@ export function chooseWorkspace(list: FabricWorkspace[], opts: { branch?: string
   const byBranch = opts.branch ? list.find((x) => x.branches && anyGlob(x.branches, opts.branch!)) : undefined;
   // nothing linked to this branch: the workspace of the team's integration test branch, before any generic feature/dev one
   const byFallback = !byBranch && opts.noWorkspaceBranch ? list.find((x) => x.branches && anyGlob(x.branches, opts.noWorkspaceBranch!)) : undefined;
-  return byBranch ?? byFallback ?? list.find((x) => x.environment === "feature") ?? list.find((x) => x.environment === "dev");
+  // a branch rule naming a never-touch workspace is returned (and refused with a reason); a default pick never is one
+  const open = list.filter((x) => !isNeverTouchWorkspace(x));
+  return byBranch ?? byFallback ?? open.find((x) => x.environment === "feature") ?? open.find((x) => x.environment === "dev");
 }
 
 export interface Plan {
@@ -148,6 +149,8 @@ export function selectWorkspaces(
   }
   if (!names.length) {
     const w = chooseWorkspace(list, { branch: opts.branch, noWorkspaceBranch: opts.noWorkspaceBranch });
+    refuseNeverTouch(w?.name);
+    refuseNeverTouch(w?.id);
     return w ? [w] : [];
   }
   const out: FabricWorkspace[] = [];
@@ -161,8 +164,10 @@ export function selectWorkspaces(
 }
 
 export function buildPlan(files: string[], list: FabricWorkspace[], opts: { branch?: string; workspace?: string }): Plan {
-  const first = chooseWorkspace(list, opts);
-  const matched = opts.workspace ? [] : matchingWorkspaces(list, opts.branch);
+  // a plan never proposes a never-touch workspace
+  const chosen = chooseWorkspace(list, opts);
+  const first = chosen && !isNeverTouchWorkspace(chosen) ? chosen : undefined;
+  const matched = opts.workspace ? [] : matchingWorkspaces(list, opts.branch).filter((w) => !isNeverTouchWorkspace(w));
   return { workspace: first, workspaces: matched.length > 1 ? matched : first ? [first] : [], items: mapItems(files) };
 }
 
