@@ -12,7 +12,7 @@ import { agentStatusFile } from "./session.js";
 import { WAIT_AGAIN_EXIT } from "./wait.js";
 
 export const USAGE =
-  'aihub chat start (--task "<task, word for word>" | --task-file <f>) --folder <worktree> [--title "<max 40>"] [--model provider/model] [--agent <name>] [--job T1 | --id <story> | --board <name>] [--criteria-file <f>] [--context-file <f>]... [--vscode] [--json]   (a chat of its own next to this one: the user sees it in the session list of opencode, can type in it, and it lives on when this chat ends)' +
+  'aihub chat start (--task "<task, word for word>" | --task-file <f>) --folder <worktree> [--title "<max 40>"] [--model provider/model] [--agent <name>] [--job T1 | --id <story> | --board <name>] [--criteria-file <f>] [--context-file <f>]... [--paths <files it changes>] [--vscode] [--json]   (a chat of its own next to this one: the user sees it in the session list of opencode, can type in it, and it lives on when this chat ends)' +
   ' | send [--session <id> | --job T1] (--text "<message>" | --text-file <f>)   (a message for it: it takes it in between its steps, or as the answer to its question)' +
   " | status [--session <id> | --job T1] [--json]   (running, waiting with its question, done or failed, and what it said last)" +
   " | result [--session <id> | --job T1] [--json]   (its last answer in full)" +
@@ -194,6 +194,7 @@ export async function run(argv: string[], ctx: Ctx, api?: ApiRunner, machine: Ma
     "text-file": { type: "string" },
     max: { type: "string" },
     json: { type: "boolean" },
+    paths: { type: "string" },
   });
   const now = (ctx.now ?? Date.now)();
   if (sub === "list") {
@@ -281,11 +282,22 @@ async function start(ctx: Ctx, v: Record<string, unknown>, now: number, api: Api
   writeRecord(ctx.env, record);
   if (board && job) setState(board, job.id, undefined, { session: made.id }, now);
 
+  // --paths: the guidelines for the files the task changes, in the chat's first message (that chat has not seen them yet)
+  const planned = String(v.paths ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  let guidelines = "";
+  if (planned.length) {
+    try {
+      guidelines = (await import("../lib/guidelines.js")).guidelinesShow(ctx, { paths: planned, cwd: folder, full: true });
+    } catch (e) {
+      guidelines = `guidelines: ${(e as Error).message}`;
+    }
+  }
   const rules = [
     "--- aihub (not the user's words) ---",
     `You are a chat of your own, started by another chat for the task above; the user can read along and steer you here. Work only in ${folder}.`,
     ...(attach.length ? [`The attached files (${attach.map((a) => a.name).join(", ")}) are the criteria and the context, word for word.`] : []),
     ...(job && board ? [`Your job is ${job.id}: a milestone is \`aihub jobs update --job ${job.id} ${boardFlag(board)} --note "<fact>"\`; when done \`aihub jobs done --job ${job.id} ${boardFlag(board)} --result "<one line>"\`.`] : []),
+    ...(guidelines ? [`Write the code by these guidelines from the start (aihub commit checks them; no separate guidelines check):\n${guidelines}`] : []),
     "End with one line: the outcome (commit, pull request, test result) and what is left. Start no chat of your own.",
   ].join("\n");
   let text = `${task}\n\n${rules}`;

@@ -528,7 +528,7 @@ function toRepoPath(root: string, cwd: string, p: string): string {
 }
 
 /** Collects the sources and rules for `paths` (repository-relative), nearest AGENTS.md first, de-duplicated. */
-export function collectGuidelines(root: string, paths: string[], team: TeamConfig = loadTeam(root)): GuidelinesResult {
+export function collectGuidelines(root: string, paths: string[], team: TeamConfig = loadTeam(root), o: { searchLogger?: boolean } = {}): GuidelinesResult {
   const sources = new Map<string, GuidelineSource>();
   const add = (path: string, kind: GuidelineSource["kind"], file: string, via?: string, text?: string) => {
     const s = sources.get(path) ?? { path, kind, appliesTo: [], ...(via ? { via } : {}), ...(text !== undefined ? { text } : {}) };
@@ -565,7 +565,8 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
     if (existsSync(join(root, p))) for (const f of paths) if (!g.applyTo.length || g.applyTo.some((x) => globMatches(x, f))) add(p, "team.yaml", f);
   }
   // the guidelines that ship with aihub, when the team switched them on; the repository's own guideline of a topic wins
-  const codeRules = codeRulesFor(root, paths, team);
+  // the repository's own logger module costs two git calls; the commit check makes do with what team.yaml says
+  const codeRules = o.searchLogger === false ? codeRulesSettings(team) : codeRulesFor(root, paths, team);
   const overruled: { path: string; by: string }[] = [];
   for (const b of builtinGuidelines(team, codeRules.logger.module, { teamFileExists: hasTeamFile(root, team) })) {
     const label = `aihub:${b.topic}`;
@@ -630,12 +631,21 @@ export function formatGuidelines(r: GuidelinesResult): string {
   return [...lines, ...code].join("\n");
 }
 
-export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean }): string {
-  if (!o.paths.length) throw new AihubError("usage: aihub guidelines show --paths <file>[,<file>...] [--json]");
-  const root = repoRoot(ctx.cwd);
-  const paths = [...new Set(o.paths.map((p) => toRepoPath(root, ctx.cwd, p)))];
+/**
+ * The rules for the files of a task, once: the same files with the same rules again within the session give one line
+ * (`full` prints them again). A chat that did not see them yet (a new chat's first message) passes `full`.
+ */
+export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; full?: boolean; cwd?: string }): string {
+  if (!o.paths.length) throw new AihubError("usage: aihub guidelines show --paths <file>[,<file>...] [--full] [--json]");
+  const cwd = o.cwd ?? ctx.cwd;
+  const root = repoRoot(cwd);
+  const paths = [...new Set(o.paths.map((p) => toRepoPath(root, cwd, p)))];
   const r = collectGuidelines(root, paths);
-  return o.json ? JSON.stringify(r) : formatGuidelines(r);
+  if (o.json) return JSON.stringify(r);
+  const text = formatGuidelines(r);
+  if (shownBefore(root, `show\u0000${[...paths].sort().join(",")}`, text, ctx.now?.() ?? Date.now(), !!o.full))
+    return `Same ${r.rules.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: aihub guidelines show --paths ${paths.join(",")} --full).`;
+  return text;
 }
 
 // ---- check: the changed files and lines of the branch, the rules for them, and the team's linters ----
@@ -884,6 +894,41 @@ export interface CheckResult {
   codeRules: CodeRules;
 }
 
+/** The team's linters on `files`; only the findings `keep` accepts (the changed lines). Linters that cannot start are skipped. */
+function runLinters(root: string, team: TeamConfig, files: string[], keep: (f: Finding) => boolean, loggerModule: () => string | undefined): { findings: Finding[]; skipped: CheckResult["skipped"] } {
+  const findings: Finding[] = [];
+  const skipped: CheckResult["skipped"] = [];
+  // the builtin set switched on and the team's linter is Ruff: its rules through a temporary config that extends the repository's
+  const builtinOn = builtinSettings(team, { teamFileExists: hasTeamFile(root, team) }).enabled;
+  let ruffConfig: string | undefined;
+  const ruffCommand = (command: string): string => {
+    if (!builtinOn || !/^ruff check\b/.test(command)) return command;
+    if (!ruffConfig) {
+      ruffConfig = join(mkdtempSync(join(tmpdir(), "aihub-ruff-")), "ruff.toml");
+      writeFileSync(ruffConfig, builtinRuffConfig(root, team, loggerModule()), "utf8");
+    }
+    return command.replace(/^ruff check\b/, `ruff check --config ${quote(ruffConfig.replace(/\\/g, "/"))}`);
+  };
+  for (const l of guidelinesSettings(team).linters) {
+    const mine = files.filter((f) => l.files.some((g) => globMatches(g, f)) && existsSync(join(root, f)));
+    if (!mine.length) continue;
+    const base = ruffCommand(l.command);
+    const cmd = base.includes("{files}") ? base.replace("{files}", mine.map(quote).join(" ")) : `${base} ${mine.map(quote).join(" ")}`;
+    const opts = { cwd: root, encoding: "utf8", timeout: 120_000, windowsHide: true } as const;
+    const direct = withoutShell(cmd, root); // `ruff check a.py` needs no shell: one process start less
+    const r = direct ? spawnSync(direct.cmd, direct.args, opts) : spawnSync(cmd, { ...opts, shell: true });
+    const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+    // 127: the shell did not find the command; Windows says it in words; a Python linter that is missing says No module named
+    if (r.error || r.status === 127 || /not recognized as an internal or external command|command not found|No module named/i.test(out)) {
+      skipped.push({ name: l.name, why: r.error ? r.error.message : "not installed" });
+      continue;
+    }
+    findings.push(...parseLinterOutput(l.name, out, root).filter((f) => mine.includes(f.file)).filter(keep));
+  }
+  if (ruffConfig) rmSync(dirname(ruffConfig), { recursive: true, force: true });
+  return { findings, skipped };
+}
+
 export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boolean; full?: boolean }): Promise<{ text: string; code: number; mergeBase: string; switchedOff: SwitchedOff[] }> {
   const root = repoRoot(ctx.cwd);
   const branch = (() => {
@@ -906,36 +951,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const isNew = new Set(untracked);
   const onChanged = (f: Finding) => !f.line || isNew.has(f.file) || lines.get(f.file)?.has(f.line) === true;
   const team = loadTeam(root);
-  const findings: Finding[] = [];
-  const skipped: CheckResult["skipped"] = [];
-  // the builtin set switched on and the team's linter is Ruff: its rules through a temporary config that extends the repository's
-  const builtinOn = builtinSettings(team, { teamFileExists: hasTeamFile(root, team) }).enabled;
-  let ruffConfig: string | undefined;
-  const ruffCommand = (command: string): string => {
-    if (!builtinOn || !/^ruff check\b/.test(command)) return command;
-    if (!ruffConfig) {
-      ruffConfig = join(mkdtempSync(join(tmpdir(), "aihub-ruff-")), "ruff.toml");
-      writeFileSync(ruffConfig, builtinRuffConfig(root, team, codeRulesFor(root, files.length ? files : ["x.py"], team).logger.module), "utf8");
-    }
-    return command.replace(/^ruff check\b/, `ruff check --config ${quote(ruffConfig.replace(/\\/g, "/"))}`);
-  };
-  for (const l of guidelinesSettings(team).linters) {
-    const mine = files.filter((f) => l.files.some((g) => globMatches(g, f)) && existsSync(join(root, f)));
-    if (!mine.length) continue;
-    const base = ruffCommand(l.command);
-    const cmd = base.includes("{files}") ? base.replace("{files}", mine.map(quote).join(" ")) : `${base} ${mine.map(quote).join(" ")}`;
-    const opts = { cwd: root, encoding: "utf8", timeout: 120_000, windowsHide: true } as const;
-    const direct = withoutShell(cmd, root); // `ruff check a.py` needs no shell: one process start less
-    const r = direct ? spawnSync(direct.cmd, direct.args, opts) : spawnSync(cmd, { ...opts, shell: true });
-    const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
-    // 127: the shell did not find the command; Windows says it in words; a Python linter that is missing says No module named
-    if (r.error || r.status === 127 || /not recognized as an internal or external command|command not found|No module named/i.test(out)) {
-      skipped.push({ name: l.name, why: r.error ? r.error.message : "not installed" });
-      continue;
-    }
-    findings.push(...parseLinterOutput(l.name, out, root).filter((f) => mine.includes(f.file)).filter(onChanged));
-  }
-  if (ruffConfig) rmSync(dirname(ruffConfig), { recursive: true, force: true });
+  const { findings, skipped } = runLinters(root, team, files, onChanged, () => codeRulesFor(root, files.length ? files : ["x.py"], team).logger.module);
   const collected = files.length ? collectGuidelines(root, files, team) : undefined;
   const rules = collected?.rules ?? [];
   const codeRules = collected?.codeRules ?? codeRulesSettings(team);
@@ -959,7 +975,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   }
   if (rules.length) {
     // the same rules in full once per session (8 hours): after that one line, so ten checks do not put them in the context ten times
-    const shown = rulesShown(root, rules, ctx.now?.() ?? Date.now(), !!o.full);
+    const shown = shownBefore(root, "check", rules.map((r) => `${r.text}\u0000${r.source}`).join("\n"), ctx.now?.() ?? Date.now(), !!o.full);
     if (shown) out.push(`Check the changed lines against the same ${rules.length} rules as before (all of them again: aihub guidelines check --full).`);
     else {
       out.push("Check the changed lines against these rules yourself:");
@@ -969,22 +985,42 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   return { text: out.join("\n"), code, mergeBase: mb, switchedOff };
 }
 
+/**
+ * The safety net of `aihub commit`: the guidelines on the lines of this commit only (the staged diff, already read by the
+ * commit, so no git process of its own). Violations are the team's linters and the rules with a machine check
+ * (`<!-- check: ... -->`); notes are the facts on error handling and logging. A `require` check counts for new files only,
+ * so an old file never stops a commit for what it lacked before.
+ */
+export function commitGuidelines(root: string, team: TeamConfig, staged: { patch: string; files: { status: string; path: string }[] }): { violations: Finding[]; notes: Finding[]; skipped: CheckResult["skipped"] } {
+  const files = staged.files.filter((f) => "ACMR".includes(f.status) && existsSync(join(root, f.path))).map((f) => f.path);
+  if (!files.length) return { violations: [], notes: [], skipped: [] };
+  const lines = addedLines(staged.patch);
+  const newFiles = new Set(staged.files.filter((f) => f.status === "A").map((f) => f.path));
+  const onChanged = (f: Finding) => !f.line || newFiles.has(f.file) || lines.get(f.file)?.has(f.line) === true;
+  const collected = collectGuidelines(root, files, team, { searchLogger: false });
+  const { findings, skipped } = runLinters(root, team, files, onChanged, () => collected.codeRules.logger.module);
+  const ruled = ruleCheckNotes(root, collected.rules, files, lines, newFiles).filter((n) => n.line || newFiles.has(n.file));
+  const notes = codeNotes(root, { files, added: lines, newFiles, base: "HEAD", rules: { ...collected.codeRules, preferExistingFiles: false } });
+  return { violations: [...findings, ...ruled], notes, skipped };
+}
+
 const RULES_SESSION_MS = 8 * 60 * 60 * 1000;
 
-/** True when this worktree printed the same rules within the session; else it records them as printed now. */
-function rulesShown(root: string, rules: GuidelineRule[], now: number, full: boolean): boolean {
-  const key = rules.map((r) => `${r.text}\u0000${r.source}`).join("\n");
+/** True when this worktree printed the same text under `slot` within the session; else it records it as printed now. */
+function shownBefore(root: string, slot: string, text: string, now: number, full: boolean): boolean {
+  const key = `${root}\u0000${slot}`;
   try {
     const file = aihubDir(root, "guidelines-shown.json");
     let seen: Record<string, { key: string; at: number }> = {};
     try {
       seen = JSON.parse(readFileSync(file, "utf8"));
     } catch {
-      /* first check here */
+      /* first time here */
     }
-    const last = seen[root];
-    if (!full && last?.key === key && now - last.at < RULES_SESSION_MS) return true;
-    seen[root] = { key, at: now };
+    const last = seen[key];
+    if (!full && last?.key === text && now - last.at < RULES_SESSION_MS) return true;
+    for (const [k, v] of Object.entries(seen)) if (!(now - v.at < RULES_SESSION_MS)) delete seen[k];
+    seen[key] = { key: text, at: now };
     ensureDir(dirname(file));
     writeFileSync(file, JSON.stringify(seen), "utf8");
   } catch {

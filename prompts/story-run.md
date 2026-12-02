@@ -26,7 +26,7 @@ De to-do-lijst van de story: elke stap is een punt, daar zie ik waar je bent. We
 - [ ] Story en criteria lezen | elk criterium is toetsbaar, met Hoe getest en Bewijs
 - [ ] Branch en worktree | `aihub story start --id {{story.id}}`: branch gekoppeld aan de story
 - [ ] Plan: deze lijst is het plan; een werkstap die ontbreekt erbij | `aihub todo add "<stap>" --check "<toets>" --first`
-- [ ] Bouwen | `aihub guidelines check` zonder overtreding
+- [ ] Bouwen | `aihub todo start <n> --paths <bestanden die je raakt>`: de regels vooraf, code meteen volgens die regels
 - [ ] Bestaande gerichte tests draaien | `aihub test changed --run` groen; geen nieuwe unit tests
 {{criteria.steps}}
 - [ ] Commit en push | `aihub commit --type <type> --subject "<wat>" --push`
@@ -45,7 +45,7 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
    of een Robot-test waar de story erom vraagt; een end-to-end- of integratiestory krijgt alleen dat scenario in de bestaande integratietest. Een unit test alleen als de story erom vraagt: geen extra unit tests tenzij ik erom vraag; nooit meer test dan code. Geen criterium zonder bewijs.{{#if fabric}} Test op Fabric alleen in {{workspace}}.{{/if}}{{#if noFabric}} Draai niets op Fabric.{{/if}}
    Een fout in een run: staat er een regel `known fix:` bij, doe die eerst; anders `aihub errors search "<foutregel>"`.
 3. Alleen de gerichte tests (de bestanden en modellen die je raakt), nooit de hele suite.
-4. Richtlijnen: vóór je eerste wijziging `aihub guidelines show --paths <bestanden die je raakt>`, en vóór elke commit, push of PR `aihub guidelines check`. Los wat het noemt zelf op. Blijft er een overtreding over, noem die in de PR als open punt, in één gewone zin.
+4. Richtlijnen: één keer vooraf, met de stap Bouwen (`--paths`) of `aihub guidelines show --paths <bestanden>`; geen `guidelines check` na elke stap: `aihub commit` controleert ze op de eigen regels. Stopt hij op een overtreding, los die op en commit opnieuw. Blijft er een overtreding over, noem die in de PR als open punt, in één gewone zin.
    Commits maak je met aihub, klein, met het storynummer in het bericht; push is push, zonder vraag.
 5. Leg per criterium de uitkomst vast: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<waarom>"`.
    Een criterium dat niet draaide blijft "nog niet uitgevoerd". Verzin nooit een uitkomst.

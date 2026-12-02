@@ -38,7 +38,7 @@ Never read or edit the journal (`<git dir>/aihub/journal.md`). Nothing recorded 
 `aihub standup` (since yesterday, on a Monday since Friday; `--since today`, `--since 3d`): show its 3 to 5 lines as they are, add nothing. `aihub handoff --to <name>` (open PRs with votes, threads, builds, stories, unpushed branches, watches, failing runs); `--clipboard`, `--wiki` (`--wiki-page <path>`) only on request, the one write. A part the CLI cannot read is left out; Fabric runs are not in it.
 
 ## What the CLI fills
-The CLI applies `team.yaml` (templates, target, links); never read it or ask for these. On `missing team setting`: ask that one question, run its `aihub team set`, repeat. Read the `guidelines:` files first.
+The CLI applies `team.yaml` (templates, target, links); never read it or ask for these. `missing team setting`: ask it, run its `aihub team set`, repeat. Code rules: `aihub guidelines show --paths` once.
 
 ## If it fails
 Show `aihub doctor`. `aihub team setup` only on request.
