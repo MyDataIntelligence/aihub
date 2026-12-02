@@ -11,6 +11,7 @@ import { diffWithStatus } from "./gitx.js";
 import { switchedOffInDiff, type SwitchedOff } from "./testGuard.js";
 import { loadTeam, TEAM_FILE, type TeamConfig } from "./team.js";
 import { builtinGuidelines, builtinRuffConfig, builtinSettings } from "./builtinGuidelines.js";
+import { readSonarStore, sonarGuidelines } from "./sonar.js";
 
 /**
  * The rules that apply to a set of files, collected from the places agents and editors already read:
@@ -567,7 +568,9 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
   // the guidelines that ship with aihub, when the team switched them on; the repository's own guideline of a topic wins
   const codeRules = codeRulesFor(root, paths, team);
   const overruled: { path: string; by: string }[] = [];
-  for (const b of builtinGuidelines(team, codeRules.logger.module, { teamFileExists: hasTeamFile(root, team) })) {
+  // and the Sonar rules the team meets most (team.yaml sonar.rules and the ones learned from earlier PRs, lib/sonar.ts)
+  const sonar = sonarGuidelines(team, readSonarStore(root, process.env));
+  for (const b of [...builtinGuidelines(team, codeRules.logger.module, { teamFileExists: hasTeamFile(root, team) }), ...sonar]) {
     const label = `aihub:${b.topic}`;
     const name = `${b.topic}.md`;
     if (/^applyTo:\s*""\s*$/m.test(b.text)) continue; // a topic whose files only the team can name, and the team did not
