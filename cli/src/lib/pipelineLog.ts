@@ -1,4 +1,4 @@
-import { GENERIC_ERROR } from "./pipeline.js";
+import { GENERIC_ERROR } from "./errorSignature.js";
 
 /**
  * A pipeline step log made readable for the bar: numbered lines with their time and level, the first real error,

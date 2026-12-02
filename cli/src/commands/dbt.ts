@@ -6,6 +6,7 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { impact, yamlCmd } from "./dbt-more.js";
 import { SHOW_TARGET, failureReport, renderFailures } from "../lib/dbt-failures.js";
+import { noteWorkErrorsNow } from "../lib/workErrors.js";
 import { downstream, findNode, label, loadManifest, upstream, type Node } from "../lib/dbt-manifest.js";
 import type { Version } from "../lib/dbt-run.js";
 import { CAPACITY, CAPACITY_NOTE, VERBS, WRITE_VERBS, clean, dbtRunner, parseVersion, resolveProject, selectedTarget, selectorArgs } from "../lib/dbt-run.js";
@@ -265,7 +266,8 @@ function failures(ctx: Ctx, v: V, emit: Emit): void {
   const p = resolveProject(ctx, v.project);
   const rep = failureReport(p, dbtRunner(ctx, p), { rows: int(v.rows, "rows", 5), max: int(v.max, "max", 5), sample: !v["no-sample"] });
   if (!rep) throw new AihubError("no target/run_results.json in the project: run `aihub dbt build` (or test) first");
-  emit(rep, renderFailures(rep));
+  const known = noteWorkErrorsNow(ctx, rep.failures.map((f) => ({ source: "dbt" as const, message: f.message, ref: `${rep.finishedAt ?? ""} ${f.id}` })));
+  emit(known.length ? { ...rep, known } : rep, [renderFailures(rep), ...known].join("\n"));
 }
 
 function lineage(ctx: Ctx, v: V, name: string | undefined, emit: Emit): void {
