@@ -21,6 +21,8 @@ export interface CommitOpts {
   /** Skip only these hook ids (the pre-commit framework reads them from SKIP). Only at the user's request. */
   skipHooks?: string[];
   json?: boolean;
+  /** the call is aihub commit --pr: the command to run again says --pr */
+  asPr?: boolean;
   /** run the tests of the changed files before the commit, with or without a test hook (aihub commit --pr) */
   testsFirst?: boolean;
 }
@@ -65,7 +67,7 @@ export function inferScope(files: string[]): string | undefined {
 /** The command to run again after a hook failure: the same call, without hook flags. */
 function againCommand(o: CommitOpts): string {
   const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
-  return ["aihub commit", o.type ? `--type ${o.type}` : "", o.scope ? `--scope ${o.scope}` : "", `--subject ${q((o.subject ?? "").trim())}`, o.story ? `--story ${o.story}` : "", o.push ? "--push" : "", o.noAdd ? "--no-add" : ""]
+  return ["aihub commit", o.type ? `--type ${o.type}` : "", o.scope ? `--scope ${o.scope}` : "", `--subject ${q((o.subject ?? "").trim())}`, o.story ? `--story ${o.story}` : "", o.asPr ? "--pr" : o.push ? "--push" : "", o.noAdd ? "--no-add" : ""]
     .filter(Boolean)
     .join(" ");
 }
@@ -99,7 +101,7 @@ export function worktreeGitEnv(root: string, output: string): boolean {
 }
 
 /** A push the remote refused (not a hook): behind, no rights, no network. */
-export const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read from remote|Could not resolve host|TF\d{6}/i;
+export const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read (from remote|Username|Password)|terminal prompts disabled|Cannot prompt because|Could not resolve host|TF\d{6}/i;
 
 /**
  * One call: stage everything (unless --no-add), build the commit message from the team's `commits.format` (story id from the branch name,
@@ -194,7 +196,9 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     const ms = Date.now() - t1;
     if (r.status === 0) return { pushed: true, ms };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
-    if (!pushHooks.length || REMOTE_REFUSAL.test(output)) throw new AihubError(`${lead}; not pushed: ${firstLines(output) || "git push failed"}`);
+    // no sign-in for the remote is no hook failure: say so, with the same command to run after signing in
+    const signIn = /could not read (Username|Password)|terminal prompts disabled|Cannot prompt because|Authentication failed/i.test(output) ? `; git has no sign-in for origin here: sign in once (a git push in a terminal, or az login), then run again: ${againCommand({ ...o, push: true })}` : "";
+    if (!pushHooks.length || REMOTE_REFUSAL.test(output)) throw new AihubError(`${lead}; not pushed: ${firstLines(output) || "git push failed"}${signIn}`);
     const digest = digestHookOutput(output);
     throw new AihubError(
       formatHookFailure({ what: "push", stages: pushHooks, digest, changedByHooks: [], seconds: secs(ms), again: againCommand({ ...o, push: true }), fullOutputFile: saveHookOutput(root, output), lead, worktreeGitEnv: worktreeGitEnv(root, output), inherited: inheritedFailure(root, digest) }),
@@ -417,7 +421,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   const type = o.type ?? (/\{type\}/.test(team.commits?.format || DEFAULT_COMMIT_FORMAT) ? (types.includes("fix") || !types.length ? "fix" : types[0]) : undefined);
   let committed: { sha?: string; tested?: string; ruff?: string; pushed?: boolean } = {};
   try {
-    committed = JSON.parse(await commitChanges(ctx, { ...o, type, push: true, testsFirst: true, json: true }));
+    committed = JSON.parse(await commitChanges(ctx, { ...o, type, push: true, asPr: true, testsFirst: true, json: true }));
   } catch (e) {
     // the commit is there already and pushed (commitChanges pushes an unpushed one itself): only the PR is left
     if (!/^nothing to commit/.test((e as Error).message)) throw e;

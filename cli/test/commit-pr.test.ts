@@ -82,3 +82,19 @@ describe("aihub commit --pr: from a fix to a filled PR in one call", { timeout: 
     expect(lines[lines.length - 1]).toMatch(/^PR !50 updated: .+ \| tested: none: no test touches the changed files \| not tested: /);
   });
 });
+
+describe("aihub commit --pr: a push without a sign-in", { timeout: 60_000 }, () => {
+  it("is no hook failure: the commit stays, one line says to sign in and gives the same --pr command again", async () => {
+    const { dir } = setup();
+    // a remote that asks for a password git cannot give here
+    write(dir, ".git/hooks/pre-push", '#!/bin/sh\necho "fatal: could not read Password for \'https://dev.azure.com/x\': terminal prompts disabled" >&2\nexit 1\n');
+    chmodSync(join(dir, ".git", "hooks", "pre-push"), 0o755);
+    write(dir, "src/export.py", "def per_day(rows):\n    return list(rows)\n\n\ndef total(rows):\n    return len(rows)\n");
+    const { ctx, errs } = ctxFor(dir, fakeFetch(routes([])).fn);
+    expect(await main(["commit", "--pr", "per dag als lijst"], ctx, commands)).toBe(1);
+    const said = errs.join("\n");
+    expect(said).toContain("git has no sign-in for origin here: sign in once");
+    expect(said).toContain('aihub commit --type fix --subject "per dag als lijst" --pr');
+    expect(said).not.toContain("hook stopped it");
+  });
+});
