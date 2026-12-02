@@ -609,6 +609,43 @@ export function expandStory(c: RefineContext, id: number): string {
   ].join("\n");
 }
 
+/**
+ * Is this source of a refinement line real? A pull request, a story or a feature criterion it names must be in the context
+ * read for the story (a model that has no context invents them otherwise); the story itself is not a source; other words
+ * ("the user", a wiki page) stand as written.
+ */
+export function sourceIsKnown(c: RefineContext | undefined, source: string): boolean {
+  const s = source.trim();
+  let m: RegExpExecArray | null;
+  if ((m = /^PR\s*!?#?(\d+)\b/i.exec(s))) return !!c?.prs.some((p) => p.id === Number(m![1]));
+  if ((m = /^(?:story|bug|item|user story)\s*#?(\d+)\b/i.exec(s))) return !!c && [c.feature, ...c.siblings].some((x) => x?.id === Number(m![1]));
+  if ((m = /^feature\s+(?:AC|criteri\w*)\s*#?(\d+)\b/i.exec(s))) return !!c?.feature && Number(m[1]) >= 1 && Number(m[1]) <= c.feature.criteria.length;
+  if (/^feature\b/i.test(s)) return !!c?.feature;
+  if (/^epic\b/i.test(s)) return !!c?.epic;
+  return true;
+}
+
+/** Takes the sources that are not in the context out of a version the agent wrote; returns the ones it took out. */
+export function dropUnknownSources(c: RefineContext | undefined, sections: unknown): string[] {
+  const dropped: string[] = [];
+  if (!sections || typeof sections !== "object") return dropped;
+  for (const items of Object.values(sections as Record<string, unknown>)) {
+    if (!Array.isArray(items)) continue;
+    for (const it of items) {
+      if (!it || typeof it !== "object") continue;
+      const o = it as { sources?: unknown; source?: unknown };
+      const given = Array.isArray(o.sources) ? o.sources.map(String) : typeof o.sources === "string" ? [o.sources] : typeof o.source === "string" ? [o.source] : [];
+      if (!given.length) continue;
+      const kept = given.filter((x) => sourceIsKnown(c, x));
+      dropped.push(...given.filter((x) => !kept.includes(x)));
+      delete o.source;
+      if (kept.length) o.sources = kept;
+      else delete o.sources;
+    }
+  }
+  return dropped;
+}
+
 /** How the refinement uses the context: one instruction, the same for the first version and the later ones. */
 export const USE_CONTEXT =
   'Use this context: a criterion that follows from a feature criterion says which; the tasks per repository follow the earlier pull requests; the tests follow how the sister stories were tested; the risks name running sister stories and open pull requests on the same files. Give such a line "sources", e.g. ["feature AC 2"], ["PR !12"], ["story #8"]; a line from the story itself has none. Do not copy the context into the refinement.';

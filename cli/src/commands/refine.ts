@@ -250,10 +250,12 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
         throw new AihubError(`--file ${v.file} is not JSON (${(e as Error).message.split("\n")[0]}); the form: ${R.versionForm()}`);
       }
       const r = R.openRefinement(env, id, { title: v.title as string | undefined, state: v.state as string | undefined }, now);
+      // a source must be in the context read for this story: a pull request or criterion the agent made up is not shown as one
+      const madeUp = C.dropUnknownSources(C.storedContext(env, id), input.sections);
       const made = R.addVersion(r, input, own, now);
       save(r);
       const done = r.comments.filter((c) => c.processedInVersion === made.version).length;
-      return void ctx.out(v.json ? jsonOf(r) : `refinement v${made.version} of story ${id} written (${made.sections.criteria?.length ?? 0} acceptance criteria${made.changes.length ? `, ${made.changes.length} changes` : ""}${done ? `, ${done} comment${done === 1 ? "" : "s"} processed` : ""}); the user reviews it line by line (the Refine page, or aihub refine show --id ${id}) and the comments come back into this chat: end your turn`);
+      return void ctx.out(v.json ? jsonOf(r) : `refinement v${made.version} of story ${id} written (${made.sections.criteria?.length ?? 0} acceptance criteria${made.changes.length ? `, ${made.changes.length} changes` : ""}${done ? `, ${done} comment${done === 1 ? "" : "s"} processed` : ""}${madeUp.length ? `; ${madeUp.length} source${madeUp.length === 1 ? "" : "s"} left out, not in the context of the story (${[...new Set(madeUp)].slice(0, 5).join(", ")})` : ""}); the user reviews it line by line (the Refine page, or aihub refine show --id ${id}) and the comments come back into this chat: end your turn`);
     }
     case "comment": {
       const r = R.needRefinement(env, id);

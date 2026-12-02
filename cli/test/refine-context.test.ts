@@ -128,7 +128,7 @@ describe("the refinement uses the context", () => {
           criteria: [{ text: "Afgekeurde retourregels komen met een reden in de quarantainetabel.", sources: ["feature AC 2"] }, { text: "fct_returns heeft één rij per retourregel." }],
           tasks: [{ repo: "dwh-dbt", text: "stg_returns en fct_returns naast fct_orders, met _returns.yml.", sources: ["PR !22", "story #12"] }],
           tests: [{ criterion: "ac-2", text: "dbt build --select stg_returns+ op DEV; tests unique en not_null slagen.", source: "PR !22" }],
-          risks: [{ text: "PR !24 wijzigt fct_orders.sql; eerst afstemmen.", sources: ["PR !24", "story #14"] }],
+          risks: [{ text: "PR !24 wijzigt fct_orders.sql; eerst afstemmen.", sources: ["PR !24", "story #14"] }, { text: "De bron levert retouren later aan.", sources: ["PR !999", "story 13 beschrijving", "feature AC 9", "de gebruiker"] }],
         },
       }),
       "utf8",
@@ -140,6 +140,8 @@ describe("the refinement uses the context", () => {
     expect(v.criteria[1].sources).toBeUndefined();
     expect(v.tasks[0].sources).toEqual(["PR !22", "story #12"]);
     expect(v.tests[0].sources).toEqual(["PR !22"]);
+    // a pull request or criterion that is not in the context was made up: it is not kept as a source; the story itself is none
+    expect(v.risks[1].sources).toEqual(["de gebruiker"]);
 
     // the next round reads `show`: the lines with their sources, and the context again from the local file (no request)
     const n = w.calls.length;
