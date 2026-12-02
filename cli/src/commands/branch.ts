@@ -1,6 +1,6 @@
 import { parse } from "../lib/args.js";
 import { branchUpdate } from "../lib/branch.js";
-import { list } from "../lib/cliargs.js";
+import { list, repoList } from "../lib/cliargs.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { againOf, branchSwitch, formatOpenSet, type OpenMode } from "../lib/repoSet.js";
@@ -21,7 +21,7 @@ function switchBranch(argv: string[], ctx: Ctx): void {
   const v = parse(argv, { repo: { type: "string" }, repos: { type: "string" }, branch: { type: "string" }, from: { type: "string" }, base: { type: "string" }, mode: { type: "string" }, existing: { type: "string" }, "discard-local-work": { type: "boolean" }, json: { type: "boolean" } }).values;
   if (v.mode !== undefined && v.mode !== "worktree" && v.mode !== "switch") throw new AihubError("--mode must be worktree or switch");
   const r = orChoice(!!v.json, ctx.out, () =>
-    branchSwitch(ctx, { repos: [...list(v.repo), ...list(v.repos)], branch: v.branch ?? "", from: v.from ?? v.base, mode: v.mode as OpenMode | undefined, existing: existingFlag(v.existing), discardLocalWork: !!v["discard-local-work"], again: againOf(["branch", "switch", ...argv]) }),
+    branchSwitch(ctx, { repos: [...list(v.repo), ...repoList(v.repos)], branch: v.branch ?? "", from: v.from ?? v.base, mode: v.mode as OpenMode | undefined, existing: existingFlag(v.existing), discardLocalWork: !!v["discard-local-work"], again: againOf(["branch", "switch", ...argv]) }),
   );
   if (!r) return;
   ctx.out(v.json ? JSON.stringify(r) : formatOpenSet(r));

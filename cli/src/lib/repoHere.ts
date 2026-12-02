@@ -7,6 +7,7 @@ import { resolveOrg } from "./browse/core.js";
 import { cloneOutsideRepo, clonesOnThisPc, knownPlaces } from "./cloneOutside.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
+import { repoList } from "./cliargs.js";
 import { findSet } from "./setInfo.js";
 
 /**
@@ -169,7 +170,7 @@ export async function repoHere(name: string, args0: string[], ctx: Ctx): Promise
     return { ctx: { ...ctx, cwd: p, storyWorktree: true }, args: noCheckout(args), moved: "story" };
   }
   // outside a repository: the story's repositories, found on this PC (also bare clones) or cloned
-  const given = (flag(args, "--repos") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const given = repoList(flag(args, "--repos"));
   const { org, names } = given.length ? { org: ref.org ?? resolveOrgOr(ctx), names: given } : await storyRepoNames(ctx, ref);
   if (!names.length) throw new AihubError(`story ${ref.id} has no linked branch or pull request yet, so its repository is unknown: run aihub story ${args[0]} --id ${ref.id} --repos <repository> (the names: aihub repos list${org ? ` --org ${org}` : ""})`);
   const found = await cloneOutsideRepo(ctx, names, { org });
