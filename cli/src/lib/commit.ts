@@ -134,6 +134,22 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     const off = switchedOffNote(switchedOffInDiff(stagedDiff));
     if (off) ctx.out(off);
   }
+  // the guidelines on the lines of this commit: the safety net after writing, so no separate guidelines check after every step
+  if (staged.length && !o.noVerify && !skip.includes("guidelines")) {
+    const { commitGuidelines } = await import("./guidelines.js");
+    const g = commitGuidelines(root, team, stagedDiff);
+    const item = (f: { source: string; file: string; line?: number; message: string }) => `- ${f.source}: ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`;
+    if (g.violations.length) {
+      const again = againCommand(o);
+      throw new AihubError(
+        [`not committed: ${g.violations.length} guideline violation(s) on the lines of this commit:`, ...g.violations.map(item), `Fix them and run the same command again: ${again}; to commit anyway (only when the user says so): ${again} --skip-hooks guidelines`].join("\n"),
+      );
+    }
+    if (!o.json) {
+      if (g.notes.length) ctx.out([`${g.notes.length} guideline note(s) on this commit (it goes on): fix them in the next commit, or name them in your report:`, ...g.notes.map(item)].join("\n"));
+      for (const s of g.skipped) ctx.out(`guidelines: skipped ${s.name}: ${s.why}`);
+    }
+  }
 
   /** Push when the remote branch is not at HEAD yet; a hook that stops it is reported with the choices. */
   const push = async (lead: string): Promise<{ pushed: boolean; ms: number }> => {

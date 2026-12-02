@@ -26,7 +26,7 @@ The to-do list of the story: every step is a point, there I see where you are. W
 - [ ] Read the story and its criteria | every criterion is testable, with How tested and Proof
 - [ ] Branch and worktree | `aihub story start --id {{story.id}}`: branch linked to the story
 - [ ] Plan: this list is the plan; add a work step that is missing | `aihub todo add "<step>" --check "<check>" --first`
-- [ ] Build | `aihub guidelines check` without a violation
+- [ ] Build | `aihub todo start <n> --paths <files you change>`: the rules first, code by them from the start
 - [ ] Run the existing targeted tests | `aihub test changed --run` green; no new unit tests
 {{criteria.steps}}
 - [ ] Commit and push | `aihub commit --type <type> --subject "<what>" --push`
@@ -45,7 +45,7 @@ Done is done only when everything below is true. If something is not true, say s
    or a Robot test where the story asks for one; an end-to-end or integration story gets only its scenario in the existing integration test. A unit test only when the story asks for it: no extra unit tests unless I ask; never more test than code. No criterion without proof.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
    An error in a run: a line `known fix:` with it comes first; else `aihub errors search "<error line>"`.
 3. Only the targeted tests (the files and models you touch), never the whole suite.
-4. Guidelines: before your first edit `aihub guidelines show --paths <files you change>`, and before every commit, push or PR `aihub guidelines check`. Fix what it lists yourself. A violation that stays goes in the PR as an open point, in one plain sentence.
+4. Guidelines: once, before writing, with the Build step (`--paths`) or `aihub guidelines show --paths <files>`; no `guidelines check` after each step: `aihub commit` checks them on its own lines. It stops on a violation: fix it and commit again. A violation that stays goes in the PR as an open point, in one plain sentence.
    Commit with aihub, small, with the story number in the message; a push is a push, without a question.
 5. Record the outcome per criterion: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<why>"`.
    A criterion that did not run stays "not run yet". Never invent an outcome.

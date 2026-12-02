@@ -9,7 +9,7 @@ Create, update or follow a PR; an image as proof.
 
 ## Steps
 ### Create ("maak een PR", /pr)
-First, in parallel: `aihub guidelines check`, `aihub pr impact`, `aihub dbt impact` (dbt changed). Fix what guidelines check lists. Then:
+First, in parallel: `aihub pr impact`, `aihub dbt impact` (dbt changed); `aihub guidelines check` only for commits not made by `aihub commit`. Then:
 
 ```sh
 aihub pr create --summary-text "<1-2 sentences: what and why, in the team language>"

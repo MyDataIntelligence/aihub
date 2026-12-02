@@ -235,6 +235,7 @@ export const USAGES: Record<string, Load> = {
   todo: async () => (await import("../commands/todo.js")).TODO_USAGE,
   insights: async () => (await import("../commands/insights.js")).INSIGHTS_USAGE,
   prefs: async () => (await import("../commands/prefs.js")).PREFS_USAGE,
+  sonar: async () => (await import("../commands/sonar.js")).SONAR_USAGE,
 };
 
 const EXAMPLES_JOBS_ADD = 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start';
@@ -308,6 +309,7 @@ export const EXAMPLES: Record<string, string> = {
   handoff: "aihub handoff --new-chat",
   insights: "aihub insights --days 7 --share",
   prefs: "aihub prefs accept 3",
+  sonar: "aihub sonar issues",
   resume: "aihub resume --id 4711",
   budget: "aihub budget set 5%",
 };

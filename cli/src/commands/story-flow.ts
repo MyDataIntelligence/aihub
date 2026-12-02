@@ -23,11 +23,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     "no-state": { type: "boolean" },
     json: { type: "boolean" },
     "active-state": { type: "string" },
+    paths: { type: "string" },
   });
   if (!STORY_FLOW_SUBS.includes(sub ?? "")) throw new AihubError("usage: aihub story start|link|finish --id <story> [flags]");
   const id = posInt(v.id, "--id");
   const json = !!v.json;
   if (sub === "start") {
+    let started: string | undefined;
     ctx.out(
       await startStory(ctx, {
         id,
@@ -46,6 +48,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       const r = await openStory(ctx, { id, mode: "worktree", window: "none", existing: "reuse" });
       const paths = r.repos.filter((x) => x.ok && x.path).map((x) => x.path as string);
       if (!json) ctx.out(`work on in: ${paths.join(", ") || r.folder}`);
+      started = paths[0];
+    }
+    // --paths: the files the story will change; their guidelines come with the start, so the build needs no separate call
+    const planned = list(v.paths);
+    if (planned.length && !json) {
+      try {
+        ctx.out((await import("../lib/guidelines.js")).guidelinesShow(ctx, { paths: planned, cwd: started }));
+      } catch (e) {
+        ctx.out(`guidelines: ${(e as Error).message}`);
+      }
     }
   } else if (sub === "link") {
     ctx.out(await linkStory(ctx, { id, branch: v.branch as string | undefined, json }));

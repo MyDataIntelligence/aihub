@@ -42,6 +42,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "check") {
     if (v.json) ctx.out(JSON.stringify({ ...facts, home: undefined, signInHelps: signInHelps(facts), defenderFolders: defenderFolders(facts), fixes: fixCommands(facts) }));
     else for (const l of adviceLines(facts)) ctx.out(l);
+    // a repository with Sonar comments: the IDE extension catches them before the PR (advice only)
+    if (!v.json && facts.repo) {
+      const tip = (await import("../lib/sonar.js")).sonarIdeAdvice(facts.repo, loadTeam(facts.repo), ctx.env);
+      if (tip) {
+        ctx.out("");
+        ctx.out(tip);
+      }
+    }
     return;
   }
   return fix(ctx, hooks, facts, v);
