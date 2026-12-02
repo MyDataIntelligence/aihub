@@ -18,8 +18,7 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 - Acceptance criteria from Azure DevOps, each with how tested and proof:
 {{criteria}}
 - Tasks: {{tasks}}
-- First line, with the real reason, then go on in the same turn: e.g. `Approach: alone - 1 repo, 2 files` or `Approach: 3 subagents (orders, service, fabric) - 8+ files each`. Count again after each step; changed: e.g. `Approach changed: alone -> 1 subagent (PR text) - the Fabric run takes 6 min`. The user's word wins ("with subagents", "alone").
-- The story touches several repositories with 3+ minutes of work each (or long tests or Fabric runs): follow the skill `orchestrate` (one `aihub-repo` per repository, you read no code or logs yourself). Small changes, also over several repositories: do it yourself, tool calls side by side.
+- Subagents only for long waits side by side (pipelines, runs), for two or more repositories that can really go on at the same time, or when I ask for them: then follow the skill `orchestrate` (one `aihub-repo` per repository, you read no code or logs yourself). Otherwise do it yourself, also small changes over several repositories, tool calls side by side. Say the approach in one line when you start subagents or when it changes, not above every answer.
 
 ## Steps
 Do the steps in order, without asking; the final report has the outcome per step. A step that asks nothing here is skipped with the reason. What I ask on the way steers the running work. Only when I asked for a to-do list in this chat are the steps on it (`aihub todo done <n> --note "<result>"`).

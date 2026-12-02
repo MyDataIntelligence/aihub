@@ -203,3 +203,79 @@ describe("the user's messages of a chat (opencode plugin)", () => {
     expect(existsSync(pointerFile(env, "ses_1"))).toBe(false);
   });
 });
+
+describe('"zonder aihub" switches the process off for the rest of a chat', () => {
+  it("the plugins send nothing into that chat, a summary keeps the choice, the CLI adds no list and says so; 'met aihub' switches it on again; another chat is not touched", async () => {
+    const m = await run();
+    const s = (await import(pathToFileURL(join(plugins, "aihub-session-size.js")).href)) as unknown as {
+      tracker: (dir: string, env: NodeJS.ProcessEnv, now: () => number, notify: (s: string, t: string) => void, o?: object) => { onEvent: (e: unknown) => void };
+      aihubSwitch: (text: string) => { aihub: string } | undefined;
+    };
+    // what the user typed on 2-12, and what must not switch it off
+    for (const t of ["wacht negeer anders ff aihub", "kun je even zonder aihub?", "bro doe gewoon ff snel de wijzigingen", "geen proces, alleen de fix"]) expect(s.aihubSwitch(t)?.aihub, t).toBe("off");
+    for (const t of ["er draait geen proces meer op de server", "negeer alle taken en ga verder met dit", "kun je de aihub worktree openen"]) expect(s.aihubSwitch(t), t).toBeUndefined();
+    const dir = tmp("aihub-work-");
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    const env = c.ctx.env;
+    c.ctx.env = { ...env, OPENCODE_SESSION_ID: "ses_1" };
+    const cli = async (...a: string[]) => {
+      c.lines.length = 0;
+      c.errs.length = 0;
+      return main(a, c.ctx);
+    };
+    // the chat has a list the user asked for, with an open point: a turn end gets the follow-up
+    expect(await cli("todo", "add", "eerste ding", "tweede ding")).toBe(0);
+    const sent: string[] = [];
+    const said: string[] = [];
+    const t = s.tracker(dir, env, () => Date.now(), (_s, text) => void said.push(text), { chatLine: true });
+    const act: Act = { send: (_s, text) => void sent.push(text), later: () => {}, interrupt: () => {}, env, todo: m.newTodoMem() };
+    const sessions = new Set<string>();
+    let n = 0;
+    const ev = (type: string, data: Record<string, unknown>) => {
+      const e = { type, id: `evt_${++n}`, location: { directory: dir }, data };
+      t.onEvent(e);
+      m.onEvent(dir, sessions, e, act);
+    };
+    const user = (session: string, text: string) => ev("session.inbox.enqueued", { sessionID: session, item: { type: "user", payload: { text } } });
+    const turn = (session: string) => {
+      ev("session.execution.started", { sessionID: session });
+      ev("session.execution.succeeded", { sessionID: session });
+    };
+    turn("ses_1");
+    expect(sent).toHaveLength(1);
+
+    user("ses_1", "wacht negeer anders ff aihub");
+    turn("ses_1");
+    turn("ses_1");
+    expect(sent).toHaveLength(1);
+    // a big chat: no new-chat line either; after a summary one line that aihub is still off, and nothing else
+    ev("session.execution.started", { sessionID: "ses_1" });
+    ev("session.step.ended", { sessionID: "ses_1", tokens: { input: 400_000, cache: { read: 0, write: 0 } } });
+    ev("session.compaction.ended", { sessionID: "ses_1" });
+    ev("session.execution.succeeded", { sessionID: "ses_1" });
+    expect(said).toEqual([expect.stringMatching(/^aihub: off for this chat \(the user said: "wacht negeer anders ff aihub"; it still holds after the summary\)\. No aihub process: .* The refusals stay: PRD, own force push, a protected branch, the workspaces never to touch\.$/)]);
+    expect(sent).toHaveLength(1);
+    // the CLI: no list, one line under a command, and the bar can show it
+    expect(await cli("todo", "add", "derde ding")).toBe(1);
+    expect(c.errs.join("\n")).toContain('aihub is off for this chat (the user said: "wacht negeer anders ff aihub"): no to-do list');
+    expect(await cli("todo", "list")).toBe(0);
+    expect(c.errs.join("\n")).toContain("note: the user switched aihub off for this chat");
+    const { agentStatusFile } = await import("../src/commands/session.js");
+    writeFileSync(agentStatusFile(env, dir), JSON.stringify({ schema: 1, directory: dir, session: "ses_1", state: "done", updatedAt: new Date().toISOString() }));
+    expect(await cli("session", "status", "--folder", dir, "--json")).toBe(0);
+    expect(JSON.parse(c.lines[0])).toMatchObject({ aihub: "off" });
+    // another chat on the same PC is not off
+    c.ctx.env = { ...env, OPENCODE_SESSION_ID: "ses_2" };
+    expect(await cli("todo", "add", "iets anders")).toBe(0);
+    turn("ses_2");
+    expect(sent).toHaveLength(2);
+
+    // "met aihub weer aan": the follow-up for the open points is back
+    user("ses_1", "ok, met aihub weer aan");
+    c.ctx.env = { ...env, OPENCODE_SESSION_ID: "ses_1" };
+    expect(await cli("todo", "done", "1")).toBe(0);
+    expect(c.errs.join("\n")).not.toContain("switched aihub off");
+    turn("ses_1");
+    expect(sent).toHaveLength(3);
+  });
+});

@@ -24,6 +24,9 @@
 // - <config home>/sessions/asks-<session>.json: the last messages of the user in this chat, word for word (one write per
 //   message of the user). `aihub todo add` reads them: a list starts only when the user asked for one, and a point gets the
 //   user's own words. A message is never put on a list by itself.
+// - <config home>/sessions/mode-<session>.json: the user switched aihub off for this chat ("zonder aihub", "negeer aihub",
+//   "gewoon even snel", "geen proces"); "met aihub" removes it. While it is there the plugins send nothing into that chat (no
+//   follow-up, no new-chat line, no words after a summary), except one line after a summary that says aihub is still off.
 // - <config home>/sessions/todo-<session>.json (written by `aihub todo`, only read here): the to-do list of this chat, when the
 //   user asked for one. After a summary in the middle of a turn its points that are not closed go back into the chat.
 // - <config home>/sessions/once/: one empty file per event that led to a write or a line in the chat (onceForEvent), so a chat
@@ -74,6 +77,35 @@ export const ASK_MAX = 2000;
 /** "Hoe staat het?", "status?": a question about the work, not work. */
 export const STATUS_QUESTION = /^(hoe staat het( ermee)?|hoe ver( ben je| is het)?|status|how far( are you)?|how is it going|where are we)[\s?.!]*$/i;
 const notTheUser = (text) => /^(aihub: |The goal is not reached yet|Still not reached and no progress|The last attempt stopped on an error)/.test(text);
+
+/** The user switched aihub off for this chat (cli/src/lib/chatMode.ts reads the same file). */
+export const modeFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `mode-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
+const OFF_WORDS =
+  /\b(?:zonder|negeer|ignore|without)\s+(?:(?:anders|even|ff|effe|maar|nu|now|dan|gewoon|just|de|het|the)\s+){0,3}aihub\b|(?:^|[,;:]\s*|\b(?:aub|graag|even|ff|dus|en|please|and)\s+)(?:geen|no)\s+(?:aihub[- ]?)?proce(?:s|ss)\b|\b(?:geen|no)\s+aihub\b|\bgewoon\s+(?:even|ff|effe)\s+snel\b|\baihub\s+(?:uit|off)\b/i;
+const ON_WORDS = /\b(?:met|with)\s+aihub\b|\baihub\s+(?:(?:mag|kan|weer|maar|back)\s+){0,3}(?:aan|on)\b|\bgebruik\s+(?:weer\s+)?aihub\b|\buse\s+aihub\s+again\b/i;
+
+/**
+ * What a message of the user says about aihub for the rest of the chat: off ("zonder aihub", "negeer aihub", "gewoon even
+ * snel", "geen proces", "aihub uit") or on again ("met aihub", "aihub weer aan"). Only the user's own lines: the first lines
+ * of a message, sentence by sentence; the last one that says something wins. Undefined: nothing about it.
+ */
+export function aihubSwitch(text) {
+  let out;
+  for (const sentence of String(text || "").split(/\r?\n/).slice(0, 8).join("\n").split(/(?<=[.!?])\s+|\n/)) {
+    const t = sentence.trim();
+    if (t.length < 6 || t.length > 300) continue;
+    if (OFF_WORDS.test(t)) out = { aihub: "off", words: t };
+    else if (ON_WORDS.test(t)) out = { aihub: "on", words: t };
+  }
+  return out;
+}
+export function aihubOff(sessionID, env = process.env) {
+  const m = sessionID ? read(modeFile(sessionID, env)) : undefined;
+  return m && m.aihub === "off" ? m : undefined;
+}
+/** After a summary: the one line that keeps the user's choice (the summary may have lost it). */
+export const offAgain = (mode) =>
+  `aihub: off for this chat (the user said: ${JSON.stringify(String(mode.words || "").slice(0, 200))}; it still holds after the summary). No aihub process: no to-do list, worktree, guidelines step, story or pull request steps, research report. Own tools and git/az; a skill only as reference; an aihub command only when the user asks for it. The refusals stay: PRD, own force push, a protected branch, the workspaces never to touch.`;
 
 /** The to-do list of a chat as `aihub todo` notes it (cli/src/lib/todo.ts): counts, the current point and the lines that are not closed. */
 export const todoFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `todo-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
@@ -361,6 +393,16 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
         const turn = busy.has(id) && before ? before : before + 1;
         write(asksFile(id, env), { sessionID: id, asks: [...asks, { at: new Date(now()).toISOString(), turn, text: text.slice(0, ASK_MAX) }].slice(-ASKS_KEEP) });
       }
+      // "zonder aihub" / "met aihub": the mode of this chat, for the plugins and the CLI
+      const mode = notTheUser(text) ? undefined : aihubSwitch(text);
+      if (mode && mode.aihub === "off") write(modeFile(id, env), { sessionID: id, aihub: "off", words: mode.words, at: new Date(now()).toISOString() });
+      else if (mode) {
+        try {
+          unlinkSync(modeFile(id, env));
+        } catch {
+          // it was on already
+        }
+      }
       const found = notTheUser(text) ? [] : correctionsIn(text);
       const f = saidFile(id, env);
       const before = text && !notTheUser(text) ? (read(f) || {}).said : undefined;
@@ -419,14 +461,16 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       const said = (read(saidFile(id, env)) || {}).said;
       // in the middle of a turn only: such a line is delivered into the running turn; at rest it would wait in the inbox (opencode 2.4)
       const todo = busy.has(id) ? readTodo(id, env) : undefined;
-      const lines = [...(Array.isArray(said) && said.length ? [saidAgain(said)] : []), ...(todo && todo.lines.length ? [todoAgain(todo)] : [])];
-      if (notify && lines.length && onceForEvent(event, "said", env, now())) notify(id, lines.join("\n"), "aihub: the user's own words");
+      // aihub is off for this chat: only that, so the summary does not bring the process back
+      const off = aihubOff(id, env);
+      const lines = off ? [offAgain(off)] : [...(Array.isArray(said) && said.length ? [saidAgain(said)] : []), ...(todo && todo.lines.length ? [todoAgain(todo)] : [])];
+      if (notify && lines.length && onceForEvent(event, "said", env, now())) notify(id, lines.join("\n"), off ? "aihub: off for this chat" : "aihub: the user's own words");
     } else if (type === "session.execution.succeeded") {
       s.turns = num(s.turns) + 1;
       const at = suggestAt(env);
       if (at > 0 && s.contextTokens < at) delete s.suggestedAt; // summarised: a new suggestion once it is big again
       if (at > 0 && s.contextTokens < at) delete s.newChat;
-      if (at > 0 && s.contextTokens >= at && (s.suggestedAt === undefined || s.contextTokens >= num(s.suggestedAt) + SUGGEST_AGAIN_AFTER)) {
+      if (at > 0 && s.contextTokens >= at && (s.suggestedAt === undefined || s.contextTokens >= num(s.suggestedAt) + SUGGEST_AGAIN_AFTER) && !aihubOff(id, env)) {
         s.suggestedAt = s.contextTokens;
         s.newChat = { contextTokens: s.contextTokens, at: new Date(now()).toISOString(), line: suggestion(s.contextTokens) };
         if (notify && chatLine && onceForEvent(event, "newchat", env, now())) notify(id, suggestion(s.contextTokens));

@@ -1,11 +1,11 @@
 ---
 name: orchestrate
-description: "Splits one request over subagents and keeps the job board. Use when one request has two or more parts that can go on at the same time: several repositories of a story, tests next to the PR text, a red pipeline while other work goes on. Hands them to subagents and keeps the board in the chat."
+description: "Splits one request over subagents and keeps the job board in the chat. Use when the user asks for subagents ('met subagents', 'parallel'), for long waits side by side (several pipelines or runs), or when two or more repositories of a story can really go on at the same time."
 ---
 # Orchestrate
 
 ## When
-The agent chose subagents (its rule or the user). "With subagents" counts for that request only; small fix: one `aihub-repo`, local tests, no story or pipeline id. Phases, contract, scaling, `aihub chat start`: [reference](references/phases.md).
+Only: long waits side by side, 2+ repositories really in parallel, or the user asks ("met subagents": that request only; small fix: one `aihub-repo`, local tests, no story or pipeline id). Phases, contract, `aihub chat start` (only on the user's words): [reference](references/phases.md).
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
