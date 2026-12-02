@@ -6,9 +6,8 @@ import { repoRoot } from "./git.js";
 import { tryGit } from "./gitx.js";
 import { chooseClone, samePath, usedAt } from "./cloneChoice.js";
 import { configHome } from "./notifyPolicy.js";
-import { loadTeam, type TeamConfig } from "./team.js";
+import { loadTeam, newCloneOptions, type TeamConfig } from "./team.js";
 import { isCloneDir, mainGitDir } from "./bareClone.js";
-import { newCloneOptions } from "./partialClone.js";
 
 /**
  * The repo opener: every repository you could open as a set, local and in Azure DevOps. The local list is read from

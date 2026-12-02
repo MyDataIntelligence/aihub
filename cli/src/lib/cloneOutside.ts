@@ -11,7 +11,7 @@ import { commonRoots, configuredClones, machineFolders } from "./machineFolders.
 import { adoKey, readLocal, readPreferredClones, scanLocal, type CloneResult, type LocalRepo } from "./repoPicker.js";
 import { readCopy, readSources, type TeamRepo } from "./teamSource.js";
 import { isCloneDir } from "./bareClone.js";
-import { newCloneOptions } from "./partialClone.js";
+import { newCloneOptions } from "./team.js";
 
 /**
  * `aihub repos clone` outside a git repository (an agent started in the home folder): the repository is found by name in

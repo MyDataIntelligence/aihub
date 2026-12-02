@@ -4,7 +4,7 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { tryGit } from "./gitx.js";
 import { shortBranch } from "./ado.js";
-import { newCloneOptions } from "./partialClone.js";
+import { newCloneOptions } from "./team.js";
 
 interface RawRepo {
   id: string;

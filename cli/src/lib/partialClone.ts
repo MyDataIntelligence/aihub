@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitFolders } from "./aihubDir.js";
 import { spawnSync } from "./proc.js";
-import { loadTeam } from "./team.js";
 
 /**
  * Lighter clones: a new clone aihub makes (`repos clone`, a clone outside a repository, the clones of a set or story, the
@@ -10,22 +9,13 @@ import { loadTeam } from "./team.js";
  * the file contents of the version that is checked out. An older version of a file comes from the server the first time a
  * command needs it. Existing clones are never changed.
  *
- * Off for a team with `clones.fetchOldFileVersionsOnlyWhenNeeded: false` in team.yaml.
+ * Off for a team with `clones.fetchOldFileVersionsOnlyWhenNeeded: false` in team.yaml (`newCloneOptions` in team.ts).
  *
  * Git fetches a missing file version one at a time in some commands (`git blame`, `git show <rev>:<file>` in a loop): measured on a
  * file with 80 versions, `git blame` started 73 fetches and 376 git processes (and on Azure DevOps each fetch also starts the
  * credential manager). Where aihub reads old versions itself it first fetches all missing ones in ONE fetch
  * (`fetchMissingFileVersions`).
  */
-export const PARTIAL_CLONE_KEY = "clones.fetchOldFileVersionsOnlyWhenNeeded";
-
-/** The clone options for a new clone made from `dir` (a folder in or outside a repository): the filter, unless the team switched it off. */
-export function newCloneOptions(dir: string): string[] {
-  const root = gitFolders(dir)?.root ?? dir;
-  const on = (loadTeam(root).clones as { fetchOldFileVersionsOnlyWhenNeeded?: unknown } | undefined)?.fetchOldFileVersionsOnlyWhenNeeded;
-  return on === false ? [] : ["--filter=blob:none"];
-}
-
 /** True when `dir` is in a partial clone (its config has a promisor remote); read from the file, no git process. */
 export function isPartialClone(dir: string): boolean {
   const where = gitFolders(dir);

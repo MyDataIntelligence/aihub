@@ -6,8 +6,7 @@ import { makeAuth } from "./auth.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { git, gitRaw, remoteUrl, repoRoot } from "./git.js";
-import type { TeamConfig } from "./team.js";
-import { newCloneOptions } from "./partialClone.js";
+import { newCloneOptions, type TeamConfig } from "./team.js";
 
 export interface PathMapping {
   from: string;
