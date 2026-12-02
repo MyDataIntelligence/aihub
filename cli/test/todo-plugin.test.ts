@@ -116,6 +116,42 @@ describe("the to-do list after a summary (compaction)", () => {
   });
 });
 
+describe("a chat that moved to other folders (opencode plugin)", () => {
+  it("each message is noted once and each turn end gets one follow-up, although the plugins of every folder it was in see the events", async () => {
+    const m = await run();
+    const s = (await import(pathToFileURL(join(plugins, "aihub-session-size.js")).href)) as unknown as {
+      asksFile: (session: string, env: NodeJS.ProcessEnv) => string;
+      tracker: (dir: string, env: NodeJS.ProcessEnv, now: () => number, notify: (s: string, t: string) => void) => { onEvent: (e: unknown) => void };
+    };
+    const home = tmp("aihub-cfg-");
+    const env = { AIHUB_CONFIG_HOME: home };
+    mkdirSync(join(home, "sessions"), { recursive: true });
+    writeFileSync(pointerFile(env, "ses_1"), JSON.stringify({ schema: 1, sessionID: "ses_1", file: "x", rev: 3, ...TODO }));
+    const folders = [tmp("aihub-home-"), tmp("aihub-repo-"), tmp("aihub-worktree-")];
+    const said: string[] = [];
+    const sent: string[] = [];
+    const trackers = folders.map((d) => s.tracker(d, env, () => Date.now(), (_s, t) => void said.push(t)));
+    const states = folders.map(() => ({ sessions: new Set<string>(), act: { send: (_s: string, t: string) => void sent.push(t), later: () => {}, interrupt: () => {}, env, todo: m.newTodoMem() } as Act }));
+    let n = 0;
+    // every plugin instance gets every event of the server, as opencode 2.0 delivers them
+    const ev = (type: string, where: string, data: Record<string, unknown>) => {
+      const e = { type, id: `evt_${++n}`, location: { directory: where }, data };
+      trackers.forEach((t) => t.onEvent(e));
+      folders.forEach((d, i) => m.onEvent(d, states[i].sessions, e, states[i].act));
+    };
+    ev("session.execution.started", folders[0], { sessionID: "ses_1" });
+    ev("session.moved", folders[0], { sessionID: "ses_1", location: { directory: folders[1] } });
+    ev("session.moved", folders[1], { sessionID: "ses_1", location: { directory: folders[2] } });
+    ev("session.inbox.enqueued", folders[2], { sessionID: "ses_1", item: { type: "user", payload: { text: "maak de PR. Geen unit tests toevoegen." } } });
+    const asks = JSON.parse(readFileSync(s.asksFile("ses_1", env), "utf8")).asks as { text: string }[];
+    expect(asks.map((a) => a.text)).toEqual(["maak de PR. Geen unit tests toevoegen."]);
+    ev("session.compaction.ended", folders[2], { sessionID: "ses_1" });
+    expect(said.filter((t) => t.includes("Geen unit tests toevoegen."))).toHaveLength(1);
+    ev("session.execution.succeeded", folders[2], { sessionID: "ses_1" });
+    expect(sent).toEqual([expect.stringContaining("still has 2 open point(s)")]);
+  });
+});
+
 describe("the user's messages of a chat (opencode plugin)", () => {
   it("are kept word for word with the turn they came in; a status question and a plugin's own follow-up are not", async () => {
     const s = (await import(pathToFileURL(join(plugins, "aihub-session-size.js")).href)) as unknown as {

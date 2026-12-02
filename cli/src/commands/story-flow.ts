@@ -1,7 +1,7 @@
 import { afterPrOffer } from "../lib/learnProfile.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { list, parseFlags, posInt } from "../lib/cliargs.js";
+import { list, parseFlags, posInt, repoList } from "../lib/cliargs.js";
 import { finishStory, linkStory, startStory } from "../lib/story-flow.js";
 
 export const STORY_FLOW_SUBS = ["start", "link", "finish"];
@@ -33,7 +33,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ctx.out(
       await startStory(ctx, {
         id,
-        repos: list(v.repos),
+        repos: repoList(v.repos),
         base: v.base as string | undefined,
         root: v.root as string | undefined,
         checkout: v.checkout as boolean | undefined,
@@ -65,7 +65,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ctx.out(
       await finishStory(ctx, {
         id,
-        repos: list(v.repos),
+        repos: repoList(v.repos),
         root: v.root as string | undefined,
         dryRun: !!v["dry-run"],
         noState: !!v["no-state"],

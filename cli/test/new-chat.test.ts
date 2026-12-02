@@ -154,6 +154,15 @@ describe("the suggestion at a natural point", () => {
     expect(lines.filter((l) => l.startsWith("Nieuw gesprek:"))).toHaveLength(1);
   });
 
+  it("a subagent never gets the suggestion: it runs with AIHUB_JOB, or opencode names a session that is not the big chat", () => {
+    const dir = storyRepo();
+    const { ctx } = ctxFor(dir, fakeFetch([]));
+    size(ctx.env.AIHUB_CONFIG_HOME!, dir, { contextTokens: 251_000 });
+    expect(newChatHint({ ...ctx, env: { ...ctx.env, AIHUB_JOB: "T1" } })).toEqual([]);
+    expect(newChatHint({ ...ctx, env: { ...ctx.env, OPENCODE_SESSION_ID: "ses_kid" } })).toEqual([]);
+    expect(newChatHint(ctx)[0]).toMatch(/251K tokens/); // the chat itself still does
+  });
+
   it("a chat that goes on growing is told again at 300K, 450K and further, and again when it is big again after a summary", () => {
     const dir = storyRepo();
     const { ctx } = ctxFor(dir, fakeFetch([]));
@@ -307,6 +316,28 @@ describe("the user's own corrections survive a summary and a handoff", () => {
     expect(await main(["handoff", "--new-chat"], ctx)).toBe(0);
     const text = readFileSync(/^\((.*)\)$/.exec(lines[1])![1], "utf8");
     expect(text).toContain("De gebruiker zei (letterlijk, geldt nog):\n  - Geen unit tests toevoegen.\n  - kun je aub geen unit-testmodule meenemen?");
+  });
+});
+
+describe("a question is no correction, and a rule the user takes back does not come back", () => {
+  it("'kun je niet gewoon even een schedule maken?' is not kept; 'geen schedule maken' is gone after 'dat schedule hoeft niet meer'", async () => {
+    const m = (await import(pathToFileURL(plugin).href)) as { tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number, notify?: (s: string, t: string) => void) => { onEvent: (e: unknown) => void } };
+    const dir = tmp("aihub-work-");
+    const env = { AIHUB_CONFIG_HOME: tmp("aihub-cfg-") };
+    const said: string[] = [];
+    const t = m.tracker(dir, env, () => Date.now(), (_s, text) => void said.push(text));
+    const at = { location: { directory: dir } };
+    const user = (text: string) => t.onEvent({ type: "session.inbox.enqueued", ...at, data: { sessionID: "ses_a", item: { type: "user", payload: { text } } } });
+    const compaction = () => t.onEvent({ type: "session.compaction.ended", ...at, data: { sessionID: "ses_a" } });
+    t.onEvent({ type: "session.execution.started", ...at, data: { sessionID: "ses_a" } });
+    user("kun je niet gewoon even een .schedule maken?");
+    user("Geen unit tests toevoegen. Geen schedule maken voor de export.");
+    compaction();
+    expect(said).toEqual(["aihub: what the user said in this chat, word for word (it still holds after the summary):\n- Geen unit tests toevoegen.\n- Geen schedule maken voor de export."]);
+    user("dat schedule hoeft niet meer, het gaat nu om de tags");
+    user("voeg toch unit tests toe");
+    compaction();
+    expect(said[1]).toBe("aihub: what the user said in this chat, word for word (it still holds after the summary):\n- dat schedule hoeft niet meer, het gaat nu om de tags");
   });
 });
 

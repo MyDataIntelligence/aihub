@@ -1,7 +1,7 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { list } from "../lib/cliargs.js";
+import { list, repoList } from "../lib/cliargs.js";
 import { workTreeFor } from "../lib/bareClone.js";
 import { cloneOutsideRepo, insideClone, listOutsideRepo } from "../lib/cloneOutside.js";
 import { reposClone, reposList } from "../lib/projectRepos.js";
@@ -47,7 +47,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return void ctx.out(repos.map((x) => `${`${x.project}/${x.name}`.padEnd(44)} ${x.path ? `${x.branch || "(detached)"}  ${x.path}` : "not cloned"}`).join("\n") || "no repositories in Azure DevOps");
   }
   if (sub === "clone") {
-    const named = [...list(v.repos), ...list(v.name), ...(parsed.positionals ?? []).flatMap((x) => list(x))];
+    const named = [...repoList(v.repos), ...list(v.name), ...(parsed.positionals ?? []).flatMap((x) => list(x))];
     // outside a clone (an agent in the home folder): find it in Azure DevOps by name, reuse a clone that is already here
     if (outside || v.org) {
       if (!named.length) throw new AihubError("usage: aihub repos clone <repository>[,<repository>] [--org <organisation>] [--root <folder>]");
@@ -60,7 +60,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       return;
     }
     if (v.repos || (!v.name && named.length)) {
-      const r = await cloneRepos(ctx, v.repos ? list(v.repos) : named, { root: v.root });
+      const r = await cloneRepos(ctx, v.repos ? repoList(v.repos) : named, { root: v.root });
       if (v.json) return void ctx.out(JSON.stringify(r));
       ctx.out(r.map((x) => `${x.project}/${x.repo}: ${x.status}${x.error ? `: ${x.error}` : ""}${x.path ? ` (${x.path})` : ""}`).join("\n"));
       if (r.some((x) => x.status === "failed")) throw new AihubError(`${r.filter((x) => x.status === "failed").length} repository(ies) could not be cloned`);

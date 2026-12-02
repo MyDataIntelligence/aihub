@@ -82,7 +82,7 @@ export function valuesIn(text: string): { allowed: string[]; free: boolean; hint
   if (ticks.length >= 2) return { allowed: uniq(ticks.map(cleanValue)), free: false };
   const body = lead ? lead[1] : t;
   const unwrapped = /^<([^<>]*\|[^<>]*)>$/.exec(body)?.[1] ?? body;
-  const parts = unwrapped.split(/\s*\|\s*|\s*,\s*|\s*\/\s*|\s+(?:or|of)\s+/i).map((p) => p.trim()).filter(Boolean);
+  const parts = unwrapped.split(/\s*\|\s*|\s*,\s*(?:(?:or|of|and|en)\s+)?|\s*\/\s*|\s+(?:or|of)\s+/i).map((p) => p.trim()).filter(Boolean);
   if (parts.length < 2) {
     const ph = /^[<[]([^<>\]]+)[>\]]$/.exec(t);
     return ph ? { allowed: [], free: true, hint: ph[1].trim() } : { allowed: [], free: false };
@@ -160,20 +160,32 @@ export function templateSpecs(template: string, blockHeadings: string[] = []): S
 
 /**
  * The allowed values a PR-validation script (pipeline YAML, PowerShell, Python, JS) checks for a field: a list literal
- * (`@('feature','bugfix')`, `["feature", "bugfix"]`) or a regex alternation (`(feature|bugfix)`) close below the line that
- * names the field. Undefined when the file says nothing clear about it.
+ * (`@('feature','bugfix')`, `["feature", "bugfix"]`), the values of a map (`{"fixed": "Fixed", ...}`) or a regex alternation
+ * (`(feature|bugfix)`) close below the line that names the field. A list that names fields (`("release_summary", "impact")`,
+ * `others` are the template's other field names) is no list of values. Undefined when the file says nothing clear about it.
  */
-export function rulesIn(text: string, field: string): string[] | undefined {
+export function rulesIn(text: string, field: string, others: string[] = []): string[] | undefined {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const name = field.toLowerCase();
   const nameRe = new RegExp(escapeRe(name).replace(/\s+/g, "[\\s_-]*"), "i");
+  const key = (v: string) => v.toLowerCase().replace(/[\s_-]+/g, "_");
+  const fieldKeys = new Set([field, ...others].map(key));
+  const names = (vals: string[]) => vals.some((v) => fieldKeys.has(key(v)));
   for (let i = 0; i < lines.length; i++) {
     if (!nameRe.test(lines[i])) continue;
     const win = lines.slice(i, i + 8).join("\n");
+    const map = /\{([^{}]*)\}?/.exec(win.slice(win.search(nameRe)));
+    const pairs = map ? [...map[1].matchAll(/["']([^"'\n]{1,40})["']\s*:\s*["']([^"'\n]{1,40})["']/g)] : [];
+    if (pairs.length >= 2 && !names(pairs.flatMap((m) => [m[1], m[2]]))) {
+      const vals = uniq(pairs.map((m) => m[2].trim()));
+      if (vals.length >= 2) return vals;
+    }
     const lit = /[[(]\s*((?:["'][^"'\n]{1,40}["']\s*,\s*)+["'][^"'\n]{1,40}["'])\s*,?\s*[\])]/.exec(win);
     if (lit) {
-      const vals = [...lit[1].matchAll(/["']([^"'\n]{1,40})["']/g)].map((m) => m[1].trim()).filter((v) => !nameRe.test(v));
-      if (vals.length >= 2) return uniq(vals);
+      const all = [...lit[1].matchAll(/["']([^"'\n]{1,40})["']/g)].map((m) => m[1].trim());
+      // `("Change type", "Added", "added")` in a test, `("release_summary", "impact", ...)`: names, or one value twice
+      const vals = uniq(all.filter((v) => !nameRe.test(v)));
+      if (vals.length >= 2 && !names(all.filter((v) => !nameRe.test(v)))) return vals;
     }
     const after = win.slice(win.search(nameRe) + name.length);
     const alt = /\((?:\?:|\?i\))?\s*([A-Za-z][\w .-]{0,30}(?:\s*\|\s*[A-Za-z][\w .-]{0,30})+)\s*\)/.exec(after);
@@ -191,7 +203,7 @@ export function withRules(specs: SectionSpec[], files: { path: string; text: str
     ...s,
     fields: s.fields.map((f) => {
       for (const file of files) {
-        const vals = rulesIn(file.text, f.name);
+        const vals = rulesIn(file.text, f.name, specs.flatMap((x) => x.fields.map((y) => y.name)).filter((n) => n !== f.name));
         if (!vals) continue;
         const keepNone = f.allowed.filter((a) => /^(none|geen|n\.?v\.?t\.?|n\/a)$/i.test(a) && !vals.some((v) => v.toLowerCase() === a.toLowerCase()));
         // a field the template left free (no list) is fixed by the validation; `None|<...>` stays free

@@ -5,7 +5,7 @@ import { REPORT_TEMPLATE, researchSave } from "../lib/research.js";
 
 export const RESEARCH_USAGE = [
   "aihub research template   print the report skeleton (the fixed headings, including Waar hoort het: Fabric, DevOps/CI-CD of beide?)",
-  "aihub research save --file report.md [--wiki <page path>]   check the headings and keep the report in .git/aihub/research (never committed); --wiki also publishes it, only after the user said yes",
+  "aihub research save --file report.md [--wiki <page path>]   check the headings and keep the report in .git/aihub/research (never committed; outside a repository in the aihub config folder); --wiki also publishes it, only after the user said yes",
 ].join(String.fromCharCode(10));
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
