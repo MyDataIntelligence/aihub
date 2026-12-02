@@ -316,7 +316,8 @@ export function ruffUse(root: string): { check: boolean; format: boolean } {
   const texts = ["pyproject.toml", "ruff.toml", ".ruff.toml", ".pre-commit-config.yaml", ...top].map(read).join("\n");
   const ownFile = [".ruff.toml", "ruff.toml"].find((f) => existsSync(join(root, f)));
   const check = !!ownFile || /\[tool\.ruff|\bruff\b/.test(texts);
-  const format = check && (/\[tool\.ruff\.format\]|ruff-format|ruff format/.test(texts) || (!!ownFile && /^\[format\]/m.test(read(ownFile))));
+  // the pipeline step "ruff on the changed files" checks the format too: a repository with Ruff settings gets both
+  const format = check;
   return { check, format };
 }
 
@@ -355,6 +356,34 @@ export function ruffBeforeCommit(root: string, files: string[], env: NodeJS.Proc
   const fixed = Number(/Fixed (\d+) error/.exec(`${c.stdout}\n${c.stderr}`)?.[1] ?? 0);
   const done = [use.format ? `${formatted} reformatted` : "", fixed ? `${fixed} fixed` : "", problems.length ? `${problems.length} problem(s) left` : "clean"].filter(Boolean).join(", ");
   return { line: `ruff on ${py.length} changed Python file(s)${use.format ? " (check and format)" : " (check)"}: ${done}${changed.length ? `; ${changed.length} file(s) staged again` : ""}`, problems, restaged: changed.length };
+}
+
+/**
+ * aihub test changed: Ruff on the changed Python files (against origin's default branch and uncommitted), check and format check,
+ * nothing changed; one line. "" when the repository does not use Ruff or nothing Python changed.
+ */
+export function ruffReport(cwd: string): string {
+  let root: string;
+  try {
+    root = repoRoot(cwd);
+  } catch {
+    return "";
+  }
+  if (!ruffUse(root).check) return "";
+  const files = git(root, ["status", "--porcelain", "--untracked-files=all"], { allowFail: true })
+    .split("\n")
+    .map((l) => l.slice(3).trim().replace(/^"|"$/g, ""))
+    .filter((f) => /\.py$/i.test(f) && existsSync(join(root, f)));
+  if (!files.length) return "";
+  const env = { ...process.env, ...(hookEnv(root, {}) ?? {}) };
+  const exe = withoutShell("ruff", root, env)?.cmd;
+  const run = (args: string[]) => (exe ? spawnSync(exe, [...args, ...files], { cwd: root, env, encoding: "utf8", windowsHide: true, timeout: 120_000 }) : spawnSync(["ruff", ...args, ...files.map((f) => `"${f}"`)].join(" "), { cwd: root, env, encoding: "utf8", windowsHide: true, timeout: 120_000, shell: true }));
+  const c = run(["check", "--no-cache", "--output-format=concise"]);
+  if (c.error || c.status === 127 || /not recognized as an internal|command not found/i.test(c.stderr ?? "")) return `ruff: not installed in the project's .venv or on PATH; the pipeline lints the ${files.length} changed Python file(s)`;
+  const f = run(["format", "--check", "--no-cache"]);
+  const problems = `${c.stdout ?? ""}`.split("\n").filter((l) => /\.py:\d+:\d+: /.test(l)).length;
+  const unformatted = `${f.stdout ?? ""}`.split("\n").filter((l) => /^Would reformat/.test(l)).length;
+  return `ruff on ${files.length} uncommitted Python file(s): ${problems ? `${problems} problem(s)` : "check clean"}, ${unformatted ? `${unformatted} file(s) not formatted` : "format clean"}${problems || unformatted ? " (aihub commit fixes what Ruff can and stops on the rest)" : ""}`;
 }
 
 /** The files a failed pre-push hook names, when none of them changed in the commits being pushed: the failure is inherited. */
@@ -437,7 +466,12 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   const { createPr } = await import("./pr.js");
   const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText ?? o.subject, target, anyway: true, json: true, ...(type ? { kind: type } : {}) })) as { id: number; url: string; action: string; requiredEmpty?: string[] };
   const tested = committed.tested ?? "none: tests skipped at the user's request";
-  const notTested = ["the whole suite (CI runs it)", ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (aihub pr fill)`] : [])].join("; ");
-  if (o.json) return JSON.stringify({ ...pr, branch, sha: committed.sha, tested, ruff: committed.ruff, notTested });
-  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested}`;
+  // the team's integration test for this branch (Robot or a functional pipeline in team.yaml): the agent offers it after the PR
+  const { pendingFunctionalTest } = await import("./prPendingTest.js");
+  const files = git(root, ["diff", "--name-only", `origin/${target ?? (originDefaultBranch(root) || "main")}...HEAD`], { allowFail: true }).split("\n").filter(Boolean);
+  const integration = pendingFunctionalTest(root, team, { files, branch, nl: team.language === "nl" });
+  const notTested = ["the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (aihub pr fill)`] : [])].join("; ");
+  const integrationPart = integration?.command ? `integration test: ${integration.command}` : "integration test: none set for this repository (team.yaml robot or pipelines)";
+  if (o.json) return JSON.stringify({ ...pr, branch, sha: committed.sha, tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}) });
+  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}`;
 }

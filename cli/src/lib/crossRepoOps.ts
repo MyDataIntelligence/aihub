@@ -137,6 +137,30 @@ export async function linkPrs(ctx: Ctx, o: { story: number; extra?: string[] }):
   return { results, linkedToStory };
 }
 
+/**
+ * aihub commit --pr --all-repos: the pull requests of one fix over several repositories, each listing the others in its linked
+ * section (no story needed). Returns per PR "repo !id link".
+ */
+export async function linkPrsInDirs(ctx: Ctx, prs: { dir: string; id: number }[]): Promise<string[]> {
+  const all = await pool(prs, ADO_PARALLEL, async (p) => {
+    const { client, root } = repoClient({ ...ctx, cwd: p.dir });
+    return { client, root, pr: (await getPr(client, p.id)) as StoryPr };
+  });
+  const team = loadTeam(all[0].root);
+  const defaultHeading = team.language === "nl" ? "Gerelateerde PR's" : "Related PRs";
+  await pool(all, ADO_PARALLEL, async (a) => {
+    const list = all
+      .filter((x) => x !== a)
+      .map((x) => `- [${x.client.remote.repo} !${x.pr.pullRequestId}](${x.client.prUrl(x.pr.pullRequestId)}) ${x.pr.title}`)
+      .join("\n");
+    const desc = a.pr.description ?? "";
+    const heading = parseSections(desc).sections.find((s) => codeKindOf(s.heading) === "linked")?.heading ?? defaultHeading;
+    const next = editSection(desc, heading, { replace: list });
+    if (next.trim() !== desc.trim()) await a.client.patch(`${a.client.repoPath()}/pullrequests/${a.pr.pullRequestId}`, { description: next });
+  });
+  return all.map((a) => `${a.client.remote.repo} !${a.pr.pullRequestId} ${a.client.prUrl(a.pr.pullRequestId)}`);
+}
+
 // ---- test resources ------------------------------------------------------------
 
 export interface TestResourcesOpts {

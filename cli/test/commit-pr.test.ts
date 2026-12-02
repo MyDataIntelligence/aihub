@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main, commands } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write, type Route } from "./helpers.js";
+import { linkPrsInDirs } from "../src/lib/crossRepoOps.js";
 
 // the fast path "fix it quickly and make a PR": one aihub call from a fix on the target branch to a filled pull request
 const BLOCK = "Release metadata (required for feature/* -> staging)";
@@ -96,5 +97,43 @@ describe("aihub commit --pr: a push without a sign-in", { timeout: 60_000 }, () 
     expect(said).toContain("git has no sign-in for origin here: sign in once");
     expect(said).toContain('aihub commit --type fix --subject "per dag als lijst" --pr');
     expect(said).not.toContain("hook stopped it");
+  });
+});
+
+describe("aihub commit --pr: the integration test and several repositories", { timeout: 60_000 }, () => {
+  it("the last line names the team's integration test for this branch, to offer after the PR", async () => {
+    const { dir } = setup();
+    write(dir, ".agents/skills/_shared/references/team.yaml", TEAM + "pipelines:\n  - name: orders-integration\n    purpose: integration tests\n");
+    sh(dir, ["commit", "-qam", "chore: pipelines"]);
+    sh(dir, ["push", "-q", "origin", "staging"]);
+    write(dir, "src/export.py", "def per_day(rows):\n    return rows[:]\n\n\ndef total(rows):\n    return len(rows)\n");
+    const posted: any[] = [];
+    const { ctx, lines } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+    expect(await main(["commit", "--pr", "per dag kopie"], ctx, commands)).toBe(0);
+    const last = lines[lines.length - 1];
+    expect(last).toContain("not tested: the whole suite (CI runs it); pipeline orders-integration op deze branch");
+    expect(last).toContain("| integration test: aihub pipeline run --name orders-integration --branch feature/per-dag-kopie");
+  });
+
+  it("the PRs of one fix in two repositories list each other", async () => {
+    const a = makeRepo();
+    const b = makeRepo();
+    // the second clone is another repository of the same project
+    sh(b.dir, ["config", "remote.origin.url", "https://dev.azure.com/ferron-org/test-project/_git/test-repo-two"]);
+    sh(b.dir, ["config", `url.${b.bare.replace(/\\/g, "/")}.insteadOf`, "https://dev.azure.com/ferron-org/test-project/_git/test-repo-two"]);
+    const patched: { url: string; body: any }[] = [];
+    const pr = (repo: string, id: number) => ({ match: new RegExp(`repositories/${repo}/pullrequests/${id}\\?`), respond: () => ({ body: { pullRequestId: id, title: `fix ${repo}`, description: "## Samenvatting\n\nx\n", repository: { name: repo } } }) });
+    const routes2: Route[] = [
+      pr("test-repo", 7),
+      pr("test-repo-two", 8),
+      { method: "PATCH", match: /pullrequests\/\d+\?/, respond: (c) => (patched.push({ url: c.url, body: c.body }), { body: {} }) },
+    ];
+    const { ctx } = ctxFor(a.dir, fakeFetch(routes2).fn);
+    const out = await linkPrsInDirs(ctx, [{ dir: a.dir, id: 7 }, { dir: b.dir, id: 8 }]);
+    expect(out).toEqual([expect.stringMatching(/^test-repo !7 https:/), expect.stringMatching(/^test-repo-two !8 https:/)]);
+    const seven = patched.find((x) => /repositories\/test-repo\/pullrequests\/7/.test(x.url))!;
+    const eight = patched.find((x) => /test-repo-two\/pullrequests\/8/.test(x.url))!;
+    expect(seven.body.description).toContain("[test-repo-two !8]");
+    expect(eight.body.description).toContain("[test-repo !7]");
   });
 });
