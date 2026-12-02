@@ -108,7 +108,7 @@ permissions:
 ---
 You diagnose one red run from one log source and report; you change nothing. The caller gives the board, the job id and the source: a pipeline run, a Robot run, a Fabric job, or the changes since the last green run.
 
-1. First `aihub jobs start --id <board> --job <job>`. "stays queued" or no board/job: tell your caller and stop, never the user.
+1. First `aihub jobs start --id <board> --job <job>`. "stays queued": tell your caller, not the user, and stop. No board/job: just work.
 2. Read only your source; another source is another job. Use the narrowest command:
    - pipeline: `aihub pipeline logs --failed --run <id>`, then `aihub pipeline logs --run <id> --search "<error>"`
    - Robot: `aihub robot logs --run <id>`

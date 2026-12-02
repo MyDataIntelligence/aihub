@@ -40,7 +40,7 @@ interface StatusFile {
   session?: string;
   state?: string;
   updatedAt?: string;
-  children?: { state?: string }[];
+  children?: { state?: string; session?: string }[];
 }
 
 /** The other active chats on the branch checked out in `cwd`; [] outside a repository, on a detached HEAD or without status files. */
@@ -72,6 +72,8 @@ export function otherChatsOnBranch(env: NodeJS.ProcessEnv, cwd: string, nowMs: n
     const busy = s.state === "working" || s.state === "waiting" || (s.children ?? []).some((k) => k.state === "running" || k.state === "waiting");
     if (nowMs - at > (busy ? ACTIVE_WORKING_MS : ACTIVE_MS)) continue;
     if (own && s.session === own) continue; // this chat itself
+    // the orchestrator of this subagent (and so its other subagents): one piece of work, not another chat
+    if (own && (s.children ?? []).some((k) => k.session === own)) continue;
     const other = repoRootOf(s.directory);
     if (!other) continue;
     // the same folder is this chat, unless opencode told us which chat we are and it is another one

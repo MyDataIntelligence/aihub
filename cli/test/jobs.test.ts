@@ -94,14 +94,15 @@ describe("jobs board: add, start, update, done", () => {
 });
 
 describe("jobs board: titles", () => {
-  it("a title is at most 40 characters and differs from the other open jobs; a done job's title may come back", () => {
+  it("a longer title is cut to 40 characters at a word, not refused; it differs from the other open jobs; a done job's title may come back", () => {
     const b = board();
-    expect(() => addJob(b, { task: "Implement ordermodule, pytest-tests, run tests, commit and push" }, NOW, BIG)).toThrow(/at most 40 characters.*this one has 63/);
-    addJob(b, { task: "test-project: orders module" }, NOW, BIG);
-    expect(() => addJob(b, { task: "Test-Project:  orders module" }, NOW, BIG)).toThrow(/already the title of T1; start each title with what is different/);
-    expect(addJob(b, { task: "test-consumer: orders module" }, NOW, BIG).job.id).toBe("T2");
+    expect(addJob(b, { task: "Implement ordermodule, pytest-tests, run tests, commit and push" }, NOW, BIG).job.task).toBe("Implement ordermodule, pytest-tests…");
     setState(b, "T1", "done", {}, NOW, BIG);
-    expect(addJob(b, { task: "test-project: orders module" }, NOW, BIG).job.id).toBe("T3");
+    addJob(b, { task: "test-project: orders module" }, NOW, BIG);
+    expect(() => addJob(b, { task: "Test-Project:  orders module" }, NOW, BIG)).toThrow(/already the title of T2; start each title with what is different/);
+    expect(addJob(b, { task: "test-consumer: orders module" }, NOW, BIG).job.id).toBe("T3");
+    setState(b, "T2", "done", {}, NOW, BIG);
+    expect(addJob(b, { task: "test-project: orders module" }, NOW, BIG).job.id).toBe("T4");
   });
 });
 
@@ -171,6 +172,20 @@ describe("aihub jobs", () => {
     expect(errs.at(-1)).toBe("note: --id and --job were swapped; read as --id 880012 --job T1");
     expect(await main(["jobs", "start", "--id", "T1"], ctx)).toBe(1);
     expect(errs.at(-1)).toContain("aihub jobs start --id <story> --job T1");
+  });
+
+  it("a subagent's job after another one is not started with it: the orchestrator hears to start it when that one is done", async () => {
+    const { ctx, lines } = ctxFor(mkdtempSync(join(tmpdir(), "aihub-jobs-cwd-")), fakeFetch([]).fn);
+    const go = (a: string[]) => main(["jobs", ...a], ctx);
+    expect(await go(["add", "--board", "dep", "--task", "repo-a: build", "--agent", "aihub-repo", "--start"])).toBe(0);
+    expect(await go(["add", "--board", "dep", "--task", "repo-a: PR", "--agent", "aihub-pr-text", "--after", "T1", "--start"])).toBe(0);
+    expect(lines.at(-1)).toBe("T2 added, not started: it comes after T1; start its subagent only when that one is done, not now");
+    expect(await go(["add", "--board", "dep", "--task", "repo-a: review", "--agent", "aihub-review", "--after", "T1"])).toBe(0);
+    expect(lines.at(-1)).toBe("T3 comes after T1: start its subagent only when that one is done, not now");
+    expect(await go(["start", "--job", "T1", "--board", "dep"])).toBe(0);
+    expect(await go(["done", "--job", "T1", "--board", "dep", "--result", "built"])).toBe(0);
+    expect(await go(["add", "--board", "dep", "--task", "repo-a: docs", "--agent", "aihub-repo", "--after", "T1", "--start"])).toBe(0);
+    expect(lines.at(-1)).toBe("T4 added, not started: aihub-repo starts it itself with aihub jobs start; start the subagent now");
   });
 
   it("add, start, update, done and list through the command line, on a named board, with AIHUB_JOB", async () => {
