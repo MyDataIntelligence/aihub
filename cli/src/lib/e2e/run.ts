@@ -6,6 +6,7 @@ import { withRealPath } from "../opencodePermission.js";
 import { subagentModels } from "../install.js";
 import type { Ctx } from "../context.js";
 import { readState, setFolderOf, stateFile, withStateLock, writeState, type RunState } from "./state.js";
+import { namedList, readList } from "../todo.js";
 
 /** The progress of a run, written by the agent (`aihub story progress`) and read by the bar for its badge. */
 export const WAITING_FOR = ["plan", "input", "approval"] as const;
@@ -14,9 +15,26 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
   const file = stateFile(ctx, o.id, "run");
   const empty: RunState = { schema: 1, id: o.id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" };
   const writing = o.step !== undefined || o.total !== undefined || o.label !== undefined || o.steps !== undefined || o.done || o.action !== undefined || o.options !== undefined || o.stop || o.waiting !== undefined || o.resume || o.session !== undefined;
-  if (!writing) return { ...readState<RunState>(file, empty), stateFile: file };
+  if (!writing) return { ...fromTodo(ctx, readState<RunState>(file, empty)), stateFile: file };
   // read and write as one step: the plugin and another agent write the same file
   return withStateLock(file, () => progressLocked(ctx, o, file, readState<RunState>(file, empty)));
+}
+
+/**
+ * The steps of a run are the points of the story's to-do list (`aihub prompt render story-run` puts them there): a reader
+ * (the bar's badge) gets step, total and label from that list, so the agent reports a step once, with `aihub todo`. A run
+ * that reported its own steps (an older team prompt) keeps them.
+ */
+function fromTodo(ctx: Ctx, cur: RunState): RunState {
+  if (cur.steps.length || cur.stopped) return cur;
+  const list = readList(namedList(ctx.env, { id: String(cur.id) })!);
+  const items = list.items.filter((i) => i.state !== "dropped");
+  if (!items.length) return cur;
+  const open = (i: (typeof items)[number]) => i.state !== "done";
+  const at = items.findIndex((i) => i.state === "doing");
+  const now = at >= 0 ? at : items.findIndex(open);
+  const label = (i: (typeof items)[number]) => i.text.replace(/\s+/g, " ").trim().slice(0, 80);
+  return { ...cur, running: now >= 0, step: now >= 0 ? now + 1 : items.length, total: items.length, label: now >= 0 ? label(items[now]) : "", steps: items.map(label), updatedAt: list.updatedAt || cur.updatedAt };
 }
 
 function progressLocked(ctx: Ctx, o: Parameters<typeof progress>[1], file: string, cur: RunState): RunState & { stateFile: string } {

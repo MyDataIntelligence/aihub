@@ -15,6 +15,7 @@ import { defaultTargetFor } from "../team.js";
 import { howKind, renderCriteria } from "./criteria.js";
 import { langOf, readCriteria } from "./workitem.js";
 import { setFolderOf, storySetFolder } from "./state.js";
+import { addTodos, listText, namedList, nextLine } from "../todo.js";
 
 /**
  * Team prompts: one goal prompt per agent action, the same for every story, filled in with the story, its set and
@@ -175,6 +176,12 @@ export function fill(text: string, values: Record<string, string>): { text: stri
   return { text: out, filled: [...filled].map(([name, value]) => ({ name, value })), unknown: [...unknown] };
 }
 
+/** A text as one line of a step: no line breaks, no step separator, cut with an ellipsis. */
+const oneLine = (s: string, max: number) => {
+  const t = s.replace(/\s+/g, " ").replace(/ \| /g, " / ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+
 /** The values of the placeholders for one story: the work item, its criteria and tasks, its set on this PC, team.yaml. */
 export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Record<string, string>> {
   const item = await readItem(s, id, await me(s));
@@ -220,6 +227,12 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
     "story.project": s.project,
     criteria,
     "criteria.count": String(crit?.criteria.length ?? 0),
+    // one step of the run per criterion, checked the way the story says ("Hoe getest"): the plan of the run, on the to-do list
+    "criteria.steps": crit?.criteria.length
+      ? crit.criteria.map((c) => `- [ ] ${lang === "nl" ? "Bewijs criterium" : "Prove criterion"} ${c.n}: ${oneLine(c.text, 110)} | ${oneLine(c.how || (lang === "nl" ? "functionele test" : "functional test"), 70)}`).join("\n")
+      : lang === "nl"
+        ? `- [ ] Functionele test per criterium | \`aihub criteria status --id ${id}\`: elk een uitkomst`
+        : `- [ ] Functional test per criterion | \`aihub criteria status --id ${id}\`: each an outcome`,
     "criteria.kinds": [...new Set((crit?.criteria ?? []).map((c) => howKind(c.how)).filter(Boolean))].join(", ") || none,
     tasks: item.tasks.length ? item.tasks.map((t) => `#${t.id} ${t.title}${t.done ? (lang === "nl" ? " (klaar)" : " (done)") : ""}`).join(", ") : none,
     branch,
@@ -308,4 +321,28 @@ export function resetPrompt(s: Stories, id: number, action: Action): { reset: bo
   const had = existsSync(f);
   rmSync(f, { force: true });
   return { reset: had };
+}
+
+/** A step of a run in its prompt: `- [ ] <step> | <how it is checked>` (the check is optional). */
+const STEP = /^- \[ \] (.+?)(?:\s+\|\s+(.+))?$/;
+
+/**
+ * The steps of a run are points on the story's to-do list: the `- [ ]` lines of the rendered prompt go onto that list (each
+ * once, however often the prompt is rendered) and the agent reads the list with its next step in their place. So the user sees
+ * where the run is, a message halfway is one more point, and a new chat goes on where the list is. A subagent only reads the
+ * prompt: the list is the main agent's, its step lines stay as they are.
+ */
+export function withStepsOnTodo(ctx: Ctx, id: number, text: string): string {
+  const lines = text.split("\n");
+  const steps = lines.map((l, i) => ({ i, m: STEP.exec(l) })).filter((x) => x.m);
+  if (!steps.length) return text;
+  let shown: string;
+  try {
+    const c = addTodos(ctx, namedList(ctx.env, { id: String(id) })!, { texts: steps.map((x) => x.m![1]), checks: steps.map((x) => x.m![2] ?? ""), steps: true });
+    shown = `${listText(c.list)}\n${nextLine(c.list)}`;
+  } catch {
+    return text;
+  }
+  const at = new Set(steps.map((x) => x.i));
+  return lines.flatMap((l, i) => (i === steps[0].i ? [shown] : at.has(i) ? [] : [l])).join("\n");
 }

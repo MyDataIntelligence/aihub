@@ -11,7 +11,8 @@ import { BrowseError, errorJson } from "../lib/browse/core.js";
 
 export const PROMPT_USAGE = `usage: aihub prompt render <action> --id N [--json] | list [--json] | save <action> --id N --text-file f | reset <action> --id N
   actions: story-start, story-run, story-criteria, story-refine, story-test-fabric, story-tests, story-pr, story-pr-review, story-fix-pipeline, story-explain, bug-reproduce, bug-run
-  the team prompt (.agents/skills/_shared/prompts/<action>.md) wins over the default; placeholders come from the story, its set and team.yaml`;
+  the team prompt (.agents/skills/_shared/prompts/<action>.md) wins over the default; placeholders come from the story, its set and team.yaml
+  render without --json: the steps of the prompt (its "- [ ] <step> | <check>" lines) go onto the story's to-do list, once, and the list is printed in their place`;
 
 export const CRITERIA_USAGE = `usage: aihub criteria show|status --id N [--json] | record --id N --criterion K --result pass|fail|notrun [--evidence <link>] [--reason <text>]
        aihub criteria proposal-file --id N | proposal --id N [--json] | apply --id N --rev R --take 1,2,3
@@ -81,7 +82,8 @@ export async function runPrompt(argv: string[], ctx: Ctx): Promise<void> {
     if (sub === "reset") return { data: { action, id, ...pr.resetPrompt(s, id, action) }, text: `prompt ${action} for ${id} back to the team version` };
     const given = Object.fromEntries(String(v.option ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.includes("=") ? x.split("=", 2) : [x, "true"])));
     const r = await pr.renderPrompt(ctx, s, action, id, given);
-    return { data: r, text: r.text };
+    // the bar's preview (--json) changes nothing; the agent's own render puts the steps of the run on the story's to-do list
+    return { data: r, text: json ? r.text : pr.withStepsOnTodo(ctx, id, r.text) };
   });
 }
 

@@ -145,10 +145,10 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 ### story-start -> story, /start
 | Rule | Place |
 |---|---|
-| Triggers: "start story 123", "begin met story 123", "pak story 123 op", "werk aan 123", "/start", "maak een branch voor de story" | desc:story, /start |
+| Triggers: "start story 123", "begin met story 123", "/start", "maak een branch voor de story" | desc:story, /start |
 | "Start" is only branch, link, state; not implement | story, /start |
 | `aihub story start --id 123`; `--repos a,b`; `--base` only when named | story, /start |
-| Report branch, base and state in one line, then "Bouwen is een aparte vraag: zeg 'bouw story 123'." and STOP: no reading, implementing, committing or PR in the same turn | story, /start |
+| Report branch, base and state in one line, then "Bouwen: zeg 'pak story 123 op'." and STOP: no reading, implementing, committing or PR in the same turn | story, /start |
 | No team.yaml or templates yourself; link an existing branch: `aihub story link --id 123` | story |
 | What the CLI fills (branch pattern, base, push, link, state from team.yaml or the process, wrong state fails first, existing branch reused) | story/details |
 | Fails: error in one line; `aihub doctor`; a dirty checkout is not switched | story/details |
@@ -165,7 +165,7 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 ### story-run -> story
 | Rule | Place |
 |---|---|
-| Triggers: "run story 123", "pak story 123 helemaal op", "maak het af tot een groene PR", "story-run" | desc:story |
+| Triggers: "pak story 123 op", "pak story 123 helemaal op", "werk aan 123", "run story 123", "maak het af tot een groene PR", "story-run" | desc:story |
 | Ask nothing except a genuinely ambiguous choice | story |
 | Resuming: `aihub status`; only the id: `aihub story recall --id N` | story |
 | `aihub prompt render story-run --id 123` first, then the chain: start (several repos, each 3+ min: `orchestrate`), code with guidelines, changed tests only, `aihub commit ... --push`, criteria record, `pr create`, `aihub wait --pr <n>` (exit 6: again), red: pipeline, same error three rounds: one other approach then blocked, threads: review, green: report; never complete the PR | story (short), story/run |
