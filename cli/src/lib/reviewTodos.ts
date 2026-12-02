@@ -1,6 +1,8 @@
 import type { AdoClient } from "./ado.js";
 import { getThreads } from "./comments.js";
 import type { Ctx } from "./context.js";
+import { changeSonarStore, readSonarStore, rememberSonar, sonarOf, sonarSettings, type SonarFinding } from "./sonar.js";
+import { loadTeamNear } from "./team.js";
 import { change, listFor, readList, TEXT_MAX, type TodoItem, type TodoList } from "./todo.js";
 
 /**
@@ -8,7 +10,9 @@ import { change, listFor, readList, TEXT_MAX, type TodoItem, type TodoList } fro
  * the file and the line, on the chat's to-do list (lib/todo.ts). `aihub status`, `aihub pr update` and `aihub wait --pr` take
  * the threads along (status and wait read them anyway; pr update reads them once); `aihub comments reply` closes the point of a
  * resolved thread and lets the point of an answered question wait for the reviewer. A new reply on such a thread opens it again.
- * No git process; a file is written only when something changed.
+ * No git process; a file is written only when something changed. A SonarCloud/SonarQube comment (lib/sonar.ts) is a point
+ * too, marked "sonar <rule>"; its Quality Gate summary is no point, only named. aihub remembers the Sonar rules per
+ * repository (for the guidelines) and the rules the user declined (a later finding of that rule: wontFix with that reason).
  */
 
 export interface ReviewThread {
@@ -27,10 +31,12 @@ const cut = (s: string, n: number) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
-/** The point: which thread, where, and every comment in it word for word. */
-export function reviewText(pr: number, t: ReviewThread, repo?: string): string {
-  const words = t.comments.map((c) => `${c.author}: ${c.text}`).join("\n");
-  return `review PR !${pr}${repo ? ` (${repo})` : ""} thread ${t.threadId} ${where(t)}: ${words}`.slice(0, TEXT_MAX);
+/** The point: which thread, where, and every comment in it word for word (a Sonar finding: rule, severity, message, link). */
+export function reviewText(pr: number, t: ReviewThread, repo?: string, sonar?: SonarFinding): string {
+  const words = sonar
+    ? [`${sonar.rule ?? "?"}${sonar.severity ? ` ${sonar.severity}` : ""}: ${sonar.message}${sonar.link ? ` (${sonar.link})` : ""}`, ...t.comments.slice(1).map((c) => `${c.author}: ${c.text}`)].join("\n")
+    : t.comments.map((c) => `${c.author}: ${c.text}`).join("\n");
+  return `${sonar ? "sonar" : "review"} PR !${pr}${repo ? ` (${repo})` : ""} thread ${t.threadId} ${where(t)}: ${words}`.slice(0, TEXT_MAX);
 }
 
 export interface ReviewSync {
@@ -38,6 +44,12 @@ export interface ReviewSync {
   added: number[];
   reopened: number[];
   closed: number[];
+  /** the points that are Sonar findings (added or reopened) */
+  sonar?: number[];
+  /** Sonar points of a rule the user (or team.yaml sonar.wontFix) declined before, with the reason */
+  declined?: { n: number; thread: number; rule: string; reason: string }[];
+  /** the Quality Gate of the Sonar summary comment */
+  gate?: string;
 }
 
 const pointOf = (pr: number, repo?: string) => (i: TodoItem) => i.review?.pr === pr && (i.review.repo ?? "") === (repo ?? "");
@@ -51,16 +63,49 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
   const mine = pointOf(pr, repo);
   // nothing open and no point of this PR: no lock, no write
   if (!threads.some(isOpenThread) && !readList(ref).items.some(mine)) return out;
+  // Sonar: which threads are the bot's (by its name or by the comment's form); no file read without threads
+  const settings = threads.length ? sonarSettings(loadTeamNear(ctx.cwd)) : undefined;
+  const sonar = new Map<number, SonarFinding>();
+  for (const t of threads) {
+    const f = settings && sonarOf(t, settings);
+    if (f) sonar.set(t.threadId, f);
+  }
+  const gate = [...sonar.values()].find((f) => f.kind === "gate");
+  if (gate) out.gate = gate.gate;
+  const declined: Record<string, string> = sonar.size ? { ...readSonarStore(ctx.cwd, ctx.env).declined, ...settings!.wontFix } : {};
+  if (!repo && sonar.size) {
+    try {
+      changeSonarStore(ctx.cwd, ctx.env, (s) => rememberSonar(s, pr, threads.filter((t) => sonar.has(t.threadId)).map((t) => ({ threadId: t.threadId, file: t.file, finding: sonar.get(t.threadId)! }))));
+    } catch {
+      /* the memory of rules is a convenience */
+    }
+  }
+  const noteSonar = (n: number, t: ReviewThread) => {
+    const f = sonar.get(t.threadId);
+    if (!f) return;
+    (out.sonar ??= []).push(n);
+    if (f.rule && declined[f.rule] !== undefined) (out.declined ??= []).push({ n, thread: t.threadId, rule: f.rule, reason: declined[f.rule] });
+  };
   change(ctx, ref, (l, c, now) => {
     for (const t of threads) {
       const open = isOpenThread(t);
       const item = l.items.find((i) => mine(i) && i.review!.thread === t.threadId);
+      const finding = sonar.get(t.threadId);
+      // the Quality Gate summary is a status, not something to fix
+      if (finding?.kind === "gate") continue;
       if (!item) {
         if (!open || !t.comments.length) continue;
-        const added: TodoItem = { n: l.next++, text: reviewText(pr, t, repo), state: "open", review: { pr, thread: t.threadId, seen: t.comments.length, ...(repo ? { repo } : {}) }, addedAt: now };
+        const added: TodoItem = {
+          n: l.next++,
+          text: reviewText(pr, t, repo, finding),
+          state: "open",
+          review: { pr, thread: t.threadId, seen: t.comments.length, ...(repo ? { repo } : {}), ...(finding ? { sonar: finding.rule ?? "?" } : {}) },
+          addedAt: now,
+        };
         l.items.push(added);
         c.touched.push(added.n);
         out.added.push(added.n);
+        noteSonar(added.n, t);
         continue;
       }
       const fresh = t.comments.slice(item.review!.seen);
@@ -80,6 +125,7 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
         delete item.closedAt;
         c.touched.push(item.n);
         out.reopened.push(item.n);
+        noteSonar(item.n, t);
       }
     }
   });
@@ -89,10 +135,23 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
 /** What the agent does with the points, in one line; empty when nothing changed. */
 export function reviewLine(s: ReviewSync): string {
   const parts: string[] = [];
-  if (s.added.length || s.reopened.length) {
-    const ns = [...s.added, ...s.reopened].join(", ");
+  const isSonar = new Set(s.sonar ?? []);
+  if (isSonar.size) {
+    const no = new Set((s.declined ?? []).map((d) => d.n));
+    const todo = [...isSonar].filter((n) => !no.has(n));
+    if (todo.length)
+      parts.push(
+        `sonar: ${todo.length} Sonar finding(s) of PR !${s.pr} are to-do point(s) ${todo.join(", ")}. Without asking: a small fix on this branch, aihub commit --type fix --subject "<what>" --push, then reply and resolve: aihub comments reply --pr ${s.pr} --reply "<thread>:fixed:fixed in <sha>: <what changed>". A false positive: do not close it; tell the user in one line why and let them decide (only on their word: --reply "<thread>:wontFix:<reason>").`,
+      );
+    for (const d of s.declined ?? []) parts.push(`sonar: point ${d.n} (${d.rule}): the user declined this rule before${d.reason ? ` (${d.reason})` : ""}: aihub comments reply --pr ${s.pr} --reply "${d.thread}:wontFix:${d.reason || "<reason>"}"`);
+  }
+  if (s.gate) parts.push(`sonar: Quality Gate ${s.gate} on PR !${s.pr}`);
+  const added = s.added.filter((n) => !isSonar.has(n));
+  const people = [...added, ...s.reopened.filter((n) => !isSonar.has(n))];
+  if (people.length) {
+    const ns = people.join(", ");
     parts.push(
-      `review: ${s.added.length ? `${s.added.length} open thread(s) of PR !${s.pr} are to-do point(s)` : `new reply on PR !${s.pr}`} ${ns} (the reviewer's words; aihub todo list). Work them down without asking: fix and commit, then reply with what changed and the commit and resolve: aihub comments reply --pr ${s.pr} --reply "<thread>:fixed:<what changed> (commit <sha>)". A question or disagreement: answer and leave it open (--reply "<thread>::<answer>"), or ask the user in one line. Take the reviewer's choice unless it clashes with the story or an earlier choice of the user.`,
+      `review: ${added.length ? `${added.length} open thread(s) of PR !${s.pr} are to-do point(s)` : `new reply on PR !${s.pr}`} ${ns} (the reviewer's words; aihub todo list). Work them down without asking: fix and commit, then reply with what changed and the commit and resolve: aihub comments reply --pr ${s.pr} --reply "<thread>:fixed:<what changed> (commit <sha>)". A question or disagreement: answer and leave it open (--reply "<thread>::<answer>"), or ask the user in one line. Take the reviewer's choice unless it clashes with the story or an earlier choice of the user.`,
     );
   }
   if (s.closed.length) parts.push(`review: thread(s) resolved on PR !${s.pr}: point(s) ${s.closed.join(", ")} done`);
@@ -115,12 +174,16 @@ export function markReplied(ctx: Ctx, pr: number, replies: { threadId: number; t
     const ref = listFor(ctx);
     const mine = pointOf(pr, repo);
     if (!readList(ref).items.some((i) => mine(i) && replies.some((r) => r.threadId === i.review!.thread))) return;
+    const declined: [string, string][] = [];
     change(ctx, ref, (l, c, now) => {
       for (const r of replies) {
         const item = l.items.find((i) => mine(i) && i.review!.thread === r.threadId);
         if (!item) continue;
         // the agent's own reply is no new reply of the reviewer
         if (r.text) item.review = { ...item.review!, seen: item.review!.seen + 1 };
+        // the user declined a Sonar rule: the next finding of that rule gets the same answer
+        const rule = item.review!.sonar;
+        if (r.status === "wontFix" && rule && rule !== "?" && !repo) declined.push([rule, r.text ?? ""]);
         if (r.status && r.status !== "active") Object.assign(item, { state: "done", note: cut(`${r.status}${r.text ? `: ${r.text}` : ""}`, 300), closedAt: item.closedAt ?? now });
         else if (r.text) {
           Object.assign(item, { state: "waiting", note: cut(`answered, waits for the reviewer: ${r.text}`, 300) });
@@ -129,6 +192,7 @@ export function markReplied(ctx: Ctx, pr: number, replies: { threadId: number; t
         c.touched.push(item.n);
       }
     });
+    if (declined.length) changeSonarStore(ctx.cwd, ctx.env, (s) => (declined.forEach(([rule, why]) => (s.declined[rule] = why)), true));
   } catch {
     /* the list is a convenience; the reply itself is posted */
   }

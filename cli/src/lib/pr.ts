@@ -25,7 +25,7 @@ import { CONTEXT_RE, notesText, readNotes, unwovenNotes, weaveNotes, type Note }
 import { loadTeam, readUtf8 } from "./team.js";
 import { prTitle } from "./prTitle.js";
 import { checkActionSections } from "./prActions.js";
-import { checkNoise, isNoisyLine, noisyLines, shellSafeText } from "./prNoise.js";
+import { checkNoise, FROM_COMMITS_MARK, isNoisyLine, noisyLines, shellSafeText } from "./prNoise.js";
 import { notRunLine, pendingFunctionalTest, pendingHint } from "./prPendingTest.js";
 import { devOnlyUserActions } from "./prUserActions.js";
 import { describePr } from "./prDescription.js";
@@ -56,12 +56,17 @@ export function parsePrRef(ref: string): number {
   return Number(m[1]);
 }
 
-/** The Changes section when the agent wrote none: one line per commit and the size of the diff. */
+/** The Changes section when the agent wrote none: the commit subjects in plain words (no `type(scope):`, no hash), marked as aihub's own. */
 export function changesText(commits: { sha: string; subject: string }[], diff?: string): string | undefined {
   if (!commits.length) return undefined;
-  return `${commitList(commits)}${diff ? `
+  const plain = [...new Set(commits.map((c) => plainSubject(c.subject)).filter(Boolean))].map((s) => `- ${s}`).join("\n");
+  return `${FROM_COMMITS_MARK}\n${plain}${diff ? `\n\n${diff}` : ""}`;
+}
 
-${diff}` : ""}`;
+/** "feat(pr): Shorter text (#12)" -> "Shorter text": the subject without the conventional-commit prefix and trailing PR refs. */
+export function plainSubject(subject: string): string {
+  const s = subject.replace(/^\w+(?:\([^)]*\))?!?:\s*/, "").replace(/(?:\s*\(#\d+\))+\s*$/, "").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : "";
 }
 
 export function commitList(commits: { sha: string; subject: string }[]): string {

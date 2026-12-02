@@ -14,7 +14,7 @@ Measured (situation measurements, opencode 2.0):
 
 Besides that the parts need no output of each other, share no key (the same repository, pull request, work item or Fabric workspace), and the contract is fixed or the part only reads. No other threshold: the table decides.
 
-Measured: a subagent takes about 100 s to start (it loads its skills) and a small story over 3 repositories was slower with subagents (189 s against 165 s) at about 3 times the tokens. Small changes over several repositories: one agent, tool calls side by side. The rule is met when it is never slower than one agent. A quick fix (1 repository, 3 files or fewer, the cause known or in one log) never gets a subagent: search and check in one message (log, file, test; then `aihub test changed --run` and `aihub guidelines check` side by side), one approval for `aihub commit --push`.
+Measured: a subagent takes about 100 s to start (it loads its skills) and a small story over 3 repositories was slower with subagents (189 s against 165 s) at about 3 times the tokens. Small changes over several repositories: one agent, tool calls side by side. The rule is met when it is never slower than one agent. A quick fix (1 repository, 3 files or fewer, the cause known or in one log) never gets a subagent: search and check in one message (log, file, test; then `aihub test changed --run`), one approval for `aihub commit --push` (it checks the guidelines).
 
 ## Decide at the start, again on the way, and as the user says
 - At the start of every task one line, in the chat and on the board: `approach: alone | N subagents, because <independent parts, estimated minutes per part, long waits for tests, Fabric or pipelines>`.

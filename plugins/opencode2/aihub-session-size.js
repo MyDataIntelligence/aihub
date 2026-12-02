@@ -18,6 +18,9 @@
 // - <config home>/sessions/said-<session>.json: the user's own corrections and prohibitions in this chat ("geen unit tests"),
 //   verbatim. A summary (compaction) tends to soften them, so after each compaction they go back into the chat word for word,
 //   and `aihub handoff --new-chat` puts them in the handoff.
+// - <config home>/prefs.json: the same corrections across chats (cli/src/lib/prefs.ts). Said in a second chat, a correction
+//   becomes a proposal for one of the user's own rules; the CLI says it once (`aihub prefs accept <n>`). Written only when a
+//   message holds a correction that is new for this chat.
 // - <config home>/sessions/asks-<session>.json: the last messages of the user in this chat, word for word (one write per
 //   message of the user). `aihub todo add` reads them: a point gets the user's own words, and an earlier ask that is not on
 //   the list is named.
@@ -95,6 +98,57 @@ export function correctionsIn(text) {
     if (/\b(geen|nooit|never|don'?t|do not|no more|niet meer)\b/i.test(t) || /\bniet\b.*\b(toevoegen|aanpassen|wijzigen|bijwerken|meenemen|maken|veranderen|committen|pushen|verwijderen)\b/i.test(t)) out.push(t);
   }
   return out;
+}
+
+export const prefsFile = (env = process.env) => join(configHome(env), "prefs.json");
+const NEGATION = new Set(["geen", "niet", "nooit", "never", "no", "not", "dont", "don't", "zonder", "without"]);
+const FILLER = new Set(["aub", "alsjeblieft", "alstublieft", "please", "pls", "svp", "graag", "kun", "kan", "je", "jij", "u", "wil", "even", "maar", "nou", "toch", "ook", "dus", "de", "het", "een", "the", "a", "an", "do", "you", "can", "meer", "more", "wel", "always", "altijd", "just", "gewoon", "hier", "here", "voortaan", "from", "now", "on"]);
+/** The comparison key of a rule: the same as prefKey in cli/src/lib/prefs.ts (a test holds them equal). */
+export function prefKey(text) {
+  return String(text)
+    .toLowerCase()
+    .replace(/n't\b/g, " not")
+    .replace(/[^\p{L}\p{N}\s-]+/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w && !FILLER.has(w))
+    .map((w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
+    .join(" ");
+}
+const negative = (key) => key.split(" ").some((w) => NEGATION.has(w));
+function sameRule(a, b) {
+  if (a === b) return true;
+  if (negative(a) !== negative(b)) return false;
+  const x = new Set(a.split(" ").filter((w) => w && !NEGATION.has(w)));
+  const y = new Set(b.split(" ").filter((w) => w && !NEGATION.has(w)));
+  if (!x.size || !y.size) return false;
+  let n = 0;
+  for (const w of x) if (y.has(w)) n++;
+  return n / (x.size + y.size - n) >= 0.75;
+}
+
+/** Notes the corrections of one chat in prefs.json (cli/src/lib/prefs.ts notePrefs); a second chat makes a proposal. */
+export function notePrefs(lines, sessionID, folder, env = process.env, at = new Date().toISOString()) {
+  const file = prefsFile(env);
+  const p = read(file) || { schema: 1, nextId: 1, rules: [] };
+  if (!Array.isArray(p.rules)) return;
+  let changed = false;
+  for (const text of lines) {
+    const key = prefKey(text);
+    if (!key) continue;
+    let r = p.rules.find((x) => sameRule(x.key, key));
+    if (!r) {
+      r = { id: Number(p.nextId) || p.rules.length + 1, text, key, status: "seen", said: [] };
+      p.nextId = r.id + 1;
+      p.rules.push(r);
+      changed = true;
+    }
+    if (r.said.some((s) => s.session === sessionID)) continue;
+    r.said = [...r.said, { at, session: sessionID, folder }].slice(-5);
+    r.text = text;
+    if (r.status === "seen" && new Set(r.said.map((s) => s.session)).size >= 2) r.status = "proposed";
+    changed = true;
+  }
+  if (changed) write(file, p);
 }
 
 /** The said lines again after a summary: word for word, so the summary did not soften them. */
@@ -234,8 +288,10 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       if (found.length) {
         const f = saidFile(id, env);
         const said = (read(f) || { said: [] }).said;
-        for (const l of found) if (!said.includes(l)) said.push(l);
+        const fresh = found.filter((l) => !said.includes(l));
+        for (const l of fresh) said.push(l);
         write(f, { sessionID: id, said: said.slice(-SAID_MAX) });
+        if (fresh.length) notePrefs(fresh, id, resolve(String(hereOf(id))), env, new Date(now()).toISOString());
       }
       return;
     }

@@ -116,6 +116,8 @@ export const commands: Record<string, CommandFn> = {
   chats: lazy(() => import("./commands/chats.js")),
   todo: lazy(() => import("./commands/todo.js")),
   insights: lazy(() => import("./commands/insights.js")),
+  prefs: lazy(() => import("./commands/prefs.js")),
+  sonar: lazy(() => import("./commands/sonar.js")),
 };
 
 export const VERSION = cliVersion();
@@ -205,6 +207,15 @@ async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<v
   }
 }
 
+/** A correction the user gave in two chats: one line, once, to make it a standing rule (lib/prefs.ts). Never a failure. */
+async function preferenceNotice(ctx: Ctx): Promise<void> {
+  try {
+    for (const l of (await import("./lib/prefs.js")).prefsNotice(ctx.env, (ctx.now ?? Date.now)())) ctx.out(l);
+  } catch {
+    /* a convenience */
+  }
+}
+
 /** Returns the process exit code. */
 export async function main(argv: string[], ctx: Ctx, registry: Record<string, CommandFn> = commands): Promise<number> {
   // one answer per git read while the command runs (gitMemo.ts): the parts of a command asked git the same things again
@@ -282,6 +293,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     else await runWithAutopilot(name, args, run, fn);
     keep(true);
     if (!dryRun) await suggestNewChat(name, args, ctx);
+    if (!dryRun && name !== "prefs" && !args.includes("--json")) await preferenceNotice(ctx);
     if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "speed" && name !== "preflight" && name !== "chats") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {
@@ -295,6 +307,8 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
       ctx.err(`aihub: ${(await import("./lib/errors.js")).repeatedError(ctx.cwd, [name, args[0] && !args[0].startsWith("-") ? args[0] : ""].join(" ").trim(), msg, (ctx.now ?? Date.now)(), ctx.env.AIHUB_REPEAT_FILE)}`);
     }
     else ctx.err(`aihub: unexpected error: ${(e as Error).message}`);
+    // a failed command is a natural point too: the proposal does not wait for the next command that works
+    if (!dryRun && name !== "prefs" && !args.includes("--json")) await preferenceNotice(ctx);
     // 3: one team setting is unclear (MissingTeamSetting); the agent asks the user and runs the `aihub team set` it names
     return (e as { exitCode?: number }).exitCode ?? 1;
   } finally {

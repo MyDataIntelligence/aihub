@@ -5,8 +5,8 @@ import { AihubError } from "../lib/errors.js";
 import { addTodos, clearTodos, fullText, listFor, listText, nextLine, nextTodo, readList, setTodo, showTodos, summaryOf, type TodoChange, type TodoList } from "../lib/todo.js";
 
 export const TODO_USAGE =
-  'aihub todo add "<the user\'s own words for one thing>" ["<the next thing>" ...] [--check "<how you test it>"]... [--file <list.md>] [--first] [--instead <n>] [--job T1] | list [--all] [--json] | next | start <n> | done <n> [<n> ...] [--note "<result>"] | wait <n> --why "<what it waits for>" | drop <n> --why "<why>" | clear   [--id <story>|task-<slug> | --list <name>] [--json]\n' +
-  "    The to-do list of this chat: every thing the user asks is one point, in the user's own words and in the order asked. More than one thing in a message, or a big one: add them all first, show the list once, then work it down without asking. A message of the user while you work is added (never replaces a point; --instead <n> only when the user says \"instead of\"; --first when the user says \"first this\"). Every answer is the whole list and the next step. End a turn only when no point is open: done (with the result), wait (a run, the user's answer) or drop (the user said so).\n" +
+  'aihub todo add "<the user\'s own words for one thing>" ["<the next thing>" ...] [--check "<how you test it>"]... [--file <list.md>] [--first] [--instead <n>] [--job T1] [--paths <files it changes>] | list [--all] [--json] | next | start <n> [--paths <files it changes>] | done <n> [<n> ...] [--note "<result>"] | wait <n> --why "<what it waits for>" | drop <n> --why "<why>" | clear   [--id <story>|task-<slug> | --list <name>] [--json]\n' +
+  "    The to-do list of this chat: every thing the user asks is one point, in the user's own words and in the order asked. More than one thing in a message, or a big one: add them all first, show the list once, then work it down without asking. A message of the user while you work is added (never replaces a point; --instead <n> only when the user says \"instead of\"; --first when the user says \"first this\"). Every answer is the whole list and the next step. End a turn only when no point is open: done (with the result), wait (a run, the user's answer) or drop (the user said so). --paths on add or start: the guidelines for those files come with the answer (once per task; aihub commit checks them after).\n" +
   "    The list belongs to the story (or free task) of this folder, else to the folder; it survives a summary and a new chat (aihub resume shows it) and is kept in the aihub config folder, never in a work folder. No git process, no network. A subagent's part: add the point with --job <its job>; the subagent itself writes its job (aihub jobs), not this list.";
 
 /** `--file`: the list lines of a file ("- …", "1. …", "- [ ] …"), else its non-empty lines: one point each. */
@@ -40,7 +40,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     rest,
     {
       id: { type: "string" }, list: { type: "string" }, check: { type: "string", multiple: true }, file: { type: "string" }, first: { type: "boolean" }, instead: { type: "string" },
-      job: { type: "string" }, note: { type: "string" }, why: { type: "string" }, all: { type: "boolean" }, json: { type: "boolean" },
+      job: { type: "string" }, note: { type: "string" }, why: { type: "string" }, all: { type: "boolean" }, json: { type: "boolean" }, paths: { type: "string", multiple: true },
     },
     true,
   );
@@ -50,7 +50,20 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (v.json) return void ctx.out(JSON.stringify({ list: l.key, label: l.label, rev: l.rev, ...summaryOf(l), items: l.items, ...extra }));
     ctx.out([...lines, v.all ? fullText(l) : listText(l), nextLine(l)].join("\n"));
   };
-  const said = (c: TodoChange, lines: string[] = []) => answer(c.list, [...c.notes.map((n) => `note: ${n}`), ...lines], { touched: c.touched, changed: c.changed });
+  // --paths: the files this point will change; their guidelines come with the answer, so no separate guidelines show
+  const planned = (v.paths ?? []).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
+  const rules = async (): Promise<string[]> => {
+    if (!planned.length || (sub !== "add" && sub !== "start")) return [];
+    try {
+      return [(await import("../lib/guidelines.js")).guidelinesShow(ctx, { paths: planned })];
+    } catch (e) {
+      return [`guidelines: ${(e as Error).message}`];
+    }
+  };
+  const said = async (c: TodoChange, lines: string[] = []) => {
+    const g = await rules();
+    return answer(c.list, [...c.notes.map((n) => `note: ${n}`), ...lines, ...g], { touched: c.touched, changed: c.changed, ...(g.length ? { guidelines: g.join("\n") } : {}) });
+  };
 
   if (sub === "list") return said(showTodos(ctx, ref));
   if (sub === "add") {

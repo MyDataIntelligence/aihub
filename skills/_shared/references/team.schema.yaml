@@ -249,6 +249,14 @@ knownErrors:                       # optional: errors of the team's WORK (failed
   wikiName: <wiki>                 # name of that wiki (optional; default: the only project wiki of that project)
   wikiPage: /Fabric FAQ            # an EXISTING wiki page that `aihub errors publish --wiki` overwrites with the FAQ, only when the user asks; aihub never creates it (optional)
 
+sonar:                             # optional: SonarCloud/SonarQube comments in pull requests become to-do points (aihub status, pr update, wait --pr; aihub sonar)
+  bots: [SonarCloud]               # list, display names of the bot in PR threads; a comment in Sonar's own form is recognised anyway (optional; default SonarCloud, SonarQube, SonarQube Cloud, SonarCloud Service)
+  host: https://sonarcloud.io      # SonarCloud or your SonarQube server, for `aihub sonar issues` with AIHUB_SONAR_TOKEN (optional; default https://sonarcloud.io)
+  projectKey: <project key>        # Sonar project key of this repository (optional; default: read from the link in the bot's comments)
+  wontFix:                         #   rules the team never fixes, with the reason; a finding of one gets wontFix with that reason, and it is no guideline (optional)
+    <rule id>: "SQL fragments stay literal"   # a rule id such as python:S1192, and the reason (optional)
+  rules: ["python:S3776"]          # list, Sonar rules always in `aihub guidelines show`, beside the ones learned from earlier PRs (optional)
+
 commits:                           # optional: used by `aihub commit`
   format: "{type}({scope}): {subject} (AB#{storyId})"   # placeholders {type} {scope} {subject} {storyId}; (scope) and the AB# part vanish when unknown
   types: [feat, fix, docs, test, chore, refactor]       # allowed --type values
