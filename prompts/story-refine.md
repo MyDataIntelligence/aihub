@@ -18,5 +18,7 @@ Verfijn {{story.type}} #{{story.id}} {{story.title}}. Schrijf niets naar Azure D
    story-browser, of hier door de delen te noemen; dan voer je uit
    `aihub stories refine-apply --id {{story.id}} --rev {{story.rev}} --parts <description,criteria,tasks,...>`.
 
+Wil de gebruiker het per regel beoordelen (Refine-pagina, of een bericht "Refine story {{story.id}}: ..."): `aihub refine ask --id {{story.id}}` zegt de vorm, daarna `aihub refine write --id {{story.id}} --file <bestand>`; geen voorstelbestand.
+
 ## Grenzen
 {{limits}}
