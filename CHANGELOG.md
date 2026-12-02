@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.19
+
+- `aihub refine context --id <story>`: one read-only context package for a refinement: the feature (and epic) with its criteria, the sister stories, the branches and pull requests of the story and its sisters, how completed pull requests under the feature were done and tested, the likely repositories with their pipelines, files an open sister PR is changing and wiki pages that name the feature; at most 7000 characters by default, `--expand` for the rest; no git process, nothing written (#783).
+
 ## 2.0.18
 
 - `aihub refine`: a story's refinement as a review (write, per-line approve/reject/comment, send to the chat that wrote it, approve), kept on this PC only and tied to one opencode chat; a closed or gone chat is never replaced by itself (the answer names the choices). The refine prompt names it (#777).
