@@ -209,6 +209,17 @@ async function storyThings(ctx: Ctx, ref: string): Promise<Thing[]> {
 
 /** Follows one thing until its outcome, --max, or (with several things and --first) another answer. */
 async function waitOne(ctx: Ctx, t: Thing, o: { maxMs: number; intervalMs: number; until: "done" | "comment" | "vote"; stop?: () => boolean }): Promise<Result> {
+  const r = await waitOnce(ctx, t, o);
+  if (t.kind !== "pr" || r.reason === "timeout" || r.reason === "stopped" || r.reason === "error") return r;
+  // an outcome on a pull request: its new review threads become to-do points (one read of the threads)
+  const { repoClient } = await import("../lib/context.js");
+  let client: AdoClient = repoClient(ctx).client;
+  if (t.repo) client = (await import("../lib/crossRepo.js")).clientForRepo(ctx, client.remote, t.repo);
+  const review = await (await import("../lib/reviewTodos.js")).reviewTodosFor(ctx, client, t.pr, t.repo);
+  return review ? { ...r, message: `${r.message}\n${review}` } : r;
+}
+
+async function waitOnce(ctx: Ctx, t: Thing, o: { maxMs: number; intervalMs: number; until: "done" | "comment" | "vote"; stop?: () => boolean }): Promise<Result> {
   const watch = await import("../lib/watch.js");
   // a job on a board first: a file on this PC, no repository needed
   if (t.kind === "job") {
