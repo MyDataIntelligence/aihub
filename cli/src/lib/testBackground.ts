@@ -85,10 +85,14 @@ const alive = (pid: number | undefined): boolean => {
 /** Still running: the state says so and its process lives (a run whose process died has no outcome). */
 export const isRunning = (r: BackgroundRun | undefined): boolean => !!r && r.state === "running" && (r.pid === undefined || alive(r.pid));
 
-/** How long these commands will take: the last run of the same command in this repository (any branch), else the last run at all. */
+/**
+ * How long these commands take with one worker: the last run of the same command in this repository (any branch), else the
+ * last run at all; a parallel run counts its time times its workers (so the next run is parallel again, not 10 times slower).
+ */
 export function expectedMs(root: string, commands: string[]): number {
   const newestFirst = allLocalRuns(root).sort((a, b) => b.at.localeCompare(a.at));
-  return commands.reduce((sum, c) => sum + ((newestFirst.find((r) => r.command === c) ?? newestFirst[0])?.durationMs ?? 0), 0);
+  const oneWorker = (r: LocalRun | undefined) => (r ? r.durationMs * (r.workers ?? 1) : 0);
+  return commands.reduce((sum, c) => sum + oneWorker(newestFirst.find((r) => r.command === c) ?? newestFirst[0]), 0);
 }
 
 /** How busy the cores are right now (0..1), measured over a short moment. */
@@ -211,7 +215,7 @@ export function startBackground(ctx: Ctx, r: Omit<BackgroundRun, "schema" | "sta
     closeSync(fd);
   }
   const where = run.board && run.job ? `; job ${run.job} on the board ${run.board.label}` : "";
-  return `${note} (the last run here took that long)${where}. The outcome: aihub wait --tests (or aihub test status). Work on meanwhile; do not start them again.`;
+  return `${note} (from the last run here)${where}. The outcome: aihub wait --tests (or aihub test status). Work on meanwhile; do not start them again.`;
 }
 
 /** `aihub test background-run --state <file>`: the detached process. Runs the commands, records each run, writes the outcome. */
@@ -235,7 +239,7 @@ export function runBackground(ctx: Ctx, stateFile: string): void {
       closeSync(fd);
     }
     const output = readFileSync(r.log, "utf8").slice(from);
-    const run: LocalRun = { command: r.commands[i], exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head: r.head, branch: r.branch, files: r.files, ...(r.criterion ? { criterion: r.criterion } : {}), ...(r.tree ? { tree: r.tree } : {}) };
+    const run: LocalRun = { command: r.commands[i], exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head: r.head, branch: r.branch, files: r.files, ...(r.criterion ? { criterion: r.criterion } : {}), ...(r.tree ? { tree: r.tree } : {}), ...(r.workers ? { workers: r.workers } : {}) };
     runs.push(run);
     if (r.branch) recordLocalRun(r.root, run);
     exit = code;
@@ -252,13 +256,14 @@ export function runBackground(ctx: Ctx, stateFile: string): void {
 /** The failing tests (pytest, vitest, jest) and the end of the first stack trace: what the agent needs, not the whole output. */
 export function failureSummary(output: string): { failing: string[]; trace: string[] } {
   const lines = output.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/);
-  const failing = [
+  const failing: string[] = [
     ...new Set(
       lines
         .map((l) => /^(?:FAILED|ERROR) (\S+)/.exec(l)?.[1] ?? /^\s*(?:FAIL|×|✗)\s+(\S.*?)\s*$/.exec(l)?.[1] ?? /^\s*●\s+(\S.*?)\s*$/.exec(l)?.[1])
         .filter((x): x is string => !!x && !/^Test suite failed/i.test(x)),
     ),
-  ].slice(0, 20);
+  ];
+  if (failing.length > 20) failing.splice(20, failing.length, `(+${failing.length - 20} more in the whole output)`);
   // pytest: the block under the first "____ test_x ____" header; vitest/jest: the block under the first FAIL/● line
   let start = lines.findIndex((l) => /^_{3,} .+ _{3,}$/.test(l));
   let end = start >= 0 ? lines.findIndex((l, i) => i > start && (/^_{3,} .+ _{3,}$/.test(l) || /^={3,} /.test(l))) : -1;

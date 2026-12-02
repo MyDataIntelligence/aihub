@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { boardFor, readJobs } from "../src/lib/jobs.js";
 import { recordLocalRun } from "../src/lib/localTests.js";
-import { backgroundFile, parallelPlan, readBackground, runBackground } from "../src/lib/testBackground.js";
+import { backgroundFile, expectedMs, parallelPlan, readBackground, runBackground } from "../src/lib/testBackground.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
 const CMD = "node suite.js tests/unit/test_orders.py";
@@ -111,6 +111,12 @@ describe("parallel workers", () => {
     expect(parallelPlan(dir, [cmd], 200_000, busyMachine(0.6)).workers).toBe(2);
     expect(parallelPlan(dir, [cmd], 5_000, busyMachine(0)).run).toEqual([cmd]); // a short run gains nothing
     expect(parallelPlan(dir, ["python -m pytest -n 2 tests/a.py"], 200_000, busyMachine(0)).run).toEqual(["python -m pytest -n 2 tests/a.py"]);
+  });
+
+  it("a parallel run counts its time times its workers: the next run is parallel again, not ten times slower", () => {
+    const { dir } = makeRepo();
+    recordLocalRun(dir, { command: "python -m pytest tests/a.py", exit: 0, durationMs: 12_000, workers: 11, at: "2026-12-01T10:00:00.000Z", head: "0000000", branch: "feature/1-a", files: [] });
+    expect(expectedMs(dir, ["python -m pytest tests/a.py"])).toBe(132_000);
   });
 
   it("vitest and jest with their own workers", () => {

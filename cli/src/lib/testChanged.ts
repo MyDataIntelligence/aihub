@@ -400,8 +400,9 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     return lines.join("\n");
   }
   // how long this takes here (the last run of this repository): a long run goes to the background, and runs parallel where it can
-  const expected = o.run && runnable.length ? expectedMs(root, runnable) : 0;
-  const parallel = o.run && runnable.length ? parallelPlan(root, runnable, expected) : { run: runnable };
+  const oneWorker = o.run && runnable.length ? expectedMs(root, runnable) : 0;
+  const parallel = o.run && runnable.length ? parallelPlan(root, runnable, oneWorker) : { run: runnable };
+  const expected = parallel.workers ? Math.round(oneWorker / parallel.workers) : oneWorker;
   if (o.run && runnable.length) {
     // each outcome is kept on this PC (lib/localTests.ts) for aihub itself (tests.wholeSuite once per commit); never in the PR
     const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
@@ -422,7 +423,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       const r = env ? runner(exec, root, env) : runner(exec, root);
       const code = typeof r === "number" ? r : r.code;
       const output = typeof r === "number" ? "" : r.output;
-      const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}) };
+      const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}), ...(parallel.workers ? { workers: parallel.workers } : {}) };
       runs.push(run);
       if (branch) recordLocalRun(root, run);
       if (code !== 0) {

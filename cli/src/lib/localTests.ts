@@ -27,6 +27,8 @@ export interface LocalRun {
   criterion?: number;
   /** the git tree of the work that was tested (committed and uncommitted): the same tree needs no second run */
   tree?: string;
+  /** the parallel workers it ran with (pytest -n, --maxWorkers): its time times this is the time of one worker */
+  workers?: number;
 }
 
 interface Store {
