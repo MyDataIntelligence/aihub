@@ -1,4 +1,5 @@
 import { spawnSync, withoutShell } from "./proc.js";
+import { activeRules, readPrefs } from "./prefs.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -644,11 +645,14 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   const root = repoRoot(cwd);
   const paths = [...new Set(o.paths.map((p) => toRepoPath(root, cwd, p)))];
   const r = collectGuidelines(root, paths);
-  if (o.json) return JSON.stringify(r);
-  const text = formatGuidelines(r);
+  // the user's own rules (aihub prefs, this PC, every repository): after the repository's, which win on a conflict
+  const personal = activeRules(readPrefs(ctx.env)).map((x) => x.text);
+  if (o.json) return JSON.stringify(personal.length ? { ...r, personal } : r);
+  const base = formatGuidelines(r);
+  const text = personal.length ? [base, "Your own rules (aihub prefs; this PC, every repository; the repository wins on a conflict):", ...personal.map((x) => `- ${x}`)].join("\n") : base;
   // per chat when the chat is known: a new chat in the same folder has not seen them yet
   if (shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""}\u0000show\u0000${[...paths].sort().join(",")}`, text, ctx.now?.() ?? Date.now(), !!o.full))
-    return `Same ${r.rules.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: aihub guidelines show --paths ${paths.join(",")} --full).`;
+    return `Same ${r.rules.length + personal.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: aihub guidelines show --paths ${paths.join(",")} --full).`;
   return text;
 }
 
