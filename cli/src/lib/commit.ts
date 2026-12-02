@@ -5,7 +5,7 @@ import { AihubError } from "./errors.js";
 import { currentBranch, git, originSha, repoRoot, workItemFromBranch } from "./git.js";
 import { gitAsync, gitRawAsync } from "./parallel.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
-import { ARTIFACT_EXCLUDES, excludeAihubFiles } from "./gitx.js";
+import { ARTIFACT_EXCLUDES, diffWithStatus, excludeAihubFiles } from "./gitx.js";
 import { isProtected, loadTeam } from "./team.js";
 
 export interface CommitOpts {
@@ -124,12 +124,14 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     excludeAihubFiles(root);
     git(root, ["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]);
   }
-  const staged = git(root, ["diff", "--cached", "--name-only"]).split("\n").filter(Boolean);
+  // the staged names and the lines the test check reads come from one diff (one git process instead of two)
+  const stagedDiff = diffWithStatus(root, ["--cached"]);
+  const staged = stagedDiff.files.map((f) => f.path).filter(Boolean);
   const pushHooks = o.push && !o.noVerify ? activeHooks(root, PUSH_HOOKS) : [];
   // a test switched off to get green: said before the commit (a fact; the commit goes on)
   if (staged.length) {
-    const { switchedOffIn, switchedOffNote } = await import("./testGuard.js");
-    const off = switchedOffNote(switchedOffIn(root, { staged: true }));
+    const { switchedOffInDiff, switchedOffNote } = await import("./testGuard.js");
+    const off = switchedOffNote(switchedOffInDiff(stagedDiff));
     if (off) ctx.out(off);
   }
 
@@ -189,7 +191,8 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   // The repository's hooks may run a long test suite: say so before, and how long it took after, instead of leaving a silent wait.
   const hooks = o.noVerify ? [] : activeHooks(root, COMMIT_HOOKS);
   if (hooks.length && !o.json) ctx.out(`git hooks running: ${hooks.join(", ")} (this repository's own hooks; if they run the full test suite it can take minutes)`);
-  const commitArgs = ["commit", "-q", ...(o.noVerify ? ["--no-verify"] : []), "-m", message];
+  // not -q: git's own summary line "[<branch> <short sha>] <subject>" names the commit, so no rev-parse --short afterwards
+  const commitArgs = ["commit", ...(o.noVerify ? ["--no-verify"] : []), "-m", message];
   const t0 = Date.now();
   let r = await gitRawAsync(root, commitArgs, env);
   let secondTry = 0;
@@ -223,7 +226,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     }
   }
   const commitMs = Date.now() - t0;
-  const sha = git(root, ["rev-parse", "--short", "HEAD"]);
+  const sha = /^\[[^\]\n]*? ([0-9a-f]{4,64})\] /m.exec(r.stdout)?.[1] ?? git(root, ["rev-parse", "--short", "HEAD"]);
   let pushed = false;
   let pushMs = 0;
   if (o.push) {

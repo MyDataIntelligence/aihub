@@ -6,7 +6,7 @@ import { repoRoot } from "./git.js";
 import { tryGit } from "./gitx.js";
 import { chooseClone, samePath, usedAt } from "./cloneChoice.js";
 import { configHome } from "./notifyPolicy.js";
-import { loadTeam, type TeamConfig } from "./team.js";
+import { loadTeam, newCloneOptions, type TeamConfig } from "./team.js";
 import { isCloneDir, mainGitDir } from "./bareClone.js";
 
 /**
@@ -329,7 +329,7 @@ export async function cloneRepos(ctx: Ctx, specs: string[], o: { root?: string }
       continue;
     }
     mkdirSync(root, { recursive: true });
-    const res = tryGit(root, [...auth, "clone", "--quiet", r.remoteUrl, dir]);
+    const res = tryGit(root, [...auth, "clone", "--quiet", ...newCloneOptions(ctx.cwd), r.remoteUrl, dir]);
     out.push(res.ok ? { repo: r.name, project: r.project, path: dir, status: "cloned" } : { repo: r.name, project: r.project, path: dir, status: "failed", error: res.err.split("\n").filter(Boolean).slice(-2).join(" ") || "git clone failed" });
   }
   return out;

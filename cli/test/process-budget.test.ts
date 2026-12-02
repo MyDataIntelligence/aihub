@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { observeSpawns } from "../src/lib/proc.js";
 import { beginGitMemo } from "../src/lib/gitMemo.js";
@@ -75,16 +75,16 @@ describe("process budget per command (git processes started)", () => {
     expect(journalLines(dir)).toBe(journaled); // reads write no journal line
   });
 
-  it("commit: at most 11 git processes, no fixed answer asked twice", async () => {
+  it("commit: at most 4 git processes (add, one diff, hooks folder, commit), no fixed answer asked twice", async () => {
     const dir = storyRepo();
     write(dir, "src/orders/export.py", "def export(): return 1\n");
     const r = await counted(dir, ["commit", "--type", "feat", "--subject", "export orders"], (d) => ctxFor(d, fakeFetch([]).fn));
     expect(r.code, r.err).toBe(0);
     expect(duplicates(r.gits)).toEqual([]);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(11);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(4);
   });
 
-  it("test changed --run: at most 16 git processes, no fixed answer asked twice", async () => {
+  it("test changed --run: at most 8 git processes, no fixed answer asked twice", async () => {
     const dir = storyRepo();
     write(dir, "src/orders/export.py", "def export(): return 1\n");
     write(dir, "tests/unit/test_export.py", "def test_e(): assert True\n");
@@ -93,10 +93,16 @@ describe("process budget per command (git processes started)", () => {
     const r = await counted(dir, ["test", "changed", "--run"], (d) => ctxFor(d, fakeFetch([]).fn));
     expect(r.code, r.err).toBe(0);
     expect(duplicates(r.gits)).toEqual([]);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(16);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(8);
+    // `node ok.js <tests>` needs no shell: node itself is the one process (no cmd.exe or sh in between)
+    expect(r.others, r.others.join("\n")).toHaveLength(1);
+    expect(r.others[0]).toMatch(/[\\/]node(\.exe)?$/i);
+    const { withoutShell } = await import("../src/lib/proc.js");
+    expect(withoutShell("node ok.js | more", dir)).toBeUndefined(); // a pipe, quotes or a variable keep the shell
+    expect(withoutShell('node "a b.js"', dir)).toBeUndefined();
   });
 
-  it("bar --json: at most 4 git processes and no journal line", async () => {
+  it("bar --json: at most 2 git processes and no journal line", async () => {
     const dir = storyRepo();
     const before = journalLines(dir);
     const r = await counted(dir, ["bar", "--json"], (d) => {
@@ -106,12 +112,16 @@ describe("process budget per command (git processes started)", () => {
     });
     expect(r.code, r.err).toBe(0);
     expect(duplicates(r.gits)).toEqual([]);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(4);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(2);
     expect(journalLines(dir)).toBe(before);
   });
 });
 
 describe("the git memo of one command", () => {
+  // the memo itself, for what the .git files cannot answer: those reads go to git here
+  beforeEach(() => void (process.env.AIHUB_GIT_FROM_FILES = "0"));
+  afterEach(() => void delete process.env.AIHUB_GIT_FROM_FILES);
+
   it("asks the branch again after a checkout or a commit in the same command; the top folder once", () => {
     const dir = storyRepo();
     const calls: string[] = [];
@@ -150,7 +160,7 @@ describe("the git memo of one command", () => {
 });
 
 describe("process budget: commands that asked the same thing twice (A4)", () => {
-  it("guidelines check: one diff for names, status and lines; at most 14 git processes", async () => {
+  it("guidelines check: one diff for names, status and lines; at most 5 git processes", async () => {
     const dir = storyRepo();
     write(dir, "src/orders/export.py", "def export():\n    return 1\n");
     write(dir, "tests/unit/test_orders.py", "x = 1\n"); // the test is gone: the switched-off note still comes from the same diff
@@ -160,10 +170,10 @@ describe("process budget: commands that asked the same thing twice (A4)", () => 
     expect(r.out).toContain("2 changed file(s) against main");
     expect(r.out).toMatch(/note: 1 test change\(s\) that switch tests off: tests\/unit\/test_orders\.py: test removed: test_o/);
     expect(r.gits.filter((a) => a.startsWith("diff ")).length, r.gits.join("\n")).toBeLessThanOrEqual(2);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(14);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(5);
   });
 
-  it("pr create --dry-run: one merge-base and one read of the work item; at most 18 git processes", async () => {
+  it("pr create --dry-run: one merge-base and one read of the work item; at most 4 git processes", async () => {
     const dir = storyRepo();
     write(dir, "src/orders/export.py", "def export(): return 1\n");
     sh(dir, ["add", "."]);
@@ -177,7 +187,7 @@ describe("process budget: commands that asked the same thing twice (A4)", () => 
     expect(r.out).toContain("77 Export orders");
     expect(f.calls.filter((c) => /wit\/workitems\/77/.test(c.url))).toHaveLength(1);
     expect(r.gits.filter((a) => a.startsWith("merge-base "))).toHaveLength(1);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(18);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(4);
   });
 
   it("status reads the pull requests of the branch once and finds a completed one in that answer", async () => {
@@ -190,6 +200,13 @@ describe("process budget: commands that asked the same thing twice (A4)", () => 
     expect(r.code, r.err).toBe(0);
     expect(JSON.parse(r.out).pr).toMatchObject({ id: 5, status: "completed" });
     expect(f.calls.filter((c) => /\/pullrequests\?/.test(c.url))).toHaveLength(1);
+    // the folders, the branch and the remote come from the .git files: one git status, plus the count of unpushed commits
+    // while the branch has no upstream yet
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(2);
+    sh(dir, ["push", "-u", "origin", "feature/77-export"]);
+    const pushed = await counted(dir, ["status", "--json"], () => ctxFor(dir, f.fn));
+    expect(pushed.gits, pushed.gits.join("\n")).toHaveLength(1);
+    expect(pushed.gits[0]).toMatch(/^status --porcelain=v2 --branch/);
   });
 
   it("wait --max 5s never sleeps longer than --max (it waited the whole 30 s interval)", async () => {
@@ -205,7 +222,7 @@ describe("process budget: commands that asked the same thing twice (A4)", () => 
     expect(t).toBeLessThanOrEqual(7000);
   });
 
-  it("doctor: at most 10 git processes; the template through one file list", async () => {
+  it("doctor: at most 4 git processes; the template through one file list", async () => {
     const dir = storyRepo();
     const h = tmp("aihub-home-");
     const r = await counted(dir, ["doctor", "--json"], () => {
@@ -214,7 +231,7 @@ describe("process budget: commands that asked the same thing twice (A4)", () => 
       return c;
     });
     expect(r.gits.filter((a) => a.startsWith("show "))).toEqual([]);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(10);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(4);
   });
 });
 
@@ -263,6 +280,7 @@ describe("network git (A2)", () => {
     expect(r.code, r.err).toBe(0);
     expect(r.out).toMatch(/pushed/);
     expect(r.gits.filter((a) => a.startsWith("ls-remote"))).toEqual([]);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(5); // add, diff, hooks folder, commit, push
     expect(sh(dir, ["rev-parse", "--abbrev-ref", "@{u}"])).toBe("origin/feature/77-export");
     // nothing new: no second push
     const again = await counted(dir, ["commit", "--type", "feat", "--subject", "nothing", "--push"], (d) => ctxFor(d, fakeFetch([]).fn));
@@ -314,5 +332,19 @@ describe("network git (A2)", () => {
       else process.env[k] = v;
       resetGitSignIn();
     }
+  });
+});
+
+describe("process budget: a set of repositories", () => {
+  it("worktree open with two repositories: at most 6 git processes (per repository a fetch, its worktrees and the worktree add)", async () => {
+    const { makeNamedRepo, newParent } = await import("./parity-helpers.js");
+    const parent = newParent();
+    const [a, b] = ["repo-a", "repo-b"].map((n) => makeNamedRepo(parent, n));
+    sh(a.dir, ["push", "origin", "main:refs/heads/feature/shared"]);
+    sh(b.dir, ["branch", "feature/shared", "main"]);
+    const r = await counted(a.dir, ["worktree", "open", "--repos", "repo-a,repo-b", "--branch", "feature/shared", "--window", "none", "--json"], (d) => ctxFor(d, fakeFetch([]).fn));
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out).repos.map((x: { ok: boolean }) => x.ok)).toEqual([true, true]);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(6);
   });
 });

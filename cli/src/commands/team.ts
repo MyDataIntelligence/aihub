@@ -1,3 +1,5 @@
+import { NEVER_TOUCH_KEY, neverTouchList } from "../lib/never-touch.js";
+import { applyNeverTouchToOpencode } from "../lib/install.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "../lib/args.js";
@@ -64,7 +66,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const v = parseValue(key, value);
     if (!existsSync(join(root, TEAM_FILE))) await setup(ctx); // the answer to a "missing team setting" also works before any team.yaml
     const r = setKey(root, key, v);
-    return void ctx.out(`${key}: ${r.before === null || r.before === undefined ? "(not set)" : short(r.before)} -> ${short(v)} (${TEAM_FILE}; propose it with 'aihub init' or a pull request)`);
+    ctx.out(`${key}: ${r.before === null || r.before === undefined ? "(not set)" : short(r.before)} -> ${short(v)} (${TEAM_FILE}; propose it with 'aihub init' or a pull request)`);
+    if (key === NEVER_TOUCH_KEY) {
+      // the shell net in opencode right away (also done by aihub skills install), when opencode has aihub's config
+      const list = neverTouchList({ fabric: { neverTouchWorkspaces: v } });
+      const res = applyNeverTouchToOpencode(ctx.env, list);
+      const done = res.filter((r) => r.action !== "skipped");
+      ctx.out(`aihub never runs, writes, deletes or reads anything in ${list.join(", ")}${done.length ? `; opencode denies shell commands that name ${list.length > 1 ? "them" : "it"} (${done.length} file(s))` : ""}`);
+      for (const r of res) if (r.action === "skipped" && r.reason) ctx.out(`note: ${r.reason}`);
+    }
+    return;
   }
   if (sub === "setup") {
     const p = parse(rest, { refresh: { type: "boolean" }, json: { type: "boolean" } });

@@ -11,6 +11,7 @@ import { repoDefaultBranch } from "./ado.js";
 import { parseSections } from "./templates.js";
 import { loadTeam, type TeamConfig } from "./team.js";
 import { targetFor } from "./baseBranch.js";
+import { fetchMissingFileVersions } from "./partialClone.js";
 
 /** team.yaml pullRequest.userImpact: who the action section is for, what their contract is, where their files live. */
 export interface UserImpactConfig {
@@ -72,6 +73,8 @@ const leafOf = (key: string) => key.replace(/\[\]$/, "").split(".").pop()!.repla
 export function contractChanges(root: string, base: string, contractPaths: string[]): FileChange[] {
   const out: FileChange[] = [];
   const raw = git(root, ["diff", "--name-status", "--no-renames", base, "HEAD"], { allowFail: true });
+  const contract = raw.split("\n").map((l) => l.split("\t").slice(1).join("\t").trim()).filter((f) => f && contractPaths.some((g) => globMatch(g, f)));
+  fetchMissingFileVersions(root, contract.flatMap((f) => [`${base}:${f}`, `HEAD:${f}`])); // a partial clone: one fetch, not one per file
   for (const line of raw.split("\n")) {
     const [s, ...p] = line.split("\t");
     const file = p.join("\t").trim();

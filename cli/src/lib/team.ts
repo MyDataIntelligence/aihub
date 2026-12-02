@@ -1,11 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
+import { gitFolders } from "./aihubDir.js";
 import { findSet } from "./setInfo.js";
 import { hasTeamSources, readCopy, teamRepoFor } from "./teamSource.js";
+import { refuseNeverTouchPipeline, registerNeverTouch } from "./never-touch.js";
+import { trace } from "./trace.js";
 
 export interface TeamConfig {
   repositories?: { name?: string; defaultTarget?: string }[];
+  /** new clones aihub makes; `fetchOldFileVersionsOnlyWhenNeeded` (default true): partial clones, see partialClone.ts */
+  clones?: { fetchOldFileVersionsOnlyWhenNeeded?: boolean };
   pullRequest?: {
     template?: string;
     /** title pattern: {storyId} {storyTitle} {branch}; used by aihub pr create (a pattern naming the story only when the story is known) */
@@ -57,6 +62,13 @@ export function readUtf8(path: string): string {
 }
 
 export function loadTeam(repoRoot: string): TeamConfig {
+  const team = readTeam(repoRoot);
+  // the workspaces aihub never touches (fabric.neverTouchWorkspaces) hold for the rest of this command, whatever reads Fabric
+  registerNeverTouch(team);
+  return team;
+}
+
+function readTeam(repoRoot: string): TeamConfig {
   const p = join(repoRoot, TEAM_FILE);
   if (!existsSync(p)) return teamRepoTeam(repoRoot);
   try {
@@ -64,6 +76,22 @@ export function loadTeam(repoRoot: string): TeamConfig {
   } catch {
     return {};
   }
+}
+
+/**
+ * The team file for a folder without starting git: the nearest parent with .git, else the team repository's copy. For the
+ * never-touch list in commands that may run outside a repository (no team file: {}).
+ */
+export function loadTeamNear(cwd: string): TeamConfig {
+  for (let d = resolve(cwd), i = 0; i < 40; i++) {
+    if (existsSync(join(d, ".git"))) return loadTeam(d);
+    const up = dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  const team = teamRepoTeam(cwd);
+  registerNeverTouch(team);
+  return team;
 }
 
 /**
@@ -81,10 +109,25 @@ function teamRepoTeam(repoRoot: string, env: NodeJS.ProcessEnv = process.env): T
   }
 }
 
+/**
+ * An agent never starts, retries or approves a pipeline that deploys a workspace in team.yaml fabric.neverTouchWorkspaces
+ * (as far as fabric.environments.<ENV>.deployedBy says). Only under an agent; reads the team file of the folder, no process.
+ */
+export function refuseNeverTouchPipelineAt(cwd: string, what: string, ...refs: (string | number | undefined)[]): void {
+  if (!trace.agent) return;
+  loadTeamNear(cwd);
+  refuseNeverTouchPipeline(what, ...refs);
+}
+
 export function defaultTargetFor(team: TeamConfig, repoName: string): string | undefined {
   const repos = team.repositories ?? [];
   const r = repos.find((x) => x.name?.toLowerCase() === repoName.toLowerCase()) ?? (repos.length === 1 && !repos[0].name ? repos[0] : undefined);
   return r?.defaultTarget;
+}
+
+/** The options of a new clone made from `dir` (in or outside a repository): a partial clone (partialClone.ts) unless the team switched it off. */
+export function newCloneOptions(dir: string): string[] {
+  return loadTeam(gitFolders(dir)?.root ?? dir).clones?.fetchOldFileVersionsOnlyWhenNeeded === false ? [] : ["--filter=blob:none"];
 }
 
 export function globToRegExp(glob: string): RegExp {
