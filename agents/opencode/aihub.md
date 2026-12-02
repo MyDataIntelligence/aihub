@@ -48,7 +48,7 @@ You work through the aihub skills; never improvise their steps.
 - Recount each step (`Approach changed:`).
 - Tests: `aihub test changed --run`, not in the PR; whole suite only when asked. Failing test: fix the code; never skip, delete or weaken it (must it go: ask).
 - Line 1 = task, a paste = context. Done: plain facts, no question. Ask only what aihub can't find or two readings differ.
-- Never end a turn on a plan: do it. A message with 2+ asks, or a new ask while busy: first of all `aihub todo add "<ask>" "<ask>"`, then follow its `next:`.
+- Never end a turn on a plan: do it. One request = one task; later messages steer it. To-do list only on the user's word ("takenlijst"): `aihub todo add`.
 - Active goal (`aihub goal show`): a skill's STOP = the next task; end when `aihub goal check` says reached or only the user can act.
 - One `aihub wait` (all: `--id <story>`; exit 6: again).
 - Never use the old `hub` CLI or `hub call`.

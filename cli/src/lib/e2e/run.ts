@@ -6,7 +6,7 @@ import { withRealPath } from "../opencodePermission.js";
 import { subagentModels } from "../install.js";
 import type { Ctx } from "../context.js";
 import { readState, setFolderOf, stateFile, withStateLock, writeState, type RunState } from "./state.js";
-import { namedList, readList } from "../todo.js";
+import { chatList, readList } from "../todo.js";
 
 /** The progress of a run, written by the agent (`aihub story progress`) and read by the bar for its badge. */
 export const WAITING_FOR = ["plan", "input", "approval"] as const;
@@ -21,13 +21,12 @@ export function progress(ctx: Ctx, o: { id: number; step?: number; total?: numbe
 }
 
 /**
- * The steps of a run are the points of the story's to-do list (`aihub prompt render story-run` puts them there): a reader
- * (the bar's badge) gets step, total and label from that list, so the agent reports a step once, with `aihub todo`. A run
- * that reported its own steps (an older team prompt) keeps them.
+ * A run whose chat has a to-do list (the user asked for one; `aihub prompt render story-run` then puts the steps on it): a
+ * reader (the bar's badge) gets step, total and label from that chat's list. A run that reported its own steps keeps them.
  */
 function fromTodo(ctx: Ctx, cur: RunState): RunState {
-  if (cur.steps.length || cur.stopped) return cur;
-  const list = readList(namedList(ctx.env, { id: String(cur.id) })!);
+  if (cur.steps.length || cur.stopped || !cur.session) return cur;
+  const list = readList(chatList(ctx.env, cur.session));
   const items = list.items.filter((i) => i.state !== "dropped");
   if (!items.length) return cur;
   const open = (i: (typeof items)[number]) => i.state !== "done";

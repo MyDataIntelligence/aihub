@@ -87,7 +87,7 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   if (s.checks === "running") return { done, next: "wait for the pipeline: aihub pipeline follow" };
   if (s.checks === "red") return { done, next: "fix the failing pipeline: aihub pipeline follow shows the failed step (skill pipeline)" };
   if (s.checks === "green") done.push("pipeline green");
-  if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s): they are to-do points (aihub todo list); fix, commit, reply and resolve (skill review)` };
+  if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s) (aihub comments get): fix, commit, reply and resolve (skill review)` };
   if (s.checks === "none") return { done, next: "no pipeline run found yet: check aihub pipeline status, or ask for review" };
   return { done, next: "green and no open threads: report to the user; completing the PR is story-finish and their call" };
 }
@@ -101,7 +101,7 @@ async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: 
   return { active: prs.find((p) => p.status === "active"), completed: prs.find((p) => p.status === "completed") };
 }
 
-/** `reviewTodos`: the open review threads go on the chat's to-do list (aihub status; the threads are read anyway). */
+/** `reviewTodos`: the open review threads go on the chat's to-do list when the user asked for one, and Sonar findings are named (aihub status; the threads are read anyway). */
 export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean } = {}): Promise<Status> {
   // root, branch, changes and unpushed commits in two git calls (status --porcelain=v2 --branch)
   const git = repoState(ctx.cwd);
@@ -154,7 +154,9 @@ export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean } = {}): Pr
   let review: string | undefined;
   if (o.reviewTodos && active && threads) {
     try {
-      review = reviewLine(syncReviewTodos(ctx, active.pullRequestId, threads)) || undefined;
+      const sync = syncReviewTodos(ctx, active.pullRequestId, threads);
+      // without a to-do list the status's own next step names the reviewers' threads: only the Sonar lines are extra
+      review = (sync.off ? reviewLine(sync).split("\n").filter((l) => l.startsWith("sonar:")).join("\n") : reviewLine(sync)) || undefined;
     } catch {
       /* the to-do list is a convenience; the status is the answer */
     }

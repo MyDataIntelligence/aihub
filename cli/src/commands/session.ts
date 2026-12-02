@@ -9,7 +9,7 @@ import { budgetFile } from "../lib/budget.js";
 import { folderKey } from "../lib/newChat.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { answerValue } from "./jobs.js";
-import { headLine, placeList, readList, readPointer, summaryOf } from "../lib/todo.js";
+import { headLine, readList, readPointer, summaryOf } from "../lib/todo.js";
 
 const USAGE = "usage: aihub session status --folder <dir> [--folder <dir2> ...] [--json] | answer --folder <dir> [--session <subagent session>] [--choice <n> | --text-file <file>] [--json]";
 
@@ -122,13 +122,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "status") {
     // the chat budget of the folder (no request: what the last reading of the chat noted), so the bar can show it next to the status
     const budget = readBudgetNote(ctx.env, folder);
-    // the to-do list of the chat in this folder (its own note), else of the folder's story or the folder: local files only
+    // the to-do list of the chat of this folder's window, and only that one (a chat without a list shows none): local files only
     const point = readPointer(ctx.env, st?.session);
-    const todoList = readList(point ? { key: point.key, label: point.label, file: point.file } : placeList(ctx.env, folder));
-    const todo = todoList.items.length ? { list: todoList.key, label: todoList.label, ...summaryOf(todoList) } : undefined;
+    const todoList = point ? readList({ key: point.key, label: point.label, file: point.file }) : undefined;
+    const todo = todoList?.items.length ? { list: todoList.key, label: todoList.label, ...summaryOf(todoList) } : undefined;
     if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}), ...(todo ? { todo } : {}) }));
     const extra = [
-      ...(todo && todo.done < todo.total ? [`${headLine(todoList)}${todo.current ? `; now ${todo.current.n}: ${todo.current.text}` : ""}`] : []),
+      ...(todoList && todo && todo.done < todo.total ? [`${headLine(todoList)}${todo.current ? `; now ${todo.current.n}: ${todo.current.text}` : ""}`] : []),
       ...(budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : []),
       // the chat is big and still growing: the plugin's note (no model turn, nothing in the chat)
       ...(st?.newChat ? [st.newChat.line.replace(/^aihub: /, "new chat: ")] : []),

@@ -24,7 +24,7 @@ The agent chose subagents (its rule or the user). "With subagents" counts for th
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Asked to push: writer first, tester after.
 5. After every report: show the card as it is; check it against the user's request: `checked` against the criteria (`aihub jobs list --json`), a file the user named in its `git show --stat`; one not met: back to that subagent once; start what may start now.
 6. Research, one run's diagnosis, a review: yourself; never read code you hand out.
-7. A subagent done: its outcome and the card, unasked, then `aihub todo done <n>`. All done or waiting for the user: end with the card.
+7. A subagent done: its outcome and the card, unasked. All done or waiting for the user: end with the card.
 
 ## To the user
 Only facts: commit, PR number, test result, run id, or the card. "status?", "hoe ver": look first (`aihub jobs card`, `aihub session status --folder .`), then per subagent its last action, note and since when; never "no report yet" unlooked. Nothing unasked: no extra check subagent, no whole suite after a commit or push (only when asked or team.yaml `tests.wholeSuite`).

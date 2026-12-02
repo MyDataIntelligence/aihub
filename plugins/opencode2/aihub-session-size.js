@@ -22,10 +22,10 @@
 //   becomes a proposal for one of the user's own rules; the CLI says it once (`aihub prefs accept <n>`). Written only when a
 //   message holds a correction that is new for this chat.
 // - <config home>/sessions/asks-<session>.json: the last messages of the user in this chat, word for word (one write per
-//   message of the user). `aihub todo add` reads them: a point gets the user's own words, and an earlier ask that is not on
-//   the list is named.
-// - <config home>/sessions/todo-<session>.json (written by `aihub todo`, only read here): the to-do list of this chat. After a
-//   summary in the middle of a turn its points that are not closed go back into the chat, word for word, with the user's words.
+//   message of the user). `aihub todo add` reads them: a list starts only when the user asked for one, and a point gets the
+//   user's own words. A message is never put on a list by itself.
+// - <config home>/sessions/todo-<session>.json (written by `aihub todo`, only read here): the to-do list of this chat, when the
+//   user asked for one. After a summary in the middle of a turn its points that are not closed go back into the chat.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -77,12 +77,21 @@ const notTheUser = (text) => /^(aihub: |The goal is not reached yet|Still not re
 export const todoFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `todo-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
 export function readTodo(sessionID, env = process.env) {
   const p = sessionID ? read(todoFile(sessionID, env)) : undefined;
+  // a note of before the list was per chat (a story's or a folder's list): gone, so the bar shows no list for this chat
+  if (p && !String(p.key || "").startsWith("chat-")) {
+    try {
+      unlinkSync(todoFile(sessionID, env));
+    } catch {
+      // gone already
+    }
+    return undefined;
+  }
   return p && typeof p.total === "number" && Array.isArray(p.lines) ? p : undefined;
 }
 
 /** The open points again after a summary: the list itself is in a file, the summary may have lost it. */
 export const todoAgain = (todo) =>
-  `aihub: the to-do list of this chat (${todo.done}/${todo.total} done; it still holds after the summary):\n${todo.lines.join("\n")}\nGo on with it (aihub todo next); a new wish of the user is added (aihub todo add), never replaces a point.`;
+  `aihub: the to-do list of this chat (${todo.done}/${todo.total} done; it still holds after the summary):\n${todo.lines.join("\n")}\nGo on with it; close a point in one call: aihub todo done <n> --note "<result>".`;
 
 /**
  * The user's corrections and prohibitions in one message, verbatim: short sentences with "geen", "nooit", "never", "don't",

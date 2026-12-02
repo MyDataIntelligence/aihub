@@ -79,8 +79,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "check") {
     let g = readGoal(ctx, id);
     const open = openJobs(ctx, id);
-    // the to-do list of this story or task: an open point holds the goal open, like an open job
-    const todo = openTodos(ctx.env, id);
+    // the to-do list of this chat (only when the user asked for one): an open point holds the goal open, like an open job
+    const todo = openTodos(ctx);
     let by: string | undefined;
     let missing: string[] = [];
     let facts: string[] = [];

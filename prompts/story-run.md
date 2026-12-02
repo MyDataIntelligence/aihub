@@ -22,11 +22,10 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 - Raakt de story meerdere repo's met elk 3+ minuten werk (of lange tests of Fabric-runs): volg de skill `orchestrate` (een `aihub-repo` per repo, jij leest zelf geen code of logs). Kleine wijzigingen, ook over meerdere repo's: doe het zelf, met tool-aanroepen naast elkaar.
 
 ## Stappen
-De to-do-lijst van de story: elke stap is een punt, daar zie ik waar je bent. Werk hem af in volgorde, zonder te vragen: `aihub todo done <n> --note "<resultaat>"` sluit een punt en noemt het volgende (buiten de story-branch `--id {{story.id}}` erbij). Vraag ik onderweg iets: `aihub todo add "<mijn woorden>"` (moet het nu: `--first`), één regel aan mij, en door. Een stap die hier niets vraagt sluit je met de reden.
+Doe de stappen in volgorde, zonder te vragen; in het eindrapport staat per stap de uitkomst. Een stap die hier niets vraagt sla je over met de reden. Vraag ik onderweg iets, dan stuurt dat het lopende werk bij. Alleen als ik in dit gesprek om een takenlijst vroeg, staan de stappen daarop (`aihub todo done <n> --note "<resultaat>"`).
 - [ ] Story en criteria lezen | elk criterium is toetsbaar, met Hoe getest en Bewijs
 - [ ] Branch en worktree | `aihub story start --id {{story.id}}`: branch gekoppeld aan de story
-- [ ] Plan: deze lijst is het plan; een werkstap die ontbreekt erbij | `aihub todo add "<stap>" --check "<toets>" --first`
-- [ ] Bouwen | `aihub todo start <n> --paths <bestanden die je raakt>`: de regels vooraf, code meteen volgens die regels
+- [ ] Bouwen | `aihub guidelines show --paths <bestanden die je raakt>`: de regels vooraf, code meteen volgens die regels
 - [ ] Bestaande gerichte tests draaien | `aihub test changed --run` groen; geen nieuwe unit tests
 {{criteria.steps}}
 - [ ] Commit en push | `aihub commit --type <type> --subject "<wat>" --push`
@@ -45,7 +44,7 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
    of een Robot-test waar de story erom vraagt; een end-to-end- of integratiestory krijgt alleen dat scenario in de bestaande integratietest. Een unit test alleen als de story erom vraagt: geen extra unit tests tenzij ik erom vraag; nooit meer test dan code. Geen criterium zonder bewijs.{{#if fabric}} Test op Fabric alleen in {{workspace}}.{{/if}}{{#if noFabric}} Draai niets op Fabric.{{/if}}
    Een fout in een run: staat er een regel `known fix:` bij, doe die eerst; anders `aihub errors search "<foutregel>"`.
 3. Alleen de gerichte tests (de bestanden en modellen die je raakt), nooit de hele suite.
-4. Richtlijnen: één keer vooraf, met de stap Bouwen (`--paths`) of `aihub guidelines show --paths <bestanden>`; geen `guidelines check` na elke stap: `aihub commit` controleert ze op de eigen regels. Stopt hij op een overtreding, los die op en commit opnieuw. Blijft er een overtreding over, noem die in de PR als open punt, in één gewone zin.
+4. Richtlijnen: één keer vooraf, met `aihub guidelines show --paths <bestanden>`; geen `guidelines check` na elke stap: `aihub commit` controleert ze op de eigen regels. Stopt hij op een overtreding, los die op en commit opnieuw. Blijft er een overtreding over, noem die in de PR als open punt, in één gewone zin.
    Commits maak je met aihub, klein, met het storynummer in het bericht; push is push, zonder vraag.
 5. Leg per criterium de uitkomst vast: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<waarom>"`.
    Een criterium dat niet draaide blijft "nog niet uitgevoerd". Verzin nooit een uitkomst.
@@ -54,7 +53,7 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
    alleen als concept (`--draft`) en zeg je wat ontbreekt.
 7. De pipeline van de PR is groen. Eén `aihub wait` per keer, geen eigen lus (meerdere repo's: `aihub wait --id {{story.id}}`; exit 6: loopt nog, doe intussen de reviewthreads en wacht opnieuw); rood: lees het log, fix, push, opnieuw.
 8. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom. Wat je toevoegde of wijzigde (ook tests) haal je uit `git diff {{target}}...HEAD --stat` per repo, nooit uit je geheugen. Doel bereikt: `aihub goal done --id {{story.id}}`.
-9. Meldt aihub dat het gesprek groot is: `aihub handoff --new-chat --id {{story.id}}` en geef mij zijn regel; de lijst gaat mee naar het nieuwe gesprek.
+9. Meldt aihub dat het gesprek groot is: `aihub handoff --new-chat --id {{story.id}}` en geef mij zijn regel.
 
 {{#if planFirst}}
 ## Plan first
