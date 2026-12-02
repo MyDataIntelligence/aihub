@@ -34,7 +34,7 @@ function cardLanguage(cwd: string): string | undefined {
 
 export const JOBS_USAGE =
   'aihub jobs add --id <story>|--board <name> --task "<short unique title, max 40>" [--agent aihub-repo] [--key repo:<name>|pr:<id>|workitem:<id>|fabric:<workspace>] [--after T1,T2] [--folder <repo folder>] [--todo "..."] [--criteria "<word for word>" | --criteria-file <f>] [--session <opencode session id|terminal>] [--start] [--json] | start --job T1 [--session S] | update --job T1 [--state running|queued|waiting|failed] [--last "<one line>"] [--reason "..."] [--todo "..."] [--link url] [--rev n] | done --job T1 [--result "<one line>"] [--link url] [--failed] [--checked "1 met; 2 not met: <why>"] [--details "<notes>" | --details-file <notes.md>] [--rev n] | answer --job T1 (--choice <n> | --text-file <file>) [--json] | card | list [--json] | clear\n' +
-  "    card: the status card for the user (at most 8 lines, team language): show it as it is when subagents start, when a job is done, fails or waits, and at the end of every turn while jobs run. update --note \"<fact>\" (= --last): a subagent's progress, e.g. \"tests 136/136 green\", \"pushed 70e7838\".\n" +
+  "    card: the status card for the user (at most 8 lines, team language): show it as it is when subagents start, when a job is done, fails or waits, and at the end of every turn while jobs run; update --state|--question, done and answer by the orchestrator end with it, so no separate card call after them (not for a subagent: AIHUB_JOB or its own session). update --note \"<fact>\" (= --last): a subagent's progress, e.g. \"tests 136/136 green\", \"pushed 70e7838\".\n" +
   "    The jobs board of the orchestrator and its subagents: one file per job, safe when they write at the same time. A job with --key holds it while it runs (two reading jobs, e.g. aihub-diagnose, share it). start (or --state running) keeps a job queued with the reason when its key is busy, a job in --after is not done, memory is low, the cores are busy, or a model limit (429) was hit in the last 10 minutes. waiting = it waits for the user. --details (text) or --details-file keeps the subagent's notes beside the job (jobs list --json: details); the result stays one line. --job defaults to AIHUB_JOB, the board to AIHUB_BOARD. A running job is stale after 5 min without an update for a reading job (researcher, review, PR text), 30 min for a Fabric job (key fabric:<workspace>; fabric run --wait, Livy and aihub wait keep it fresh every minute), else 15 min. Every write raises the job's rev; --rev n refuses the write when the job changed since you read rev n. With AIHUB_JOB set (a subagent) only that job can be changed and clear is refused; reading works for everyone.";
 
 const list = (v: unknown): string[] | undefined => (typeof v === "string" && v.trim() ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
@@ -98,13 +98,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (v.json) return ctx.out(JSON.stringify({ job: c.job, started: c.started, held: c.held }));
     ctx.out(c.held ? `${c.job.id} stays queued: ${c.held}; start it again when that changes` : `${c.job.id} ${what}${c.job.task ? `: ${c.job.task}` : ""}${c.job.folder ? `\nwork in: ${c.job.folder} (use this path as it is; never type it yourself)${shortOf(c.job.folder) ? `\n${shellHint(shortOf(c.job.folder) as string)}` : ""}` : ""}`);
   };
-  if (sub === "card") return ctx.out(cardText(view(board, now), cardLanguage(ctx.cwd), now));
+  const card = () => ctx.out(cardText(view(board, now), cardLanguage(ctx.cwd), now));
+  if (sub === "card") return card();
   if (sub === "list") {
     const b = view(board, now);
     return ctx.out(v.json ? JSON.stringify(b) : boardText(b));
   }
   // the writer: a subagent runs with AIHUB_JOB and changes only that job; without it, the orchestrator (or the user) changes any
   const by = ctx.env.AIHUB_JOB?.trim() || undefined;
+  // the orchestrator (or the user) changed the state of a job: the card follows, so showing it needs no second call. A subagent
+  // gets no card (AIHUB_JOB, or the job is its own opencode session): the whole board would only fill its context
+  const cardAfter = (jobSession?: string) => {
+    if (!v.json && !by && !(ctx.env.OPENCODE_SESSION_ID && jobSession === ctx.env.OPENCODE_SESSION_ID)) card();
+  };
   if (sub === "clear") return ctx.out(`removed ${clearDone(board, by)} done job(s) from the board ${board.label}`);
   const rev = v.rev === undefined ? undefined : Number(v.rev);
   if (rev !== undefined && (!Number.isInteger(rev) || rev < 0)) throw new AihubError("--rev is the rev you read (a whole number, aihub jobs list --json shows it)");
@@ -124,19 +130,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!v.json && !c.held) for (const l of criteriaLines(c.job, "start")) ctx.out(l);
     return;
   }
-  if (sub === "answer") return answerJob(ctx, board, job, v, now);
+  if (sub === "answer") return void (answerJob(ctx, board, job, v, now), cardAfter());
   if (sub === "done") {
     const c = setState(board, job, v.failed ? "failed" : "done", { last: v.result, link: v.link, reason: v.reason, detailsFile: v["details-file"], details: v.details as string | undefined, checked: v.checked as string | undefined, rev, by }, now);
     say(c, v.failed ? "failed" : "done");
     if (!v.json && !v.failed) for (const l of criteriaLines(c.job, "done")) ctx.out(l);
-    return;
+    return cardAfter(c.job.session);
   }
   const state = v.state as JobState | undefined;
   if (state && !JOB_STATES.includes(state)) throw new AihubError(`--state must be one of ${JOB_STATES.join(", ")}`);
   if (state === "done") throw new AihubError("a finished job: aihub jobs done --job " + job);
   const question = questionOf(v.question, v.choices, v.kind);
   if (question && state && state !== "waiting") throw new AihubError("--question goes with --state waiting (the job waits for the answer)");
-  say(setState(board, job, question ? "waiting" : state, { last: v.last ?? v.note, reason: v.reason ?? (question ? question.text : undefined), todo: v.todo, link: v.link, agent: v.agent, session: v.session, question, detailsFile: v["details-file"], details: v.details as string | undefined, checked: v.checked as string | undefined, rev, by }, now), question ? "waiting" : state ?? "updated");
+  const c = setState(board, job, question ? "waiting" : state, { last: v.last ?? v.note, reason: v.reason ?? (question ? question.text : undefined), todo: v.todo, link: v.link, agent: v.agent, session: v.session, question, detailsFile: v["details-file"], details: v.details as string | undefined, checked: v.checked as string | undefined, rev, by }, now);
+  say(c, question ? "waiting" : state ?? "updated");
+  if (state || question) cardAfter(c.job.session); // a note alone (a subagent's progress) is no change of state
 }
 
 /** --question "text" [--choices "a|b"] [--kind question|permission|chat]: what the user must answer. */
