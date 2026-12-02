@@ -239,6 +239,31 @@ describe("the new-chat suggestion comes in time, for the right chat", () => {
   });
 });
 
+describe("last-aihub-call.json: one write per turn, not one per aihub call", () => {
+  it("ten aihub calls of one chat write it once; another chat or folder at once; the same chat again after 30 s; a file another process wrote is written again", async () => {
+    const m = (await import(pathToFileURL(plugin).href)) as { lastCallFile: (env: NodeJS.ProcessEnv) => string; tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number) => { onEvent: (e: unknown) => void } };
+    const env = { AIHUB_CONFIG_HOME: tmp("aihub-cfg-call-") };
+    const [folderA, folderB] = [tmp("aihub-chat-a-"), tmp("aihub-chat-b-")];
+    let now = Date.parse("2026-12-01T10:00:00Z");
+    const a = m.tracker(folderA, env, () => now);
+    const b = m.tracker(folderB, env, () => now); // another folder: its own tracker, the same file
+    const call = (t: typeof a, folder: string, sessionID: string) => t.onEvent({ type: "session.tool.called", location: { directory: folder }, data: { sessionID, tool: "shell", input: { command: "aihub jobs update --id 1 --job T1" } } });
+    const note = () => JSON.parse(readFileSync(m.lastCallFile(env), "utf8")) as { sessionID: string; at: string };
+
+    for (let i = 0; i < 10; i++, now += 2_000) call(a, folderA, "ses_a");
+    expect(note()).toEqual(expect.objectContaining({ sessionID: "ses_a", at: "2026-12-01T10:00:00.000Z" })); // written once
+
+    call(b, folderB, "ses_b"); // another chat in another folder: at once
+    expect(note().sessionID).toBe("ses_b");
+    call(a, folderA, "ses_a"); // back to the first chat: at once, its own memory does not hide the other write
+    expect(note()).toEqual(expect.objectContaining({ sessionID: "ses_a", at: new Date(now).toISOString() }));
+
+    now += 31_000; // the same chat 31 s later: written again, so the CLI never reads a note older than it accepts
+    call(a, folderA, "ses_a");
+    expect(note().at).toBe(new Date(now).toISOString());
+  });
+});
+
 describe("opencode 2.4: the new-chat suggestion starts no model turn and leaves nothing waiting (live 2.4.2)", () => {
   it("no line in the chat on 2.4 and later (it would wait in the inbox and hang `opencode run`): the size file carries it", async () => {
     const m = (await import(pathToFileURL(plugin).href)) as {

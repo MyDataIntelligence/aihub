@@ -7,6 +7,8 @@ import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, repoRoot } from "./git.js";
 import { aihubDir, ensureDir } from "./aihubDir.js";
+import { diffWithStatus } from "./gitx.js";
+import { switchedOffInDiff, type SwitchedOff } from "./testGuard.js";
 import { loadTeam, TEAM_FILE, type TeamConfig } from "./team.js";
 import { builtinGuidelines, builtinRuffConfig, builtinSettings } from "./builtinGuidelines.js";
 
@@ -867,7 +869,7 @@ export interface CheckResult {
   codeRules: CodeRules;
 }
 
-export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boolean; full?: boolean }): Promise<{ text: string; code: number; mergeBase: string }> {
+export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boolean; full?: boolean }): Promise<{ text: string; code: number; mergeBase: string; switchedOff: SwitchedOff[] }> {
   const root = repoRoot(ctx.cwd);
   const branch = (() => {
     try {
@@ -880,11 +882,12 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const ref = hasRef(root, `origin/${target}`) ? `origin/${target}` : hasRef(root, target) ? target : "";
   if (!ref) throw new AihubError(`base '${target}' not found (fetch it, or pass --base <branch>)`);
   const mb = git(root, ["merge-base", ref, "HEAD"], { allowFail: true }).trim() || ref;
-  // committed and uncommitted changes against the branch point, plus new files git does not track yet
-  const changed = git(root, ["diff", "--name-only", "--diff-filter=ACMR", mb], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean);
+  // committed and uncommitted changes against the branch point (names, status and lines from one diff), plus new files git does not track yet
+  const diff = diffWithStatus(root, [mb]);
+  const changed = diff.files.filter((f) => "ACMR".includes(f.status)).map((f) => f.path);
   const untracked = git(root, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean);
   const files = [...new Set([...changed, ...untracked])].sort();
-  const lines = addedLines(git(root, ["diff", "-U0", "--diff-filter=ACMR", mb], { allowFail: true }));
+  const lines = addedLines(diff.patch);
   const isNew = new Set(untracked);
   const onChanged = (f: Finding) => !f.line || isNew.has(f.file) || lines.get(f.file)?.has(f.line) === true;
   const team = loadTeam(root);
@@ -919,13 +922,14 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const collected = files.length ? collectGuidelines(root, files, team) : undefined;
   const rules = collected?.rules ?? [];
   const codeRules = collected?.codeRules ?? codeRulesSettings(team);
-  const added = git(root, ["diff", "--name-only", "--diff-filter=A", mb], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean);
+  const added = diff.files.filter((f) => f.status === "A").map((f) => f.path);
   const present = files.filter((f) => existsSync(join(root, f)));
   const newFiles = new Set([...added, ...untracked]);
   const notes = [...codeNotes(root, { files: present, added: lines, newFiles, base: mb, rules: codeRules }), ...ruleCheckNotes(root, collected?.rules ?? [], present, lines, newFiles)];
   const res: CheckResult = { base: target, baseReason: reason, files, findings, skipped, rules, notes, codeRules };
   const code = findings.length ? 1 : 0;
-  if (o.json) return { text: JSON.stringify(res), code, mergeBase: mb };
+  const switchedOff = switchedOffInDiff(diff);
+  if (o.json) return { text: JSON.stringify(res), code, mergeBase: mb, switchedOff };
   const out: string[] = [`${files.length} changed file(s) against ${target} (${reason}).`];
   if (findings.length) {
     out.push(`${findings.length} violation(s) on changed lines:`);
@@ -945,7 +949,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
       for (const r of rules) out.push(`- ${r.text} (${r.source})`);
     }
   }
-  return { text: out.join("\n"), code, mergeBase: mb };
+  return { text: out.join("\n"), code, mergeBase: mb, switchedOff };
 }
 
 const RULES_SESSION_MS = 8 * 60 * 60 * 1000;

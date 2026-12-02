@@ -5,25 +5,8 @@ import { join } from "node:path";
 import { AihubError } from "./errors.js";
 import { gitGate } from "./trace.js";
 
-/**
- * Read-only commands that `aihub bar` repeats in each of its parts (root, branch, remote, common dir): with the memo on,
- * each runs once per process. Only for commands that change nothing (bar); a command that switches branches keeps it off.
- */
-let readMemo: Map<string, string> | undefined;
-const MEMO = /^(rev-parse|config)$/;
-export function memoGitReads(on: boolean): void {
-  readMemo = on ? new Map() : undefined;
-}
-
+/** Runs git; throws with git's first error line unless `allowFail`. Fixed answers are remembered per command (gitMemo.ts). */
 export function git(cwd: string, args: string[], opts: { allowFail?: boolean } = {}): string {
-  const key = readMemo && MEMO.test(args[0] ?? "") && (args[0] !== "config" || args[1] === "--get") ? `${cwd}\0${opts.allowFail ? 1 : 0}\0${args.join("\0")}` : undefined;
-  if (key && readMemo!.has(key)) return readMemo!.get(key)!;
-  const out = gitUncached(cwd, args, opts);
-  if (key) readMemo!.set(key, out);
-  return out;
-}
-
-function gitUncached(cwd: string, args: string[], opts: { allowFail?: boolean }): string {
   if (gitGate(cwd, args)) return "";
   const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (r.error) throw new AihubError(`git is not available: ${r.error.message}`);
@@ -119,9 +102,16 @@ export function listRefFiles(cwd: string, branch: string): string[] | undefined 
   return undefined;
 }
 
+/**
+ * Where origin's branch was at the last push or fetch: `refs/remotes/origin/<branch>`, which git keeps itself. Asking origin
+ * (`git ls-remote`) for it was a network call before every push: on the work laptop about 30 processes with the credential
+ * manager. When origin moved since, the push says so (rejected, fetch first), as it would after a stale ls-remote.
+ */
+export const originSha = (cwd: string, branch: string): string => git(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { allowFail: true }).trim();
+
 /** Push the branch when origin does not have it or is behind. Returns true if a push happened. */
 export function pushIfNeeded(cwd: string, branch: string, noVerify = false): boolean {
-  const remoteSha = git(cwd, ["ls-remote", "--heads", "origin", branch], { allowFail: true }).split(/\s+/)[0];
+  const remoteSha = originSha(cwd, branch);
   const local = git(cwd, ["rev-parse", "HEAD"]).trim();
   if (remoteSha === local) {
     // already on origin (a push before, from another tool): still make origin/<branch> the upstream, or the branch keeps

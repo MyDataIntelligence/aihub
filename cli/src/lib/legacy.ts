@@ -1,3 +1,4 @@
+import { gitFolders } from "./aihubDir.js";
 import { spawnSync } from "./proc.js";
 import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -723,7 +724,7 @@ function scanRepo(root: string, out: Scan, ownHomes: string[]) {
       if (isFile(chained)) renameSync(chained, hook);
     } });
   }
-  const gitDir = git(root, ["rev-parse", "--git-dir"]);
+  const gitDir = gitFolders(root)?.gitDir ?? git(root, ["rev-parse", "--git-dir"]); // from the .git files when it can: no git process
   const port = gitDir ? join(resolve(root, gitDir), "aihub-port") : "";
   if (port && isFile(port)) add({ group: "Per-repo leftovers", client: "git", what: "delete the Hub port file", where: port, apply: () => unlinkSync(port) });
 }

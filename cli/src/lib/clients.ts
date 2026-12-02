@@ -1,8 +1,8 @@
 import { spawnSync } from "./proc.js";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 /** opencode's data folder (opencode 2.0 and 1.x): `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode` (also on Windows). */
 export function opencodeData(env: NodeJS.ProcessEnv): string | undefined {
@@ -64,14 +64,79 @@ const home = (env: NodeJS.ProcessEnv): string => env.HOME || env.USERPROFILE || 
 
 let probed: string | undefined;
 let probedRaw = "";
+let probedHelp: string | undefined;
+
+/** The opencode program on PATH (with the Windows extensions), or undefined: its change time says whether a remembered answer still holds. */
+function opencodeOnPath(env: NodeJS.ProcessEnv): string | undefined {
+  const exts = process.platform === "win32" ? (env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean) : [""];
+  for (const dir of (env.PATH || env.Path || "").split(delimiter).filter(Boolean)) {
+    for (const ext of exts) {
+      const f = join(dir, `opencode${ext.toLowerCase()}`);
+      try {
+        if (statSync(f).isFile()) return f;
+      } catch {
+        /* not here */
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `opencode --version` and `--help` start a 210 MB program (about a second each on the work laptop, and `doctor` asked both).
+ * Their answers are kept in `<AIHUB_HOME>/opencode-probe.json` with the program's path, size and change time; a new opencode
+ * (another time or size) is asked again.
+ */
+interface Probe {
+  bin: string;
+  stamp: string;
+  versionRaw?: string;
+  help?: string;
+}
+const probeFile = (env: NodeJS.ProcessEnv) => join(env.AIHUB_HOME || join(homedir(), ".aihub"), "opencode-probe.json");
+function remembered(env: NodeJS.ProcessEnv): { file: string; now: Probe; kept: Probe | undefined } | undefined {
+  const bin = opencodeOnPath(env);
+  if (!bin) return undefined;
+  let stamp = "";
+  try {
+    const st = statSync(bin);
+    stamp = `${st.size}:${Math.round(st.mtimeMs)}`;
+  } catch {
+    return undefined;
+  }
+  const file = probeFile(env);
+  let kept: Probe | undefined;
+  try {
+    const k = JSON.parse(readFileSync(file, "utf8")) as Probe;
+    if (k.bin === bin && k.stamp === stamp) kept = k;
+  } catch {
+    /* nothing kept yet */
+  }
+  return { file, now: { bin, stamp }, kept };
+}
+function keep(env: NodeJS.ProcessEnv, part: Partial<Probe>): void {
+  const r = remembered(env);
+  if (!r) return;
+  try {
+    mkdirSync(join(r.file, ".."), { recursive: true });
+    writeFileSync(r.file, JSON.stringify({ ...(r.kept ?? r.now), ...part }), "utf8");
+  } catch {
+    /* only a speed-up */
+  }
+}
 
 /** The installed opencode version: AIHUB_OPENCODE_VERSION (tests, overrides) or `opencode --version`; undefined when opencode is not installed. */
 export function opencodeVersion(env: NodeJS.ProcessEnv): string | undefined {
   if (env.AIHUB_OPENCODE_VERSION !== undefined) return env.AIHUB_OPENCODE_VERSION || undefined;
   if (probed === undefined) {
-    const r = spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 8000, shell: process.platform === "win32" });
-    probedRaw = r.status === 0 ? String(r.stdout ?? "").trim() : "";
-    probed = r.status === 0 ? (/\d+\.\d+\.\d+\S*/.exec(r.stdout ?? "")?.[0] ?? "") : "";
+    const kept = remembered(env)?.kept?.versionRaw;
+    if (kept !== undefined) probedRaw = kept;
+    else {
+      const r = spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 8000, shell: process.platform === "win32" });
+      probedRaw = r.status === 0 ? String(r.stdout ?? "").trim() : "";
+      if (r.status === 0) keep(env, { versionRaw: probedRaw });
+    }
+    probed = /\d+\.\d+\.\d+\S*/.exec(probedRaw)?.[0] ?? "";
   }
   return probed || undefined;
 }
@@ -82,15 +147,18 @@ export function opencodeVersion(env: NodeJS.ProcessEnv): string | undefined {
  */
 export const helpTakesAgentFlag = (help: string): boolean => /^\s*--agent\b/m.test(help);
 
-let probedHelp: string | undefined;
-
-/** `--agent` on the opencode chat: AIHUB_OPENCODE_AGENT_FLAG=0/1 (tests, overrides) or `opencode --help`, asked once; true when opencode cannot be asked. */
+/** `--agent` on the opencode chat: AIHUB_OPENCODE_AGENT_FLAG=0/1 (tests, overrides) or `opencode --help`, asked once per opencode version; true when opencode cannot be asked. */
 export function opencodeTakesAgentFlag(env: NodeJS.ProcessEnv): boolean {
   if (env.AIHUB_OPENCODE_AGENT_FLAG !== undefined) return env.AIHUB_OPENCODE_AGENT_FLAG !== "0";
   if (probedHelp === undefined) {
-    const r = spawnSync("opencode", ["--help"], { encoding: "utf8", timeout: 8000, shell: process.platform === "win32" });
-    probedHelp = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
-    if (!probedHelp.trim()) probedHelp = "--agent";
+    const kept = remembered(env)?.kept?.help;
+    if (kept !== undefined) probedHelp = kept;
+    else {
+      const r = spawnSync("opencode", ["--help"], { encoding: "utf8", timeout: 8000, shell: process.platform === "win32" });
+      probedHelp = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+      if (!probedHelp.trim()) probedHelp = "--agent";
+      else keep(env, { help: probedHelp });
+    }
   }
   return helpTakesAgentFlag(probedHelp);
 }

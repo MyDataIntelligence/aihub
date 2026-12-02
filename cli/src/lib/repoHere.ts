@@ -19,7 +19,7 @@ import { findSet } from "./setInfo.js";
  */
 
 /** Commands that work without a repository, or look after it themselves: never moved. */
-const OWN_PLACE = new Set(["repos", "doctor", "skills", "update", "token", "session", "jobs", "budget", "init", "team"]);
+const OWN_PLACE = new Set(["repos", "doctor", "skills", "update", "token", "session", "jobs", "todo", "budget", "init", "team", "errors"]);
 
 /** `https://dev.azure.com/<org>/<project>/_workitems/edit/<id>` (also `<org>.visualstudio.com`), `AB#12`, `!12`, `12`. */
 export function parseStoryRef(s: string | undefined): { id: number; org?: string; project?: string } | undefined {

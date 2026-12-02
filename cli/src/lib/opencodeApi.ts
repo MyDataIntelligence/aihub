@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { spawnSync } from "./proc.js";
 import { AihubError } from "./errors.js";
 
@@ -16,7 +17,11 @@ export function shellSafeJson(value: unknown): string {
 
 export type ApiRunner = (args: string[], commandLine: string) => { status: number | null; stdout: string; stderr: string };
 
+/** cmd.exe takes a command line of at most 8191 characters: a longer request is refused before it is cut off there. */
+export const WINDOWS_LINE_MAX = 8000;
+
 const realRunner: ApiRunner = (args, line) => {
+  if (process.platform === "win32" && line.length > WINDOWS_LINE_MAX) return { status: 1, stdout: "", stderr: `the request is too long for one command line on Windows (${line.length} characters, at most ${WINDOWS_LINE_MAX}): give long text as a file` };
   const r =
     process.platform === "win32"
       ? spawnSync(line, { shell: true, encoding: "utf8", timeout: 30_000 })
@@ -118,4 +123,63 @@ export function answerSession(sessionID: string, value: string, o: { choice?: nu
   }
   opencodeApi("POST", `/api/session/${enc(sessionID)}/prompt`, { text: value }, run);
   return { ok: true, kind: "chat", sessionID, answer: value };
+}
+
+// ---- a chat of its own (aihub chat): a top-level session on the same service, next to the chat that started it ----
+
+const SESSION_RE = /^ses_[A-Za-z0-9]+$/;
+
+export function checkSessionId(sessionID: string): string {
+  if (!SESSION_RE.test(sessionID)) throw new AihubError(`not an opencode session id: ${sessionID}`);
+  return sessionID;
+}
+
+/** A session as opencode 2.4 answers it (`GET /api/session/<id>`): only what aihub reads. */
+export interface SessionInfo {
+  id: string;
+  title?: string;
+  agent?: string;
+  /** how the last run ended; absent while it never ran or runs */
+  outcome?: string;
+  time?: { created?: number; busy?: number; idle?: number };
+  location?: { directory?: string };
+}
+
+const dataOf = <T>(v: unknown): T => ((v as { data?: T })?.data ?? v) as T;
+
+/** "provider/model#variant" as opencode's model object; undefined without a model (the folder's own default then). */
+export function modelOf(text: string | undefined): { providerID: string; id: string; variant?: string } | undefined {
+  if (!text?.trim()) return undefined;
+  const m = /^([^/\s]+)\/([^#\s]+)(?:#(\S+))?$/.exec(text.trim());
+  if (!m) throw new AihubError(`--model ${text}: write it as provider/model (opencode models lists them), e.g. github-copilot/gpt-6-luna`);
+  return { providerID: m[1], id: m[2], ...(m[3] ? { variant: m[3] } : {}) };
+}
+
+/** A new top-level session in `directory` (never a child: the user sees it in opencode's own session list). */
+export function createSession(o: { title: string; directory: string; agent?: string; model?: string; metadata?: Record<string, unknown> }, run?: ApiRunner): SessionInfo {
+  const model = modelOf(o.model);
+  const made = dataOf<SessionInfo>(opencodeApi("POST", "/api/session", { title: o.title, location: { directory: o.directory }, ...(o.agent ? { agent: o.agent } : {}), ...(model ? { model } : {}), ...(o.metadata ? { metadata: o.metadata } : {}) }, run));
+  if (!made?.id) throw new AihubError("opencode made no session (opencode 2.4 or later is needed for a chat of its own)");
+  return made;
+}
+
+/** A message for a session, with files it must read (absolute paths, sent as file: URLs the service reads itself). It runs at once; a running session takes it in between its steps. */
+export function promptSession(sessionID: string, text: string, files: { path: string; name: string }[] = [], run?: ApiRunner): void {
+  opencodeApi("POST", `/api/session/${encodeURIComponent(checkSessionId(sessionID))}/prompt`, { text, ...(files.length ? { files: files.map((f) => ({ uri: pathToFileURL(f.path).href, name: f.name })) } : {}) }, run);
+}
+
+export const sessionInfo = (sessionID: string, run?: ApiRunner): SessionInfo => dataOf<SessionInfo>(opencodeApi("GET", `/api/session/${encodeURIComponent(checkSessionId(sessionID))}`, undefined, run));
+
+/** Running: it went busy after it last went idle (opencode keeps both times on the session). */
+export const isRunning = (s: SessionInfo): boolean => (s.time?.busy ?? 0) > (s.time?.idle ?? 0);
+
+/** What the session said last (the text of its newest answer); undefined when it has not answered yet. */
+export function lastAnswer(sessionID: string, run?: ApiRunner): string | undefined {
+  const list = listOf(opencodeApi("GET", `/api/session/${encodeURIComponent(checkSessionId(sessionID))}/message`, undefined, run));
+  for (const m of list) {
+    if (m.type !== "assistant" || !Array.isArray(m.content)) continue;
+    const text = (m.content as { type?: string; text?: string }[]).filter((c) => c.type === "text" && c.text?.trim()).map((c) => c.text as string).join("\n").trim();
+    if (text) return text;
+  }
+  return undefined;
 }

@@ -238,6 +238,13 @@ preflight:                         # optional: used by `aihub preflight` (runs s
   cd:                              # optional: --apply waits while the team's CD runs on this branch
     pipeline: <pipeline>           # CD pipeline name; a queued or running run on the branch refuses --apply (--force overrides) (optional)
 
+knownErrors:                       # optional: errors of the team's WORK (failed pipelines, Fabric jobs and notebooks, tests) with cause and fix; used by `aihub errors`
+  folderInTeamRepository: known-errors   # folder in the team repository with one file per approved error and an INDEX.md per area (optional; default known-errors)
+  faqFileInTeamRepository: FAQ.md  # path in the team repository of the FAQ that `aihub errors approve` generates from the approved errors (optional; default FAQ.md)
+  wikiProject: <project>           # project of the wiki that gets the FAQ (optional; default: the team repository's project)
+  wikiName: <wiki>                 # name of that wiki (optional; default: the only project wiki of that project)
+  wikiPage: /Fabric FAQ            # an EXISTING wiki page that `aihub errors publish --wiki` overwrites with the FAQ, only when the user asks; aihub never creates it (optional)
+
 commits:                           # optional: used by `aihub commit`
   format: "{type}({scope}): {subject} (AB#{storyId})"   # placeholders {type} {scope} {subject} {storyId}; (scope) and the AB# part vanish when unknown
   types: [feat, fix, docs, test, chore, refactor]       # allowed --type values

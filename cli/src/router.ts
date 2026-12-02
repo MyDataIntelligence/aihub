@@ -100,6 +100,7 @@ export const commands: Record<string, CommandFn> = {
   preflight: lazy(() => import("./commands/preflight.js")),
   legacy: lazy(() => import("./commands/legacy.js")),
   fix: lazy(() => import("./commands/fix.js")),
+  errors: lazy(() => import("./commands/errors.js")),
   team: lazy(() => import("./commands/team.js")),
   probe: lazy(() => import("./commands/probe.js")),
   research: lazy(() => import("./commands/research.js")),
@@ -109,6 +110,8 @@ export const commands: Record<string, CommandFn> = {
   resume: lazy(() => import("./commands/resume.js")),
   budget: lazy(() => import("./commands/budget.js")),
   jobs: lazy(() => import("./commands/jobs.js")),
+  chat: lazy(() => import("./commands/chat.js")),
+  todo: lazy(() => import("./commands/todo.js")),
 };
 
 export const VERSION = cliVersion();
@@ -174,7 +177,8 @@ async function autopilotChoice(name: string, args: string[], e: AihubError, ctx:
 
 /** After a finished step: one suggestion to go on in a new chat when this one is big (never a failure, never a stop). */
 async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<void> {
-  if (name === "budget" || args.includes("--help")) return;
+  // the to-do list is local only (no reading of the chat's budget, no suggestion): it is called often
+  if (name === "budget" || name === "todo" || args.includes("--help")) return;
   // after every finished step (a natural point, or any command that changes something): the budget of the chat; after a
   // natural point also the new-chat suggestion. A read only takes a chat budget's first reading (nothing when no budget is set).
   // Never extra lines after --json: a program reads that output.
@@ -199,6 +203,16 @@ async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<v
 
 /** Returns the process exit code. */
 export async function main(argv: string[], ctx: Ctx, registry: Record<string, CommandFn> = commands): Promise<number> {
+  // one answer per git read while the command runs (gitMemo.ts): the parts of a command asked git the same things again
+  const endMemo = (await import("./lib/gitMemo.js")).beginGitMemo();
+  try {
+    return await runCommand(argv, ctx, registry);
+  } finally {
+    endMemo();
+  }
+}
+
+async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, CommandFn>): Promise<number> {
   const [name, ...rest] = argv;
   if (!name || name === "--help" || name === "-h" || name === "help") {
     ctx.out(`aihub ${VERSION}: Azure DevOps team workflows in one call. Commands: ${Object.keys(registry).join(", ")}. Usage of one: aihub <command> --help.`);

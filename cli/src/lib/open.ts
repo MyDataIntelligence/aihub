@@ -229,7 +229,7 @@ export function ensureProtocol(platform: NodeJS.Platform = process.platform, nod
 /** "Open this in VS Code": a VS Code window on the folder (an open one is reused), linked to this chat (`linkChatToWindow`). */
 export { openLinkFile };
 
-export function openInVscode(ctx: Ctx, o: { folder?: string }, launcher: CodeLauncher = launchCode): string {
+export function openInVscode(ctx: Ctx, o: { folder?: string; session?: string }, launcher: CodeLauncher = launchCode): string {
   let folder = o.folder ? resolve(ctx.cwd, o.folder) : undefined;
   if (!folder) {
     try {
@@ -238,9 +238,11 @@ export function openInVscode(ctx: Ctx, o: { folder?: string }, launcher: CodeLau
       folder = resolve(ctx.cwd);
     }
   }
-  const session = linkChatToWindow(ctx, [folder], folder);
+  const session = linkChatToWindow(ctx, [folder], folder, o.session);
   if (!launcher(folder, "new", ctx.env)) return `VS Code could not be started (is \`code\` on the PATH?); open ${folder} yourself${session ? `, then run opencode --session ${session} in its terminal` : ""}`;
   return session
-    ? `VS Code opens ${folder}; its opencode terminal continues this chat (session ${session}). This terminal stays open: one chat, two screens.`
+    ? o.session
+      ? `VS Code opens ${folder}; its opencode terminal shows the chat ${session}.`
+      : `VS Code opens ${folder}; its opencode terminal continues this chat (session ${session}). This terminal stays open: one chat, two screens.`
     : `VS Code opens ${folder}; no opencode chat is known for it, so its terminal starts a new one.`;
 }

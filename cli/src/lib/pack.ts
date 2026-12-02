@@ -6,9 +6,19 @@ import { AihubError } from "./errors.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+/**
+ * The package folder (`cli/` in a checkout, `.../@ferronhooi/aihub` when installed): the nearest folder with a package.json,
+ * at most two levels up. This code runs from `src/lib` (tests and a tsc build) or from `dist` (the bundle).
+ */
+export function packageDir(dir = here): string {
+  for (const d of [dir, join(dir, ".."), join(dir, "..", "..")]) if (existsSync(join(d, "package.json"))) return d;
+  return join(dir, "..", "..");
+}
+
 /** Directory that holds the bundled `skills/` and `commands/` (the repo root in a checkout, cli/pack in the npm package). */
 export function packRoot(): string {
-  for (const c of [join(here, "..", "..", ".."), join(here, "..", "..", "pack")]) {
+  const pkg = packageDir();
+  for (const c of [join(pkg, ".."), join(pkg, "pack")]) {
     if (existsSync(join(c, "skills")) && existsSync(join(c, "commands"))) return c;
   }
   throw new AihubError("the bundled skills are missing from this installation; reinstall with 'npm i -g @ferronhooi/aihub'");
@@ -19,7 +29,8 @@ export function packRoot(): string {
  * `prompts/` of a source checkout (a development build). A folder only counts when it holds the prompt files.
  */
 export function promptsRoot(dirOfThisFile = here): string {
-  for (const c of [join(dirOfThisFile, "..", "..", "pack", "prompts"), join(dirOfThisFile, "..", "..", "..", "prompts")]) {
+  const pkg = packageDir(dirOfThisFile);
+  for (const c of [join(pkg, "pack", "prompts"), join(pkg, "..", "prompts")]) {
     if (existsSync(join(c, "story-run.md"))) return c;
   }
   throw new AihubError("the default prompts are missing from this installation (no prompts/story-run.md); reinstall with 'npm i -g @ferronhooi/aihub'");
@@ -27,7 +38,7 @@ export function promptsRoot(dirOfThisFile = here): string {
 
 export function cliVersion(): string {
   try {
-    return (JSON.parse(readFileSync(join(here, "..", "..", "package.json"), "utf8")) as { version: string }).version;
+    return (JSON.parse(readFileSync(join(packageDir(), "package.json"), "utf8")) as { version: string }).version;
   } catch {
     return "0.0.0";
   }
@@ -35,7 +46,7 @@ export function cliVersion(): string {
 
 export function cliPackageName(): string {
   try {
-    return (JSON.parse(readFileSync(join(here, "..", "..", "package.json"), "utf8")) as { name: string }).name;
+    return (JSON.parse(readFileSync(join(packageDir(), "package.json"), "utf8")) as { name: string }).name;
   } catch {
     return "@ferronhooi/aihub";
   }

@@ -1,4 +1,4 @@
-import { tryGit } from "./gitx.js";
+import { diffWithStatus } from "./gitx.js";
 
 /**
  * A failing test is fixed in the code, never switched off. This reads a change (a unified diff) and names what switches tests
@@ -72,12 +72,14 @@ export function deletedTestFiles(nameStatus: string): SwitchedOff[] {
     .map((f) => ({ file: f, what: "test file deleted" }));
 }
 
-/** What a change switches off: the staged change (`staged`), else the working tree against `base` (or HEAD). */
+/** What a change switches off: the staged change (`staged`), else the working tree against `base` (or HEAD). One git process. */
 export function switchedOffIn(root: string, o: { staged?: boolean; base?: string } = {}): SwitchedOff[] {
-  const range = o.staged ? ["--cached"] : o.base ? [o.base] : ["HEAD"];
-  const diff = tryGit(root, ["diff", "--no-color", "-U0", ...range]).out;
-  const names = tryGit(root, ["diff", "--name-status", ...range]).out;
-  return [...switchedOff(diff), ...deletedTestFiles(names)];
+  return switchedOffInDiff(diffWithStatus(root, o.staged ? ["--cached"] : o.base ? [o.base] : ["HEAD"]));
+}
+
+/** The same from a diff the caller already read (guidelines check). */
+export function switchedOffInDiff(d: { patch: string; nameStatus: string }): SwitchedOff[] {
+  return [...switchedOff(d.patch), ...deletedTestFiles(d.nameStatus)];
 }
 
 /** The one line the CLI prints: a fact, with the rule. */

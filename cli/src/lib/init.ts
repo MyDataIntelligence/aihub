@@ -1,10 +1,11 @@
+import { refTemplateSource } from "./prTemplate.js";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { git, hasRef, originDefaultBranch, pushIfNeeded, repoRoot, showFile } from "./git.js";
+import { git, hasRef, originDefaultBranch, pushIfNeeded, repoRoot } from "./git.js";
 import { listFiles, packRoot, readPackFile } from "./pack.js";
 import { createPr } from "./pr.js";
 import { trace } from "./trace.js";
@@ -69,7 +70,7 @@ export function teamPackDir(): string {
 
 /** Where Azure DevOps already finds a PR template for the target branch, or undefined. */
 export function existingPrTemplate(root: string, target: string): string | undefined {
-  return resolveTemplate(target, { readRef: (b, p) => showFile(root, b, p), localRoot: root })?.path;
+  return resolveTemplate(target, refTemplateSource(root))?.path;
 }
 
 /** Everything `aihub init` would like to have in the repository (before skipping what exists). */

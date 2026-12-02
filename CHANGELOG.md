@@ -2,6 +2,14 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.14
+
+- Faster start: the CLI is one bundled file with Node's compile cache; a start opens 2 own files instead of 179 (#694).
+- Fewer processes: the journal without git and no journal line for read-only commands, one answer per fixed git question per command (#699); `guidelines check`, `pr create`, `doctor`, `status` and `worktree open` ask git and Azure DevOps once (#704); no `ls-remote` before a push, an optional git sign-in with aihub's own token (off by default) (#706); `jobs update` carries the card on a change of state and `session status` takes several folders (#707); the opencode 2.0 plugin writes last-aihub-call.json once per turn (#700) and checks the note's content, not its modification time (#711).
+- A local log of work errors (pipeline, Fabric, tests) with their known fix; approved fixes go to the team repository and the FAQ (#696).
+- A to-do list of the main agent: several asks stay on it, a later message is added; a turn that ends with open points gets one follow-up; the list comes back after a summary (#697, #702).
+- A chat of its own instead of a subagent: `aihub chat start|send|status|result|wait` (opencode 2.4) (#709).
+
 ## 2.0.13
 
 - The PR title follows the PR: every `pr update` and `pr fill` writes aihub's own title again from the team pattern (now also `{summary}` and `{type}`), the story or the summary's first sentence; a title changed by hand keeps its words (aihub remembers its own title in the PR property `aihub.title`). The release level `[Release major|minor|patch]` is on by default for a template with a section of fields (such as a branch template's release metadata); a team switches it off in team.yaml. `aihub pr template` shows the level as a field (#653).

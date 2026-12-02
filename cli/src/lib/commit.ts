@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { currentBranch, git, repoRoot, workItemFromBranch } from "./git.js";
+import { currentBranch, git, originSha, repoRoot, workItemFromBranch } from "./git.js";
 import { gitAsync, gitRawAsync } from "./parallel.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
 import { ARTIFACT_EXCLUDES, excludeAihubFiles } from "./gitx.js";
@@ -135,10 +135,9 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
 
   /** Push when the remote branch is not at HEAD yet; a hook that stops it is reported with the choices. */
   const push = async (lead: string): Promise<{ pushed: boolean; ms: number }> => {
-    const remoteSha = (await gitAsync(root, ["ls-remote", "--heads", "origin", branch], { allowFail: true })).split(/\s+/)[0];
-    if (remoteSha === git(root, ["rev-parse", "HEAD"]).trim()) return { pushed: false, ms: 0 };
-    // another chat pushed meanwhile: fetch it first, else a hook that diffs against the remote commit crashes on an unknown sha
-    if (remoteSha && (await gitRawAsync(root, ["cat-file", "-e", `${remoteSha}^{commit}`])).status !== 0) await gitAsync(root, ["fetch", "-q", "origin", branch], { allowFail: true });
+    // origin's branch as git last saw it (push or fetch): no network call before the push; a branch another chat moved
+    // meanwhile makes the push say "fetch first"
+    if (originSha(root, branch) === git(root, ["rev-parse", "HEAD"]).trim()) return { pushed: false, ms: 0 };
     // a push hook that runs the test suite: aihub runs only the tests of the changed files, then the push skips just those
     // test hooks (lint, secrets and format hooks still run); the whole suite runs in CI
     let tested: { ids: string[]; line: string } | undefined;

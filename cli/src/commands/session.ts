@@ -9,8 +9,9 @@ import { budgetFile } from "../lib/budget.js";
 import { folderKey } from "../lib/newChat.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { answerValue } from "./jobs.js";
+import { headLine, placeList, readList, readPointer, summaryOf } from "../lib/todo.js";
 
-const USAGE = "usage: aihub session status|answer --folder <dir> [--session <subagent session>] [--choice <n> | --text-file <file>] [--json]";
+const USAGE = "usage: aihub session status --folder <dir> [--folder <dir2> ...] [--json] | answer --folder <dir> [--session <subagent session>] [--choice <n> | --text-file <file>] [--json]";
 
 interface AgentStatus {
   schema: 1;
@@ -97,20 +98,37 @@ function readBudgetNote(env: NodeJS.ProcessEnv, folder: string): { level: string
 
 /**
  * aihub session status --folder <dir>: what the agent of that folder is doing (working, waiting with its question, done, error).
+ * Several --folder in one call: a block per folder (--json: an array), so a look at several chats is one process.
  * aihub session answer --folder <dir> (--choice <n> | --text-file <file>): answers what it waits for, in its own session (a form
  * gets the value, a permission once or reject, else a message), then the status is working again. For the status bar.
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   if (sub !== "status" && sub !== "answer") throw new AihubError(USAGE);
-  const v = parse(rest, { folder: { type: "string" }, session: { type: "string" }, choice: { type: "string" }, "text-file": { type: "string" }, json: { type: "boolean" } }).values;
-  const folder = resolve(v.folder ?? ctx.cwd);
+  const v = parse(rest, { folder: { type: "string", multiple: true }, session: { type: "string" }, choice: { type: "string" }, "text-file": { type: "string" }, json: { type: "boolean" } }).values;
+  const folders = (v.folder as string[] | undefined) ?? [];
+  if (folders.length > 1) {
+    if (sub !== "status") throw new AihubError("aihub session answer takes one --folder (the agent that waits)");
+    const blocks: string[][] = [];
+    for (const f of folders) {
+      const out: string[] = [];
+      await run(["status", "--folder", f, ...(v.json ? ["--json"] : [])], { ...ctx, out: (l) => out.push(l) });
+      blocks.push(v.json ? out : [`${resolve(f)}:`, ...out.join("\n").split("\n").map((l) => `  ${l}`)]);
+    }
+    return void ctx.out(v.json ? `[${blocks.map((b) => b.join("")).join(",")}]` : blocks.map((b) => b.join("\n")).join("\n"));
+  }
+  const folder = resolve(folders[0] ?? ctx.cwd);
   const st = readStatus(ctx.env, folder);
   if (sub === "status") {
     // the chat budget of the folder (no request: what the last reading of the chat noted), so the bar can show it next to the status
     const budget = readBudgetNote(ctx.env, folder);
-    if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}) }));
+    // the to-do list of the chat in this folder (its own note), else of the folder's story or the folder: local files only
+    const point = readPointer(ctx.env, st?.session);
+    const todoList = readList(point ? { key: point.key, label: point.label, file: point.file } : placeList(ctx.env, folder));
+    const todo = todoList.items.length ? { list: todoList.key, label: todoList.label, ...summaryOf(todoList) } : undefined;
+    if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}), ...(todo ? { todo } : {}) }));
     const extra = [
+      ...(todo && todo.done < todo.total ? [`${headLine(todoList)}${todo.current ? `; now ${todo.current.n}: ${todo.current.text}` : ""}`] : []),
       ...(budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : []),
       // the chat is big and still growing: the plugin's note (no model turn, nothing in the chat)
       ...(st?.newChat ? [st.newChat.line.replace(/^aihub: /, "new chat: ")] : []),

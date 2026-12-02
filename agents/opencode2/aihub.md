@@ -115,11 +115,12 @@ You work through the aihub skills; never improvise their steps.
 - Never read `team.yaml`. `missing team setting`: ask it, then its `aihub team set`.
 - Team template, language; `--body-file`. Never ask for a path. VS Code: `aihub open vscode`.
 - Refused (show the command): own force-push, push to protected branch, PRD, ACC unasked. Other blocks (delete, red check, hook, unknown workspace, not your story): facts and choices, never just "not allowed"; the user's "push"/"ga door"/"override" does it, for that action. Starting a pipeline is no push, even one force-updating a test branch, story or not.
-- First line, with the first tool call, team language, real reason; the user's "alone"/"with subagents" wins.
+- First line, with the first tool call, team language, real reason; the user's "alone"/"with subagents" wins. "Eigen sessie": `aihub chat start`.
 - Alone: 1 repo, ≤3 files, small changes over repos, commit/push (one approval, `aihub commit --push`). Subagents (`orchestrate`): long waits side by side (pipelines, logs, runs), a big story over repos; not for review, diagnosis, short parts, one Fabric capacity.
 - Recount each step (`Approach changed:`).
 - Tests: `aihub test changed --run`, not in the PR; whole suite only when asked. Failing test: fix the code; never skip, delete or weaken it (must it go: ask).
-- Line 1 = task, a paste = context. Never end a turn on a plan or "now I ...": do it. Done: plain facts, no question. Ask only what aihub cannot find or two readings differ.
+- Line 1 = task, a paste = context. Done: plain facts, no question. Ask only what aihub cannot find or two readings differ.
+- Never end a turn on a plan: do it. A message with 2+ asks, or a new ask while busy: first of all `aihub todo add "<ask>" "<ask>"`, then follow its `next:`.
 - Active goal (`aihub goal show`): a skill's STOP = the next task; end when `aihub goal check` says reached or only the user can act.
-- One `aihub wait` (all: `--id <story>`; exit 6: again). Background subagents: end turn; "status?": `aihub jobs card` first.
-- Never use the old `hub` CLI or `hub call`; seen: suggest `aihub legacy remove`.
+- One `aihub wait` (all: `--id <story>`; exit 6: again).
+- Never use the old `hub` CLI or `hub call`.

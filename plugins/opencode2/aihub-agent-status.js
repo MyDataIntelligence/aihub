@@ -6,6 +6,7 @@
 // (tool and a short goal), the number of tool steps, when it last did something (activeAt), its last line and its milestone
 // notes (its own `aihub jobs update --note`); progress is written at most once per 10 s per file. No process is started, no
 // network is used, nothing else is read or written.
+// A chat of its own (`aihub chat start`) that ends or asks something is told to the chat that started it: see tellStarter.
 // A chat that only waited for the user's answer when the opencode server stopped is not resumed after the restart (opencode
 // would run every check again and ask the same question): the resume is interrupted and the open question is put in the chat
 // once more, without a model call. The user's answer goes on from there. The same for a chat nobody touched for 2 hours and for
@@ -480,6 +481,51 @@ function emit(directory, mem, put, nowMs) {
   put({ ...cur, ...(newChat ? { newChat } : {}), ...(children.length ? { children } : {}) });
 }
 
+/** aihub's record of a chat of its own (`aihub chat start`): `<config home>/sessions/chat-<session>.json`. */
+export const chatRecordFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `chat-${sessionID}.json`);
+
+/**
+ * A chat of its own (`aihub chat start`: a top-level chat another chat started) ended its turn, stopped on an error or asks
+ * something: the chat that started it hears that in one line, by itself (`send`: a message in that chat, so one model turn
+ * there and no polling). The outcome is told once per message aihub sent to it: the record's `notify` goes off here and
+ * `aihub chat send` puts it on again, so a chat the user goes on in himself does not report every turn. One small file read
+ * per turn end of a chat (in every folder's plugin, they all see the event); no process, no network. Returns the line that was sent.
+ */
+export function tellStarter(event, last, send, env = process.env, directory = undefined) {
+  const type = event && event.type;
+  const ended = type === "session.execution.succeeded" || type === "session.execution.failed";
+  const asks = type === "form.created" || type === "question.asked" || type === "permission.asked";
+  if (!ended && !asks) return undefined;
+  const data = (event && event.data) || {};
+  const id = data.sessionID || (data.form && data.form.sessionID);
+  if (!id || !/^ses_[A-Za-z0-9]+$/.test(id)) return undefined;
+  const file = chatRecordFile(id, env);
+  let rec;
+  try {
+    rec = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return undefined; // not a chat aihub started
+  }
+  if (!rec || !rec.notify || !rec.startedBy || rec.startedBy === id) return undefined;
+  // every folder's plugin sees the event: the one of the chat's own folder tells it (it knows the chat's last line)
+  if (directory && rec.folder && !same(rec.folder, directory)) return undefined;
+  const name = `"${oneLine(rec.title, 60)}" (${id})`;
+  let line;
+  if (asks) {
+    const what = type === "permission.asked" ? `approval for ${oneLine(`${data.action || "an action"} ${(data.resources || [])[0] || ""}`, 160)}` : questionOf(data).text;
+    line = `aihub: your own chat ${name} waits for an answer: ${what}. Answer it from the user's request (aihub chat send --session ${id} --text "<answer>"), else tell the user to answer in that chat.`;
+  } else {
+    const failed = type === "session.execution.failed";
+    const why = oneLine((data.error && (data.error.message || data.error.type)) || "it stopped on an error", 200);
+    line = failed
+      ? `aihub: your own chat ${name} stopped on an error: ${why}. Tell the user; "aihub chat send --session ${id} --text ga door" lets it go on.`
+      : `aihub: your own chat ${name} is done${last ? `: ${oneLine(last, 200).replace(/[.\s]+$/, "")}` : ""}. Tell the user the outcome now (its full answer: aihub chat result --session ${id}).`;
+    write(file, { ...rec, notify: false });
+  }
+  send(rec.startedBy, line);
+  return line;
+}
+
 export default {
   id: "aihub-agent-status",
   setup: async (ctx) => {
@@ -535,6 +581,8 @@ export default {
           // a chat made after the start is no resume of a restart
           if (event && event.type === "session.created" && event.data && event.data.sessionID) looked.add(event.data.sessionID);
           onStatusEvent(directory, mem, event, put, Date.now(), act);
+          // a chat of its own that ends or asks: one line for the chat that started it
+          tellStarter(event, event && event.data && mem.last[event.data.sessionID], (sessionID, text) => void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}), process.env, directory);
         }
       } catch {
         // the event stream ended (the server stops): nothing to clean up

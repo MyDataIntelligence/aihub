@@ -22,6 +22,7 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 - The user says "do it with subagents", "parallel" or "only you": follow that at once, whatever the rule says. It counts for that request: a later small request in the same chat follows the table again (a quick fix: yourself).
 - While a job runs, "doe gewoon snel" or "doe het zelf": `aihub jobs update --job <job> --state waiting --reason "user takes over"`, then do it yourself.
 - "Waarom doe je X?" about a subagent: first `aihub jobs card` and the `git log` of its repository, then answer with what it really did.
+- A change of state by you (`jobs update --state`, `done`, `answer`) prints the card: show that, no second call. Several chats or folders: one `aihub session status --folder <a> --folder <b>`.
 
 ## Signals to count again after each step
 | Signal | Choice |
@@ -35,6 +36,20 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 | the board keeps a job queued twice (memory, model limit) | do that part yourself after the running jobs |
 
 The user's "with subagents" on a small task: 1 cheap subagent (you read no code). "Alone" on a big task: no subagent, and say the fact once ("alone, as you asked; 3 repositories one after the other").
+
+## A chat of its own instead of a subagent
+`aihub chat start --task-file <the user's words> --folder <worktree> --job T1` starts a top-level chat on the same opencode service (opencode 2.4 or later). The user sees it in opencode's session list, can type in it and steer it, and it lives on when you stop or are summarised. A subagent is hidden from that list and ends with you.
+
+| Part | Choice |
+|---|---|
+| the user says "eigen sessie", "eigen gesprek", "own chat", "a new session for this" | a chat of its own |
+| big work the user wants to follow or steer: a whole repository of a story, a long diagnosis of a pipeline, work in another repository | a chat of its own |
+| short and well-defined, nothing to steer | a subagent, or yourself (the table above) |
+
+- The part goes on the board first, as always (`aihub jobs add`, then `--job T1`; `--id <story>` or `--board <name>` adds the job for you). The task is the user's words, word for word; criteria and context go as files (`--criteria-file`, `--context-file`); `--model provider/model` for a cheaper model on simple work.
+- After the start: one line to the user (what runs, and where: its title in opencode's session list; `aihub chat open` puts it in a VS Code window when the user asks), then end your turn. Its outcome, an error or a question comes into your chat by itself: report it at once, never poll. Blocking instead: `aihub chat wait` (exit 6: again).
+- Steer it or answer its question with the user's words: `aihub chat send --text "<message>"`. Look: `aihub chat status`, `aihub chat result`, `aihub chat list`.
+- The same limits as for subagents: one writer per repository, the brakes of the board. A chat of its own sends its whole context itself at every step (nothing shared with you): never for short parts.
 
 ## The board
 A subagent's own `aihub jobs start` puts its session id on the board (opencode); else `aihub jobs update --job <job> --session <id>`. Follow-ups go to that session.

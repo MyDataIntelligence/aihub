@@ -101,3 +101,14 @@ deze chat: 2,1% van je maandtegoed (21,0 van 1000 premium requests), grens 5,0% 
   `aihub budget` names where the host and the sign-in came from. One request per reading, kept `copilotUsageCacheSeconds` (120)
   seconds; a failure 10 minutes. A chat is opencode 2.0's session (the `aihub-session-size` plugin); other clients: from `aihub budget set`
   on, per folder.
+
+## Git sign-in with aihub's token (optional, off by default)
+
+Every git call over the network (`fetch`, `push`, `pull`, `ls-remote`) to Azure DevOps first gets a 401 and then asks git's credential
+helper; Git Credential Manager (the default of Git for Windows) starts about 30 processes for that, seconds on a slow laptop.
+`"gitSignInWithAihubToken": true` in `<config home>/settings.json` (or `AIHUB_GIT_SIGN_IN_WITH_AIHUB_TOKEN=1`; `0` switches it off
+for one call) makes the git processes aihub starts sign in with the token aihub already has (`AIHUB_ADO_PAT`, else its cached `az`
+token), for the Azure DevOps host of `origin` only. The token goes in the environment of that git process; it is never on a command
+line, in `.git/config` or in a log. No token at hand: git signs in as before; a token Azure DevOps refuses: git falls back to the
+credential helper. Before you switch it on, check that the credential manager is what costs the time on your PC: in a clone,
+`GIT_TRACE2_EVENT=<empty folder> git fetch` writes one file per git process (about 30 means the credential manager runs).
