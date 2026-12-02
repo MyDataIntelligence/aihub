@@ -68,6 +68,7 @@ guidelines:                      # what the agent follows before and after it wr
     names: {}                    # optional, what your repositories call things, e.g. jsonHelper, userErrorClass (see docs/team-yaml.md)
 
 fabric:
+  neverTouchWorkspaces: []   # workspace names or ids where aihub and agents never do anything: no run, write, delete or read (no flag or override); e.g. [<your production orchestration workspace>]
   branchWhenNoWorkspaceLinked: feature/integration_test   # no Fabric workspace linked to the story's branch: run and test in the workspace of this branch (never a reason to skip Fabric)
 
 # Optional sections (see docs/team-yaml.md in the aihub repository): fabric: (workspaces) and robot: (integration tests).

@@ -27,6 +27,8 @@ export interface LocalRun {
   criterion?: number;
   /** the git tree of the work that was tested (committed and uncommitted): the same tree needs no second run */
   tree?: string;
+  /** the parallel workers it ran with (pytest -n, --maxWorkers): its time times this is the time of one worker */
+  workers?: number;
 }
 
 interface Store {
@@ -73,6 +75,11 @@ export function recordLocalRun(root: string, run: LocalRun): void {
 /** The newest run of each command on this branch (a later run of the same command replaces the earlier one). */
 export function localRuns(root: string, branch: string): LocalRun[] {
   return read(root).branches[branch] ?? [];
+}
+
+/** Every kept run of this repository, of all branches: how long a run here takes. */
+export function allLocalRuns(root: string): LocalRun[] {
+  return Object.values(read(root).branches).flat();
 }
 
 const seconds = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);

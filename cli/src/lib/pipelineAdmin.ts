@@ -2,6 +2,7 @@ import { LONG_OUTPUT, saveOutput } from "./aihubDir.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { trace } from "./trace.js";
+import { refuseNeverTouchPipelineAt } from "./team.js";
 import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
@@ -303,6 +304,7 @@ async function approvalEnvironments(c: AdoClient, a: Approval): Promise<string[]
 export async function approvalsDecide(c: AdoClient, ctx: Ctx, v: Flags, id: string, approve: boolean): Promise<void> {
   const a = await withEnvironment(c, await c.get<Approval>(`pipelines/approvals/${encode(id)}`, { ...PREVIEW, $expand: "steps" }));
   const envs = a.resource?.name ? [a.resource.name] : await approvalEnvironments(c, a);
+  refuseNeverTouchPipelineAt(ctx.cwd, "approves or rejects", a.pipeline?.name, a.pipeline?.id);
   for (const n of [...envs, a.pipeline?.name, a.pipeline?.owner?.name]) if (n) guardStage(n, v, "approval for");
   if (!envs.length && !(typeof v["allow-env"] === "string" && v["allow-env"])) throw new AihubError(`cannot tell which environment approval ${id} belongs to (the answer names none and the pipeline YAML shows none); give --allow-env <stage> only when the developer asked for that stage`);
   if (a.status !== "pending") throw new AihubError(`approval ${id} is ${a.status}, not pending`);

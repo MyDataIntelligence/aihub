@@ -164,7 +164,7 @@ describe("git state of aihub status in two git calls plus the remote", () => {
     expect(() => repoState(dir)).toThrow(/detached HEAD/);
   });
 
-  it("aihub status starts three git processes with an upstream: rev-parse, status, the remote (was six)", async () => {
+  it("aihub status starts one git process with an upstream: status; the folders and the remote come from the .git files (was six)", async () => {
     const { dir } = makeRepo();
     sh(dir, ["checkout", "-b", "feature/7-csv"]);
     sh(dir, ["push", "-u", "origin", "feature/7-csv"]);
@@ -177,6 +177,6 @@ describe("git state of aihub status in two git calls plus the remote", () => {
     flushPerf();
     startPerf({}, []);
     const procs = readdirSync(log).flatMap((f) => readFileSync(join(log, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l)).filter((e) => e.type === "cli.proc" && e.cmd === "git");
-    expect(procs.map((p) => p.sub)).toEqual(["rev-parse", "status", "config"]);
+    expect(procs.map((p) => p.sub)).toEqual(["status"]);
   });
 });

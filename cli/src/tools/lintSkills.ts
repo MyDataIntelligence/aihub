@@ -70,6 +70,12 @@ export const COMMANDS: CommandSpec[] = [
     description: "Hand over my open work as a short note",
     hint: "optional name of the colleague",
   },
+  {
+    name: "insights",
+    run: "Run `aihub insights` (add `--days <n>` when the input names a period; `--share` only when the input asks for a copy to hand over). Show its lines as they are, in the language they are in, and the path of the report; add nothing. It only reads the conversations on this PC and uses no model; 0 questions.",
+    description: "What my conversations of this week cost and what to change",
+    hint: "optional number of days, or share",
+  },
   { name: "refine", skill: "story", description: "Refine a story", hint: "story id" },
   { name: "review", skill: "review", description: "Process review comments", hint: "optional PR id" },
   { name: "watch", skill: "pr", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },

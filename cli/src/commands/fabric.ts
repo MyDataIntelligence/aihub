@@ -42,7 +42,8 @@ import { git, repoRoot } from "../lib/git.js";
 import { FabricIdentity, identityJson } from "../lib/fabric-auth.js";
 import { redact } from "../lib/fabric-redact.js";
 import { buildTestPlan, testStrategy } from "../lib/fabric-testplan.js";
-import { loadTeam } from "../lib/team.js";
+import { loadTeam, loadTeamNear } from "../lib/team.js";
+import { hasNeverTouch, isNeverTouchWorkspace, refuseNeverTouch, refuseNeverTouchCall } from "../lib/never-touch.js";
 import { heartbeat } from "../lib/jobs.js";
 import { releaseWarmSessions } from "../lib/fabric-livy-warm.js";
 import { lastRefresh, refreshAfterCopyRun, refreshSqlEndpoint } from "../lib/fabric-sql-refresh.js";
@@ -237,7 +238,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   } catch (e) {
     // plan and run need the team file; the other commands work with an explicit --workspace name or id
     if (sub === "plan") throw e;
+    loadTeamNear(ctx.cwd); // outside a repository: the team repository's never-touch list still holds
   }
+  refuseNeverTouchFlags(v);
   const branch = given ?? (root ? git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).trim() : undefined);
   const s: Setup = { ctx, v, root, list, groups, branch, prefixes, groupSp, team };
 
@@ -352,6 +355,20 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 
 // ---- shared helpers --------------------------------------------------------------
 
+/**
+ * team.yaml fabric.neverTouchWorkspaces, before anything else: a --workspace that is on the list (name, id, link or abfss path),
+ * and any other value that names one in a link, an abfss path or by id (a query, a path, a source).
+ */
+function refuseNeverTouchFlags(v: V): void {
+  if (!hasNeverTouch()) return;
+  for (const [k, val] of Object.entries(v))
+    for (const x of Array.isArray(val) ? val : [val]) {
+      if (typeof x !== "string") continue;
+      if (k === "workspace") refuseNeverTouch(x);
+      else refuseNeverTouchCall(x);
+    }
+}
+
 let currentIdentity: FabricIdentity | undefined;
 
 export function makeClient(ctx: Ctx, v: V = {}): FabricClient {
@@ -433,7 +450,7 @@ function refuseOverrideInAccPrd(ws: FabricWorkspace): void {
 /** No --workspace and team.yaml names none for this branch: one question for the user (exit 3), before any Fabric call. */
 function noWorkspace(s: Setup): AihubError {
   // the choices offered never include an ACC or PRD workspace from team.yaml
-  const e = missingSetting("fabric.workspaces", s.list.filter((w) => w.environment !== "acc" && w.environment !== "prd" && inferEnv(w.name) === "dev").map((w) => w.name));
+  const e = missingSetting("fabric.workspaces", s.list.filter((w) => w.environment !== "acc" && w.environment !== "prd" && inferEnv(w.name) === "dev" && !isNeverTouchWorkspace(w)).map((w) => w.name));
   e.message += `; or pass --workspace <name|id> when the user named one${branchWhenNoWorkspaceLinked(s.team) ? "" : NO_WORKSPACE_HINT}`;
   return e;
 }
@@ -669,7 +686,8 @@ async function workspacesCmd(s: Setup): Promise<void> {
   const f = (s.v.filter as string | undefined)?.toLowerCase();
   const all = (await client.workspaces()).filter((w) => !f || w.displayName.toLowerCase().includes(f) || w.id.toLowerCase().includes(f));
   const known = (n: string) => s.list.find((w) => w.name.toLowerCase() === n.toLowerCase())?.environment ?? "-";
-  emit(s, all, all.length ? toTable([["id", "name", "type", "team.yaml env"], ...all.map((w) => [w.id, w.displayName, w.type ?? "-", known(w.displayName)])]) : f ? `no workspace matches '${f}'` : "no workspaces visible for this account");
+  const hidden = client.hiddenWorkspaces ? `\n(${client.hiddenWorkspaces} workspace(s) not shown: team.yaml fabric.neverTouchWorkspaces)` : "";
+  emit(s, all, (all.length ? toTable([["id", "name", "type", "team.yaml env"], ...all.map((w) => [w.id, w.displayName, w.type ?? "-", known(w.displayName)])]) : f ? `no workspace matches '${f}'` : "no workspaces visible for this account") + hidden);
 }
 
 async function itemsCmd(s: Setup): Promise<void> {

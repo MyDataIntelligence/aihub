@@ -1,5 +1,6 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
+import { weeklyOn, weeklyTick } from "../lib/insightsWeekly.js";
 
 /**
  * aihub bar --json [--fabric] [--events N]: everything the VS Code status bar shows, in one process: status, the checks
@@ -41,6 +42,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 
 async function readBar(argv: string[], ctx: Ctx): Promise<void> {
   const v = parse(argv, { json: { type: "boolean" }, fabric: { type: "boolean" }, events: { type: "string" } }).values;
+  // the weekly report of aihub insights, only when the user turned it on (one file check when it is off): its line is one of the events below
+  if (weeklyOn(ctx.env)) weeklyTick(ctx);
   const status = await read(["status"], ctx);
   if (!status.ok) {
     ctx.out(JSON.stringify({ status: { error: status.error } }));

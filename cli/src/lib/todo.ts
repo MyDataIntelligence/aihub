@@ -36,6 +36,8 @@ export interface TodoItem {
   note?: string;
   /** the job of the board that does it (a subagent) */
   job?: string;
+  /** a review thread of a pull request (lib/reviewTodos.ts): which one, and how many comments it had when last seen */
+  review?: { pr: number; thread: number; seen: number; repo?: string };
   addedAt: string;
   closedAt?: string;
 }
@@ -253,7 +255,7 @@ export interface TodoChange {
 }
 
 /** One read-change-write of a list under its lock; nothing is written when `fn` changed nothing. */
-function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: string) => void): TodoChange {
+export function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: string) => void, steps = false): TodoChange {
   if (ctx.env.AIHUB_JOB?.trim()) {
     throw new AihubError(`the to-do list is the main agent's: you run as a subagent (AIHUB_JOB=${ctx.env.AIHUB_JOB}); nothing was changed. Your own progress: aihub jobs update --job ${ctx.env.AIHUB_JOB} --note "..."; a new wish of the user goes into your report`);
   }
@@ -265,7 +267,7 @@ function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: st
     const out: TodoChange = { list: l, touched: [], notes: [], changed: false };
     const now = new Date((ctx.now ?? Date.now)()).toISOString();
     fn(l, out, now);
-    syncAsks(ctx, l, out, now, wasEmpty);
+    syncAsks(ctx, l, out, now, wasEmpty, steps);
     out.changed = JSON.stringify([l.items, l.asksAt]) !== before;
     if (out.changed) {
       l.rev = (l.rev ?? 0) + 1;
@@ -302,7 +304,7 @@ export const userAsks = (ctx: Ctx): string[] => askEntries(ctx).asks.map((a) => 
  * this turn (what the agent was already working on comes first); later, every message since the last call. A message the
  * points of this call were made from is not added again. A chat that meets an existing list (a new chat) starts from now.
  */
-function syncAsks(ctx: Ctx, l: TodoList, c: TodoChange, now: string, wasEmpty: boolean): void {
+function syncAsks(ctx: Ctx, l: TodoList, c: TodoChange, now: string, wasEmpty: boolean, steps = false): void {
   const { session, asks } = askEntries(ctx);
   if (!session || !asks.length || !l.items.length) return;
   const last = asks[asks.length - 1];
@@ -313,6 +315,8 @@ function syncAsks(ctx: Ctx, l: TodoList, c: TodoChange, now: string, wasEmpty: b
   const have = new Set(l.items.map((x) => norm(x.text)));
   const added: TodoItem[] = [];
   for (const a of pending) {
+    // the steps of a run start the list: the short message that asked for the run ("pak story 123 op") is those steps
+    if (steps && wasEmpty && a.text.replace(/\S+:\/\/\S+/g, "").trim().length <= RUN_ASK_MAX) continue;
     if (have.has(norm(a.text)) || (mine.length && share(wordsOf(a.text), covered) >= 0.5)) continue;
     have.add(norm(a.text));
     added.push({ n: l.next++, text: a.text.slice(0, TEXT_MAX), state: "open", addedAt: now });
@@ -331,6 +335,8 @@ function share(a: Set<string>, b: Set<string>): number {
   for (const w of a) if (b.has(w)) n++;
   return n / a.size;
 }
+/** A message that only asks for the run of a story is at most this long (without its link); a longer one says more and stays a point. */
+const RUN_ASK_MAX = 60;
 /** A message of the user that is one ask: short, and not much longer than the point made from it. */
 const ONE_ASK_MAX = 400;
 
@@ -366,6 +372,8 @@ export interface AddOpts {
   first?: boolean;
   /** the point this one replaces (the user said "instead of"): it is dropped with that reason */
   instead?: number;
+  /** the steps of a run (from its prompt), not words of the user: each is on the list once, also when it is closed already */
+  steps?: boolean;
 }
 
 export function addTodos(ctx: Ctx, ref: ListRef, o: AddOpts): TodoChange {
@@ -382,8 +390,9 @@ export function addTodos(ctx: Ctx, ref: ListRef, o: AddOpts): TodoChange {
     const added: TodoItem[] = [];
     texts.forEach((own, i) => {
       // the user's own words, when this point is one message of the user reworded
-      const text = inUserWords(own, asks, texts.filter((_, k) => k !== i));
-      const same = l.items.find((x) => notClosed(x) && norm(x.text) === norm(text));
+      const text = o.steps ? own : inUserWords(own, asks, texts.filter((_, k) => k !== i));
+      const same = l.items.find((x) => (o.steps || notClosed(x)) && norm(x.text) === norm(text));
+      if (same && o.steps) return;
       if (same) return void c.notes.push(`${same.n} is on the list already (${same.state}): not added twice`);
       const item: TodoItem = { n: l.next++, text, ...(o.checks?.[i]?.trim() ? { check: o.checks[i].trim() } : {}), state: "open", ...(o.job ? { job: o.job } : {}), addedAt: now };
       added.push(item);
@@ -393,7 +402,7 @@ export function addTodos(ctx: Ctx, ref: ListRef, o: AddOpts): TodoChange {
       const at = l.items.findIndex((x) => x.state === "open");
       l.items.splice(at < 0 ? l.items.length : at, 0, ...added);
     } else l.items.push(...added);
-  });
+  }, o.steps);
 }
 
 function find(l: TodoList, n: number): TodoItem {

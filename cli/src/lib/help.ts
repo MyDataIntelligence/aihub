@@ -148,6 +148,7 @@ export const USAGES: Record<string, Load> = {
   init: async () => "aihub init [--repo .] [--no-pr] [--language nl|en] [--into-repo] [--no-instructions] [--no-agents-md]\n    No team.yaml yet: runs aihub team setup first. Then proposes the team pack as a pull request (--no-pr: only writes the files).",
   skills: async () => "aihub skills install|update|diff|uninstall [--client opencode|github-copilot|codex|claude|all] [--into-repo] [--no-agents]",
   doctor: async () => "aihub doctor [--json]   (sign-in, remote, team.yaml, templates, skills per client)\naihub doctor --perf [--json] [--paths a,b] | --perf --apply <id> [--elevate] [--dry-run] | --perf --undo <id>",
+  speed: async () => "aihub speed check [--json] [--repo <path>]   (only reads: process starts, git fetch processes, antivirus, Dev Drive)\naihub speed fix [--defender] [--yes] | aihub speed fix --undo [--yes]   (without --yes: shows what would change)",
   dbt: async () => (await import("../commands/dbt.js")).DBT_USAGE,
   robot: async () => "aihub robot needed [--json] | run [--on <target>] [--no-merge] [--pipeline P] | targets\naihub robot local [--json] [--command --file f --test t --env e] | result [--since <epoch ms>] [--dir d] [--json]",
   "cherry-pick": async () => 'aihub cherry-pick --from <pr N|url|commit sha,...|story id> --to <branch> [--to <branch>...|--to-group <name>] [--summary-text "<1-2 sentences>"] [--no-pr|--direct]',
@@ -198,6 +199,7 @@ export const USAGES: Record<string, Load> = {
   wait: async () =>
     "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name>   (each may repeat)\n  [--first | --all] [--until done|comment|vote] [--max 4m] [--json]\n(waits in the foreground and prints one line per outcome; several things side by side, --all (default) waits for every one, --first for the first; --id: every open PR of the story and every open job on its board; exit 6: nothing yet, run it again)",
   chat: async () => (await import("../commands/chat.js")).USAGE,
+  chats: async () => (await import("../commands/chats.js")).USAGE,
   session: async () => "aihub session status --folder <dir> [--folder <dir2> ...] [--json] | answer --folder <dir> [--choice <n> | --text-file <file>] [--json]   (the agent of a folder, from the opencode 2.0 plugin: working, waiting with its question, done, error; answer what it waits for)",
   task: async () => "aihub task show [--folder <set>] [--json]   (the free task of a set without a story: its title and instructions; board --board <task id>)",
   watch: async () =>
@@ -231,6 +233,7 @@ export const USAGES: Record<string, Load> = {
   resume: async () => "aihub resume [--id <story>] [--json]   (the handoff of the previous chat and where the work stands now; local only)",
   jobs: async () => (await import("../commands/jobs.js")).JOBS_USAGE,
   todo: async () => (await import("../commands/todo.js")).TODO_USAGE,
+  insights: async () => (await import("../commands/insights.js")).INSIGHTS_USAGE,
 };
 
 const EXAMPLES_JOBS_ADD = 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start';
@@ -242,6 +245,7 @@ export const EXAMPLES: Record<string, string> = {
   init: "aihub init --language nl",
   skills: "aihub skills install --client opencode",
   doctor: "aihub doctor",
+  speed: "aihub speed check",
   dbt: "aihub dbt build --select orders+",
   robot: "aihub robot run --on feature",
   "cherry-pick": "aihub cherry-pick --from 42 --to release/1.3",
@@ -273,6 +277,7 @@ export const EXAMPLES: Record<string, string> = {
   goal: "aihub goal set --id 123 --text \"PR with all criteria proven\"",
   wait: "aihub wait --run 1234",
   chat: 'aihub chat start --task "fix the orders export" --folder ../test-project-wt',
+  chats: "aihub chats close-idle --dry-run",
   session: "aihub session status --folder .",
   task: "aihub task show",
   watch: "aihub watch --pr 42 --notify",
@@ -300,6 +305,7 @@ export const EXAMPLES: Record<string, string> = {
   learn: "aihub learn change --json",
   standup: "aihub standup",
   handoff: "aihub handoff --new-chat",
+  insights: "aihub insights --days 7 --share",
   resume: "aihub resume --id 4711",
   budget: "aihub budget set 5%",
 };

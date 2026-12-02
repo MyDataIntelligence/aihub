@@ -36,6 +36,12 @@ reports. Files you edited are never overwritten; `aihub skills diff` shows what 
 ## See and test what happens
 
 `aihub explain <command>`, `--dry-run` (writes are printed, not done) and `--verbose` (real calls on stderr).
+
+Azure DevOps reads an agent repeats from one call to the next (`status`, then `pr update`, then `status` again) come from a
+small cache in the aihub config folder (`ado-cache/`): pull requests, threads and runs for 20 s, work items 30 s, pipeline
+definitions, policies and templates 10 min, iterations 1 hour, repositories, projects and teams 1 day. Every write and every
+push drops what it changes; a command that writes reads the pull request, the work item and the runs live. `--fresh` (any
+command) or `AIHUB_ADO_CACHE=0` skips the cache. No token or secret is ever kept.
 `aihub doctor` checks sign-in, remote, team file, templates, guidelines and installed skills.
 ## A new chat when a chat gets big
 
@@ -68,6 +74,28 @@ It is never a stop: who goes on, goes on. With an active goal (`aihub goal`) the
   prints the last 30 to 40 lines of a failed step (`--tail` for more). opencode 2.0 has no compaction threshold in tokens (only `compaction.buffer`, which depends on
   the model's window), so aihub does not change opencode's config: the new-chat suggestion at 150K is the earlier "compact at about
   150K". Pruning old tool outputs (`"compaction": { "prune": true }` in your opencode config) is your choice; aihub does not set it.
+
+## Idle chats are closed (opencode 2.0)
+
+Every open opencode chat is its own terminal program of about 190 MB next to the background service. The conversation lives in
+the service: closing the program loses nothing, the chat stays in opencode's session list.
+
+- **By itself**: a chat on screen that did nothing for `closeIdleChatsAfterMinutes` (`<config home>/settings.json`, default 30,
+  `0` = never) is closed. First the handoff of its folder is written (`aihub resume` shows it), then the program ends.
+- **By hand**: `aihub chats close-idle [--dry-run] [--minutes <n>]`; `aihub chats list` shows every chat on screen with what it
+  does, and the closed ones with the command that shows each again (`opencode --session <id> "<folder>"`).
+- **Never closed**: the chat that runs the command, a chat that works or waits for an answer or an approval (also through a
+  subagent or a chat of its own), a chat with open to-do points or a running story run, the background service, and, when aihub
+  closes by itself, the chat that was used last. In doubt a chat stays open: a chat started as plain `opencode` on Windows has
+  no known folder and stays while any chat nobody else shows works or waits.
+- **One line** for the bar and `aihub status`: `3 idle chats closed (570 MB freed); reopen: aihub chats list`
+  (`<config home>/sessions/idle-chats.json`: `line`, `at`, `freedMb`, `closed[]`).
+- **What it costs**: the plugin `aihub-idle-chats` has no repeating timer: one one-off timeout for the moment the chat that is
+  quiet longest passes the idle time, and only while there is a chat that did something since the last look. Then
+  `aihub chats close-idle --auto` runs once: one process for the list of programs, two requests to the service when a chat is on
+  screen, one end-process call per closed chat.
+- **One definition of idle** for every bar: `aihub chats close-idle --dry-run --json` (`chats[]`: `pid`, `session`, `title`,
+  `directory`, `memMb`, `idleMinutes`, `close`, `why`, `reason`); `--keep-pid <pid>` keeps the chat of the asking window.
 
 ## A budget per chat (% of the monthly GitHub Copilot allowance)
 
@@ -112,3 +140,33 @@ token), for the Azure DevOps host of `origin` only. The token goes in the enviro
 line, in `.git/config` or in a log. No token at hand: git signs in as before; a token Azure DevOps refuses: git falls back to the
 credential helper. Before you switch it on, check that the credential manager is what costs the time on your PC: in a clone,
 `GIT_TRACE2_EVENT=<empty folder> git fetch` writes one file per git process (about 30 means the credential manager runs).
+`aihub speed check` measures exactly that, and `aihub speed fix` switches the setting on for you (see below).
+
+## A slow PC: `aihub speed check` and `aihub speed fix`
+
+`aihub speed check` only reads: how long aihub and git take to start, how many processes one `git fetch` starts and how many of
+them sign in (git's trace2 files, counted and deleted), whether Microsoft Defender is the antivirus in charge, whether there is a
+Dev Drive, and where the repositories, worktrees and the npm/pip caches are. Every point has a plain advice line. `aihub doctor`
+points to it when git needs more than 300 ms to start.
+
+`aihub speed fix` shows what it would change; with `--yes` (after the user said yes once) it does it, and `aihub speed fix --undo
+--yes` puts back exactly what it changed (recorded in `perf-advisor.json` in aihub's home):
+
+- **git sign-in** (`gitSignInWithAihubToken`): only when the credential helper starts more than 10 processes per fetch and aihub
+  has a token. It first fetches with the token alone (no helper to fall back on); refused: nothing changes. Then it switches the
+  setting on, fetches again and shows before and after; that fetch fails: the setting goes back off.
+- **git in a large repository** (more than 5,000 files, or `git status` more than 300 ms slower than a bare git start):
+  `core.fsmonitor` (the built-in FSMonitor; one light background process per repository, Windows and macOS only),
+  `core.untrackedCache`, `feature.manyFiles` (index v4), `fetch.writeCommitGraph` plus one `git commit-graph write`, and
+  `git maintenance register`, per repository; `git status` is timed again and before/after shown. Undo unsets what aihub set and
+  stops the FSMonitor process (the commit-graph file and the v4 index stay; they do no harm). `speed check --json` lists the
+  ready commands in `fixes` (empty: nothing to do).
+- **Dev Drive**: aihub never makes one (it is a disk of the user: Settings > System > Storage > Advanced storage settings > Disks
+  & volumes). When there is one, new worktrees go there (`worktreesFolder` in settings.json; it wins over team.yaml
+  `worktrees.root` on this PC) and so do the npm and pip caches. Repositories are not moved: the fix prints the `robocopy` and
+  `git worktree repair` commands per repository.
+- **Defender, only with `--defender`**: folder exclusions for the repositories, the worktree folder, aihub's config and home and
+  the npm/pip caches, in one administrator PowerShell (one UAC prompt) that checks afterwards with `Get-MpPreference` that they
+  are there; not there means Defender is managed centrally: ask IT. Only folders: never a program (`-ExclusionProcess`) or a file
+  type (`-ExclusionExtension`), never a drive, the user folder or a parent of it, nothing on a Dev Drive. Only when the
+  employer's security policy allows it; aihub warns before.

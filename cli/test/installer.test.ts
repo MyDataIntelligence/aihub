@@ -9,7 +9,7 @@ const has = (cmd: string, args: string[]) => spawnSync(cmd, args, { encoding: "u
 const ps = ["powershell", "pwsh"].find((c) => has(c, ["-NoProfile", "-Command", "exit 0"]));
 const sh = has("sh", ["-c", "exit 0"]);
 
-const PLAN = ["check that Node 18 or newer", "npm i -g @ferronhooi/aihub@latest", "aihub skills install --global --client all", "aihub doctor"];
+const PLAN = ["check that Node 18 or newer", "npm i -g @ferronhooi/aihub@latest", "aihub skills install --global --client all", "aihub doctor", "aihub speed check (advice only)"];
 
 describe("installers", () => {
   it.skipIf(!ps)("install.ps1 -WhatIf prints the plan and runs nothing", () => {

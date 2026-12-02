@@ -2,6 +2,15 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.15
+
+- Fewer process starts: git answers from the .git files and several questions in one call (#731); Azure DevOps answers kept a short time, so a repeated `status` costs no network call (`--fresh` asks again; a push or `pr update` drops the PR answers) (#717).
+- `aihub speed check` (reads only: aihub and git start, the processes of a fetch, git sign-in, Defender, Dev Drive, where caches are) and `aihub speed fix` (git settings; Defender folders only with one UAC prompt and when the employer allows it) (#724).
+- Lighter clones: only the checked-out files, old versions fetched in one go when needed (#728).
+- Long test runs go to the background by themselves (a job on the board), in parallel where possible; `aihub wait --tests`; never the same run twice (#726).
+- Idle opencode chats close by themselves (`aihub chats close-idle`, handoff first; asking chats and working subagents stay; `aihub chats list` names the closed ones) (#729).
+- Review threads become to-do points (#722); a story run from start to finish steered by the story's to-do list (#734); `fabric.neverTouchWorkspaces` in team.yaml (no run, write or delete there) (#733); `aihub insights`, a report of your own opencode conversations (#735); one install command with speed advice after installing (#719).
+
 ## 2.0.14
 
 - Faster start: the CLI is one bundled file with Node's compile cache; a start opens 2 own files instead of 179 (#694).

@@ -5,6 +5,7 @@ import { findSet } from "./lib/setInfo.js";
 import { AihubError } from "./lib/errors.js";
 import { cliVersion } from "./lib/pack.js";
 import { agentOf, setTrace } from "./lib/trace.js";
+import { setAdoCacheMode } from "./lib/adoCache.js";
 import { runAllRepos, wantsAllRepos } from "./lib/allRepos.js";
 import { appendJournal, isJournaled } from "./lib/journal.js";
 
@@ -38,6 +39,7 @@ export const commands: Record<string, CommandFn> = {
   init: lazy(() => import("./commands/init.js")),
   skills: lazy(() => import("./commands/skills.js")),
   doctor: lazy(() => import("./commands/doctor.js")),
+  speed: lazy(() => import("./commands/speed.js")),
   fabric: lazy(() => import("./commands/fabric.js")),
   dbt: lazy(() => import("./commands/dbt.js")),
   robot: lazy(() => import("./commands/robot.js")),
@@ -111,7 +113,9 @@ export const commands: Record<string, CommandFn> = {
   budget: lazy(() => import("./commands/budget.js")),
   jobs: lazy(() => import("./commands/jobs.js")),
   chat: lazy(() => import("./commands/chat.js")),
+  chats: lazy(() => import("./commands/chats.js")),
   todo: lazy(() => import("./commands/todo.js")),
+  insights: lazy(() => import("./commands/insights.js")),
 };
 
 export const VERSION = cliVersion();
@@ -178,7 +182,7 @@ async function autopilotChoice(name: string, args: string[], e: AihubError, ctx:
 /** After a finished step: one suggestion to go on in a new chat when this one is big (never a failure, never a stop). */
 async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<void> {
   // the to-do list is local only (no reading of the chat's budget, no suggestion): it is called often
-  if (name === "budget" || name === "todo" || args.includes("--help")) return;
+  if (name === "budget" || name === "todo" || name === "chats" || args.includes("--help")) return;
   // after every finished step (a natural point, or any command that changes something): the budget of the chat; after a
   // natural point also the new-chat suggestion. A read only takes a chat budget's first reading (nothing when no budget is set).
   // Never extra lines after --json: a program reads that output.
@@ -248,10 +252,12 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     return 1;
   }
   // global flags: --verbose logs the real git/REST calls; --dry-run prints the writes it would do and skips them
-  const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
+  // `chats close-idle --dry-run` ends no process itself: the global dry run only skips REST and git writes
+  const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || name === "speed" || name === "chats" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
   const verbose = rest.includes("--verbose");
   const dryRun = rest.includes("--dry-run");
-  const args = mergeDashValues(rest.filter((a) => a !== "--verbose" && (ownDryRun || a !== "--dry-run")));
+  // --fresh: read Azure DevOps live, skip the short cache of repeated reads (adoCache.ts)
+  const args = mergeDashValues(rest.filter((a) => a !== "--verbose" && a !== "--fresh" && (ownDryRun || a !== "--dry-run")));
   let planned = 0;
   setTrace({
     dryRun,
@@ -267,6 +273,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
   const base: Ctx = dryRun && !ownDryRun ? { ...ctx, out: (l) => ctx.out(`  (simulated) ${l}`) } : ctx;
   const run: Ctx = { ...base, out: (l) => (outLines.push(l), base.out(l)) };
   const journal = isJournaled(name, args) && !wantsAllRepos(name, args);
+  setAdoCacheMode(rest.includes("--fresh") ? "off" : isJournaled(name, args) ? "stable" : "all");
   const keep = (ok: boolean, err = "") => {
     if (journal) appendJournal(ctx.cwd, name, args, ok, name === "pipeline" && args[0] === "follow" ? [...outLines].reverse() : outLines, err, (ctx.now ?? Date.now)());
   };
@@ -275,7 +282,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     else await runWithAutopilot(name, args, run, fn);
     keep(true);
     if (!dryRun) await suggestNewChat(name, args, ctx);
-    if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "preflight") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
+    if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "speed" && name !== "preflight" && name !== "chats") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {
     if (dryRun && planned > 0) {
@@ -292,6 +299,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     return (e as { exitCode?: number }).exitCode ?? 1;
   } finally {
     setTrace({});
+    setAdoCacheMode("all");
   }
 }
 
