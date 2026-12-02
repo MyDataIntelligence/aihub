@@ -57,7 +57,9 @@ async function logs(argv: string[], ctx: Ctx): Promise<void> {
   const { parseRunRef } = await import("../lib/pipeline.js");
   const { robotRunLog, formatRobotRunLog } = await import("../lib/robotLogs.js");
   const r = await robotRunLog(repoClient(ctx).client, parseRunRef(v.run as string));
-  ctx.out(v.json ? JSON.stringify(r) : formatRobotRunLog(r));
+  // the work error log: a failing test whose message came by before gets its known cause and fix
+  const known = r.failed.length ? await (await import("../lib/workErrors.js")).noteWorkErrors(ctx, r.failed.map((f) => ({ source: "robot" as const, message: f.message, ref: `run ${r.run} ${f.name}` }))) : [];
+  ctx.out(v.json ? JSON.stringify(known.length ? { ...r, known } : r) : [formatRobotRunLog(r), ...known].join("\n"));
 }
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {

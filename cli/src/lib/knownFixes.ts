@@ -5,6 +5,9 @@ import { git } from "./git.js";
 import { parseRunRef, pipelineLogs } from "./pipeline.js";
 import { currentTeamFile, proposeTeamChange, type ProposalResult } from "./teamPropose.js";
 import { loadTeam } from "./team.js";
+import { matchFixes, normalizeError, type KnownFix } from "./errorSignature.js";
+
+export { matchFixes, normalizeError, type KnownFix, type Match } from "./errorSignature.js";
 
 /**
  * Fix memory: errors the team has fixed before, with the fix, in the team pack (`known-fixes.md`). `fix known` reads it
@@ -17,13 +20,6 @@ const HEADER = (nl: boolean) =>
     ? "# Bekende fixes\n\nFouten die het team eerder oploste. Elke sectie: de foutregel (kop) en de oplossing. Voorgesteld met `aihub fix remember` via een pull request; `aihub fix known` zoekt hierin.\n"
     : "# Known fixes\n\nErrors the team has fixed before. Each section: the error line (heading) and the fix. Proposed with `aihub fix remember` through a pull request; `aihub fix known` searches here.\n";
 
-export interface KnownFix {
-  /** The error line as it was remembered. */
-  error: string;
-  fix: string;
-  added?: string;
-}
-
 export function parseKnownFixes(text: string | undefined): KnownFix[] {
   if (!text) return [];
   const out: KnownFix[] = [];
@@ -35,45 +31,6 @@ export function parseKnownFixes(text: string | undefined): KnownFix[] {
     if (head.trim() && fix) out.push({ error: head.trim().replace(/^`|`$/g, ""), fix, added });
   }
   return out;
-}
-
-/** What an error line looks like without what changes per run: numbers, ids, paths, quotes. */
-export function normalizeError(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}:\d{2}(\.\d+)?z?/g, " ")
-    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, " ")
-    .replace(/\b[0-9a-f]{7,40}\b/g, " ")
-    .replace(/(?:[a-z]:)?[\\/][^\s:'"]+/g, " ")
-    .replace(/\d+/g, "#")
-    .replace(/[^a-z#_ ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-export interface Match {
-  fix: KnownFix;
-  score: number;
-}
-
-/** An entry matches when its normalised error line is inside the text, or at least 80% of its words are. */
-export function matchFixes(fixes: KnownFix[], text: string): Match[] {
-  const hay = normalizeError(text);
-  const words = new Set(hay.split(" "));
-  const out: Match[] = [];
-  for (const f of fixes) {
-    const sig = normalizeError(f.error);
-    if (!sig) continue;
-    if (hay.includes(sig)) {
-      out.push({ fix: f, score: 1 });
-      continue;
-    }
-    const w = sig.split(" ").filter((x) => x.length > 1);
-    if (w.length < 3) continue;
-    const share = w.filter((x) => words.has(x)).length / w.length;
-    if (share >= 0.8) out.push({ fix: f, score: Math.round(share * 100) / 100 });
-  }
-  return out.sort((a, b) => b.score - a.score);
 }
 
 export const renderEntry = (error: string, fix: string, who: string, date: string): string => `## ${error}\n\n${fix.trim()}\n\nAdded: ${date} by ${who}\n`;
