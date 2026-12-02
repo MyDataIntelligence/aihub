@@ -1,3 +1,4 @@
+import { isNeverTouchWorkspace } from "../never-touch.js";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BrowseError } from "../browse/core.js";
@@ -185,7 +186,7 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
   const repos = top && top.story === id ? top.repos.map((r) => `${r.name} (${repoBranch(top, r)}) in ${r.path}`).join(", ") : [...new Set(item.local.branches.map((b) => b.repo))].join(", ");
   const firstRepo = top?.repos[0]?.name ?? s.root?.split(/[\\/]/).pop() ?? "";
   const target = defaultTargetFor(s.teamCfg, firstRepo) ?? (s.root ? originDefaultBranch(s.root) : "") ?? "";
-  const ws = chooseWorkspace(fabricWorkspaces(s.teamCfg).filter((w) => w.environment !== "acc" && w.environment !== "prd"), { branch, noWorkspaceBranch: branchWhenNoWorkspaceLinked(s.teamCfg) });
+  const ws = chooseWorkspace(fabricWorkspaces(s.teamCfg).filter((w) => w.environment !== "acc" && w.environment !== "prd" && !isNeverTouchWorkspace(w)), { branch, noWorkspaceBranch: branchWhenNoWorkspaceLinked(s.teamCfg) });
   // without a workspace in team.yaml a plain phrase, so a sentence around it still reads well
   const workspace =
     ws?.name ??
