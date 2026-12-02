@@ -82,6 +82,12 @@ describe("the to-do list is off until the user asks for one", () => {
     w.ctx.env = { ...w.ctx.env, AIHUB_JOB: "T1" };
     expect(await w.go("done", "1")).toBe(1);
     expect(w.errs.join("\n")).toContain("the to-do list is the main agent's");
+    // a subagent's own chat, as opencode notes it under the chat that started it: no list of its own either
+    w.ctx.env = { ...w.ctx.env, AIHUB_JOB: "", OPENCODE_SESSION_ID: "ses_kid" };
+    writeFileSync(agentStatusFile(w.ctx.env, w.dir), JSON.stringify({ schema: 1, directory: w.dir, session: "ses_1", state: "working", updatedAt: new Date(NOW).toISOString(), children: [{ session: "ses_kid", state: "running" }] }));
+    expect(await w.go("add", "eigen lijstje van de subagent")).toBe(1);
+    expect(w.errs.join("\n")).toContain("a subagent has no to-do list");
+    expect(readdirSync(join(w.home, "todo"))).toEqual(["chat-ses_1.json"]);
     w.ctx.env = { ...w.ctx.env, AIHUB_JOB: "", OPENCODE_SESSION_ID: "" };
     expect(await w.go("add", "b")).toBe(1);
     expect(w.errs.join("\n")).toContain("the to-do list is per chat and this run has no chat (no session id)");
