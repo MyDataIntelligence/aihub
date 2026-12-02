@@ -21,25 +21,40 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 - First line, with the real reason, then go on in the same turn: e.g. `Approach: alone - 1 repo, 2 files` or `Approach: 3 subagents (orders, service, fabric) - 8+ files each`. Count again after each step; changed: e.g. `Approach changed: alone -> 1 subagent (PR text) - the Fabric run takes 6 min`. The user's word wins ("with subagents", "alone").
 - The story touches several repositories with 3+ minutes of work each (or long tests or Fabric runs): follow the skill `orchestrate` (one `aihub-repo` per repository, you read no code or logs yourself). Small changes, also over several repositories: do it yourself, tool calls side by side.
 
+## Steps
+The to-do list of the story: every step is a point, there I see where you are. Work it down in order, without asking: `aihub todo done <n> --note "<result>"` closes a point and names the next (outside the story branch add `--id {{story.id}}`). I ask something on the way: `aihub todo add "<my words>"` (must it be now: `--first`), one line to me, and go on. A step that asks nothing here is closed with the reason.
+- [ ] Read the story and its criteria | every criterion is testable, with How tested and Proof
+- [ ] Plan: the work steps as points | `aihub todo add "<step>" --check "<check>" --first`: per criterion a step with its check
+- [ ] Branch and worktree | `aihub story start --id {{story.id}}`: branch linked to the story
+- [ ] Build | `aihub guidelines check` without a violation
+- [ ] Targeted tests | `aihub test changed --run` green
+- [ ] Functional test per criterion | `aihub criteria status --id {{story.id}}`: every criterion has an outcome
+- [ ] Commit and push | `aihub commit --type <type> --subject "<what>" --push`
+- [ ] Pull request with the team template filled in | `aihub pr create`: the link
+- [ ] Pipeline of the PR | `aihub wait --pr <n>` green
+- [ ] Review threads | `aihub comments get`: every thread answered or the code changed, and resolved
+- [ ] Final report | what was done and what is proven
+
 ## Definition of done
 Done is done only when everything below is true. If something is not true, say so; do not make it look better.
-1. Acceptance criteria: every criterion is testable and has How tested and Proof.
+1. Acceptance criteria: they are there, with How tested and Proof: nothing to agree on.
    - A vague criterion ("fast", "good")? Sharpen it with the most literal reading and put that assumption in the PR; show it to me only when two readings lead to different work.
-   - How tested or Proof missing, or no criteria: propose them with /story-criteria {{story.id}} and build on that proposal (put it in the PR).
+   - How tested or Proof missing: propose them with /story-criteria {{story.id}} and build on that proposal (put it in the PR).
    - No criteria, or I ask for the criteria first ("eerst de AC"): propose them and wait for my OK; no writing work (no edit, no commit, no subagent that writes) before that OK.
-2. Functional proof per criterion, of the kind the story asks for: a run{{#if fabric}} (a Fabric run in {{workspace}}){{/if}}, a data check with a query and the expected outcome,
+2. Functional proof per criterion, of the kind the story asks for: a run{{#if fabric}} (a Fabric run in {{workspace}}){{/if}}, a pipeline run, a data check with a query and the expected outcome,
    or a Robot test where the story asks for one; an end-to-end or integration story gets only its scenario in the existing integration test. A unit test only when the story asks for it: no extra unit tests unless I ask; never more test than code. No criterion without proof.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
-3. Run only the targeted tests (the files and models you touch), never the whole suite: `aihub test changed --run`.
+   An error in a run: a line `known fix:` with it comes first; else `aihub errors search "<error line>"`.
+3. Only the targeted tests (the files and models you touch), never the whole suite.
 4. Guidelines: before your first edit `aihub guidelines show --paths <files you change>`, and before every commit, push or PR `aihub guidelines check`. Fix what it lists yourself. A violation that stays goes in the PR as an open point, in one plain sentence.
-   Commit with aihub, small, with the story number in the message: `aihub commit --type <type> --subject "<what>" --push`.
+   Commit with aihub, small, with the story number in the message; a push is a push, without a question.
 5. Record the outcome per criterion: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<why>"`.
    A criterion that did not run stays "not run yet". Never invent an outcome.
-6. A pull request to {{target}} by the team template, in {{language}}, without technical noise: `aihub pr create`.
-   aihub writes the section Acceptance criteria from the criteria and their status. Not all proven: create it only as a
+6. A pull request to {{target}} by the team template, in {{language}}, described functionally and without technical noise.
+   aihub writes the title and the section Acceptance criteria (from the criteria and their status). Not all proven: create it only as a
    draft (`--draft`) and say what is missing.
-7. The PR's pipeline is green. Wait for it with `aihub wait --pr <n>`, with several repositories once `aihub wait --id <story>` for all PRs together (returns with one line per outcome; exit 6: nothing yet, again); red: read the log, fix, push, again.
-8. Review threads are handled: answer every thread or change the code, and resolve it.
-9. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why. What you added or changed (tests too) comes from `git diff {{target}}...HEAD --stat` per repo, never from memory. Goal reached: `aihub goal done --id {{story.id}}`.
+7. The PR's pipeline is green. One `aihub wait` at a time, no loop of your own (several repositories: `aihub wait --id {{story.id}}`; exit 6: still running, do the review threads meanwhile and wait again); red: read the log, fix, push, again.
+8. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why. What you added or changed (tests too) comes from `git diff {{target}}...HEAD --stat` per repo, never from memory. Goal reached: `aihub goal done --id {{story.id}}`.
+9. aihub says the chat is big: `aihub handoff --new-chat --id {{story.id}}` and give me its line; the list comes along to the new chat.
 
 {{#if planFirst}}
 ## Plan first
@@ -53,10 +68,6 @@ If the work later differs from the plan, say so before you go on.
 The story is Active and assigned to me. When every criterion is proven and the PR's pipeline is green, set it to
 Resolved: `aihub workitem state --id {{story.id}} --to Resolved`. Otherwise leave the state.
 {{/if}}
-
-## Progress
-Report every step with `aihub story progress --id {{story.id}} --step <k> --total <n> --label "<step>"` (steps: plan, build,
-targeted tests, Fabric test per criterion, pull request, pipeline, review threads, report). At the end: `--done`.
 
 ## Waiting for me
 Before you ask me something or wait for my approval, run

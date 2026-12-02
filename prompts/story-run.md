@@ -21,25 +21,40 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 - Eerste regel, met de echte reden, en werk daarna in dezelfde beurt door: bijvoorbeeld `Aanpak: alleen - 1 repo, 2 bestanden` of `Aanpak: 3 subagents (orders, service, fabric) - elk 8+ bestanden`. Tel na elke stap opnieuw; gewijzigd: bijvoorbeeld `Aanpak gewijzigd: alleen -> 1 subagent (PR-tekst) - de Fabric-run duurt 6 min`. Het woord van de gebruiker gaat voor ("met subagents", "alleen").
 - Raakt de story meerdere repo's met elk 3+ minuten werk (of lange tests of Fabric-runs): volg de skill `orchestrate` (een `aihub-repo` per repo, jij leest zelf geen code of logs). Kleine wijzigingen, ook over meerdere repo's: doe het zelf, met tool-aanroepen naast elkaar.
 
+## Stappen
+De to-do-lijst van de story: elke stap is een punt, daar zie ik waar je bent. Werk hem af in volgorde, zonder te vragen: `aihub todo done <n> --note "<resultaat>"` sluit een punt en noemt het volgende (buiten de story-branch `--id {{story.id}}` erbij). Vraag ik onderweg iets: `aihub todo add "<mijn woorden>"` (moet het nu: `--first`), één regel aan mij, en door. Een stap die hier niets vraagt sluit je met de reden.
+- [ ] Story en criteria lezen | elk criterium is toetsbaar, met Hoe getest en Bewijs
+- [ ] Plan: de werkstappen als punten erbij | `aihub todo add "<stap>" --check "<toets>" --first`: per criterium een stap met zijn toets
+- [ ] Branch en worktree | `aihub story start --id {{story.id}}`: branch gekoppeld aan de story
+- [ ] Bouwen | `aihub guidelines check` zonder overtreding
+- [ ] Gerichte tests | `aihub test changed --run` groen
+- [ ] Functionele test per criterium | `aihub criteria status --id {{story.id}}`: elk criterium heeft een uitkomst
+- [ ] Commit en push | `aihub commit --type <type> --subject "<wat>" --push`
+- [ ] Pull request met het teamtemplate ingevuld | `aihub pr create`: de link
+- [ ] Pipeline van de PR | `aihub wait --pr <n>` groen
+- [ ] Reviewthreads | `aihub comments get`: elke thread beantwoord of de code aangepast, en op opgelost
+- [ ] Eindrapport | wat gedaan en wat bewezen is
+
 ## Definition of done
 Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak het niet mooier.
-1. Acceptatiecriteria: elk criterium is toetsbaar en heeft Hoe getest en Bewijs.
+1. Acceptatiecriteria: staan ze er, met Hoe getest en Bewijs, dan stem je niets af.
    - Is een criterium vaag ("snel", "goed")? Scherp het aan met de meest letterlijke lezing en zet die aanname in de PR; leg het alleen voor als twee lezingen tot ander werk leiden.
-   - Ontbreekt Hoe getest of Bewijs, of zijn er geen criteria: stel ze voor met /story-criteria {{story.id}} en bouw verder op dat voorstel (zet het in de PR).
+   - Ontbreekt Hoe getest of Bewijs: stel ze voor met /story-criteria {{story.id}} en bouw verder op dat voorstel (zet het in de PR).
    - Geen criteria, of vraag ik eerst de criteria ("eerst de AC"): stel ze voor en wacht op mijn akkoord; geen schrijvend werk (geen wijziging, commit of schrijvende subagent) vóór dat akkoord.
-2. Per criterium functioneel bewijs van het soort dat de story vraagt: een run{{#if fabric}} (een Fabric-run in {{workspace}}){{/if}}, een data-check met query en verwachte uitkomst,
+2. Per criterium functioneel bewijs van het soort dat de story vraagt: een run{{#if fabric}} (een Fabric-run in {{workspace}}){{/if}}, een pipeline-run, een data-check met query en verwachte uitkomst,
    of een Robot-test waar de story erom vraagt; een end-to-end- of integratiestory krijgt alleen dat scenario in de bestaande integratietest. Een unit test alleen als de story erom vraagt: geen extra unit tests tenzij ik erom vraag; nooit meer test dan code. Geen criterium zonder bewijs.{{#if fabric}} Test op Fabric alleen in {{workspace}}.{{/if}}{{#if noFabric}} Draai niets op Fabric.{{/if}}
-3. Draai alleen de gerichte tests (de bestanden en modellen die je raakt), niet de hele suite: `aihub test changed --run`.
+   Een fout in een run: staat er een regel `known fix:` bij, doe die eerst; anders `aihub errors search "<foutregel>"`.
+3. Alleen de gerichte tests (de bestanden en modellen die je raakt), nooit de hele suite.
 4. Richtlijnen: vóór je eerste wijziging `aihub guidelines show --paths <bestanden die je raakt>`, en vóór elke commit, push of PR `aihub guidelines check`. Los wat het noemt zelf op. Blijft er een overtreding over, noem die in de PR als open punt, in één gewone zin.
-   Commits maak je met aihub, klein, met het storynummer in het bericht: `aihub commit --type <type> --subject "<wat>" --push`.
+   Commits maak je met aihub, klein, met het storynummer in het bericht; push is push, zonder vraag.
 5. Leg per criterium de uitkomst vast: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<waarom>"`.
    Een criterium dat niet draaide blijft "nog niet uitgevoerd". Verzin nooit een uitkomst.
-6. Een pull request naar {{target}} volgens het teamtemplate, in het {{language}}, zonder technische ruis: `aihub pr create`.
-   De sectie Acceptatiecriteria maakt aihub zelf uit de criteria en hun teststatus. Is niet alles bewezen, dan maak je de PR
+6. Een pull request naar {{target}} volgens het teamtemplate, in het {{language}}, functioneel beschreven en zonder technische ruis.
+   De titel en de sectie Acceptatiecriteria maakt aihub zelf (uit de criteria en hun teststatus). Is niet alles bewezen, dan maak je de PR
    alleen als concept (`--draft`) en zeg je wat ontbreekt.
-7. De pipeline van de PR is groen. Wacht erop met `aihub wait --pr <n>`, bij meerdere repo's een keer `aihub wait --id <story>` voor alle PR's tegelijk (komt terug met een regel per uitkomst; exit 6: nog niets, opnieuw); rood: lees het log, fix, push, opnieuw.
-8. Reviewthreads zijn verwerkt: beantwoord elke thread of pas de code aan, en zet hem op opgelost.
-9. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom. Wat je toevoegde of wijzigde (ook tests) haal je uit `git diff {{target}}...HEAD --stat` per repo, nooit uit je geheugen. Doel bereikt: `aihub goal done --id {{story.id}}`.
+7. De pipeline van de PR is groen. Eén `aihub wait` per keer, geen eigen lus (meerdere repo's: `aihub wait --id {{story.id}}`; exit 6: loopt nog, doe intussen de reviewthreads en wacht opnieuw); rood: lees het log, fix, push, opnieuw.
+8. Rapportage: PR-link, pipeline, criteria (x van {{criteria.count}} bewezen), wat niet is uitgevoerd en waarom. Wat je toevoegde of wijzigde (ook tests) haal je uit `git diff {{target}}...HEAD --stat` per repo, nooit uit je geheugen. Doel bereikt: `aihub goal done --id {{story.id}}`.
+9. Meldt aihub dat het gesprek groot is: `aihub handoff --new-chat --id {{story.id}}` en geef mij zijn regel; de lijst gaat mee naar het nieuwe gesprek.
 
 {{#if planFirst}}
 ## Plan first
@@ -53,10 +68,6 @@ Wijkt de uitvoering later af van het plan, meld dat voordat je verdergaat.
 De story staat op Active en is aan mij toegewezen. Zijn alle criteria bewezen en is de pipeline van de PR groen, zet hem
 dan op Resolved: `aihub workitem state --id {{story.id}} --to Resolved`. Anders laat je de status staan.
 {{/if}}
-
-## Voortgang
-Meld elke stap met `aihub story progress --id {{story.id}} --step <k> --total <n> --label "<stap>"` (stappen: plan, bouwen,
-gerichte tests, Fabric-test per criterium, pull request, pipeline, reviewthreads, rapport). Aan het eind: `--done`.
 
 ## Wachten op mij
 Stel je mij een vraag of wacht je op mijn goedkeuring, zet dan eerst

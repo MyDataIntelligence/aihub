@@ -81,7 +81,8 @@ export async function runPrompt(argv: string[], ctx: Ctx): Promise<void> {
     if (sub === "reset") return { data: { action, id, ...pr.resetPrompt(s, id, action) }, text: `prompt ${action} for ${id} back to the team version` };
     const given = Object.fromEntries(String(v.option ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.includes("=") ? x.split("=", 2) : [x, "true"])));
     const r = await pr.renderPrompt(ctx, s, action, id, given);
-    return { data: r, text: r.text };
+    // the bar's preview (--json) changes nothing; the agent's own render puts the steps of the run on the story's to-do list
+    return { data: r, text: json ? r.text : pr.withStepsOnTodo(ctx, id, r.text) };
   });
 }
 
