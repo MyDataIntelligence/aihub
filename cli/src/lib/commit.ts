@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync, withoutShell } from "./proc.js";
 import { delimiter, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
@@ -125,7 +126,17 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     git(root, ["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]);
   }
   // the staged names and the lines the test check reads come from one diff (one git process instead of two)
-  const stagedDiff = diffWithStatus(root, ["--cached"]);
+  let stagedDiff = diffWithStatus(root, ["--cached"]);
+  // Ruff on only the changed Python files (where the repository uses Ruff): formatted and fixed, staged again in this round
+  if (stagedDiff.files.length && !o.noVerify && !skip.includes("ruff")) {
+    const ruff = ruffBeforeCommit(root, stagedDiff.files.filter((f) => "ACMR".includes(f.status)).map((f) => f.path), env);
+    if (ruff && !o.json) ctx.out(ruff.line);
+    if (ruff?.problems.length) {
+      const again = againCommand(o);
+      throw new AihubError([`not committed: ruff found ${ruff.problems.length} problem(s) it cannot fix in the changed Python files (the pipeline would stop on them):`, ...ruff.problems.slice(0, 20).map((l) => `- ${l}`), `Fix them and run the same command again: ${again}; to commit anyway (only when the user says so): ${again} --skip-hooks ruff`].join("\n"));
+    }
+    if (ruff?.restaged) stagedDiff = diffWithStatus(root, ["--cached"]);
+  }
   const staged = stagedDiff.files.map((f) => f.path).filter(Boolean);
   const pushHooks = o.push && !o.noVerify ? activeHooks(root, PUSH_HOOKS) : [];
   // a test switched off to get green: said before the commit (a fact; the commit goes on)
@@ -206,11 +217,30 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   const message = formatCommit(format, { type: o.type, scope, subject: o.subject.trim(), storyId });
   // The repository's hooks may run a long test suite: say so before, and how long it took after, instead of leaving a silent wait.
   const hooks = o.noVerify ? [] : activeHooks(root, COMMIT_HOOKS);
+  // a commit hook that runs the test suite (pre-commit framework): only the tests of the changed files run first, then the
+  // commit skips just that hook (SKIP), like the push does; the whole suite runs in CI
+  let commitEnv = env;
+  if (hooks.includes("pre-commit")) {
+    const tc = await import("./testChanged.js");
+    let tested: { ids: string[]; line: string } | undefined;
+    try {
+      tested = tc.testsBeforePush(ctx, root, branch, undefined, "commit");
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (!/^tests failed/.test(msg)) throw e;
+      const again = againCommand(o);
+      throw new AihubError(`not committed: the tests of the changed files failed before the commit (${msg}); the commit hook was not started. Fix the code and run again: ${again}; to commit anyway (only when the user says so): ${again} --no-verify`);
+    }
+    if (tested) {
+      if (!o.json) ctx.out(tested.line);
+      commitEnv = hookEnv(root, { SKIP: [...skip, ...tested.ids].join(",") });
+    }
+  }
   if (hooks.length && !o.json) ctx.out(`git hooks running: ${hooks.join(", ")} (this repository's own hooks; if they run the full test suite it can take minutes)`);
   // not -q: git's own summary line "[<branch> <short sha>] <subject>" names the commit, so no rev-parse --short afterwards
   const commitArgs = ["commit", ...(o.noVerify ? ["--no-verify"] : []), "-m", message];
   const t0 = Date.now();
-  let r = await gitRawAsync(root, commitArgs, env);
+  let r = await gitRawAsync(root, commitArgs, commitEnv);
   let secondTry = 0;
   if (r.status !== 0) {
     let output = [r.stdout, r.stderr].filter(Boolean).join("\n");
@@ -228,7 +258,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
       const again = changed.length ? changed : staged.filter((f) => existsSync(join(root, f)));
       if (again.length) git(root, ["add", "--", ...again]);
       secondTry = again.length;
-      r = await gitRawAsync(root, commitArgs, env);
+      r = await gitRawAsync(root, commitArgs, commitEnv);
       if (r.status !== 0) {
         output = [r.stdout, r.stderr].filter(Boolean).join("\n");
         digest = digestHookOutput(output);
@@ -255,6 +285,98 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   return o.json
     ? JSON.stringify({ sha, message, branch, pushed, files: staged.length, hooks, pushHooks, commitMs, pushMs, noVerify: !!o.noVerify, skippedHooks: skip, reformattedByHooks: secondTry })
     : `committed ${sha} on ${branch}${pushed ? " and pushed" : ""}: ${message}${skipNote}${retried}${timing ? ` (${timing})` : ""}`;
+}
+
+/**
+ * Does this repository lint (and format) Python with Ruff? Its own settings say so: pyproject.toml [tool.ruff], ruff.toml,
+ * the pre-commit config, or a pipeline file at the top. Format only where the repository formats with Ruff, so a commit never
+ * rewrites a whole file in a repository that does not.
+ */
+export function ruffUse(root: string): { check: boolean; format: boolean } {
+  const read = (f: string) => {
+    try {
+      return readFileSync(join(root, f), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  let top: string[] = [];
+  try {
+    top = readdirSync(root).filter((f) => /\.ya?ml$/i.test(f));
+  } catch {
+    /* unreadable folder: only the known files */
+  }
+  const texts = ["pyproject.toml", "ruff.toml", ".ruff.toml", ".pre-commit-config.yaml", ...top].map(read).join("\n");
+  const ownFile = [".ruff.toml", "ruff.toml"].find((f) => existsSync(join(root, f)));
+  const check = !!ownFile || /\[tool\.ruff|\bruff\b/.test(texts);
+  // the pipeline step "ruff on the changed files" checks the format too: a repository with Ruff settings gets both
+  const format = check;
+  return { check, format };
+}
+
+/**
+ * Ruff on only the changed Python files, before the commit: format (where the repository formats with Ruff) and `check --fix`,
+ * the fixed files staged again in the same round; what Ruff cannot fix stops the commit with its lines. The project's .venv
+ * first on PATH. Ruff not installed: one line, the commit goes on (the pipeline lints).
+ */
+export function ruffBeforeCommit(root: string, files: string[], env: NodeJS.ProcessEnv | Record<string, string> | undefined): { line: string; problems: string[]; restaged: number } | undefined {
+  const py = files.filter((f) => /\.py$/i.test(f) && existsSync(join(root, f)));
+  if (!py.length) return undefined;
+  const use = ruffUse(root);
+  if (!use.check) return undefined;
+  const before = new Map(py.map((f) => [f, readFileSync(join(root, f), "utf8")]));
+  const opts = { cwd: root, env: { ...process.env, ...(env ?? {}) }, encoding: "utf8" as const, windowsHide: true, timeout: 120_000 };
+  // ruff.exe (or bin/ruff) started directly; a ruff.cmd shim or an unsure path goes through the shell
+  const exe = withoutShell("ruff", root, opts.env)?.cmd;
+  const quote = (p: string) => (/[\s"']/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p);
+  const run = (args: string[]) => (exe ? spawnSync(exe, [...args, ...py], opts) : spawnSync(["ruff", ...args, ...py.map(quote)].join(" "), { ...opts, shell: true }));
+  const missing = (r: { error?: Error; status: number | null; stderr?: string }) => !!r.error || r.status === 127 || /not recognized as an internal or external command|command not found/i.test(r.stderr ?? "");
+  const notRun = { line: `ruff: not installed in the project's .venv or on PATH; not run on ${py.length} changed Python file(s) (the pipeline lints them)`, problems: [], restaged: 0 };
+  let formatted = 0;
+  if (use.format) {
+    const f = run(["format", "--no-cache"]);
+    if (missing(f)) return notRun;
+    formatted = Number(/(\d+) files? reformatted/.exec(`${f.stdout}\n${f.stderr}`)?.[1] ?? 0);
+  }
+  const c = run(["check", "--fix", "--no-cache", "--output-format=concise"]);
+  if (missing(c)) return notRun;
+  const changed = py.filter((f) => readFileSync(join(root, f), "utf8") !== before.get(f));
+  if (changed.length) git(root, ["add", "--", ...changed]);
+  const problems = `${c.stdout ?? ""}`
+    .split("\n")
+    .map((l) => l.trim().replace(/\\/g, "/"))
+    .filter((l) => /^[^\s:]+\.py:\d+:\d+: /.test(l));
+  const fixed = Number(/Fixed (\d+) error/.exec(`${c.stdout}\n${c.stderr}`)?.[1] ?? 0);
+  const done = [use.format ? `${formatted} reformatted` : "", fixed ? `${fixed} fixed` : "", problems.length ? `${problems.length} problem(s) left` : "clean"].filter(Boolean).join(", ");
+  return { line: `ruff on ${py.length} changed Python file(s)${use.format ? " (check and format)" : " (check)"}: ${done}${changed.length ? `; ${changed.length} file(s) staged again` : ""}`, problems, restaged: changed.length };
+}
+
+/**
+ * aihub test changed: Ruff on the changed Python files (against origin's default branch and uncommitted), check and format check,
+ * nothing changed; one line. "" when the repository does not use Ruff or nothing Python changed.
+ */
+export function ruffReport(cwd: string): string {
+  let root: string;
+  try {
+    root = repoRoot(cwd);
+  } catch {
+    return "";
+  }
+  if (!ruffUse(root).check) return "";
+  const files = git(root, ["status", "--porcelain", "--untracked-files=all"], { allowFail: true })
+    .split("\n")
+    .map((l) => l.slice(3).trim().replace(/^"|"$/g, ""))
+    .filter((f) => /\.py$/i.test(f) && existsSync(join(root, f)));
+  if (!files.length) return "";
+  const env = { ...process.env, ...(hookEnv(root, {}) ?? {}) };
+  const exe = withoutShell("ruff", root, env)?.cmd;
+  const run = (args: string[]) => (exe ? spawnSync(exe, [...args, ...files], { cwd: root, env, encoding: "utf8", windowsHide: true, timeout: 120_000 }) : spawnSync(["ruff", ...args, ...files.map((f) => `"${f}"`)].join(" "), { cwd: root, env, encoding: "utf8", windowsHide: true, timeout: 120_000, shell: true }));
+  const c = run(["check", "--no-cache", "--output-format=concise"]);
+  if (c.error || c.status === 127 || /not recognized as an internal|command not found/i.test(c.stderr ?? "")) return `ruff: not installed in the project's .venv or on PATH; the pipeline lints the ${files.length} changed Python file(s)`;
+  const f = run(["format", "--check", "--no-cache"]);
+  const problems = `${c.stdout ?? ""}`.split("\n").filter((l) => /\.py:\d+:\d+: /.test(l)).length;
+  const unformatted = `${f.stdout ?? ""}`.split("\n").filter((l) => /^Would reformat/.test(l)).length;
+  return `ruff on ${files.length} uncommitted Python file(s): ${problems ? `${problems} problem(s)` : "check clean"}, ${unformatted ? `${unformatted} file(s) not formatted` : "format clean"}${problems || unformatted ? " (aihub commit fixes what Ruff can and stops on the rest)" : ""}`;
 }
 
 /** The files a failed pre-push hook names, when none of them changed in the commits being pushed: the failure is inherited. */
