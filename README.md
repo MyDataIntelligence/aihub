@@ -18,6 +18,8 @@ irm https://raw.githubusercontent.com/MyDataIntelligence/aihub/main/install.ps1 
 curl -fsSL https://raw.githubusercontent.com/MyDataIntelligence/aihub/main/install.sh | sh
 ```
 
+Everything at once on Windows (aihub, its skills and opencode settings, PyCharm-style Git for VS Code, the advice of `aihub speed check`, and a summary; safe to re-run): double-click `install\Install.cmd` in the extensions repository and press Enter.
+
 Or double-click `Install-aihub.cmd`. Flags: `-Next` / `--next` (test version), `-Uninstall` / `--uninstall`, `-WhatIf` / `--dry-run` (print the plan). Or by hand:
 
 ```sh

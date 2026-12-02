@@ -8,7 +8,7 @@ import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { remoteUrl } from "./git.js";
 import { findLinks, readableLog, type ReadableLog } from "./pipelineLog.js";
-import { readUtf8 } from "./team.js";
+import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
 
 /**
  * The reads and actions behind "Pipelines in the bar": every answer is one JSON object, built from as few REST calls as
@@ -1117,6 +1117,7 @@ export async function pipelineRunAgain(ctx: Ctx, o: { run: number; plan?: boolea
   const client = await runClient(ctx, o);
   const { plan, build } = await loadPlan(ctx, client, o.run);
   if (o.plan) return plan;
+  refuseNeverTouchPipelineAt(ctx.cwd, "runs again", plan.run.pipeline.name, plan.run.pipeline.id);
   const changes = readChanges(o.changesFile);
   const commitMode = o.commit ?? "same";
   if (!["same", "latest"].includes(commitMode)) throw new AihubError("--commit must be same or latest");

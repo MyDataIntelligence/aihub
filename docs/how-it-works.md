@@ -134,3 +134,33 @@ token), for the Azure DevOps host of `origin` only. The token goes in the enviro
 line, in `.git/config` or in a log. No token at hand: git signs in as before; a token Azure DevOps refuses: git falls back to the
 credential helper. Before you switch it on, check that the credential manager is what costs the time on your PC: in a clone,
 `GIT_TRACE2_EVENT=<empty folder> git fetch` writes one file per git process (about 30 means the credential manager runs).
+`aihub speed check` measures exactly that, and `aihub speed fix` switches the setting on for you (see below).
+
+## A slow PC: `aihub speed check` and `aihub speed fix`
+
+`aihub speed check` only reads: how long aihub and git take to start, how many processes one `git fetch` starts and how many of
+them sign in (git's trace2 files, counted and deleted), whether Microsoft Defender is the antivirus in charge, whether there is a
+Dev Drive, and where the repositories, worktrees and the npm/pip caches are. Every point has a plain advice line. `aihub doctor`
+points to it when git needs more than 300 ms to start.
+
+`aihub speed fix` shows what it would change; with `--yes` (after the user said yes once) it does it, and `aihub speed fix --undo
+--yes` puts back exactly what it changed (recorded in `perf-advisor.json` in aihub's home):
+
+- **git sign-in** (`gitSignInWithAihubToken`): only when the credential helper starts more than 10 processes per fetch and aihub
+  has a token. It first fetches with the token alone (no helper to fall back on); refused: nothing changes. Then it switches the
+  setting on, fetches again and shows before and after; that fetch fails: the setting goes back off.
+- **git in a large repository** (more than 5,000 files, or `git status` more than 300 ms slower than a bare git start):
+  `core.fsmonitor` (the built-in FSMonitor; one light background process per repository, Windows and macOS only),
+  `core.untrackedCache`, `feature.manyFiles` (index v4), `fetch.writeCommitGraph` plus one `git commit-graph write`, and
+  `git maintenance register`, per repository; `git status` is timed again and before/after shown. Undo unsets what aihub set and
+  stops the FSMonitor process (the commit-graph file and the v4 index stay; they do no harm). `speed check --json` lists the
+  ready commands in `fixes` (empty: nothing to do).
+- **Dev Drive**: aihub never makes one (it is a disk of the user: Settings > System > Storage > Advanced storage settings > Disks
+  & volumes). When there is one, new worktrees go there (`worktreesFolder` in settings.json; it wins over team.yaml
+  `worktrees.root` on this PC) and so do the npm and pip caches. Repositories are not moved: the fix prints the `robocopy` and
+  `git worktree repair` commands per repository.
+- **Defender, only with `--defender`**: folder exclusions for the repositories, the worktree folder, aihub's config and home and
+  the npm/pip caches, in one administrator PowerShell (one UAC prompt) that checks afterwards with `Get-MpPreference` that they
+  are there; not there means Defender is managed centrally: ask IT. Only folders: never a program (`-ExclusionProcess`) or a file
+  type (`-ExclusionExtension`), never a drive, the user folder or a parent of it, nothing on a Dev Drive. Only when the
+  employer's security policy allows it; aihub warns before.

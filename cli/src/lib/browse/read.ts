@@ -33,6 +33,7 @@ import {
   type RefSpec,
 } from "./core.js";
 import { hunks, type Hunk } from "./lineDiff.js";
+import { fetchFileHistory } from "../partialClone.js";
 
 // ---- shapes ----------------------------------------------------------------------------------------------------------
 
@@ -706,6 +707,7 @@ export async function browseBlame(b: Browse, o: { project: string; repo: string;
   if (!row.clone) return { readAt, cached: false, available: false, reason: "not available for remote repositories: clone it to see who changed each line", clone: null };
   const rev = spec.kind === "branch" ? `origin/${spec.name}` : spec.kind === "tag" ? `refs/tags/${spec.name}` : spec.name;
   const me = await meOf(b);
+  fetchFileHistory(row.clone.path, rev, path.slice(1)); // a partial clone: all old versions in one fetch, not one fetch per version
   const r = spawnSync("git", ["blame", "--porcelain", rev, "--", path.slice(1)], { cwd: row.clone.path, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) {
     const why = (r.stderr || "").split("\n")[0];

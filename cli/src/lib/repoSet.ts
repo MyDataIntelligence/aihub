@@ -11,6 +11,7 @@ import { checkExisting, moveAside, moveExisting, readWhenExists, recreateExistin
 import { findGroup, groupDirs, resolveRepos } from "./repoGroups.js";
 import { fetchOrigin, type RepoDir } from "./repos.js";
 import { defaultTargetFor, loadTeam, type TeamConfig } from "./team.js";
+import { readUserSettings } from "./configHome.js";
 import { findSet } from "./setInfo.js";
 import { linkBranch, currentOf, readStoryWorktrees, storyFolderFor, storyIdFromBranch, storyWorktreesFileFor, updateStoryWorktrees, variantOf, worktreePathFor } from "./storyWorktrees.js";
 import { defaultSetsRoot, removeWorktreeSafely, slugOfBranch } from "./worktree.js";
@@ -327,8 +328,10 @@ export function linkLocally(dir: string, storyId: number, branch: string, worktr
 /** team.yaml `worktrees.storyPattern`: a regex whose first group is the story id in a branch name. */
 export const storyPatternOf = (team: TeamConfig): string | undefined => ((team.worktrees as { storyPattern?: string } | undefined)?.storyPattern || undefined);
 
-/** team.yaml `worktrees.root` (absolute, or relative to the repository). */
-export function worktreeRootOf(team: TeamConfig, repo: string | undefined): string | undefined {
+/** Where new worktrees go: `worktreesFolder` in the user's settings.json (this PC, e.g. a Dev Drive), else team.yaml `worktrees.root` (absolute, or relative to the repository). */
+export function worktreeRootOf(team: TeamConfig, repo: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const mine = readUserSettings(env).worktreesFolder;
+  if (typeof mine === "string" && mine) return resolve(mine);
   const r = (team.worktrees as { root?: string } | undefined)?.root;
   return r ? resolve(repo ?? ".", r) : undefined;
 }

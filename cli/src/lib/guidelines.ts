@@ -1,4 +1,4 @@
-import { spawnSync } from "./proc.js";
+import { spawnSync, withoutShell } from "./proc.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -247,10 +247,15 @@ export function findSharedLogger(root: string, paths: string[]): CodeRules["logg
   candidates.sort((a, b) => score(b.p) - score(a.p) || a.p.split("/").length - b.p.split("/").length || a.p.localeCompare(b.p));
   const best = candidates[0];
   const stem = best.p.split("/").pop()!.replace(/\.py$/, "");
-  const uses = git(root, ["grep", "-h", "-E", `^\\s*(from\\s+[A-Za-z0-9_.]*\\b${stem}\\s+import\\s+.+|import\\s+[A-Za-z0-9_.]*\\b${stem}\\b.*)$`, "--", "*.py"], { allowFail: true })
+  // the import lines and the logger lines (`LOGGER = get_logger(...)`, read by fillFromModule) in one git grep
+  const importPattern = `^\\s*(from\\s+[A-Za-z0-9_.]*\\b${stem}\\s+import\\s+.+|import\\s+[A-Za-z0-9_.]*\\b${stem}\\b.*)$`;
+  const moduleGetter = loggerGetter(best.body);
+  const found = git(root, ["grep", "-h", "-E", "-e", importPattern, ...(moduleGetter ? ["-e", getterLine(moduleGetter)] : []), "--", "*.py"], { allowFail: true })
     .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+    .map((l) => l.replace(/\r$/, ""));
+  if (moduleGetter) getterUses.set(`${root}\0${moduleGetter}`, found.filter((l) => getterRegExp(moduleGetter).test(l)).map((l) => l.trim()).filter(Boolean));
+  const importRe = new RegExp(importPattern);
+  const uses = found.filter((l) => importRe.test(l)).map((l) => l.trim()).filter(Boolean);
   const count = new Map<string, number>();
   for (const u of uses) count.set(u, (count.get(u) ?? 0) + 1);
   // a module imports the logger function; the entrypoint also imports the configure call: the import with the logger function first
@@ -260,15 +265,25 @@ export function findSharedLogger(root: string, paths: string[]): CodeRules["logg
   return { module: best.p, importLine, from: "repository", offersLoggerFunction: LOGGER_FUNCTION.test(best.body), functions: publicFunctions(best.body) };
 }
 
+/** The module's function that hands out a logger (`get_logger`), or undefined. */
+const loggerGetter = (body: string): string | undefined => [...body.matchAll(/^def\s+([A-Za-z]\w*)\s*\(/gm)].map((m) => m[1]).find((f) => /^(get|make|create|build)_?logger$/i.test(f));
+/** `LOGGER = get_logger(` as git grep -E reads it, and the same as a JavaScript pattern. */
+const getterLine = (getter: string) => `^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*${getter}\\(`;
+const getterRegExp = (getter: string) => new RegExp(`^[A-Za-z_][A-Za-z0-9_]*\\s*=\\s*${getter}\\(`);
+/** The logger lines findSharedLogger found with the import lines (one git grep), per repository and function. */
+const getterUses = new Map<string, string[]>();
+
 /** What the logger module itself tells: the logger line the files use, its configure function and its debug variable. */
 function fillFromModule(root: string, l: CodeRules["logger"], body: string): void {
   const fns = [...body.matchAll(/^def\s+([A-Za-z]\w*)\s*\(/gm)].map((m) => m[1]);
-  const getter = fns.find((f) => /^(get|make|create|build)_?logger$/i.test(f));
+  const getter = loggerGetter(body);
   if (!l.getLoggerCall && getter) {
-    const uses = git(root, ["grep", "-h", "-E", `^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*${getter}\\(`, "--", "*.py"], { allowFail: true })
-      .split("\n")
-      .map((x) => x.trim())
-      .filter(Boolean);
+    const uses =
+      getterUses.get(`${root}\0${getter}`) ??
+      git(root, ["grep", "-h", "-E", getterLine(getter), "--", "*.py"], { allowFail: true })
+        .split("\n")
+        .map((x) => x.trim())
+        .filter(Boolean);
     const count = new Map<string, number>();
     for (const u of uses) count.set(u, (count.get(u) ?? 0) + 1);
     l.getLoggerCall = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? `LOGGER = ${getter}(__name__)`;
@@ -881,7 +896,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const { target, reason } = o.base ? { target: o.base, reason: "given with --base" } : await chooseTarget(ctx, root, branch);
   const ref = hasRef(root, `origin/${target}`) ? `origin/${target}` : hasRef(root, target) ? target : "";
   if (!ref) throw new AihubError(`base '${target}' not found (fetch it, or pass --base <branch>)`);
-  const mb = git(root, ["merge-base", ref, "HEAD"], { allowFail: true }).trim() || ref;
+  const mb = git(root, ["merge-base", "HEAD", ref], { allowFail: true }).trim() || ref; // the order mergeBase() and the base branch use: one remembered answer
   // committed and uncommitted changes against the branch point (names, status and lines from one diff), plus new files git does not track yet
   const diff = diffWithStatus(root, [mb]);
   const changed = diff.files.filter((f) => "ACMR".includes(f.status)).map((f) => f.path);
@@ -909,7 +924,9 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
     if (!mine.length) continue;
     const base = ruffCommand(l.command);
     const cmd = base.includes("{files}") ? base.replace("{files}", mine.map(quote).join(" ")) : `${base} ${mine.map(quote).join(" ")}`;
-    const r = spawnSync(cmd, { cwd: root, shell: true, encoding: "utf8", timeout: 120_000, windowsHide: true });
+    const opts = { cwd: root, encoding: "utf8", timeout: 120_000, windowsHide: true } as const;
+    const direct = withoutShell(cmd, root); // `ruff check a.py` needs no shell: one process start less
+    const r = direct ? spawnSync(direct.cmd, direct.args, opts) : spawnSync(cmd, { ...opts, shell: true });
     const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
     // 127: the shell did not find the command; Windows says it in words; a Python linter that is missing says No module named
     if (r.error || r.status === 127 || /not recognized as an internal or external command|command not found|No module named/i.test(out)) {

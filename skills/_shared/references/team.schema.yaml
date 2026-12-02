@@ -65,6 +65,9 @@ worktrees:                         # worktree sets (optional)
   storyPattern: <regex>            # regex whose first group is the story id in a branch name (optional)
   root: <folder>                   # folder where new worktree sets are made (optional)
 
+clones:                            # new clones aihub makes: repos clone, a set, a story (optional)
+  fetchOldFileVersionsOnlyWhenNeeded: true   # boolean, default true: a new clone downloads only the files of the checked-out version, older versions come from the server when a command needs them (git clone --filter=blob:none, much smaller and faster); false makes full clones; existing clones are never changed (optional)
+
 cherryPick:                        # cherry-pick settings (optional)
   groups:                          # named sets of target branches, usable as --to <group> (optional)
     supported: ["release/1.2", "release/1.3"]   # example group name and its target branches (optional)
@@ -85,6 +88,7 @@ fabric:                            # Fabric workspaces for `aihub fabric` (optio
       environment: dev             # dev | feature | test | acc | prd (optional); acc and prd are never run by the CLI
       branches: []                 # branch patterns tested in this workspace, e.g. ["feature/*"]; several matches run in each (optional)
       servicePrincipal: <name>     # name of a service principal registered on this PC; the secret is never here (optional)
+  neverTouchWorkspaces: []         # workspace names or ids where aihub and agents never do anything: no run, write, delete or read; no flag or override reaches them, e.g. [orchestration-prd] (optional)
   branchWhenNoWorkspaceLinked: feature/integration_test  # no workspace linked to the story's branch: run and test in the workspace of this branch instead; never a reason to skip Fabric (optional)
   branchWorkspacePrefixes: []      # prefixes of per-branch workspaces "<prefix> <branch label>" for aihub fabric failures (optional)
   livyKeepWarmSeconds: 120         # a Livy session stays open this long after a statement for the next aihub call on that lakehouse, then it is closed; 0: close at once (optional)

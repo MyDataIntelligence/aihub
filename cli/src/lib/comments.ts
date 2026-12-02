@@ -167,6 +167,8 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
     if (r.status) await client.patch(`${base}/${r.threadId}`, { status: r.status });
     done.push(`${r.threadId}${r.status ? `=${r.status}` : ""}`);
   }
+  // the to-do points of these threads: resolved = done, answered and left open = waits for the reviewer
+  (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, replies);
   // the editor shows the threads it changed as they are now: read back in the same process (no second aihub start)
   const ids = new Set(replies.map((r) => r.threadId));
   const repo = decodeURIComponent(client.repoPath().split("/").pop() ?? "");
