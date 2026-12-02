@@ -310,6 +310,28 @@ describe("the user's own corrections survive a summary and a handoff", () => {
   });
 });
 
+describe("a question is no correction, and a rule the user takes back does not come back", () => {
+  it("'kun je niet gewoon even een schedule maken?' is not kept; 'geen schedule maken' is gone after 'dat schedule hoeft niet meer'", async () => {
+    const m = (await import(pathToFileURL(plugin).href)) as { tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number, notify?: (s: string, t: string) => void) => { onEvent: (e: unknown) => void } };
+    const dir = tmp("aihub-work-");
+    const env = { AIHUB_CONFIG_HOME: tmp("aihub-cfg-") };
+    const said: string[] = [];
+    const t = m.tracker(dir, env, () => Date.now(), (_s, text) => void said.push(text));
+    const at = { location: { directory: dir } };
+    const user = (text: string) => t.onEvent({ type: "session.inbox.enqueued", ...at, data: { sessionID: "ses_a", item: { type: "user", payload: { text } } } });
+    const compaction = () => t.onEvent({ type: "session.compaction.ended", ...at, data: { sessionID: "ses_a" } });
+    t.onEvent({ type: "session.execution.started", ...at, data: { sessionID: "ses_a" } });
+    user("kun je niet gewoon even een .schedule maken?");
+    user("Geen unit tests toevoegen. Geen schedule maken voor de export.");
+    compaction();
+    expect(said).toEqual(["aihub: what the user said in this chat, word for word (it still holds after the summary):\n- Geen unit tests toevoegen.\n- Geen schedule maken voor de export."]);
+    user("dat schedule hoeft niet meer, het gaat nu om de tags");
+    user("voeg toch unit tests toe");
+    compaction();
+    expect(said[1]).toBe("aihub: what the user said in this chat, word for word (it still holds after the summary):\n- dat schedule hoeft niet meer, het gaat nu om de tags");
+  });
+});
+
 describe("the opencode 2.0 plugin aihub-session-size", () => {
   type Tracker = { onEvent: (e: unknown) => void; file: string };
   const load = async () => (await import(pathToFileURL(plugin).href)) as { default: { id: string; setup: unknown }; tracker: (d: string, env: NodeJS.ProcessEnv, now?: () => number) => Tracker; folderKey: (d: string) => string };
