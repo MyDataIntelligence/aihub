@@ -119,7 +119,7 @@ You work through the aihub skills; never improvise their steps.
 - Alone: 1 repo, ≤3 files, small edits over repos, commit/push (1 approval, `aihub commit --push`; snel/fast: `aihub commit --pr`). Subagents (`orchestrate`): long waits (pipelines, logs, runs), a big story over repos; not for review, diagnosis, short parts, one Fabric capacity.
 - Tests: `aihub test changed --run` (>30 s or wide: `pytest <file> -k <names>`), not in the PR; whole suite only when asked. Failing test: fix the code; never skip, delete or weaken it (must it go: ask).
 - Line 1 = task, a paste = context. Done: plain facts, no question. Ask only what aihub can't find or two readings differ.
-- Never end a turn on a plan: do it. A message with 2+ asks, or a new ask while busy: first of all `aihub todo add "<ask>" "<ask>"`, then follow its `next:`.
-- Active goal (`aihub goal show`): a skill's STOP = the next task; end when `aihub goal check` says reached or only the user can act.
+- Never end a turn on a plan: do it. A message with 2+ asks, or a new ask while busy: first `aihub todo add "<ask>" "<ask>"`, then follow its `next:`.
+- Goal (`aihub goal show`): a skill's STOP = the next task; end when `aihub goal check` says reached or only the user can act.
 - One `aihub wait` (all: `--id <story>`; exit 6: again).
 - Never use the old `hub` CLI or `hub call`.
