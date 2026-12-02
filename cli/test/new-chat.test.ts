@@ -154,6 +154,15 @@ describe("the suggestion at a natural point", () => {
     expect(lines.filter((l) => l.startsWith("Nieuw gesprek:"))).toHaveLength(1);
   });
 
+  it("a subagent never gets the suggestion: it runs with AIHUB_JOB, or opencode names a session that is not the big chat", () => {
+    const dir = storyRepo();
+    const { ctx } = ctxFor(dir, fakeFetch([]));
+    size(ctx.env.AIHUB_CONFIG_HOME!, dir, { contextTokens: 251_000 });
+    expect(newChatHint({ ...ctx, env: { ...ctx.env, AIHUB_JOB: "T1" } })).toEqual([]);
+    expect(newChatHint({ ...ctx, env: { ...ctx.env, OPENCODE_SESSION_ID: "ses_kid" } })).toEqual([]);
+    expect(newChatHint(ctx)[0]).toMatch(/251K tokens/); // the chat itself still does
+  });
+
   it("a chat that goes on growing is told again at 300K, 450K and further, and again when it is big again after a summary", () => {
     const dir = storyRepo();
     const { ctx } = ctxFor(dir, fakeFetch([]));
