@@ -20,6 +20,8 @@ export interface Ctx {
   /** Test hook: runs a read-only SQL query against a Fabric SQL endpoint (default: tedious). */
   /** Test hook: starts the reaper that closes a warm Livy session after its idle time (default: a detached aihub process). */
   spawnReaper?: (args: string[]) => void;
+  /** Test hook: starts `aihub test background-run` (default: a detached aihub process with its output in a file). */
+  spawnBackground?: (args: string[]) => void;
   sql?: (endpoint: { host: string; port: number; database: string }, query: string, maxRows: number, timeoutSeconds: number, accessToken: string, readOnly?: boolean) => Promise<{ columns: string[]; rows: unknown[][]; rowsAffected?: number }>;
   /** Test hook: runs a local program without a shell (dbt). */
   spawn?: (cmd: string, args: string[], cwd: string, timeoutMs: number) => { status: number; stdout: string; stderr: string };
