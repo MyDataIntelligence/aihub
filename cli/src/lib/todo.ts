@@ -442,9 +442,11 @@ export function takeTodos(ctx: Ctx, from?: string): Taken | undefined {
   const c = change(ctx, chatList(ctx.env, mine), (l, out, now) => {
     for (const i of moved) {
       if (l.items.some((x) => notClosed(x) && norm(x.text) === norm(i.text))) continue;
-      const item: TodoItem = { ...i, n: l.next++, state: i.state === "waiting" ? "waiting" : "open", addedAt: now };
+      // the user asks for them now: every point is open here; what it waited for stays as a note
+      const item: TodoItem = { ...i, n: l.next++, state: "open", addedAt: now };
       delete item.job;
-      if (item.state !== "waiting") delete item.note;
+      if (i.state === "waiting" && i.note) item.note = `was waiting: ${i.note}`.slice(0, 300);
+      else delete item.note;
       l.items.push(item);
       out.touched.push(item.n);
     }

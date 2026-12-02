@@ -161,9 +161,9 @@ describe("the list is of one chat", () => {
     const fresh = chat("ses_new", home, old.home);
     expect(await fresh.go("resume")).toBe(0);
     expect(fresh.text().split("\n").slice(-4)).toEqual([
-      "to-do: 0/2 done, 1 open, 1 waiting",
+      "to-do: 0/2 done, 2 open",
       "  [ ] 1 b",
-      "  [?] 2 c - waits: run 812",
+      "  [ ] 2 c - was waiting: run 812",
       '  (the to-do list of this chat: do the first open point; close it with aihub todo done <n> --note "<result>")',
     ]);
     expect(old.items().filter((i) => i.state === "dropped")).toHaveLength(2);
