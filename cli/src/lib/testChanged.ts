@@ -1,6 +1,7 @@
+import type { SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 import { countsOf, localRuns, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
 import { switchedOffIn, switchedOffNote } from "./testGuard.js";
-import { spawnSync } from "./proc.js";
+import { spawnSync, withoutShell } from "./proc.js";
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -154,11 +155,11 @@ export function testsInCommitHook(root: string): string | undefined {
 }
 
 /** Committed since the merge base, plus uncommitted and untracked, minus deleted files. */
-export function changedFiles(root: string, base: string): string[] {
+export function changedFiles(root: string, base: string, untracked?: string[]): string[] {
   const out = new Set<string>();
   const add = (s: string) => s.split("\n").filter(Boolean).forEach((f) => out.add(f.replace(/\\/g, "/")));
   if (base) add(git(root, ["diff", "--name-only", base], { allowFail: true }));
-  add(git(root, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }));
+  add(untracked ? untracked.join("\n") : git(root, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }));
   return [...out].filter((f) => existsSync(join(root, f))).sort();
 }
 
@@ -184,9 +185,11 @@ export function foreignCommits(root: string, base: string, branch: string, targe
 
 /** foreignCommits with the facts: the other branch and the last commit this branch shares with it (the base of this work). */
 export function foreignBase(root: string, base: string, branch: string, target: string): { note: string; other: string; shared: string } | undefined {
-  const count = Number(git(root, ["rev-list", "--count", `${base}..HEAD`], { allowFail: true }).trim()) || 0;
+  // the commits themselves give the count and the oldest one: one git process instead of two
+  const commits = git(root, ["rev-list", "--reverse", `${base}..HEAD`], { allowFail: true }).split("\n").map((l) => l.trim()).filter(Boolean);
+  const count = commits.length;
   if (count <= 3) return undefined;
-  const oldest = git(root, ["rev-list", "--reverse", `${base}..HEAD`], { allowFail: true }).split("\n")[0]?.trim();
+  const oldest = commits[0];
   if (!oldest) return undefined;
   const own = new Set([`origin/${branch}`, `origin/${target}`, "origin/HEAD", "origin"]);
   const other = git(root, ["for-each-ref", "--format=%(refname:short)", "--contains", oldest, "refs/remotes/origin"], { allowFail: true })
@@ -314,11 +317,13 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   // a branch that carries another feature's commits: only this work's own changes choose the tests (--base: as given)
   const foreign = foreignBase(root, mergeBaseSha, git(root, ["branch", "--show-current"], { allowFail: true }).trim(), target);
   const base = foreign && !o.base ? foreign.shared : mergeBaseSha;
-  const changed = changedFiles(root, base);
-  const all = git(root, ["ls-files", "--cached", "--others", "--exclude-standard"], { allowFail: true })
+  // tracked and new files in one list: `-t` marks the new ones with "?" (the changed files need those)
+  const listed = git(root, ["ls-files", "-t", "--cached", "--others", "--exclude-standard"], { allowFail: true })
     .split("\n")
-    .filter(Boolean)
-    .map((f) => f.replace(/\\/g, "/"));
+    .filter((l) => l.length > 2)
+    .map((l) => ({ isNew: l.startsWith("? "), file: l.slice(2).replace(/\\/g, "/") }));
+  const changed = changedFiles(root, base, listed.filter((l) => l.isNew).map((l) => l.file));
+  const all = listed.map((l) => l.file);
   const plan = planTests(root, changed, all, cfg);
   const dbt = dbtPlans(ctx, root, changed, base, target, cfg.dbt ?? {});
   const result: TestPlan = { base: base.slice(0, 7), baseRef: target, changed, ...plan, dbt };
@@ -415,7 +420,9 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
 
 /** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */
 function defaultRunner(cmd: string, cwd: string): { code: number; output: string } {
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] });
+  const opts: SpawnSyncOptionsWithStringEncoding = { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] };
+  const direct = withoutShell(cmd, cwd); // `python -m pytest a.py` needs no shell: one process start less
+  const r = direct ? spawnSync(direct.cmd, direct.args, opts) : spawnSync(cmd, { ...opts, shell: true });
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);
   return { code: r.status ?? 1, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
