@@ -506,13 +506,14 @@ export function pushTestsAlreadyGreen(root: string, branch: string): { ids: stri
  * push skips just those test hooks (SKIP); lint, secrets and format hooks still run. The whole suite runs in CI.
  * undefined: no such hook, the push goes as it is. Throws (AihubError "tests failed ...") when the tests of the changed files fail.
  */
-export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = quietRunner, stage: "commit" | "push" = "push"): { ids: string[]; line: string } | undefined {
+export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = quietRunner, stage: "commit" | "push" = "push", always = false): { ids: string[]; line: string; what: string } | undefined {
   const ids = testHooksOn(root, stage);
-  if (!ids.length) return undefined;
-  const skipped = `${stage} hook tests skipped (${ids.join(", ")}), the other hooks run; the whole suite runs in CI`;
+  // always: aihub commit --pr runs the changed tests itself, with or without a test hook
+  if (!ids.length && !always) return undefined;
+  const skipped = ids.length ? `${stage} hook tests skipped (${ids.join(", ")}), the other hooks run; the whole suite runs in CI` : "the whole suite runs in CI";
   const before = `before the ${stage}`;
   const green = stage === "push" ? pushTestsAlreadyGreen(root, branch) : undefined;
-  if (green) return { ids, line: `${before}: the tests of the changed files passed already on this work (${green.at.slice(11, 16)} UTC); ${skipped}` };
+  if (green) return { ids, what: "the tests of the changed files (passed already on this work)", line: `${before}: the tests of the changed files passed already on this work (${green.at.slice(11, 16)} UTC); ${skipped}` };
   // the runner's own output stays out of the commit answer; only a failure shows its failing tests and a short tail
   let lastOutput = "";
   const keep = (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => {
@@ -522,13 +523,16 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
   };
   let json: string;
   try {
-    json = testChanged({ ...ctx, cwd: root }, { run: true, json: true }, keep);
+    // right before a PR (aihub commit --pr): the whole branch; a plain push: only what changed since the last green run
+    json = testChanged({ ...ctx, cwd: root }, { run: true, json: true, ...(always ? { branch: true } : {}) }, keep);
   } catch (e) {
     const digest = /^tests failed/.test((e as Error).message) ? failedTestsDigest(lastOutput) : "";
     if (digest) ctx.err(digest);
     throw e;
   }
-  const r = JSON.parse(json) as { tests: { file: string }[]; runs?: LocalRun[]; tooBroad?: boolean; skipped?: string };
+  const r = JSON.parse(json) as { tests: { file: string; only?: string[] }[]; runs?: LocalRun[]; tooBroad?: boolean; skipped?: string };
+  const picked = r.tests.reduce((n, t) => n + (t.only?.length ?? 0), 0);
+  const names = r.tests.flatMap((t) => (t.only ? t.only.map((id) => id.replace(/^.*\//, "")) : [t.file.replace(/^.*\//, "")])).slice(0, 4).join(", ");
   const what = r.runs?.length
     ? `${r.tests.length} test file(s) of the changed files passed (${r.runs.map((x) => outcomeOf(x, false)).join("; ")})`
     : r.skipped
@@ -536,7 +540,14 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
       : r.tooBroad
         ? "the changed files touch more than half of the suite: not run here"
         : "no test belongs to the changed files";
-  return { ids, line: `${before}: ${what}; ${skipped}` };
+  const short = r.runs?.length
+    ? `${picked ? `${picked} test(s)` : `${r.tests.length} test file(s)`} of the changed files (${names}${r.tests.length > 4 ? ", ..." : ""}): ${r.runs.map((x) => outcomeOf(x, false)).join("; ")}`
+    : r.skipped
+      ? "the tests of the changed files (passed already on this work)"
+      : r.tooBroad
+        ? "none here: the change touches more than half of the suite (the pipeline runs it)"
+        : "none: no test touches the changed files";
+  return { ids, what: short, line: `${before}: ${what}; ${skipped}` };
 }
 
 /** A plain pre-push hook script (not the pre-commit framework) that starts a test runner: its path, or undefined. */

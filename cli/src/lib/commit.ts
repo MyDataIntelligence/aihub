@@ -3,11 +3,11 @@ import { spawnSync, withoutShell } from "./proc.js";
 import { delimiter, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { currentBranch, git, originSha, repoRoot, workItemFromBranch } from "./git.js";
+import { currentBranch, git, originDefaultBranch, originSha, repoRoot, workItemFromBranch } from "./git.js";
 import { gitAsync, gitRawAsync } from "./parallel.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
 import { ARTIFACT_EXCLUDES, diffWithStatus, excludeAihubFiles } from "./gitx.js";
-import { isProtected, loadTeam } from "./team.js";
+import { defaultTargetFor, isProtected, loadTeam } from "./team.js";
 
 export interface CommitOpts {
   type?: string;
@@ -21,6 +21,10 @@ export interface CommitOpts {
   /** Skip only these hook ids (the pre-commit framework reads them from SKIP). Only at the user's request. */
   skipHooks?: string[];
   json?: boolean;
+  /** the call is aihub commit --pr: the command to run again says --pr */
+  asPr?: boolean;
+  /** run the tests of the changed files before the commit, with or without a test hook (aihub commit --pr) */
+  testsFirst?: boolean;
 }
 
 /** Names of the git hooks that exist for these stages (respects core.hooksPath); `.sample` files do not count. */
@@ -63,7 +67,7 @@ export function inferScope(files: string[]): string | undefined {
 /** The command to run again after a hook failure: the same call, without hook flags. */
 function againCommand(o: CommitOpts): string {
   const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
-  return ["aihub commit", o.type ? `--type ${o.type}` : "", o.scope ? `--scope ${o.scope}` : "", `--subject ${q((o.subject ?? "").trim())}`, o.story ? `--story ${o.story}` : "", o.push ? "--push" : "", o.noAdd ? "--no-add" : ""]
+  return ["aihub commit", o.type ? `--type ${o.type}` : "", o.scope ? `--scope ${o.scope}` : "", `--subject ${q((o.subject ?? "").trim())}`, o.story ? `--story ${o.story}` : "", o.asPr ? "--pr" : o.push ? "--push" : "", o.noAdd ? "--no-add" : ""]
     .filter(Boolean)
     .join(" ");
 }
@@ -97,7 +101,7 @@ export function worktreeGitEnv(root: string, output: string): boolean {
 }
 
 /** A push the remote refused (not a hook): behind, no rights, no network. */
-export const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read from remote|Could not resolve host|TF\d{6}/i;
+export const REMOTE_REFUSAL = /\[rejected\]|\[remote rejected\]|non-fast-forward|fetch first|Authentication failed|could not read (from remote|Username|Password)|terminal prompts disabled|Cannot prompt because|Could not resolve host|TF\d{6}/i;
 
 /**
  * One call: stage everything (unless --no-add), build the commit message from the team's `commits.format` (story id from the branch name,
@@ -128,8 +132,9 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   // the staged names and the lines the test check reads come from one diff (one git process instead of two)
   let stagedDiff = diffWithStatus(root, ["--cached"]);
   // Ruff on only the changed Python files (where the repository uses Ruff): formatted and fixed, staged again in this round
+  let ruff: ReturnType<typeof ruffBeforeCommit>;
   if (stagedDiff.files.length && !o.noVerify && !skip.includes("ruff")) {
-    const ruff = ruffBeforeCommit(root, stagedDiff.files.filter((f) => "ACMR".includes(f.status)).map((f) => f.path), env);
+    ruff = ruffBeforeCommit(root, stagedDiff.files.filter((f) => "ACMR".includes(f.status)).map((f) => f.path), env);
     if (ruff && !o.json) ctx.out(ruff.line);
     if (ruff?.problems.length) {
       const again = againCommand(o);
@@ -191,7 +196,9 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     const ms = Date.now() - t1;
     if (r.status === 0) return { pushed: true, ms };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
-    if (!pushHooks.length || REMOTE_REFUSAL.test(output)) throw new AihubError(`${lead}; not pushed: ${firstLines(output) || "git push failed"}`);
+    // no sign-in for the remote is no hook failure: say so, with the same command to run after signing in
+    const signIn = /could not read (Username|Password)|terminal prompts disabled|Cannot prompt because|Authentication failed/i.test(output) ? `; git has no sign-in for origin here: sign in once (a git push in a terminal, or az login), then run again: ${againCommand({ ...o, push: true })}` : "";
+    if (!pushHooks.length || REMOTE_REFUSAL.test(output)) throw new AihubError(`${lead}; not pushed: ${firstLines(output) || "git push failed"}${signIn}`);
     const digest = digestHookOutput(output);
     throw new AihubError(
       formatHookFailure({ what: "push", stages: pushHooks, digest, changedByHooks: [], seconds: secs(ms), again: againCommand({ ...o, push: true }), fullOutputFile: saveHookOutput(root, output), lead, worktreeGitEnv: worktreeGitEnv(root, output), inherited: inheritedFailure(root, digest) }),
@@ -220,11 +227,11 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   // a commit hook that runs the test suite (pre-commit framework): only the tests of the changed files run first, then the
   // commit skips just that hook (SKIP), like the push does; the whole suite runs in CI
   let commitEnv = env;
-  if (hooks.includes("pre-commit")) {
+  let tested: { ids: string[]; line: string; what: string } | undefined;
+  if (hooks.includes("pre-commit") || (o.testsFirst && !o.noVerify)) {
     const tc = await import("./testChanged.js");
-    let tested: { ids: string[]; line: string } | undefined;
     try {
-      tested = tc.testsBeforePush(ctx, root, branch, undefined, "commit");
+      tested = tc.testsBeforePush(ctx, root, branch, undefined, "commit", o.testsFirst);
     } catch (e) {
       const msg = (e as Error).message;
       if (!/^tests failed/.test(msg)) throw e;
@@ -283,7 +290,7 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   const timing = [hooks.length ? `commit hooks took ${secs(commitMs)}` : "", pushHooks.length ? `push hooks took ${secs(pushMs)}` : ""].filter(Boolean).join(", ");
   const retried = secondTry ? ` (the hooks reformatted ${secondTry} file(s); committed on the second try)` : "";
   return o.json
-    ? JSON.stringify({ sha, message, branch, pushed, files: staged.length, hooks, pushHooks, commitMs, pushMs, noVerify: !!o.noVerify, skippedHooks: skip, reformattedByHooks: secondTry })
+    ? JSON.stringify({ sha, message, branch, pushed, files: staged.length, hooks, pushHooks, commitMs, pushMs, noVerify: !!o.noVerify, skippedHooks: skip, reformattedByHooks: secondTry, ...(tested ? { tested: tested.what } : {}), ...(ruff ? { ruff: ruff.line } : {}) })
     : `committed ${sha} on ${branch}${pushed ? " and pushed" : ""}: ${message}${skipNote}${retried}${timing ? ` (${timing})` : ""}`;
 }
 
@@ -398,4 +405,73 @@ export function hookEnv(root: string, extra: Record<string, string>, env: NodeJS
   // Windows keeps "Path": set the key the process already has, never a second one
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   return { ...extra, VIRTUAL_ENV: venv, [key]: [join(venv, bin), env[key]].filter(Boolean).join(delimiter) };
+}
+
+export interface CommitToPrOpts extends CommitOpts {
+  /** functional summary for the first template section (1-2 sentences); default: the subject */
+  summaryText?: string;
+  /** the PR's target; default: team.yaml, else the branch this one came from */
+  target?: string;
+}
+
+/** Branches that are a target, never the place for a fix: protected ones, origin's default branch and the usual names. */
+function isTargetBranch(root: string, team: ReturnType<typeof loadTeam>, branch: string): boolean {
+  return isProtected(team, branch) || ["main", "master", "staging", "develop", "development", originDefaultBranch(root)].includes(branch);
+}
+
+/**
+ * aihub commit --pr: the fast path from a fix to a pull request in one call. On a target or protected branch a feature/<subject>
+ * branch is made first (the changes come along); Ruff and only the tests of the changed files run before the commit; commit
+ * and push; the PR is created, or the open one updated, with the team template filled and the release level in the title.
+ * Ends with one line: the PR link, what was tested and what not.
+ */
+export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
+  if (!o.subject?.trim()) throw new AihubError('what changed is required: aihub commit --pr --subject "<what changed>" [--summary-text "<functional, 1-2 sentences for the PR>"]');
+  const root = repoRoot(ctx.cwd);
+  const team = loadTeam(root);
+  let branch = currentBranch(root);
+  let target = o.target;
+  const said: string[] = [];
+  if (isTargetBranch(root, team, branch)) {
+    // nothing changed on the target: no branch is made for nothing
+    if (!git(root, ["status", "--porcelain", "--untracked-files=normal"], { allowFail: true }).trim()) throw new AihubError(`nothing to commit on ${branch}: make the fix first, then aihub commit --pr`);
+    // the fix starts on the target itself: a feature branch from here, the uncommitted changes come along
+    const { repoNameOf } = await import("./branch.js");
+    target ??= defaultTargetFor(team, repoNameOf(root)) ?? branch;
+    const { slugify } = await import("./slug.js");
+    const base = `feature/${slugify(o.subject ?? "fix", 40)}`;
+    let name = base;
+    for (let i = 2; git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`], { allowFail: true }).trim(); i++) name = `${base}-${i}`;
+    git(root, ["switch", "-q", "-c", name]);
+    said.push(`on ${branch}: made ${name} for this fix (PR to ${target})`);
+    branch = name;
+  }
+  for (const l of said) if (!o.json) ctx.out(l);
+  // a commit format with {type} and no --type: a fix (or the team's first type)
+  const types = team.commits?.types ?? [];
+  const type = o.type ?? (/\{type\}/.test(team.commits?.format || DEFAULT_COMMIT_FORMAT) ? (types.includes("fix") || !types.length ? "fix" : types[0]) : undefined);
+  let committed: { sha?: string; tested?: string; ruff?: string; pushed?: boolean; files?: number } = {};
+  try {
+    committed = JSON.parse(await commitChanges(ctx, { ...o, type, push: true, asPr: true, testsFirst: true, json: true }));
+  } catch (e) {
+    // the commit is there already and pushed (commitChanges pushes an unpushed one itself): only the PR is left
+    if (!/^nothing to commit/.test((e as Error).message)) throw e;
+    committed = { tested: "nothing new since the last push" };
+  }
+  if (!o.json) {
+    if (committed.ruff) ctx.out(committed.ruff);
+    if (committed.tested) ctx.out(`tests before the commit: ${committed.tested}`);
+    if (committed.sha) ctx.out(committed.files ? `committed ${committed.sha} on ${branch} and pushed` : `pushed ${committed.sha} on ${branch} (nothing new to commit)`);
+  }
+  const { createPr } = await import("./pr.js");
+  const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText ?? o.subject, target, anyway: true, json: true, ...(type ? { kind: type } : {}) })) as { id: number; url: string; action: string; requiredEmpty?: string[] };
+  const tested = committed.tested ?? "none: tests skipped at the user's request";
+  // the team's integration test for this branch (Robot or a functional pipeline in team.yaml): the agent offers it after the PR
+  const { pendingFunctionalTest } = await import("./prPendingTest.js");
+  const files = git(root, ["diff", "--name-only", `origin/${target ?? (originDefaultBranch(root) || "main")}...HEAD`], { allowFail: true }).split("\n").filter(Boolean);
+  const integration = pendingFunctionalTest(root, team, { files, branch, nl: team.language === "nl" });
+  const notTested = ["the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (aihub pr fill)`] : [])].join("; ");
+  const integrationPart = integration?.command ? `integration test: ${integration.command}` : "integration test: none set for this repository (team.yaml robot or pipelines)";
+  if (o.json) return JSON.stringify({ ...pr, branch, sha: committed.sha, tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}) });
+  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}`;
 }

@@ -41,7 +41,9 @@ export function conventionalType(o: { type?: string; firstCommit?: string; branc
  */
 export function prTitle(o: { given?: string; pattern?: string; storyId?: number; storyTitle?: string; branch: string; firstCommit?: string; summary?: string; type?: string }): string {
   if (o.given) return o.given;
-  const summary = o.summary?.trim() ? shortTitle(o.summary) : undefined;
+  const firstSubject = o.firstCommit?.replace(/^\w+(\([^)]*\))?!?:\s*/, "").replace(/\s*\(AB#\d+\)$/, "").trim();
+  const longCut = !!o.summary && o.summary.replace(/\s+/g, " ").trim().replace(/[.!]+$/, "").length > 80 && !/^(.{20,80}?)\s*(?:[:;]| - | – |, (?:so|zodat|waardoor|because|omdat)\b)/.test(o.summary.replace(/\s+/g, " ").trim());
+  const summary = o.summary?.trim() ? (longCut && firstSubject ? firstSubject : shortTitle(o.summary)) : undefined;
   const plain = o.storyId && o.storyTitle ? `${o.storyId} ${o.storyTitle}` : (summary ?? o.firstCommit ?? o.branch);
   if (!o.pattern?.trim()) return plain;
   if (/\{story(Id|Title)\}/.test(o.pattern) && !(o.storyId && o.storyTitle)) return plain;

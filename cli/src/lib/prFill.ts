@@ -49,6 +49,8 @@ export interface Facts {
   description: string;
   nl: boolean;
   emptyText?: string;
+  /** what the author says the change is (aihub commit --pr --type fix): weighs more than the branch prefix, which is often forced */
+  kind?: string;
 }
 
 const stripComments = (s: string) => s.replace(/<!--[\s\S]*?-->/g, "");
@@ -291,6 +293,8 @@ export function suggest(field: FieldSpec, facts: Facts, skipSections: string[] =
     const prefix = /^([a-z]+)\//i.exec(facts.branch)?.[1]?.toLowerCase();
     const pc = prefix ? COMMIT_CLASS[prefix] ?? (prefix === "bug" ? "fix" : prefix === "tech" ? "tech" : undefined) : undefined;
     if (pc) (score[pc] += 2), why[pc].push(`branch ${facts.branch}`);
+    const said = facts.kind ? COMMIT_CLASS[facts.kind.toLowerCase()] : undefined;
+    if (said) (score[said] += 3), why[said].push(`the change is a ${facts.kind}`);
     const counts: Partial<Record<Cls, number>> = {};
     for (const c of facts.commits) {
       const t = /^(\w+)(\([^)]*\))?!?:/.exec(c)?.[1]?.toLowerCase();
