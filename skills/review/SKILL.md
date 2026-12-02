@@ -11,6 +11,7 @@ Open reviewer threads on your own PR, or a pre-review of a PR written by someone
 ### Your own PR: process the threads ("verwerk de comments", /review)
 1. `aihub comments get` (add `--pr <url|N>` when the PR is not the branch's): every open thread with its id, file, line and text. Open threads are to-do points already (`aihub pr threads --todo` shows each and what happened): work them down without asking.
 2. Fix each valid point in code with your own tools; take the reviewer's choice unless it clashes with the story or an earlier choice of the user. A question or a disagreement: answer it (or ask the user in one line) and leave the thread open, do not guess.
+   Sonar comments are points too: fix, reply `fixed in <sha>: <what>`, resolve; a false positive stays open, one line to the user.
 3. Commit and push in one call: `aihub commit --type fix --subject "<what>" --push`.
 4. Answer ALL threads in ONE call: a fix gets `fixed` with what changed and the commit; a question or disagreement gets an answer and no status (stays open); `wontFix` only when the user declined:
 
@@ -19,7 +20,7 @@ aihub comments reply --reply "7:fixed:Null-check toegevoegd (commit 1a2b3c4)." -
 ```
 
 Format `<threadId>:<status>:<text>`; the text may contain colons. Long replies: `replies.yaml` (`threadId`, `text`, `status`) with `--replies-file replies.yaml`.
-5. One line (what changed, threads answered); stop. Three threads: `comments get`, edits, `commit ... --push`, one `comments reply`.
+5. One line (what changed, threads answered); stop.
 
 ### Someone else's PR: pre-review ("review PR 42", /review-pr)
 1. `aihub review prepare --pr 42`: the description, the changed files with numbered diff lines, the open threads and the findings file (its folder exists). That is all the context: no `rg` or file reads unless a line is unclear.
@@ -32,6 +33,6 @@ Format `<threadId>:<status>:<text>`; the text may contain colons. Long replies: 
 PR id, thread lookup and status change; diffs with line numbers, the findings path, threads on the right file and line, the `[severity]` prefix and the suggestion. Never post replies one by one; resolve a thread only when it is fixed.
 
 ## If it fails
-Unknown thread id: rerun `aihub comments get`. Disagree with a comment: reply with the reason and leave it open. Pre-review: `aihub doctor`; a huge PR is cut off: `--max-files`, or per file. Never invent ids. Never vote.
+Unknown thread id: rerun `aihub comments get`. Pre-review: `aihub doctor`; a huge PR is cut off: `--max-files`, or per file. Never invent ids. Never vote.
 
 Rules: comments in the team language, polite and specific; a pre-review changes no code. Done is done: end with the result and at most one statement about the next step, never with a question.

@@ -116,6 +116,7 @@ export const commands: Record<string, CommandFn> = {
   chats: lazy(() => import("./commands/chats.js")),
   todo: lazy(() => import("./commands/todo.js")),
   insights: lazy(() => import("./commands/insights.js")),
+  sonar: lazy(() => import("./commands/sonar.js")),
 };
 
 export const VERSION = cliVersion();
