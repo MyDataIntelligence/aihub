@@ -58,6 +58,9 @@ export interface GitRepoFacts {
   maintenance: boolean;
 }
 
+/** The last folder of a path, Windows or POSIX, on any platform. */
+const folderName = (p: string) => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
+
 const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)] : undefined);
 
 /** origin is set in the repository's config file (read without git): only then is a fetch measured. */
@@ -294,7 +297,7 @@ export function gitTuningFinding(r: GitRepoFacts, platform: NodeJS.Platform, git
     if (!r.settings["maintenance.strategy"]) revert.push(g("config --unset maintenance.strategy"));
   }
   if (!off.length) return undefined;
-  const name = basename(r.path);
+  const name = folderName(r.path);
   return {
     id: `speed:git:${name}`,
     cause: "git",
@@ -371,7 +374,7 @@ export function adviceLines(f: SpeedFacts): string[] {
   } else row("git fetch", "not measured (no repository with origin here)", "run aihub speed check inside a clone of an Azure DevOps repository");
   for (const r of f.gitRepos ?? []) {
     const fnd = gitTuningFinding(r, f.platform, f.gitStartMs);
-    const value = `${basename(r.path)}: ${r.files ?? "?"} files, git status ${r.statusMs !== undefined ? ms(r.statusMs) : "?"}`;
+    const value = `${folderName(r.path)}: ${r.files ?? "?"} files, git status ${r.statusMs !== undefined ? ms(r.statusMs) : "?"}`;
     const state = fnd ? `; off: ${offList(fnd)}` : bigRepo(r, f.gitStartMs) ? "; large-repository settings on" : ": fine";
     const advice = fnd ? `aihub speed fix: switches them on in this repository${/FSMonitor/.test(fnd.change) ? " (FSMonitor runs one light background process per repository)" : ""}` : undefined;
     row("git status", value + state, advice);
@@ -443,7 +446,7 @@ export function cacheFindings(drive: string, f: SpeedFacts): Finding[] {
 
 /** What the user runs to move a repository to the Dev Drive (aihub never moves a repository itself). */
 export function moveCommands(repo: string, drive: string): string[] {
-  const to = join(drive, "src", basename(repo));
+  const to = join(drive, "src", folderName(repo));
   return [`robocopy ${cmdq(repo)} ${cmdq(to)} /E /MOVE /NFL /NDL`, `git -C ${cmdq(to)} worktree repair`];
 }
 
