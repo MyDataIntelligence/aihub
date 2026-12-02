@@ -1,4 +1,3 @@
-import type { SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 import { countsOf, localRuns, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
 import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync, withoutShell } from "./proc.js";
@@ -420,7 +419,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
 
 /** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */
 function defaultRunner(cmd: string, cwd: string): { code: number; output: string } {
-  const opts: SpawnSyncOptionsWithStringEncoding = { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] };
+  const opts = { cwd, encoding: "utf8" as const, maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] as ["inherit", "pipe", "pipe"] };
   const direct = withoutShell(cmd, cwd); // `python -m pytest a.py` needs no shell: one process start less
   const r = direct ? spawnSync(direct.cmd, direct.args, opts) : spawnSync(cmd, { ...opts, shell: true });
   if (r.stdout) process.stdout.write(r.stdout);
