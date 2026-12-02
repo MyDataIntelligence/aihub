@@ -1,3 +1,4 @@
+import { refTemplateSource } from "./prTemplate.js";
 import { branchRef, getPr, getWorkItemPrIds, getWorkItemTitle, shortBranch, type AdoClient, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
@@ -5,7 +6,6 @@ import { fetchBranch, git, gitRaw, withTempWorktree } from "./git.js";
 import { commitList, parsePrRef } from "./pr.js";
 import { compose, DEFAULT_EMPTY, emptyFor, parseSections, resolveTemplate } from "./templates.js";
 import { isProtected, loadTeam, readUtf8, type TeamConfig } from "./team.js";
-import { showFile } from "./git.js";
 import { prefixFor } from "./branchPrefix.js";
 
 export type Source = { kind: "pr"; id: number } | { kind: "story"; id: number } | { kind: "commit"; sha: string };
@@ -195,7 +195,7 @@ async function createPickPr(client: AdoClient, root: string, team: TeamConfig, s
   const wi = src.story;
   const wiTitle = wi ? await getWorkItemTitle(client, wi) : undefined;
   const title = `Cherry-pick ${src.label} to ${target}: ${commits[0].subject}`.slice(0, 200);
-  const tpl = resolveTemplate(target, { readRef: (b, p) => showFile(root, b, p), localRoot: root });
+  const tpl = resolveTemplate(target, refTemplateSource(root));
   let body = bodyFile ? readUtf8(bodyFile) : "";
   if (summaryText?.trim()) {
     const first = tpl ? parseSections(tpl.content).sections[0]?.heading : undefined;

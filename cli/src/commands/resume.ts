@@ -9,5 +9,5 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const id = v.id ? Number(/(\d+)/.exec(v.id)?.[1]) : undefined;
   if (v.id && !id) throw new AihubError(`--id ${v.id}: expected a story id`);
   const r = resumeText(ctx, { id });
-  ctx.out(v.json ? JSON.stringify({ handoffFile: r.file ?? null, handoff: r.handoff ?? null, now: r.now ?? null }) : r.text);
+  ctx.out(v.json ? JSON.stringify({ handoffFile: r.file ?? null, handoff: r.handoff ?? null, now: r.now ?? null, todo: r.todo ?? null }) : r.text);
 }

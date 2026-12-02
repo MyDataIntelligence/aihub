@@ -198,7 +198,7 @@ export const USAGES: Record<string, Load> = {
   wait: async () =>
     "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name>   (each may repeat)\n  [--first | --all] [--until done|comment|vote] [--max 4m] [--json]\n(waits in the foreground and prints one line per outcome; several things side by side, --all (default) waits for every one, --first for the first; --id: every open PR of the story and every open job on its board; exit 6: nothing yet, run it again)",
   chat: async () => (await import("../commands/chat.js")).USAGE,
-  session: async () => "aihub session status|answer --folder <dir> [--choice <n> | --text-file <file>] [--json]   (the agent of a folder, from the opencode 2.0 plugin: working, waiting with its question, done, error; answer what it waits for)",
+  session: async () => "aihub session status --folder <dir> [--folder <dir2> ...] [--json] | answer --folder <dir> [--choice <n> | --text-file <file>] [--json]   (the agent of a folder, from the opencode 2.0 plugin: working, waiting with its question, done, error; answer what it waits for)",
   task: async () => "aihub task show [--folder <set>] [--json]   (the free task of a set without a story: its title and instructions; board --board <task id>)",
   watch: async () =>
     "aihub watch --run <id|link> | --robot <build> | --fabric-job <ws/item/job> [--notify]\naihub watch --mine [--notify] [--interval 2m] [--at-logon] | --remove-at-logon | --pr <n>|--branch <b> [--until done|comment|vote] [--notify] [--timeout 2h]\naihub watch list | stop [--id X] | events [--limit N] [--since 2h] [--json] | config [--notify all|needed|off] | quiet --for 1h|--until 18:00|--off",
@@ -219,6 +219,7 @@ export const USAGES: Record<string, Load> = {
   preflight: async () => (await import("../commands/preflight.js")).PREFLIGHT_USAGE,
   legacy: async () => "aihub legacy remove [--dry-run] [--yes] [--keep-data] [--keep-settings] [--repos <dir>[,<dir>...]]   (removes the old AI Context Hub)",
   fix: async () => 'aihub fix known [--run <id|link> | --error "<text>"] [--json] | remember --error "<error line>" --fix "<1-3 lines>"   (proposes a pull request)',
+  errors: async () => (await import("../commands/errors.js")).ERRORS_USAGE,
   team: async () => (await import("../commands/team.js")).TEAM_USAGE,
   probe: async () => (await import("../commands/probe.js")).PROBE_USAGE,
   research: async () => (await import("../commands/research.js")).RESEARCH_USAGE,
@@ -229,6 +230,7 @@ export const USAGES: Record<string, Load> = {
   budget: async () => (await import("../commands/budget.js")).BUDGET_USAGE,
   resume: async () => "aihub resume [--id <story>] [--json]   (the handoff of the previous chat and where the work stands now; local only)",
   jobs: async () => (await import("../commands/jobs.js")).JOBS_USAGE,
+  todo: async () => (await import("../commands/todo.js")).TODO_USAGE,
 };
 
 const EXAMPLES_JOBS_ADD = 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start';
@@ -264,6 +266,7 @@ export const EXAMPLES: Record<string, string> = {
   guidelines: "aihub guidelines show --paths src/orders/export.py",
   note: 'aihub note add "ask about the date format"',
   jobs: EXAMPLES_JOBS_ADD,
+  todo: 'aihub todo add "fix the date in the export" "update the PR text" --check "pytest tests/test_export.py" --check "aihub pr show"',
   status: "aihub status",
   bar: "aihub bar --json",
   token: "aihub token refresh --resource <r> --cache <f>",
@@ -290,6 +293,7 @@ export const EXAMPLES: Record<string, string> = {
   preflight: "aihub preflight --plan",
   legacy: "aihub legacy remove --dry-run",
   fix: 'aihub fix known --error "ModuleNotFoundError: orders"',
+  errors: 'aihub errors learn --cause "The lakehouse table was renamed" --fix "Use orders_v2 in the notebook" --link AB#12',
   team: "aihub team set workItems.states.active Doing",
   probe: "aihub probe devops feature pipelines",
   research: "aihub research template",
@@ -304,6 +308,9 @@ export const EXAMPLES: Record<string, string> = {
 export const SUB_EXAMPLES: Record<string, string> = {
   "browse file": "aihub browse file --project test-project --repo test-consumer --path /src/app.py --ref commit:<sha>   (branch: --ref feature/x, tag: --ref tag:v1.2)",
   "jobs add": EXAMPLES_JOBS_ADD,
+  "todo done": 'aihub todo done 2 --note "PR !42 updated"',
+  "todo wait": 'aihub todo wait 3 --why "pipeline run 812 still runs"',
+  "todo drop": 'aihub todo drop 4 --why "the user: not needed any more"',
   "jobs update": 'aihub jobs update --job T1 --note "tests 12/12 green"',
   "jobs done": 'aihub jobs done --job T1 --result "PR !42 created"',
   "policy list": "aihub policy list --branch main",

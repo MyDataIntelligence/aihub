@@ -282,10 +282,31 @@ export async function repoDefaultBranch(c: AdoClient): Promise<string | undefine
   return r.defaultBranch ? shortBranch(r.defaultBranch) : undefined;
 }
 
+/**
+ * The work item with all fields and its links, read once per client: `pr create` needed its title, its linked pull requests and
+ * its acceptance criteria, and read it three times. A failed read is not kept.
+ */
+const fullItems = new WeakMap<AdoClient, Map<number, Promise<WorkItemFull>>>();
+export interface WorkItemFull {
+  fields?: Record<string, unknown>;
+  relations?: { rel: string; url: string }[];
+}
+export function getWorkItemFull(c: AdoClient, id: number): Promise<WorkItemFull> {
+  let items = fullItems.get(c);
+  if (!items) fullItems.set(c, (items = new Map()));
+  let p = items.get(id);
+  if (!p) {
+    p = c.get<WorkItemFull>(`wit/workitems/${id}`, { $expand: "relations" });
+    items.set(id, p);
+    p.catch(() => items!.delete(id));
+  }
+  return p;
+}
+
 export async function getWorkItemTitle(c: AdoClient, id: number): Promise<string | undefined> {
   try {
-    const r = await c.get<{ fields?: Record<string, string> }>(`wit/workitems/${id}`, { fields: "System.Title" });
-    return r.fields?.["System.Title"];
+    const t = (await getWorkItemFull(c, id)).fields?.["System.Title"];
+    return typeof t === "string" ? t : undefined;
   } catch {
     return undefined;
   }
@@ -294,7 +315,7 @@ export async function getWorkItemTitle(c: AdoClient, id: number): Promise<string
 /** PR ids linked to a work item through artifact links (vstfs:///Git/PullRequestId/<project>%2F<repo>%2F<id>). */
 export async function getWorkItemPrIds(c: AdoClient, id: number): Promise<number[]> {
   try {
-    const r = await c.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${id}`, { $expand: "relations" });
+    const r = await getWorkItemFull(c, id);
     const ids: number[] = [];
     for (const rel of r.relations ?? []) {
       if (rel.rel !== "ArtifactLink") continue;

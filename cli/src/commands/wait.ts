@@ -66,7 +66,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   // 100 s: under the shell timeout an agent sets itself (opencode 2.0, Terra: 120 s), so the answer and the card are never cut off
   const maxMs = parseDuration(v.max ?? "100s", 100_000, { flag: "--max", unitRequired: true });
   // at most one REST call per 10 s per thing (the speed rules): a shorter --interval is raised to 10 s
-  const intervalMs = Math.max(10_000, parseDuration(v.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true }));
+  // a --max shorter than that: one read at the start and one at the end, so the answer comes after --max, not after the interval
+  const intervalMs = Math.min(maxMs, Math.max(10_000, parseDuration(v.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true })));
   const watch = await import("../lib/watch.js");
   if (!watch.UNTILS.includes(until)) throw new AihubError(`--until must be one of ${watch.UNTILS.join(", ")}`);
 
