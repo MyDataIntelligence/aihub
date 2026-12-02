@@ -32,13 +32,21 @@ export const apiRunner =
 
 const realRunner = apiRunner(30_000);
 
-/** One request; the parsed JSON answer (undefined for an empty one). */
-export function opencodeApi(method: "GET" | "POST", path: string, body?: unknown, run: ApiRunner = realRunner): unknown {
-  // a list continues with its own cursor (`?cursor=<opaque>`): the only query aihub sends
+/** A flag of `opencode api` itself (`--server <url>`, `--param limit=200`): only characters that are safe on a command line. */
+const API_FLAG = /^[A-Za-z0-9_.:/=[\]-]+$/;
+
+/**
+ * One request; the parsed JSON answer (undefined for an empty one). `flags` go after the request (`--server <url>` for a chat
+ * that runs on another server than the background service, `--param key=value` for a query parameter).
+ */
+export function opencodeApi(method: "GET" | "POST", path: string, body?: unknown, run: ApiRunner = realRunner, flags: string[] = []): unknown {
+  // a list continues with its own cursor (`?cursor=<opaque>`): the only query in the path
   if (!/^\/api\/[A-Za-z0-9_/-]+(\?cursor=[A-Za-z0-9_=-]+)?$/.test(path)) throw new AihubError(`not an opencode api path: ${path}`);
-  const args = ["api", method, path, ...(body === undefined ? [] : ["--data", shellSafeJson(body)])];
+  const bad = flags.find((f) => !API_FLAG.test(f));
+  if (bad !== undefined) throw new AihubError(`not a flag for opencode api: ${bad}`);
+  const args = ["api", method, path, ...(body === undefined ? [] : ["--data", shellSafeJson(body)]), ...flags];
   // the command line for cmd.exe: the JSON in double quotes, its own quotes escaped for the argv parser
-  const line = ["opencode", "api", method, path, ...(body === undefined ? [] : ["--data", `"${shellSafeJson(body).replace(/"/g, '\\"')}"`])].join(" ");
+  const line = ["opencode", "api", method, path, ...(body === undefined ? [] : ["--data", `"${shellSafeJson(body).replace(/"/g, '\\"')}"`]), ...flags].join(" ");
   const r = run(args, line);
   if (r.status !== 0) {
     const why = (r.stderr || r.stdout).split("\n").find((l) => l.trim()) ?? "no answer";

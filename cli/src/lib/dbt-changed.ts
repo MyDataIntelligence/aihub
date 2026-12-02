@@ -10,6 +10,7 @@ import { AihubError } from "./errors.js";
 import { findProjects } from "./fabric-dbt.js";
 import { git, gitRaw } from "./git.js";
 import { changedFiles, resolveBase } from "./testChanged.js";
+import { fetchMissingFileVersions } from "./partialClone.js";
 
 /** The dbt side of a branch: which nodes it changes (from the files, or from dbt's state:modified against a base manifest). */
 
@@ -103,6 +104,7 @@ export function projectImpact(ctx: Ctx, p: Project, o: ImpactOpts): Impact {
     .split("\n")
     .filter((f) => f.startsWith(rel) && /\.(sql|py)$/i.test(f))
     .map((f) => f.slice(rel.length).replace(/^.*\//, "").replace(/\.\w+$/, ""));
+  fetchMissingFileVersions(p.root, inProject.filter((f) => /\.ya?ml$/i.test(f)).map((f) => `${base}:${rel}${f}`)); // a partial clone: one fetch, not one per file
   return filesImpact({
     m,
     changed: inProject,

@@ -83,7 +83,7 @@ export function safeExclusionPath(p: string, home: string): boolean {
   return true;
 }
 
-/** Process exclusions: only the user's own node.exe and git.exe, by full path. */
+/** Process exclusions are never proposed any more (see decide); kept for callers that still check a path. */
 export function safeExclusionProcess(p: string | undefined): p is string {
   return !!p && isAbsolute(p) && /^(node|git)\.exe$/i.test(basename(p));
 }
@@ -104,23 +104,23 @@ export function decide(f: Facts): Finding[] {
     const paths = f.repos.map((r) => r.path).filter((p) => safeExclusionPath(p, f.home));
     const already = new Set((f.defender?.exclusionPaths ?? []).map((p) => normalize(p).toLowerCase()));
     const todo = paths.filter((p) => !already.has(normalize(p).toLowerCase()));
-    const procs = [f.nodePath, f.gitPath].filter(safeExclusionProcess).filter((p) => !(f.defender?.exclusionProcesses ?? []).some((x) => x.toLowerCase() === p.toLowerCase()));
-    if (todo.length || procs.length) {
+    // folders only: excluding a program (node.exe, git.exe) would also skip everything it opens anywhere on the PC
+    if (todo.length) {
       const evidence = [...slow];
       if (f.avProbe) evidence.push(`reading 100 new script files took ${ms(f.avProbe.scannedMs)}, 100 plain data files ${ms(f.avProbe.plainMs)}${scanCost ? ": script files are scanned on open" : " (no scan delay measured on new files)"}`);
       if (realtime) evidence.push("Microsoft Defender real-time protection is on");
       if (f.defender && !f.defender.exclusionsReadable) evidence.push("the current exclusions can only be read by an administrator");
-      const args = [todo.length ? `-ExclusionPath ${todo.map(q).join(",")}` : "", procs.length ? `-ExclusionProcess ${procs.map(q).join(",")}` : ""].filter(Boolean).join(" ");
+      const args = `-ExclusionPath ${todo.map(q).join(",")}`;
       // managed by IT (Group Policy / Intune): the user cannot add exclusions, even as administrator
       const managed = !!f.defender?.managedByPolicy;
       out.push({
         id: "defender",
         cause: "defender",
-        title: `Process starts are slow; Defender probably scans ${todo.length ? todo.map(name).join(", ") : "node and git"}. Add them to the exclusions?`,
+        title: `Process starts are slow; Defender probably scans ${todo.map(name).join(", ")}. Add them to the exclusions?`,
         evidence,
         scope: "admin",
-        change: `Microsoft Defender stops scanning ${[...todo, ...procs].join(", ")} (only these folders and programs; the rest of the PC stays protected).`,
-        risk: "Malware inside these folders, or started by these programs, is no longer caught by the real-time scan. Keep them to your own repositories.",
+        change: `Microsoft Defender stops scanning ${todo.join(", ")} (only these folders; the rest of the PC stays protected).`,
+        risk: "Malware inside these folders is no longer caught by the real-time scan. Keep them to your own repositories.",
         undo: "Remove-MpPreference with the same arguments (an administrator prompt again).",
         apply: [`Add-MpPreference ${args}`],
         revert: [`Remove-MpPreference ${args}`],
@@ -132,8 +132,7 @@ export function decide(f: Facts): Finding[] {
               f.avProbe ? `Measured: reading 100 new script files ${ms(f.avProbe.scannedMs)}, 100 data files ${ms(f.avProbe.plainMs)}.` : "",
               "Please add these narrow exclusions (Defender is managed by policy, I cannot add them myself):",
               ...todo.map((p) => `- folder: ${p}`),
-              ...procs.map((p) => `- process: ${p}`),
-              "They contain only source code repositories and the node/git programs I work with.",
+              "They contain only source code repositories.",
             ]
               .filter((l) => l !== "")
               .join("\n")

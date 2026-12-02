@@ -1,8 +1,12 @@
 import * as cp from "node:child_process";
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { perfOn, recordChild } from "./perf.js";
 import { scrubGitOptions } from "./gitEnv.js";
 import { gitMemoBeforeSpawn, gitMemoGet, gitMemoPut } from "./gitMemo.js";
 import { gitSignInEnv } from "./gitSignIn.js";
+import { dropAdoCacheAfterPush } from "./adoCache.js";
+import { answerFromFiles } from "./gitFiles.js";
 
 /**
  * The only way aihub starts a child process. Every call gets `windowsHide: true`, so no console window ever appears or
@@ -27,7 +31,9 @@ function withGitSignIn(args: unknown[]): unknown[] {
   if (cmd !== "git" || !Array.isArray(list)) return args;
   const at = args.length > 2 ? args.length - 1 : args.length; // after withGitEnvironment the options are always last
   const o = (args[at] && typeof args[at] === "object" && !Array.isArray(args[at]) ? args[at] : {}) as { cwd?: string; env?: NodeJS.ProcessEnv };
-  const extra = gitSignInEnv(o.cwd, list.map(String), o.env ?? process.env);
+  const words = list.map(String);
+  if (words.find((w, i) => !w.startsWith("-") && !(i > 0 && (words[i - 1] === "-c" || words[i - 1] === "-C"))) === "push") dropAdoCacheAfterPush(); // adoCache.ts
+  const extra = gitSignInEnv(o.cwd, words, o.env ?? process.env);
   if (!extra) return args;
   return [...args.slice(0, at), { ...o, env: { ...(o.env ?? process.env), ...extra } }];
 }
@@ -75,9 +81,23 @@ export function observeSpawns(fn: ((command: string, args: string[]) => void) | 
 }
 const optsOf = (a: unknown[]): unknown => (Array.isArray(a[1]) ? a[2] : a[1]);
 
+/**
+ * A git read the `.git` files answer (gitFiles.ts): no process. Only for a plain call (text output, no own environment or
+ * input); `AIHUB_GIT_FROM_FILES=0` switches it off.
+ */
+function fromFiles(a: unknown[]): unknown {
+  if (a[0] !== "git" || !Array.isArray(a[1]) || process.env.AIHUB_GIT_FROM_FILES === "0") return undefined;
+  const o = (optsOf(a) ?? {}) as { cwd?: string; encoding?: string; env?: unknown; input?: unknown };
+  if (o.encoding !== "utf8" || o.env !== undefined || o.input !== undefined) return undefined;
+  const r = answerFromFiles(o.cwd ?? process.cwd(), a[1].map(String));
+  return r && { pid: 0, signal: null, status: r.status, stdout: r.stdout, stderr: r.stderr, output: [null, r.stdout, r.stderr] };
+}
+
 export const spawnSync: SpawnSyncFn = ((...a: unknown[]) => {
   const remembered = gitMemoGet(a[0], a[1], optsOf(a));
   if (remembered) return remembered;
+  const read = fromFiles(a);
+  if (read) return read;
   gitMemoBeforeSpawn(a[0], a[1]);
   observer?.(String(a[0]), Array.isArray(a[1]) ? a[1].map(String) : []);
   const t0 = perfOn() ? performance.now() : 0;
@@ -96,3 +116,54 @@ export const spawn: SpawnFn = ((...a: unknown[]) => {
   }
   return child;
 }) as SpawnFn;
+
+/**
+ * A command line (a team's test or lint command) started without cmd.exe or sh in between when no shell is needed: no quotes,
+ * pipes, redirects, variables or wildcards, and the program is an executable the shell would find itself (on Windows an .exe;
+ * a .cmd or .bat needs cmd.exe). On the work laptop every process start is scanned, so the shell was a second start for
+ * nothing. undefined: the caller keeps the shell.
+ */
+export function withoutShell(line: string, cwd: string, env: NodeJS.ProcessEnv = process.env): { cmd: string; args: string[] } | undefined {
+  if (/[&|<>^%!"'`$;(){}*?[\]~#\\\r\n]/.test(line)) return undefined;
+  const [cmd, ...args] = line.trim().split(/\s+/);
+  if (!cmd || /[\\/=]/.test(cmd)) return undefined;
+  const exe = executableOnPath(cmd, cwd, env);
+  return exe ? { cmd: exe, args } : undefined;
+}
+
+function executableOnPath(cmd: string, cwd: string, env: NodeJS.ProcessEnv): string | undefined {
+  /** true: a file; false: nothing there; undefined: unsure (an app alias or a link that cannot be read): the shell decides. */
+  const isFile = (p: string): boolean | undefined => {
+    try {
+      return statSync(p).isFile();
+    } catch (e) {
+      return ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "") ? false : undefined;
+    }
+  };
+  const dirs = (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean);
+  if (process.platform !== "win32") {
+    for (const dir of dirs) {
+      const p = join(dir, cmd);
+      const found = isFile(p);
+      if (found === undefined) return undefined;
+      try {
+        if (found) return (accessSync(p, fsConstants.X_OK), p);
+      } catch {
+        return undefined; // the first one found is not executable: let the shell say so
+      }
+    }
+    return undefined;
+  }
+  // cmd.exe looks in the current folder first, then PATH, trying the PATHEXT extensions in order
+  const exts = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const named = /\.[A-Za-z0-9]+$/.test(cmd) ? [""] : [];
+  for (const dir of [cwd, ...dirs]) {
+    for (const ext of [...named, ...exts]) {
+      const p = join(dir, cmd + ext);
+      const found = isFile(p);
+      if (found === undefined) return undefined;
+      if (found) return /\.(exe|com)$/i.test(p) ? p : undefined;
+    }
+  }
+  return undefined;
+}

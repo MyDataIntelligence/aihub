@@ -1,6 +1,6 @@
 ---
 name: story
-description: "Creates, refines, starts, finishes and runs stories and work items. Use when a story or work item must be created, refined, started, finished or run end to end: 'create a story', 'maak een story', 'nieuwe story', 'schrijf een story voor ...', '/story'; 'refine story 123', 'verfijn deze bug', 'werk story 123 uit', 'vul de acceptatiecriteria aan', a dev.azure.com _workitems link, '/refine'; 'start story 123', 'begin met story 123', 'pak story 123 op', 'werk aan 123', '/start', 'maak een branch voor de story'; 'rond story 123 af', 'finish story 123', 'ruim de branches op', 'complete the PR', '/finish'; 'run story 123', 'pak story 123 helemaal op', 'maak het af tot een groene PR', 'story-run'; a transcript or meeting notes: 'verwerk mijn opname', 'hier is het transcript', 'maak stories van deze notities', a .txt/.md/.srt/.vtt file."
+description: "Creates, refines, starts, finishes and runs stories and work items. Use when a story or work item must be created, refined, started, finished or run end to end: 'create a story', 'maak een story', 'nieuwe story', 'schrijf een story voor ...', '/story'; 'refine story 123', 'verfijn deze bug', 'werk story 123 uit', 'vul de acceptatiecriteria aan', a dev.azure.com _workitems link, '/refine'; 'start story 123', 'begin met story 123', '/start', 'maak een branch voor de story'; 'rond story 123 af', 'finish story 123', 'ruim de branches op', 'complete the PR', '/finish'; 'pak story 123 op', 'pak story 123 helemaal op', 'werk aan 123', 'run story 123', 'maak het af tot een groene PR', 'story-run'; a transcript or meeting notes: 'verwerk mijn opname', 'hier is het transcript', 'maak stories van deze notities', a .txt/.md/.srt/.vtt file."
 ---
 # Story: create, refine, start, finish, run
 
@@ -17,13 +17,13 @@ Create, refine, start, finish or run a story; notes into stories.
 `aihub story show --id 123` (headings; "Current text (not in template form)" = facts to keep; nothing else). Write `aihub story draft-file --name refined.md` (outside the repo): one `## ` section per heading, only facts from the story, the repo and the user; guesses as open points. "zet het er meteen in", "direct": apply at once; else show it per section and wait for one yes. `aihub story refine --id 123 --body-file <file>`; one line: link, changed sections; stop.
 
 ### Start ("start story 123", /start)
-Only branch, link and state, never implement: `aihub story start --id 123` (`--repos a,b` for several repositories; `--base <b>` only when named). One line: branch, base, state; then "Bouwen is een aparte vraag: zeg 'bouw story 123'." STOP: no reading, coding, commit, push or PR in this turn. A branch made already: `aihub story link --id 123`.
+Only branch, link and state, never implement: `aihub story start --id 123` (`--repos a,b` for several repositories; `--base <b>` only when named). One line: branch, base, state; then "Bouwen: zeg 'pak story 123 op'." STOP: no reading, coding, commit, push or PR in this turn. A branch made already: `aihub story link --id 123`.
 
 ### Finish ("rond 123 af", /finish)
 Not merged: `aihub pr checks --pr 42`; merge on request: `aihub pr complete --pr 42 --auto --squash` (`--delete-source` on request). Then `aihub story finish --id 123 --dry-run`, then without it (`--repos a,b`). Report per repository what was removed and kept, and the state. A kept branch keeps its reason: never force or delete by hand, never discard local changes.
 
-### Run end to end ("run story 123")
-Resuming: `aihub status` once; only the id: `aihub story recall --id N`. Then `aihub prompt render story-run --id 123` and follow it to a green PR: [run](references/run.md). Ask only a genuinely ambiguous choice; no destructive git, merges or pipeline changes; never complete the PR; report in at most 5 lines.
+### Run end to end ("pak story 123 op")
+Resuming: `aihub status` once; only the id: `aihub story recall --id N`. Then `aihub prompt render story-run --id 123`: its steps are the story's to-do list; work it down: [run](references/run.md). Ask only a genuinely ambiguous choice; no destructive git, merges or pipeline changes; never complete the PR.
 
 ### Transcripts, notes
 [voice-notes](references/voice-notes.md)

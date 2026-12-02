@@ -132,6 +132,39 @@ export function removeSkillsPermission(env: NodeJS.ProcessEnv): Result {
   return { action: "removed", path };
 }
 
+// ---- never-touch workspaces: a shell net around aihub -----------------------------------------------------------------------
+
+/** The opencode bash rule for one never-touch workspace (name or id): any command that names it literally. */
+export const neverTouchShellPattern = (ws: string) => `*${ws}*`;
+
+/**
+ * team.yaml fabric.neverTouchWorkspaces: opencode denies a shell command that names such a workspace literally (`az`, `curl`,
+ * `pwsh` around aihub). The rules go last, so they win over a broader allow. Only adds; a name taken off the list stays denied
+ * until the user removes the rule. A command that builds the name (variables, a file, base64) is not seen: aihub itself refuses.
+ */
+export function ensureNeverTouchShellDeny(env: NodeJS.ProcessEnv, workspaces: string[]): Result {
+  const file = configFile(env);
+  const path = `${file} permission.bash`;
+  const want = [...new Set(workspaces.map((w) => w.trim()).filter(Boolean))].map(neverTouchShellPattern);
+  if (!want.length) return { action: "unchanged", path };
+  const cfg = readConfig(file);
+  if (cfg === "unreadable") return { action: "skipped", path, reason: `${file} has comments or is not plain JSON; add "permission": {"bash": {${want.map((p) => `"${p}": "deny"`).join(", ")}}} yourself (last in that list)` };
+  const bash = (cfg?.permission as Json | undefined)?.bash;
+  const rules: Json = typeof bash === "string" ? { "*": bash } : { ...((bash as Json | undefined) ?? {}) };
+  const keys = Object.keys(rules);
+  if (want.every((p) => rules[p] === "deny") && keys.slice(-want.length).every((k) => want.includes(k))) return { action: "unchanged", path };
+  if (trace.dryRun) {
+    trace.plan(`would deny shell commands naming ${workspaces.join(", ")} in ${file}`);
+    return { action: "updated", path };
+  }
+  for (const p of want) delete rules[p];
+  for (const p of want) rules[p] = "deny";
+  const out: Json = cfg ?? { $schema: "https://opencode.ai/config.json" };
+  out.permission = { ...((out.permission as Json | undefined) ?? {}), bash: rules };
+  writeFileSync(file, JSON.stringify(out, null, 2) + "\n", "utf8");
+  return { action: cfg ? "updated" : "created", path };
+}
+
 // ---- compaction at about 150K tokens (opencode 2.0) -------------------------------------------------------------------------
 
 /**

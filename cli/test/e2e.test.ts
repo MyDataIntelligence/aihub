@@ -524,3 +524,48 @@ describe("the run state of a set that was made a moment ago", () => {
     expect([seen.running, seen.step, seen.stateFile]).toEqual([true, 1, join(set, ".aihub-run-777.json")]);
   });
 });
+
+describe("a story run is steered by the story's to-do list", () => {
+  it("the run's steps go onto the list once, a message of the user halfway is one more point, and the bar's badge follows the list", async () => {
+    const t = world();
+    const NOW = Date.parse("2026-12-02T10:00:00Z");
+    t.ctx.now = () => NOW;
+    t.ctx.env = { ...t.ctx.env, OPENCODE_SESSION_ID: "ses_run" };
+    const sessions = join(t.ctx.env.AIHUB_CONFIG_HOME!, "sessions");
+    mkdirSync(sessions, { recursive: true });
+    const say = (...texts: string[]) => writeFileSync(join(sessions, "asks-ses_run.json"), JSON.stringify({ sessionID: "ses_run", asks: texts.map((text, i) => ({ at: new Date(NOW - 600_000 + i * 1000).toISOString(), turn: i + 1, text })) }));
+    const go = async (...a: string[]) => {
+      t.lines.length = 0;
+      expect(await main(a, t.ctx)).toBe(0);
+      return t.lines.join("\n");
+    };
+    say("pak story 101 op");
+    // the bar's preview changes nothing
+    expect(JSON.parse(await go("prompt", "render", "story-run", "--id", "101", "--json")).text).toContain("- [ ] Build | ");
+    expect(await go("todo", "list", "--id", "101")).toContain("empty");
+
+    const first = await go("prompt", "render", "story-run", "--id", "101");
+    expect(first).toContain("to-do story 101: 0/13 done, 13 open");
+    expect(first).toContain("[ ] 1 Read the story and its criteria (check: every criterion is testable, with How tested and Proof)");
+    // the plan: one point per criterion, checked the way the story says
+    expect(first).toContain("[ ] 8 Prove criterion 3: Testorders (is_test_order) staan er niet in. (check: Data-check: count(is_test_order = 1) = 0)");
+    expect(first).toContain("[ ] 10 Pull request with the team template filled in (check: `aihub pr create`: the link)");
+    expect(first).toContain("[ ] 13 Final report");
+    expect(first).toContain("next: aihub todo start 1, then 2, 3");
+    // the list stands in place of the step lines, and the short message that asked for the run is not a point of its own
+    expect(first).not.toContain("- [ ]");
+    expect(first).not.toContain("pak story 101 op");
+    expect(first).not.toContain("aihub story progress --id 101 --step");
+
+    await go("todo", "done", "1", "--note", "3 criteria, each with How tested and Proof");
+    say("pak story 101 op", "zet ook de versie in de README op 1.3");
+    const added = await go("todo", "next");
+    expect(added).toContain("the user also asked this in the chat; added as 14");
+    expect(added).toContain("[ ] 14 zet ook de versie in de README op 1.3");
+    expect(added).toContain("now 2, the user's words: Branch and worktree");
+
+    // rendered again (a new chat, a resume): nothing is added, the closed step stays closed
+    expect(await go("prompt", "render", "story-run", "--id", "101")).toContain("to-do story 101: 1/14 done, 1 in progress, 12 open");
+    expect(JSON.parse(await go("story", "progress", "--id", "101", "--json"))).toMatchObject({ running: true, step: 2, total: 14, label: "Branch and worktree" });
+  });
+});

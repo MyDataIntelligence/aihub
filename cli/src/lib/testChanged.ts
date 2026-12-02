@@ -1,6 +1,6 @@
 import { countsOf, localRuns, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
 import { switchedOffIn, switchedOffNote } from "./testGuard.js";
-import { spawnSync } from "./proc.js";
+import { spawnSync, withoutShell } from "./proc.js";
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -15,8 +15,10 @@ import { repoNameOf } from "./branch.js";
 import { anyGlob } from "./glob.js";
 import { dbtPlans, type DbtPlan, type DbtTestsConfig } from "./dbt-changed.js";
 import { loadTeam } from "./team.js";
+import { hookEnv } from "./commit.js";
 import { firstErrorOf, parseLines } from "./pipelineLog.js";
 import { noteWorkErrorsNow } from "./workErrors.js";
+import { BACKGROUND_AFTER_MS, backgroundStatus, expectedMs, isRunning, parallelPlan, readBackground, startBackground } from "./testBackground.js";
 
 /**
  * `aihub test changed`: the tests that belong to what this branch changed, so the agent never runs the whole suite
@@ -154,11 +156,11 @@ export function testsInCommitHook(root: string): string | undefined {
 }
 
 /** Committed since the merge base, plus uncommitted and untracked, minus deleted files. */
-export function changedFiles(root: string, base: string): string[] {
+export function changedFiles(root: string, base: string, untracked?: string[]): string[] {
   const out = new Set<string>();
   const add = (s: string) => s.split("\n").filter(Boolean).forEach((f) => out.add(f.replace(/\\/g, "/")));
   if (base) add(git(root, ["diff", "--name-only", base], { allowFail: true }));
-  add(git(root, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }));
+  add(untracked ? untracked.join("\n") : git(root, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }));
   return [...out].filter((f) => existsSync(join(root, f))).sort();
 }
 
@@ -170,6 +172,8 @@ export interface TestChangedOpts {
   criterion?: number;
   /** also run a selection of more than half of the suite (the user asked for it) */
   all?: boolean;
+  /** a run expected to take longer than BACKGROUND_AFTER_MS starts in the background (the CLI command; never inside another command) */
+  background?: boolean;
 }
 
 /** The branch this work targets and its merge base: --base, the team's default target for the repository, origin's default branch. */
@@ -184,9 +188,11 @@ export function foreignCommits(root: string, base: string, branch: string, targe
 
 /** foreignCommits with the facts: the other branch and the last commit this branch shares with it (the base of this work). */
 export function foreignBase(root: string, base: string, branch: string, target: string): { note: string; other: string; shared: string } | undefined {
-  const count = Number(git(root, ["rev-list", "--count", `${base}..HEAD`], { allowFail: true }).trim()) || 0;
+  // the commits themselves give the count and the oldest one: one git process instead of two
+  const commits = git(root, ["rev-list", "--reverse", `${base}..HEAD`], { allowFail: true }).split("\n").map((l) => l.trim()).filter(Boolean);
+  const count = commits.length;
   if (count <= 3) return undefined;
-  const oldest = git(root, ["rev-list", "--reverse", `${base}..HEAD`], { allowFail: true }).split("\n")[0]?.trim();
+  const oldest = commits[0];
   if (!oldest) return undefined;
   const own = new Set([`origin/${branch}`, `origin/${target}`, "origin/HEAD", "origin"]);
   const other = git(root, ["for-each-ref", "--format=%(refname:short)", "--contains", oldest, "refs/remotes/origin"], { allowFail: true })
@@ -307,18 +313,20 @@ export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target:
   return { target, base, team };
 }
 
-export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string) => number | { code: number; output: string } = defaultRunner): string {
+export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = defaultRunner): string {
   const root = repoRoot(ctx.cwd);
   const { target, base: mergeBaseSha, team } = resolveBase(ctx, root, o.base);
   const cfg = ((team as { tests?: TestsConfig }).tests ?? {}) as TestsConfig;
   // a branch that carries another feature's commits: only this work's own changes choose the tests (--base: as given)
   const foreign = foreignBase(root, mergeBaseSha, git(root, ["branch", "--show-current"], { allowFail: true }).trim(), target);
   const base = foreign && !o.base ? foreign.shared : mergeBaseSha;
-  const changed = changedFiles(root, base);
-  const all = git(root, ["ls-files", "--cached", "--others", "--exclude-standard"], { allowFail: true })
+  // tracked and new files in one list: `-t` marks the new ones with "?" (the changed files need those)
+  const listed = git(root, ["ls-files", "-t", "--cached", "--others", "--exclude-standard"], { allowFail: true })
     .split("\n")
-    .filter(Boolean)
-    .map((f) => f.replace(/\\/g, "/"));
+    .filter((l) => l.length > 2)
+    .map((l) => ({ isNew: l.startsWith("? "), file: l.slice(2).replace(/\\/g, "/") }));
+  const changed = changedFiles(root, base, listed.filter((l) => l.isNew).map((l) => l.file));
+  const all = listed.map((l) => l.file);
   const plan = planTests(root, changed, all, cfg);
   const dbt = dbtPlans(ctx, root, changed, base, target, cfg.dbt ?? {});
   const result: TestPlan = { base: base.slice(0, 7), baseRef: target, changed, ...plan, dbt };
@@ -380,19 +388,46 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       return lines.join("\n");
     }
   }
+  // one run in the background at a time per folder: a running one is followed, not started again; a failure on this same work is shown
+  const bg = o.run && runnable.length && o.background ? readBackground(root) : undefined;
+  if (bg && isRunning(bg)) {
+    const st = backgroundStatus(root, (ctx.now ?? Date.now)())!;
+    const line = bg.tree === tree ? `not started again: these tests already run in the background for this work. ${st.text}` : `not started: the tests of an earlier state of the work still run in the background (one run at a time). ${st.text}; then aihub test changed --run again`;
+    if (o.json) return JSON.stringify({ ...result, ran: false, background: { state: "running", sameWork: bg.tree === tree, log: bg.log } });
+    lines.push(line);
+    return lines.join("\n");
+  }
+  if (bg && bg.state === "failed" && tree && bg.tree === tree && runnable.every((c) => bg.commands.includes(c))) {
+    const st = backgroundStatus(root, (ctx.now ?? Date.now)())!;
+    if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "these tests failed on this same work", background: { state: "failed", log: bg.log } });
+    lines.push(`not run again: nothing changed since these tests failed. ${st.text}`);
+    return lines.join("\n");
+  }
+  // how long this takes here (the last run of this repository): a long run goes to the background, and runs parallel where it can
+  const oneWorker = o.run && runnable.length ? expectedMs(root, runnable) : 0;
+  const parallel = o.run && runnable.length ? parallelPlan(root, runnable, oneWorker) : { run: runnable };
+  const expected = parallel.workers ? Math.round(oneWorker / parallel.workers) : oneWorker;
   if (o.run && runnable.length) {
-    // the plan first (how many tests, which command), then the run: a long run is no silent wait
-    if (!o.json) for (const l of lines.splice(0)) ctx.out(l);
     // each outcome is kept on this PC (lib/localTests.ts) for aihub itself (tests.wholeSuite once per commit); never in the PR
     const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
     const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
-    for (const c of runnable) {
-      if (!o.json) lines.push(`running: ${c}`);
+    if (o.background && expected > BACKGROUND_AFTER_MS) {
+      const line = startBackground(ctx, { root, commands: runnable, run: parallel.run, ...(parallel.workers ? { workers: parallel.workers } : {}), ...(parallel.venv ? { venv: true } : {}), startedAt: new Date((ctx.now ?? Date.now)()).toISOString(), expectedMs: expected, tree, head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}) });
+      if (o.json) return JSON.stringify({ ...result, ran: false, background: { state: "running", expectedMs: expected, run: parallel.run } });
+      lines.push(...parallel.run.map((c) => `background: ${c}`), line);
+      return lines.join("\n");
+    }
+    // the plan first (how many tests, which command), then the run: a long run is no silent wait
+    if (!o.json) for (const l of lines.splice(0)) ctx.out(l);
+    const env = parallel.venv ? { ...process.env, ...hookEnv(root, {}) } : undefined;
+    for (const [i, c] of runnable.entries()) {
+      const exec = parallel.run[i] ?? c;
+      if (!o.json) lines.push(`running: ${exec}`);
       const started = Date.now();
-      const r = runner(c, root);
+      const r = env ? runner(exec, root, env) : runner(exec, root);
       const code = typeof r === "number" ? r : r.code;
       const output = typeof r === "number" ? "" : r.output;
-      const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}) };
+      const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}), ...(parallel.workers ? { workers: parallel.workers } : {}) };
       runs.push(run);
       if (branch) recordLocalRun(root, run);
       if (code !== 0) {
@@ -414,8 +449,10 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
 }
 
 /** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */
-function defaultRunner(cmd: string, cwd: string): { code: number; output: string } {
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] });
+function defaultRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv): { code: number; output: string } {
+  const opts = { cwd, ...(env ? { env } : {}), encoding: "utf8" as const, maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] as ["inherit", "pipe", "pipe"] };
+  const direct = withoutShell(cmd, cwd); // `python -m pytest a.py` needs no shell: one process start less
+  const r = direct ? spawnSync(direct.cmd, direct.args, opts) : spawnSync(cmd, { ...opts, shell: true });
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);
   return { code: r.status ?? 1, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };

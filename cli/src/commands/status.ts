@@ -6,6 +6,7 @@ import { findSet } from "../lib/setInfo.js";
 import { AihubError } from "../lib/errors.js";
 import { otherChatsLine, otherChatsOnBranch } from "../lib/otherChats.js";
 import { weeklyOn, weeklyTick } from "../lib/insightsWeekly.js";
+import { idleChatsLine } from "../lib/idleChats.js";
 
 /** aihub status [--json]: where this branch stands and the next step. --resume: the same from the local journal, without network (after a compaction or in a new chat). */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -28,7 +29,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   let s: Awaited<ReturnType<typeof getStatus>>;
   try {
-    s = await getStatus(ctx);
+    s = await getStatus(ctx, { reviewTodos: true });
   } catch (e) {
     // outside a repository (the start of many chats) is a fact, not a failure: no error, no "same answer" count
     if (!/not a git repository/i.test((e as Error).message)) throw e;
@@ -40,6 +41,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const others = otherChatsOnBranch(ctx.env, ctx.cwd, (ctx.now ?? Date.now)());
   ctx.out(v.json ? JSON.stringify(others.length ? { ...s, otherChats: others } : s) : formatStatus(s));
   if (!v.json && others.length) ctx.out(otherChatsLine(ctx.env, ctx.cwd, (ctx.now ?? Date.now)()));
+  // idle chats aihub closed: one line while it is fresh (one small file read)
+  const idle = v.json ? "" : idleChatsLine(ctx.env, (ctx.now ?? Date.now)());
+  if (idle) ctx.out(idle);
   // the agent's first line in the team's language (it does not read team.yaml)
   const hint = v.json ? undefined : (await import("../lib/language.js")).approachHint(ctx.cwd);
   if (hint) ctx.out(hint);
