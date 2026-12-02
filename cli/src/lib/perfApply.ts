@@ -92,7 +92,7 @@ export function undoApplied(env: NodeJS.ProcessEnv, id: string, o: ApplyOptions 
   for (const c of a.revert) {
     const r = run(c, a.scope === "admin");
     // an unset of a setting that is already gone is fine
-    if (!r.ok && !/config --unset/.test(c)) throw new AihubError(`${c} failed: ${r.output.split(/\r?\n/)[0]}`);
+    if (!r.ok && !/config --unset|fsmonitor--daemon stop/.test(c)) throw new AihubError(`${c} failed: ${r.output.split(/\r?\n/)[0]}`);
     out.push(`ran: ${c}`);
   }
   writeApplied(env, all.filter((x) => x.id !== id));

@@ -134,6 +134,41 @@ describe("aihub speed fix with a Dev Drive", () => {
   });
 });
 
+describe("aihub speed: git's own settings for large repositories", () => {
+  const big = { path: "C:\\git\\test-project-large", files: 12000, statusMs: 850, settings: {}, commitGraph: false, maintenance: false };
+  const small = { path: "C:\\git\\test-project", files: 40, statusMs: 90, settings: {}, commitGraph: false, maintenance: false };
+  const ok = { on: true, tokenAtHand: true, azureDevOpsOrigin: true };
+
+  it("check names what is off in a large repository only, and the JSON gives the fix commands", async () => {
+    const f = facts({ gitRepos: [big, small], signIn: ok, defender: { mode: "Passive", realtime: false, managedByPolicy: false } });
+    const r = await speed(["check"], { facts: () => f }, envOf());
+    expect(r.text).toMatch(/git status\s+test-project-large: 12000 files, git status 850 ms; off: FSMonitor, untracked cache, index v4 \(feature\.manyFiles\), commit-graph after fetch, commit-graph, git maintenance\n\s+-> aihub speed fix: switches them on in this repository \(FSMonitor runs one light background process per repository\)/);
+    expect(r.text).toMatch(/git status\s+test-project: 40 files, git status 90 ms: fine/);
+    // a small repository whose git status is slow only because every git start is slow (antivirus) is not "large"
+    const slowStart = await speed(["check"], { facts: () => facts({ gitStartMs: 500, gitRepos: [{ ...small, statusMs: 700 }], signIn: ok }) }, envOf());
+    expect(slowStart.text).toMatch(/git status 700 ms: fine/);
+    const j = await speed(["check", "--json"], { facts: () => f }, envOf());
+    expect(JSON.parse(j.text).fixes).toEqual(["aihub speed fix --yes"]);
+    const none = await speed(["check", "--json"], { facts: () => facts({ gitRepos: [small], signIn: ok, defender: { mode: "Passive", realtime: false, managedByPolicy: false } }) }, envOf());
+    expect(JSON.parse(none.text).fixes).toEqual([]);
+  });
+
+  it("fix switches them on per repository, measures git status again, and --undo takes back what it set", async () => {
+    const env = envOf();
+    const ran: string[] = [];
+    const run: Runner = (c) => (ran.push(c), { ok: true, output: "" });
+    const f = facts({ gitRepos: [{ ...big, settings: { "core.untrackedcache": "true" } }, small], signIn: ok });
+    const r = await speed(["fix", "--yes"], { facts: () => f, run, statusMs: () => 120 }, env);
+    expect(r.code, r.text).toBe(0);
+    const q = '"C:\\git\\test-project-large"';
+    expect(ran).toEqual([`git -C ${q} config core.fsmonitor true`, `git -C ${q} config feature.manyFiles true`, `git -C ${q} config fetch.writeCommitGraph true`, `git -C ${q} commit-graph write --reachable`, `git -C ${q} maintenance register`]);
+    expect(r.text).toContain("git status before: 850 ms; now: 120 ms");
+    ran.length = 0;
+    await speed(["fix", "--undo", "--yes"], { facts: () => f, run }, env);
+    expect(ran).toEqual([`git -C ${q} config --unset core.fsmonitor`, `git -C ${q} fsmonitor--daemon stop`, `git -C ${q} config --unset feature.manyFiles`, `git -C ${q} config --unset fetch.writeCommitGraph`, `git -C ${q} maintenance unregister`, `git -C ${q} config --unset maintenance.auto`, `git -C ${q} config --unset maintenance.strategy`]);
+  });
+});
+
 describe("counting the processes of a fetch from git's trace files", () => {
   it("counts git processes, the Credential Manager program and the git calls it makes", () => {
     const d = dir("trace");

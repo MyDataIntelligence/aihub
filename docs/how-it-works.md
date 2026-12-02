@@ -127,6 +127,12 @@ points to it when git needs more than 300 ms to start.
 - **git sign-in** (`gitSignInWithAihubToken`): only when the credential helper starts more than 10 processes per fetch and aihub
   has a token. It first fetches with the token alone (no helper to fall back on); refused: nothing changes. Then it switches the
   setting on, fetches again and shows before and after; that fetch fails: the setting goes back off.
+- **git in a large repository** (more than 5,000 files, or `git status` more than 300 ms slower than a bare git start):
+  `core.fsmonitor` (the built-in FSMonitor; one light background process per repository, Windows and macOS only),
+  `core.untrackedCache`, `feature.manyFiles` (index v4), `fetch.writeCommitGraph` plus one `git commit-graph write`, and
+  `git maintenance register`, per repository; `git status` is timed again and before/after shown. Undo unsets what aihub set and
+  stops the FSMonitor process (the commit-graph file and the v4 index stay; they do no harm). `speed check --json` lists the
+  ready commands in `fixes` (empty: nothing to do).
 - **Dev Drive**: aihub never makes one (it is a disk of the user: Settings > System > Storage > Advanced storage settings > Disks
   & volumes). When there is one, new worktrees go there (`worktreesFolder` in settings.json; it wins over team.yaml
   `worktrees.root` on this PC) and so do the npm and pip caches. Repositories are not moved: the fix prints the `robocopy` and

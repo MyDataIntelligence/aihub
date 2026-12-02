@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, release, tmpdir } from "node:os";
 import { basename, join, resolve, win32 } from "node:path";
+import { gitFolders } from "./aihubDir.js";
 import { configHome } from "./configHome.js";
 import { azureDevOpsHost, gitSignInOn, resetGitSignIn, tokenHeader } from "./gitSignIn.js";
 import type { Finding } from "./perfAdvisor.js";
@@ -13,7 +14,7 @@ import { spawnSync } from "./proc.js";
  * reads; the fix changes the user's own settings, and Defender folders only with one UAC prompt.
  */
 
-export const LIMITS = { aihubStartMs: 500, gitStartMs: 80, helperProcesses: 10 };
+export const LIMITS = { aihubStartMs: 500, gitStartMs: 80, helperProcesses: 10, manyFiles: 5000, slowStatusMs: 300 };
 
 export interface FetchProbe {
   /** Every process the fetch started: git processes (one trace file each) plus the programs they started (the GCM .exe). */
@@ -40,9 +41,34 @@ export interface SpeedFacts {
   devDrives: string[];
   places: { repos: string[]; worktrees?: string; npmCache: string; pipCache: string; aihubConfig: string; aihubHome: string };
   home: string;
+  /** git's own speed settings per known repository, with `git status` timed. */
+  gitRepos?: GitRepoFacts[];
+}
+
+export interface GitRepoFacts {
+  path: string;
+  /** Entries in the index (read from its header, no git process). */
+  files?: number;
+  /** The faster of two `git status` runs, in ms. */
+  statusMs?: number;
+  /** Repository settings (lower-case keys) as `git config --get-regexp` gives them. */
+  settings: Record<string, string>;
+  commitGraph: boolean;
+  /** In git's global `maintenance.repo` list. */
+  maintenance: boolean;
 }
 
 const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)] : undefined);
+
+/** origin is set in the repository's config file (read without git): only then is a fetch measured. */
+function hasOrigin(repo: string): boolean {
+  const where = gitFolders(repo);
+  try {
+    return !!where && /^\s*\[remote "origin"\]/m.test(readFileSync(join(where.commonDir, "config"), "utf8"));
+  } catch {
+    return false;
+  }
+}
 
 function timeStart(cmd: string, args: string[], n: number): number | undefined {
   const ms: number[] = [];
@@ -52,7 +78,8 @@ function timeStart(cmd: string, args: string[], n: number): number | undefined {
     if (r.error || r.status !== 0) return undefined;
     ms.push(performance.now() - t0);
   }
-  return median(ms);
+  const m = median(ms);
+  return m === undefined ? undefined : Math.round(m);
 }
 
 /**
@@ -163,7 +190,7 @@ export function gatherSpeedFacts(env: NodeJS.ProcessEnv, o: { repos: string[]; p
     aihubStartMs: cli && existsSync(cli) ? timeStart(process.execPath, [cli, "--version"], 1) : undefined,
     gitStartMs: timeStart("git", ["--version"], 3),
     repo: probeRepo,
-    fetch: probeRepo ? probeFetch(probeRepo, env, gitSignInOn(env)) : undefined,
+    fetch: probeRepo && hasOrigin(probeRepo) ? probeFetch(probeRepo, env, gitSignInOn(env)) : undefined,
     signIn: { on: gitSignInOn(env), tokenAtHand: !!tokenHeader(env, Date.now()), azureDevOpsOrigin: !!(probeRepo && azureDevOpsHost(probeRepo)) },
     defender: w?.mode ? { mode: w.mode, realtime: !!w.rt, managedByPolicy: !!w.policy } : undefined,
     devDrives: w?.refs ? (Array.isArray(w.refs) ? w.refs : [w.refs]) : [],
@@ -175,7 +202,120 @@ export function gatherSpeedFacts(env: NodeJS.ProcessEnv, o: { repos: string[]; p
       aihubHome: env.AIHUB_HOME || join(env.USERPROFILE || env.HOME || homedir(), ".aihub"),
     },
     home: env.USERPROFILE || env.HOME || homedir(),
+    gitRepos: gitRepoFacts(o.repos),
   };
+}
+
+/** Index entries from the index file's header ("DIRC", version, count): the number of tracked files without starting git. */
+function indexEntries(gitDir: string): number | undefined {
+  try {
+    const b = readFileSync(join(gitDir, "index")).subarray(0, 12);
+    return b.toString("latin1", 0, 4) === "DIRC" ? b.readUInt32BE(8) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `git status` twice (the first may fill caches or start FSMonitor); the faster one counts. */
+export function timeStatus(repo: string): number | undefined {
+  const ms: number[] = [];
+  for (let i = 0; i < 2; i++) {
+    const t0 = performance.now();
+    const r = spawnSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+    if (r.error || r.status !== 0) return undefined;
+    ms.push(Math.round(performance.now() - t0));
+  }
+  return Math.min(...ms);
+}
+
+const TUNING_KEYS = "^(core\\.(fsmonitor|untrackedcache)|feature\\.manyfiles|index\\.version|fetch\\.writecommitgraph|maintenance\\.(auto|strategy))$";
+
+export function gitRepoFacts(repos: string[]): GitRepoFacts[] {
+  const registered = String(spawnSync("git", ["config", "--global", "--get-all", "maintenance.repo"], { encoding: "utf8" }).stdout ?? "")
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map(lower);
+  return repos.map((path) => {
+    const where = gitFolders(path);
+    const cfg = spawnSync("git", ["config", "--local", "--get-regexp", TUNING_KEYS], { cwd: path, encoding: "utf8" });
+    const settings: Record<string, string> = {};
+    for (const l of String(cfg.stdout ?? "").split(/\r?\n/)) {
+      const m = /^(\S+)\s+(.*)$/.exec(l.trim());
+      if (m) settings[m[1].toLowerCase()] = m[2];
+    }
+    const objects = where ? join(where.commonDir, "objects", "info") : "";
+    return {
+      path,
+      files: where ? indexEntries(where.gitDir) : undefined,
+      statusMs: timeStatus(path),
+      settings,
+      commitGraph: !!where && (existsSync(join(objects, "commit-graph")) || existsSync(join(objects, "commit-graphs"))),
+      maintenance: registered.includes(lower(path)),
+    };
+  });
+}
+
+const on = (v: string | undefined) => /^(true|1|yes|on)$/i.test(v ?? "");
+
+/**
+ * Big enough for git's large-repository settings: many files, or `git status` slow beyond the start of a git process itself
+ * (on a laptop where the antivirus makes every start slow, a small repository is not "large").
+ */
+export const bigRepo = (r: GitRepoFacts, gitStartMs = 0) => (r.files ?? 0) > LIMITS.manyFiles || (r.statusMs ?? 0) - gitStartMs > LIMITS.slowStatusMs;
+
+/** What is off in a big repository, as one finding with its apply and undo commands (only what aihub switches on is undone). */
+export function gitTuningFinding(r: GitRepoFacts, platform: NodeJS.Platform, gitStartMs?: number): Finding | undefined {
+  if (!bigRepo(r, gitStartMs)) return undefined;
+  const g = (args: string) => `git -C ${cmdq(r.path)} ${args}`;
+  const off: string[] = [];
+  const apply: string[] = [];
+  const revert: string[] = [];
+  const set = (key: string, label: string) => {
+    if (on(r.settings[key.toLowerCase()])) return;
+    off.push(label);
+    apply.push(g(`config ${key} true`));
+    revert.push(g(`config --unset ${key}`));
+    if (key === "core.fsmonitor") revert.push(g("fsmonitor--daemon stop")); // the background process goes too
+  };
+  // the built-in FSMonitor exists on Windows and macOS only
+  if (platform === "win32" || platform === "darwin") set("core.fsmonitor", "FSMonitor");
+  set("core.untrackedCache", "untracked cache");
+  set("feature.manyFiles", "index v4 (feature.manyFiles)");
+  set("fetch.writeCommitGraph", "commit-graph after fetch");
+  if (!r.commitGraph) {
+    off.push("commit-graph");
+    apply.push(g("commit-graph write --reachable")); // a cache file; it stays after undo and does no harm
+  }
+  if (!r.maintenance) {
+    off.push("git maintenance");
+    apply.push(g("maintenance register"));
+    revert.push(g("maintenance unregister"));
+    if (!r.settings["maintenance.auto"]) revert.push(g("config --unset maintenance.auto"));
+    if (!r.settings["maintenance.strategy"]) revert.push(g("config --unset maintenance.strategy"));
+  }
+  if (!off.length) return undefined;
+  const name = basename(r.path);
+  return {
+    id: `speed:git:${name}`,
+    cause: "git",
+    title: `git settings for a large repository in ${name}: ${off.join(", ")}`,
+    evidence: [`${r.files ?? "?"} files, git status ${r.statusMs ?? "?"} ms`],
+    scope: "user",
+    change: `switches on in ${name} only: ${off.join(", ")}`,
+    risk: off.includes("FSMonitor") ? "FSMonitor starts one light background process (git fsmonitor--daemon) for this repository; it stops on its own" : "none",
+    undo: "aihub speed fix --undo",
+    apply,
+    revert,
+  };
+}
+
+/** The ready commands for what can be fixed (empty: nothing to do). Used by --json, for example by an installer. */
+export function fixCommands(f: SpeedFacts): string[] {
+  const out: string[] = [];
+  const plain = signInHelps(f) || f.devDrives.length > 0 || (f.gitRepos ?? []).some((r) => !!gitTuningFinding(r, f.platform, f.gitStartMs));
+  if (plain) out.push("aihub speed fix --yes");
+  if (f.platform === "win32" && f.defender?.mode === "Normal" && f.defender.realtime && defenderFolders(f).length) out.push("aihub speed fix --defender --yes");
+  return out;
 }
 
 // ---- advice -----------------------------------------------------------------------------------------------------
@@ -206,6 +346,8 @@ export function defenderFolders(f: SpeedFacts): string[] {
 
 export const DEV_DRIVE_HOW = "Settings > System > Storage > Advanced storage settings > Disks & volumes > Create Dev Drive (a new VHD of 50 GB or more is enough)";
 
+const offList = (f: Finding) => f.change.replace(/^.*only: /, "");
+
 /** One line per point: what was measured and what to do, in plain words. */
 export function adviceLines(f: SpeedFacts): string[] {
   const h = (p: string) => shortPath(p, f.home);
@@ -226,7 +368,14 @@ export function adviceLines(f: SpeedFacts): string[] {
         ? "sign in to aihub first (aihub doctor shows how); then aihub speed fix can skip the Credential Manager"
         : undefined;
     row("git fetch", value, advice);
-  } else row("git fetch", "not measured", "run aihub speed check inside a repository with an Azure DevOps origin");
+  } else row("git fetch", "not measured (no repository with origin here)", "run aihub speed check inside a clone of an Azure DevOps repository");
+  for (const r of f.gitRepos ?? []) {
+    const fnd = gitTuningFinding(r, f.platform, f.gitStartMs);
+    const value = `${basename(r.path)}: ${r.files ?? "?"} files, git status ${r.statusMs !== undefined ? ms(r.statusMs) : "?"}`;
+    const state = fnd ? `; off: ${offList(fnd)}` : bigRepo(r, f.gitStartMs) ? "; large-repository settings on" : ": fine";
+    const advice = fnd ? `aihub speed fix: switches them on in this repository${/FSMonitor/.test(fnd.change) ? " (FSMonitor runs one light background process per repository)" : ""}` : undefined;
+    row("git status", value + state, advice);
+  }
   row("git sign-in", f.signIn.on ? "with aihub's token (Credential Manager skipped)" : `Credential Manager${f.signIn.tokenAtHand ? " (aihub has a token: can be skipped)" : ""}`);
   if (f.platform === "win32") {
     if (!f.defender) row("antivirus", "status unknown (Defender could not be read)", "another antivirus may be in charge: ask IT for folder exclusions for your repositories");

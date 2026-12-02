@@ -10,7 +10,7 @@ import { gitDirFor, isClone, worktreesFromFiles } from "../lib/machineScan.js";
 import { applyFinding, readApplied, recordFile, undoApplied, type Runner } from "../lib/perfApply.js";
 import { worktreeRootOf } from "../lib/repoSet.js";
 import { findSet } from "../lib/setInfo.js";
-import { adviceLines, cacheFindings, defenderFinding, defenderFolders, gatherSpeedFacts, moveCommands, onDevDrive, probeFetch, resetGitSignIn, shortPath, signInHelps, type FetchProbe, type SpeedFacts } from "../lib/speed.js";
+import { adviceLines, cacheFindings, defenderFinding, defenderFolders, fixCommands, gatherSpeedFacts, gitTuningFinding, moveCommands, onDevDrive, probeFetch, resetGitSignIn, shortPath, signInHelps, timeStatus, type FetchProbe, type SpeedFacts } from "../lib/speed.js";
 import { loadTeam } from "../lib/team.js";
 
 /** Test hooks: measured facts, the fetch probe and the command runner (default: the real ones). */
@@ -18,6 +18,8 @@ export interface SpeedHooks {
   facts?: () => SpeedFacts;
   probe?: (repo: string, signIn: boolean, noHelper: boolean) => FetchProbe;
   run?: Runner;
+  /** `git status` timed in a repository after the git settings changed. */
+  statusMs?: (repo: string) => number | undefined;
 }
 
 const WORKTREES = "worktreesFolder";
@@ -38,7 +40,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "fix" && v.undo) return undo(ctx, hooks, !(v.yes && !v["dry-run"]));
   const facts = hooks.facts ? hooks.facts() : measure(ctx, v.repo);
   if (sub === "check") {
-    if (v.json) ctx.out(JSON.stringify({ ...facts, home: undefined, signInHelps: signInHelps(facts), defenderFolders: defenderFolders(facts) }));
+    if (v.json) ctx.out(JSON.stringify({ ...facts, home: undefined, signInHelps: signInHelps(facts), defenderFolders: defenderFolders(facts), fixes: fixCommands(facts) }));
     else for (const l of adviceLines(facts)) ctx.out(l);
     return;
   }
@@ -100,7 +102,14 @@ async function fix(ctx: Ctx, hooks: SpeedHooks, f: SpeedFacts, v: Opts): Promise
   if (wtTarget) plan.push(`new worktrees go to ${wtTarget} (setting ${WORKTREES}; existing worktrees stay where they are)`);
   for (const c of caches) plan.push(`${c.change} (${c.apply.join("; ")})`);
 
-  // 3. Defender folders: only with --defender, one UAC prompt
+  // 3. git's own settings for large repositories (FSMonitor, untracked cache, index v4, commit-graph, maintenance)
+  const tuning = (f.gitRepos ?? []).flatMap((r) => {
+    const x = gitTuningFinding(r, f.platform, f.gitStartMs);
+    return x ? [{ repo: r, finding: x }] : [];
+  });
+  for (const t of tuning) plan.push(`${t.finding.change} (${t.finding.evidence[0]})${/FSMonitor/.test(t.finding.change) ? "; FSMonitor starts one light background process for this repository" : ""}`);
+
+  // 4. Defender folders: only with --defender, one UAC prompt
   const folders = v.defender ? defenderFolders(f) : [];
   let defenderNote: string | undefined;
   if (v.defender) {
@@ -152,6 +161,17 @@ async function fix(ctx: Ctx, hooks: SpeedHooks, f: SpeedFacts, v: Opts): Promise
   }
   for (const c of caches) for (const l of applyFinding(ctx.env, c, { run })) ctx.out(l);
   // 3
+  for (const t of tuning) {
+    try {
+      applyFinding(ctx.env, t.finding, { run });
+    } catch (e) {
+      ctx.out(`git settings in ${t.repo.path}: stopped (${(e as Error).message.split("\n")[0]})`);
+      continue;
+    }
+    const after = (hooks.statusMs ?? timeStatus)(t.repo.path);
+    ctx.out(`${t.finding.change}. git status before: ${t.repo.statusMs ?? "?"} ms; now: ${after ?? "?"} ms`);
+  }
+  // 4
   if (folders.length) {
     try {
       for (const l of applyFinding(ctx.env, defenderFinding(folders), { run, elevate: true })) ctx.out(l);
