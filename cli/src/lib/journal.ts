@@ -35,6 +35,7 @@ export function isJournaled(name: string, args: string[]): boolean {
   if (name === "comments") return sub === "reply";
   if (name === "test") return args.includes("--run");
   if (name === "preflight") return sub !== "steps";
+  if (name === "prefs") return sub === "share";
   if (name === "errors") return ["learn", "approve", "publish"].includes(sub ?? "");
   if (name === "worktree") return sub !== "list";
   return true;

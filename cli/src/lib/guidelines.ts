@@ -1,4 +1,5 @@
 import { spawnSync, withoutShell } from "./proc.js";
+import { activeRules, readPrefs } from "./prefs.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -635,7 +636,12 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean })
   const root = repoRoot(ctx.cwd);
   const paths = [...new Set(o.paths.map((p) => toRepoPath(root, ctx.cwd, p)))];
   const r = collectGuidelines(root, paths);
-  return o.json ? JSON.stringify(r) : formatGuidelines(r);
+  // the user's own rules (aihub prefs, this PC, every repository): after the repository's, which win on a conflict
+  const personal = activeRules(readPrefs(ctx.env)).map((x) => x.text);
+  if (o.json) return JSON.stringify(personal.length ? { ...r, personal } : r);
+  const text = formatGuidelines(r);
+  if (!personal.length) return text;
+  return [text, "Your own rules (aihub prefs; this PC, every repository; the repository wins on a conflict):", ...personal.map((x) => `- ${x}`)].join("\n");
 }
 
 // ---- check: the changed files and lines of the branch, the rules for them, and the team's linters ----
