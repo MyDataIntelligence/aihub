@@ -38,6 +38,7 @@ export const commands: Record<string, CommandFn> = {
   init: lazy(() => import("./commands/init.js")),
   skills: lazy(() => import("./commands/skills.js")),
   doctor: lazy(() => import("./commands/doctor.js")),
+  speed: lazy(() => import("./commands/speed.js")),
   fabric: lazy(() => import("./commands/fabric.js")),
   dbt: lazy(() => import("./commands/dbt.js")),
   robot: lazy(() => import("./commands/robot.js")),
@@ -248,7 +249,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     return 1;
   }
   // global flags: --verbose logs the real git/REST calls; --dry-run prints the writes it would do and skips them
-  const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
+  const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || name === "speed" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
   const verbose = rest.includes("--verbose");
   const dryRun = rest.includes("--dry-run");
   const args = mergeDashValues(rest.filter((a) => a !== "--verbose" && (ownDryRun || a !== "--dry-run")));
@@ -275,7 +276,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     else await runWithAutopilot(name, args, run, fn);
     keep(true);
     if (!dryRun) await suggestNewChat(name, args, ctx);
-    if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "preflight") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
+    if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "speed" && name !== "preflight") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {
     if (dryRun && planned > 0) {
