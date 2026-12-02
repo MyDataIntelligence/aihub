@@ -41,6 +41,8 @@ export interface Item {
   criterion?: string;
   /** a question: the answers to pick from */
   options?: string[];
+  /** where the line comes from, when not from the story itself: "feature AC 2", "PR !12", "story #8", "wiki <page>" */
+  sources?: string[];
 }
 
 export interface Version {
@@ -208,7 +210,7 @@ export function showText(r: Refinement): string {
     const items = v.sections[s.key] ?? [];
     if (!items.length) continue;
     lines.push(`${s.title} (${s.key}):`);
-    for (const it of items) lines.push(`  ${it.id}${it.repo ? ` [${it.repo}]` : ""}${it.criterion ? ` (proves ${it.criterion})` : ""}: ${it.text}${it.options?.length ? ` (options: ${it.options.join(" | ")})` : ""}`);
+    for (const it of items) lines.push(`  ${it.id}${it.repo ? ` [${it.repo}]` : ""}${it.criterion ? ` (proves ${it.criterion})` : ""}: ${it.text}${it.options?.length ? ` (options: ${it.options.join(" | ")})` : ""}${it.sources?.length ? ` (source: ${it.sources.join(", ")})` : ""}`);
   }
   const pending = r.comments.filter(isPending);
   if (pending.length) lines.push("The user's comments (not processed yet):", ...commentLines(r, pending));
@@ -246,7 +248,7 @@ export interface VersionInput {
   processed?: unknown[];
 }
 
-const FORM = `{"sections":{"summary":[{"id":"sum-1","text":"..."}],"scopeIn":[...],"scopeOut":[...],"criteria":[{"id":"ac-1","text":"..."}],"tasks":[{"id":"task-1","repo":"<repository>","text":"..."}],"tests":[{"id":"test-1","criterion":"ac-1","text":"..."}],"risks":[...],"questions":[{"id":"q-1","text":"...","options":["...","..."]}]},"changes":[{"itemId":"ac-1","text":"<why it changed>"}]}`;
+const FORM = `{"sections":{"summary":[{"id":"sum-1","text":"..."}],"scopeIn":[...],"scopeOut":[...],"criteria":[{"id":"ac-1","text":"...","sources":["feature AC 1"]}],"tasks":[{"id":"task-1","repo":"<repository>","text":"...","sources":["PR !12"]}],"tests":[{"id":"test-1","criterion":"ac-1","text":"..."}],"risks":[...],"questions":[{"id":"q-1","text":"...","options":["...","..."]}]},"changes":[{"itemId":"ac-1","text":"<why it changed>"}]}`;
 
 /** The form of the file `aihub refine write` reads. */
 export const versionForm = (): string => FORM;
@@ -273,7 +275,10 @@ function itemsOf(r: Refinement, key: SectionKey, prefix: string, raw: unknown, u
     if (used.has(id)) throw new AihubError(`the id ${id} is used twice; every line has its own id, and a line keeps its id in a later version`);
     used.add(id);
     const options = Array.isArray(o?.options) ? o.options.map((s) => String(s).trim()).filter(Boolean) : [];
-    return { id, text, ...(typeof o?.repo === "string" && o.repo.trim() ? { repo: o.repo.trim() } : {}), ...(typeof o?.criterion === "string" && o.criterion.trim() ? { criterion: o.criterion.trim() } : {}), ...(options.length ? { options } : {}) };
+    // one source may come as a plain string; a source is a short name, not a sentence
+    const given = (o as { sources?: unknown; source?: unknown } | null)?.sources ?? (o as { source?: unknown } | null)?.source;
+    const sources = [...new Set((Array.isArray(given) ? given : typeof given === "string" ? [given] : []).map((x) => String(x).replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean))].slice(0, 4);
+    return { id, text, ...(typeof o?.repo === "string" && o.repo.trim() ? { repo: o.repo.trim() } : {}), ...(typeof o?.criterion === "string" && o.criterion.trim() ? { criterion: o.criterion.trim() } : {}), ...(options.length ? { options } : {}), ...(sources.length ? { sources } : {}) };
   });
 }
 
@@ -310,7 +315,7 @@ export function addVersion(r: Refinement, input: VersionInput, session: string |
         for (const it of sections[s.key] ?? []) {
           const was = old.get(it.id);
           old.delete(it.id);
-          const same = was && was.text === it.text && (was.options ?? []).join("|") === (it.options ?? []).join("|") && was.repo === it.repo && was.criterion === it.criterion;
+          const same = was && was.text === it.text && (was.options ?? []).join("|") === (it.options ?? []).join("|") && was.repo === it.repo && was.criterion === it.criterion && (was.sources ?? []).join("|") === (it.sources ?? []).join("|");
           if (!same) changes.push({ itemId: it.id, text: was ? "Changed." : "New." });
         }
       }
@@ -417,10 +422,11 @@ export function agree(r: Refinement, note: string, now: number): AgreedSummary {
 const RULE = "--- aihub (not the user's words) ---";
 
 /** How the agent writes a version: the same text for a request from the Refine page and for `aihub refine ask`. */
-export function writeInstructions(r: Refinement): string[] {
+export function writeInstructions(r: Refinement, context?: string): string[] {
   const id = r.storyId;
   const next = r.currentVersion + 1;
   return [
+    ...(context ? [context] : []),
     next === 1
       ? `Story ${id} "${r.story.title}". Read it once: aihub story show --id ${id} (which files it touches: aihub story context --id ${id}).`
       : `The refinement so far and the user's comments: aihub refine show --id ${id}. Change only what the comments ask; every other line stays word for word, with its id.`,
@@ -430,7 +436,18 @@ export function writeInstructions(r: Refinement): string[] {
   ];
 }
 
-export const requestText = (r: Refinement): string => [`Refine story ${r.storyId}: write v${r.currentVersion + 1}`, RULE, ...writeInstructions(r)].join("\n");
+/** The request for a version; the story's context goes along when it fits one message, else the line that says where it is. */
+export function requestText(r: Refinement, context?: { text: (budget: number) => string; pointer: string }, inlineMax = Number.MAX_SAFE_INTEGER): string {
+  const head = [`Refine story ${r.storyId}: write v${r.currentVersion + 1}`, RULE];
+  if (!context) return [...head, ...writeInstructions(r)].join("\n");
+  const room = inlineMax - shellSafeJson({ text: [...head, ...writeInstructions(r)].join("\n") }).length;
+  for (const budget of [room - 300, 2500]) {
+    if (budget < 2000) continue;
+    const full = [...head, ...writeInstructions(r, context.text(budget))].join("\n");
+    if (shellSafeJson({ text: full }).length <= inlineMax) return full;
+  }
+  return [...head, ...writeInstructions(r, context.pointer)].join("\n");
+}
 
 /** The user's comments for the chat that wrote the refinement; short enough for one command line, else a pointer to `show`. */
 export function commentsText(r: Refinement, list: Comment[], inlineMax: number): string {
