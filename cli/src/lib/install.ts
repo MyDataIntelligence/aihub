@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync
 import { trace } from "./trace.js";
 import { configHome } from "./configHome.js";
 import { dirname, join } from "node:path";
-import { configFile, ensureCompactionAt150K, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeSkillsPermission } from "./opencodePermission.js";
+import { configFile, ensureCompactionAt150K, ensureDefaultAgent, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeDefaultAgent, removeSkillsPermission } from "./opencodePermission.js";
 import { neverTouchList } from "./never-touch.js";
 import { loadTeamNear } from "./team.js";
 import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, opencodeHasCopilotLogin, type AgentSource, type Client } from "./clients.js";
@@ -151,12 +151,14 @@ const opencodePluginDir = (skillsDir: string) => join(dirname(skillsDir), "plugi
  * The models of the aihub agents: orchestrator (the main `aihub` agent; default the strong model), cheap (most subagents) and
  * strong (a red pipeline, a second try). AIHUB_MODEL_ORCHESTRATOR, AIHUB_MODEL_CHEAP and AIHUB_MODEL_STRONG, else
  * `subagentModels: { orchestrator, cheap, strong }` in <config home>/settings.json. Not set: the agent uses the model of the chat
- * (opencode's own default), except cheap with GitHub Copilot as opencode's provider: then Luna (COPILOT_CHEAP_MODEL). A flex-tier
- * model is never used.
+ * (opencode's own default), except with GitHub Copilot as opencode's provider: then the main agent gets Terra
+ * (COPILOT_MAIN_MODEL) and the cheap subagents Luna (COPILOT_CHEAP_MODEL). A model the user chose stays: the settings above,
+ * and a chat model in opencode's config that is not the cheap one. A flex-tier model is never used.
  */
 export type ModelTier = "orchestrator" | "cheap" | "strong";
 export const isFlexModel = (m: string): boolean => /(^|[^a-z])flex([^a-z]|$)/i.test(m);
 export const COPILOT_CHEAP_MODEL = "github-copilot/gpt-6-luna";
+export const COPILOT_MAIN_MODEL = "github-copilot/gpt-6.1-terra";
 
 /** The `model` in opencode's global config (provider/model), if one is set. */
 export function opencodeChatModel(env: NodeJS.ProcessEnv): string | undefined {
@@ -174,7 +176,7 @@ export function opencodeChatModel(env: NodeJS.ProcessEnv): string | undefined {
   }
 }
 
-export function subagentModels(env: NodeJS.ProcessEnv): Partial<Record<ModelTier, string>> & { refused?: string[]; cheapIsCopilotDefault?: boolean; chat?: string } {
+export function subagentModels(env: NodeJS.ProcessEnv): Partial<Record<ModelTier, string>> & { refused?: string[]; cheapIsCopilotDefault?: boolean; orchestratorIsCopilotDefault?: boolean; chat?: string } {
   let file: { orchestrator?: unknown; cheap?: unknown; strong?: unknown } = {};
   try {
     file = (JSON.parse(readFileSync(join(configHome(env), "settings.json"), "utf8")) as { subagentModels?: typeof file }).subagentModels ?? {};
@@ -189,13 +191,18 @@ export function subagentModels(env: NodeJS.ProcessEnv): Partial<Record<ModelTier
   };
   const own = pick(env.AIHUB_MODEL_CHEAP) ?? pick(file.cheap);
   const strong = pick(env.AIHUB_MODEL_STRONG) ?? pick(file.strong);
-  const orchestrator = pick(env.AIHUB_MODEL_ORCHESTRATOR) ?? pick(file.orchestrator) ?? strong;
+  const ownMain = pick(env.AIHUB_MODEL_ORCHESTRATOR) ?? pick(file.orchestrator) ?? strong;
   // without a cheap model of the user's own, every subagent would follow the chat's (expensive) model: with GitHub Copilot use Luna
   const chat = opencodeChatModel(env);
   const provider = chat ? /^(github-copilot(?:-enterprise)?)\//.exec(chat)?.[1] : opencodeHasCopilotLogin(env) ? "github-copilot" : undefined;
   const copilot = !own && !!provider;
-  const cheap = own ?? (provider ? COPILOT_CHEAP_MODEL.replace(/^github-copilot/, provider) : undefined);
-  return { orchestrator, cheap, strong, ...(copilot ? { cheapIsCopilotDefault: true } : {}), ...(chat ? { chat } : {}), ...(refused.length ? { refused } : {}) };
+  const of = (model: string) => model.replace(/^github-copilot/, provider!);
+  const cheap = own ?? (provider ? of(COPILOT_CHEAP_MODEL) : undefined);
+  // the main agent: Terra with GitHub Copilot, unless the user chose a chat model of their own (one that is not the cheap model)
+  const chatIsOwnChoice = !!chat && !!provider && chat !== of(COPILOT_CHEAP_MODEL);
+  const mainDefault = !ownMain && !!provider && !chatIsOwnChoice;
+  const orchestrator = ownMain ?? (mainDefault ? of(COPILOT_MAIN_MODEL) : undefined);
+  return { orchestrator, cheap, strong, ...(copilot ? { cheapIsCopilotDefault: true } : {}), ...(mainDefault ? { orchestratorIsCopilotDefault: true } : {}), ...(chat ? { chat } : {}), ...(refused.length ? { refused } : {}) };
 }
 
 /** An agent file's `model: "{{aihub.model.orchestrator|cheap|strong}}"` line: the configured model, or no line at all. */
@@ -298,6 +305,8 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
       out.push({ client: c, dir: d.agents.dir, results: installEntries(d.agents.dir, agentEntries(d.agents.source, version, env, neverTouch), version) });
       // opencode changed from 1.x to 2.x (or back): take our unmodified files out of the folder of the other format
       if (d.agents.other && Object.keys(readManifest(d.agents.other).files).length) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
+      // a new opencode chat starts with the aihub agent (the user's own default agent stays; off: settings.json aihubIsDefaultAgent)
+      if (c === "opencode" && opts.global) out.push({ client: c, dir: "default agent", results: [ensureDefaultAgent(env)] });
     }
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [ensureSkillsPermission(env), ...(neverTouch.length ? [ensureNeverTouchShellDeny(env, neverTouch)] : [])] });
     if (c === "opencode" && opts.global && opencodeAgentSource(env) === "opencode2") {
@@ -318,6 +327,7 @@ export function uninstallClients(clients: Client[], env: NodeJS.ProcessEnv, opts
     if (d.agents) out.push({ client: c, dir: d.agents.dir, results: uninstallDir(d.agents.dir) });
     if (d.agents?.other && existsSync(join(d.agents.other, MANIFEST))) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [removeSkillsPermission(env)] });
+    if (c === "opencode" && opts.global) out.push({ client: c, dir: "default agent", results: [removeDefaultAgent(env)] });
     if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: uninstallDir(opencodePluginDir(d.skills)) });
   }
   return out;

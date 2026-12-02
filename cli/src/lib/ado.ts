@@ -327,3 +327,10 @@ export async function getWorkItemPrIds(c: AdoClient, id: number): Promise<number
     return [];
   }
 }
+
+/** A completed PR can no longer be edited (Azure DevOps refuses it); an abandoned one only after reactivation. */
+export function closedPrLine(id: number, status: string | undefined): string | undefined {
+  if (status === "completed") return `completed: Azure DevOps no longer lets its title or description change; a correction goes in a new PR (aihub pr create), nothing to confirm`;
+  if (status === "abandoned") return `abandoned: reactivate it first to change it (aihub pr reactivate --pr ${id})`;
+  return undefined;
+}

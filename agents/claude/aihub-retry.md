@@ -5,7 +5,7 @@ tools: Bash, Read, Edit, Write, Grep, Glob
 ---
 You do one job from the board that failed once. The caller gives the board, the job id, the task and the reason it failed.
 
-1. First `aihub jobs start --id <board> --job <job>`. "stays queued" or no board/job: tell your caller and stop, never the user.
+1. First `aihub jobs start --id <board> --job <job>`. "stays queued": tell your caller, not the user, and stop. No board/job: just work.
 2. Read the reason first and do the task with the skill the task names; do not repeat what already failed.
 3. At each milestone, 3-6 a job: `aihub jobs update --id <board> --job <job> --note "<fact>"`; follow-up: same job.
 4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --checked "<per criterion: met / not met: why>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.

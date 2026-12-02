@@ -64,6 +64,18 @@ describe("another chat on the same branch (analysis 1-12: three chats on one PR 
     expect(otherChatsLine(env, mine, NOW)).toContain("this folder (waiting, 2 min ago)");
   });
 
+  it("a subagent does not see its own orchestrator (or its other subagents) as another chat", () => {
+    const base = tmp("aihub-chats-");
+    const home = join(base, "cfg");
+    const orchestrator = clone(join(base, "set", "test-project"), "feature/4711-links");
+    const worktree = clone(join(base, "wt", "test-project"), "feature/4711-links");
+    chat(home, orchestrator, { session: "ses_boss", state: "working", updatedAt: ago(1), children: [{ session: "ses_kid1", state: "running" }, { session: "ses_kid2", state: "running" }] });
+    const kid = { AIHUB_CONFIG_HOME: home, OPENCODE_SESSION_ID: "ses_kid1", AIHUB_JOB: "T1" } as NodeJS.ProcessEnv;
+    expect(otherChatsLine(kid, worktree, NOW)).toBe("");
+    // a chat that is not its orchestrator is still named
+    expect(otherChatsLine({ AIHUB_CONFIG_HOME: home, OPENCODE_SESSION_ID: "ses_someone" } as NodeJS.ProcessEnv, worktree, NOW)).toContain(`${orchestrator} (working, 1 min ago)`);
+  });
+
   it("nothing outside a repository, on a detached HEAD, or without status files", () => {
     const base = tmp("aihub-chats-");
     const env = { AIHUB_CONFIG_HOME: join(base, "cfg") } as NodeJS.ProcessEnv;

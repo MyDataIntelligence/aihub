@@ -24,9 +24,11 @@ function pointsOf(file: string): string[] {
 
 /** "3", "#3", "3," -> 3. */
 function numbers(args: string[], sub: string): number[] {
-  const out = args.flatMap((a) => a.split(",")).map((a) => a.trim().replace(/^#/, "")).filter(Boolean).map(Number);
-  if (!out.length || out.some((n) => !Number.isInteger(n) || n < 1)) throw new AihubError(`which point? aihub todo ${sub} <n> (the number in aihub todo list)`);
-  return out;
+  const parts = args.flatMap((a) => a.split(",")).map((a) => a.trim().replace(/^#/, "")).filter(Boolean);
+  const bad = parts.filter((a) => !/^\d+$/.test(a) || Number(a) < 1);
+  if (!parts.length) throw new AihubError(`which point? aihub todo ${sub} <n> (the number in aihub todo list)`);
+  if (bad.length) throw new AihubError(`'${bad[0]}' is no point number: aihub todo ${sub} <n> [<n> ...] takes the numbers of aihub todo list${sub === "start" ? '; files go in one --paths "a,b"' : ""}`);
+  return parts.map(Number);
 }
 
 /**
@@ -36,12 +38,14 @@ function numbers(args: string[], sub: string): number[] {
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
+  // "show" is what an agent tries first: the same as list
+  if (sub === "show") return run(["list", ...rest], ctx);
   if (!sub || !["add", "list", "next", "start", "done", "wait", "drop", "clear", "take"].includes(sub)) throw new AihubError(`usage: ${TODO_USAGE}`);
   const p = parse(
     rest,
     {
       from: { type: "string" }, check: { type: "string", multiple: true }, file: { type: "string" }, first: { type: "boolean" }, instead: { type: "string" },
-      job: { type: "string" }, note: { type: "string" }, why: { type: "string" }, all: { type: "boolean" }, json: { type: "boolean" }, paths: { type: "string", multiple: true },
+      job: { type: "string" }, note: { type: "string" }, why: { type: "string" }, reason: { type: "string" }, all: { type: "boolean" }, json: { type: "boolean" }, paths: { type: "string", multiple: true },
     },
     true,
   );
@@ -56,7 +60,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ctx.out([...lines, body, nextLine(l)].filter(Boolean).join("\n"));
   };
   // --paths: the files this point will change; their guidelines come with the answer, so no separate guidelines show
-  const planned = (v.paths ?? []).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
+  // `start 4 --paths a.py b.py`: a file after --paths is a path, not a point number
+  const loose = v.paths?.length && sub === "start" ? p.positionals.filter((x) => !/^#?\d+,?$/.test(x)) : [];
+  const planned = [...(v.paths ?? []), ...loose].flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
   const rules = async (): Promise<string[]> => {
     if (!planned.length || (sub !== "add" && sub !== "start")) return [];
     try {
@@ -99,14 +105,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const c = clearTodos(ctx, ref);
     return answer(c.list, [`removed ${c.removed} closed point(s)`], { removed: c.removed });
   }
-  const ns = numbers(p.positionals, sub);
+  const ns = numbers(p.positionals.filter((x) => !loose.includes(x)), sub);
   if (sub === "start") {
     const c = setTodo(ctx, ref, ns, "doing", { job: v.job });
     const item = c.list.items.find((i) => i.n === ns[0]);
     return said(c, item ? [`now ${item.n}, the user's words: ${item.text}${item.check ? `\ncheck: ${item.check}` : ""}`] : []);
   }
-  if (sub === "done") return said(setTodo(ctx, ref, ns, "done", { note: v.note ?? v.why }));
-  const why = (v.why ?? v.note)?.trim();
+  if (sub === "done") return said(setTodo(ctx, ref, ns, "done", { note: v.note ?? v.why ?? v.reason }));
+  // --reason is what an agent types for --why
+  const why = (v.why ?? v.reason ?? v.note)?.trim();
   if (!why) throw new AihubError(sub === "wait" ? `what does it wait for? aihub todo wait ${ns.join(" ")} --why "<the run, or the question to the user>"` : `why is it dropped? aihub todo drop ${ns.join(" ")} --why "<the user's words>" (only the user drops a point; "negeer de taken": aihub todo drop --all; a point you cannot finish waits: aihub todo wait)`);
   return said(setTodo(ctx, ref, ns, sub === "wait" ? "waiting" : "dropped", { note: why }));
 }

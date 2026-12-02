@@ -9,7 +9,7 @@
 // A chat of its own (`aihub chat start`) that ends or asks something is told to the chat that started it: see tellStarter.
 // A chat that only waited for the user's answer when the opencode server stopped is not resumed after the restart (opencode
 // would run every check again and ask the same question): the resume is interrupted and the open question is put in the chat
-// once more, without a model call. The user's answer goes on from there. The same for a chat nobody touched for 2 hours and for
+// once more, without a model call. The user's answer goes on from there. The same for a chat nobody touched for 1 hour and for
 // a chat of 150K tokens or more: opencode would send all of it again at every restart. Whether a chat waited is read from the
 // chat itself, so it also holds for a chat the user left for another chat in the same folder; the status file says in one line
 // which chat was not continued (`notResumed`).
@@ -111,7 +111,7 @@ export function askAgain(question) {
 const restartResume = (data) => (data.metadata && data.metadata.notice === "restart") || data.description === "Continuing after restart";
 
 /** A chat nobody touched for this long before the server restarted is not continued by itself. */
-export const RESUME_MAX_IDLE_MS = 2 * 3600_000;
+export const RESUME_MAX_IDLE_MS = 3600_000;
 /** A chat that holds this many tokens or more is not continued by itself: every turn sends them all again. */
 export const RESUME_MAX_CONTEXT_TOKENS = 150_000;
 
@@ -123,11 +123,16 @@ const finite = (list) => list.filter((n) => typeof n === "number" && Number.isFi
  * (`before`). Undefined: the resume runs as opencode does.
  * - question: the chat waited for the user's answer. Its last step is a question that was never answered (the restart closes
  *   the question tool as error/aborted), or the status file says it waited.
- * - idle: nothing happened in the chat for 2 hours or more before the restart.
+ * - idle: nothing happened in the chat for 1 hour or more before the restart.
+ * opencode may put a system message after its restart message (the date or the skills changed overnight): that still counts
+ * as the restart message being last.
  * - big: the chat holds 150K tokens or more.
  */
 export function whyNoResume(messages, before) {
-  const list = Array.isArray(messages) ? messages : [];
+  const all = Array.isArray(messages) ? messages : [];
+  let end = all.length;
+  while (end > 0 && all[end - 1] && all[end - 1].type === "system") end--;
+  const list = all.slice(0, end);
   const last = list[list.length - 1];
   if (!last || last.type !== "synthetic" || !restartResume(last)) return undefined;
   const earlier = list.slice(0, -1).reverse();
@@ -149,7 +154,8 @@ export function whyNoResume(messages, before) {
 /** The line for the chat and the status file: why it was not continued and how the user goes on. */
 export function notResumedLine(why) {
   if (why.reason === "question") return askAgain(why.question);
-  const what = why.reason === "idle" ? `nothing had happened in it for ${Math.round(why.idleMs / 3600_000)} hours` : `it holds ${Math.round(why.contextTokens / 1000)}K tokens, and every turn sends them all again`;
+  const hours = Math.max(1, Math.round(why.reason === "idle" ? why.idleMs / 3600_000 : 0));
+  const what = why.reason === "idle" ? `nothing had happened in it for ${hours} hour${hours === 1 ? "" : "s"}` : `it holds ${Math.round(why.contextTokens / 1000)}K tokens, and every turn sends them all again`;
   return `aihub: the opencode server restarted and this chat was not continued by itself: ${what}. Say "ga door" (go on) to continue here, or "nieuw gesprek" (new chat) for a handoff to a new chat.`;
 }
 

@@ -1,5 +1,5 @@
 import { pushIfNeededAsync } from "./parallel.js";
-import {
+import { closedPrLine,
   type AdoClient,
   branchRef,
   findActivePr,
@@ -323,6 +323,8 @@ export async function resolvePr(ctx: Ctx, client: AdoClient, root: string, ref?:
 export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   const { root, client } = repoClient(ctx);
   const pr = await resolvePr(ctx, client, root, o.pr);
+  const closed = closedPrLine(pr.pullRequestId, pr.status);
+  if (closed) throw new AihubError(`PR !${pr.pullRequestId} is ${closed}`);
   let description = pr.description ?? "";
   const changed: string[] = [];
   // the headings the team template of the target has, plus those the PR already has: nothing else is added (no own headings)
