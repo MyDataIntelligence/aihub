@@ -33,4 +33,4 @@ Only facts: a commit, PR number, test result, run id, or the card. "status?", "h
 Job ids, the key check, the brakes: a job stays queued with the reason.
 
 ## If it fails
-Queued: start it again when another job is done, never on a timer. Stale, or a board or tool error: the same subagent once more, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. Stopped on a hanging tool: once more, "at most 5 files per patch". The work failed: `aihub-retry` once (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.
+Queued: start it again when another job is done, never on a timer. Stale, or a board or tool error: the same subagent once more, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. Hanging tool: once more, "at most 5 files per patch". The work failed: `aihub-retry` once (stronger model), unasked; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"` (it prints the card: show it), go on.

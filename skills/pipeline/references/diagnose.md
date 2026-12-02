@@ -2,6 +2,10 @@
 
 For a red run whose cause is not clear after the first log read, or when the cause may sit in more than one place.
 
+## 0. Seen before
+
+aihub logs every error of a failed pipeline, Fabric job, notebook or test on this PC (never its own errors). Under a failure it prints `known error [id]: <cause> Fix: <fix>` (use that first) or `seen before [id]: 3x since <date>` (no fix written down yet). Other runs of the last 30 days: `aihub search all "<error>" --kinds logs`. After a fix: `aihub errors learn [<id>] --cause "<why>" --fix "<what to do>" --link AB#12` (a draft on this PC; without an id the error logged last). `aihub errors approve <id>` proposes it to the team repository: only when the user says so.
+
 ## 1. All log sources at once
 
 Read the sources yourself, side by side in one message (one run: no subagent, that is about 25x slower). Only for many runs or long log searches: one `aihub-diagnose` per source on the board, all in the same message:

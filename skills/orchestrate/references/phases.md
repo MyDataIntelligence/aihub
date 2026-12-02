@@ -22,6 +22,7 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 - The user says "do it with subagents", "parallel" or "only you": follow that at once, whatever the rule says. It counts for that request: a later small request in the same chat follows the table again (a quick fix: yourself).
 - While a job runs, "doe gewoon snel" or "doe het zelf": `aihub jobs update --job <job> --state waiting --reason "user takes over"`, then do it yourself.
 - "Waarom doe je X?" about a subagent: first `aihub jobs card` and the `git log` of its repository, then answer with what it really did.
+- A change of state by you (`jobs update --state`, `done`, `answer`) prints the card: show that, no second call. Several chats or folders: one `aihub session status --folder <a> --folder <b>`.
 
 ## Signals to count again after each step
 | Signal | Choice |

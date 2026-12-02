@@ -5,6 +5,7 @@ import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { storySetFolder } from "./e2e/state.js";
 import { currentBranch, workItemFromBranch } from "./git.js";
+import { gitFolders, headBranch } from "./aihubDir.js";
 import { AihubError } from "./errors.js";
 import { renameInPlace, withFileLock } from "./fileLock.js";
 
@@ -130,7 +131,8 @@ export function rememberBoard(ctx: Ctx, ref: string): void {
 function defaultBoardRef(ctx: Ctx): { id?: string; board?: string } | undefined {
   if (ctx.env.AIHUB_BOARD?.trim()) return { id: ctx.env.AIHUB_BOARD.trim() };
   try {
-    const story = workItemFromBranch(currentBranch(ctx.cwd));
+    const folders = gitFolders(ctx.cwd); // the HEAD file: a card or a list needs no git process
+    const story = workItemFromBranch((folders && headBranch(folders.gitDir)) ?? currentBranch(ctx.cwd));
     if (story && existsSync(boardFor(ctx, { id: String(story) }).dir)) return { id: String(story) };
   } catch {
     /* not in a git repository: the last board */

@@ -197,7 +197,7 @@ export const USAGES: Record<string, Load> = {
     "aihub goal set --text '<goal>' [--id <story>|task-<slug>] [--criterion '<c>']... [--criteria-file f] | show | check | done | pause | resume | clear [--id ...] [--json] | criterion --n <k> --result pass|fail [--evidence e]   (no --id: the goal of this folder, or a free task task-<slug>)",
   wait: async () =>
     "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name>   (each may repeat)\n  [--first | --all] [--until done|comment|vote] [--max 4m] [--json]\n(waits in the foreground and prints one line per outcome; several things side by side, --all (default) waits for every one, --first for the first; --id: every open PR of the story and every open job on its board; exit 6: nothing yet, run it again)",
-  session: async () => "aihub session status|answer --folder <dir> [--choice <n> | --text-file <file>] [--json]   (the agent of a folder, from the opencode 2.0 plugin: working, waiting with its question, done, error; answer what it waits for)",
+  session: async () => "aihub session status --folder <dir> [--folder <dir2> ...] [--json] | answer --folder <dir> [--choice <n> | --text-file <file>] [--json]   (the agent of a folder, from the opencode 2.0 plugin: working, waiting with its question, done, error; answer what it waits for)",
   task: async () => "aihub task show [--folder <set>] [--json]   (the free task of a set without a story: its title and instructions; board --board <task id>)",
   watch: async () =>
     "aihub watch --run <id|link> | --robot <build> | --fabric-job <ws/item/job> [--notify]\naihub watch --mine [--notify] [--interval 2m] [--at-logon] | --remove-at-logon | --pr <n>|--branch <b> [--until done|comment|vote] [--notify] [--timeout 2h]\naihub watch list | stop [--id X] | events [--limit N] [--since 2h] [--json] | config [--notify all|needed|off] | quiet --for 1h|--until 18:00|--off",
@@ -218,6 +218,7 @@ export const USAGES: Record<string, Load> = {
   preflight: async () => (await import("../commands/preflight.js")).PREFLIGHT_USAGE,
   legacy: async () => "aihub legacy remove [--dry-run] [--yes] [--keep-data] [--keep-settings] [--repos <dir>[,<dir>...]]   (removes the old AI Context Hub)",
   fix: async () => 'aihub fix known [--run <id|link> | --error "<text>"] [--json] | remember --error "<error line>" --fix "<1-3 lines>"   (proposes a pull request)',
+  errors: async () => (await import("../commands/errors.js")).ERRORS_USAGE,
   team: async () => (await import("../commands/team.js")).TEAM_USAGE,
   probe: async () => (await import("../commands/probe.js")).PROBE_USAGE,
   research: async () => (await import("../commands/research.js")).RESEARCH_USAGE,
@@ -290,6 +291,7 @@ export const EXAMPLES: Record<string, string> = {
   preflight: "aihub preflight --plan",
   legacy: "aihub legacy remove --dry-run",
   fix: 'aihub fix known --error "ModuleNotFoundError: orders"',
+  errors: 'aihub errors learn --cause "The lakehouse table was renamed" --fix "Use orders_v2 in the notebook" --link AB#12',
   team: "aihub team set workItems.states.active Doing",
   probe: "aihub probe devops feature pipelines",
   research: "aihub research template",
