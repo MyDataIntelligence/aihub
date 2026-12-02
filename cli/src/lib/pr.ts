@@ -48,6 +48,8 @@ export interface CreateOpts {
   /** create it although not every acceptance criterion of the story is proven */
   anyway?: boolean;
   json?: boolean;
+  /** what the change is (fix, feat, docs): for the change type and release level of the template */
+  kind?: string;
 }
 
 export function parsePrRef(ref: string): number {
@@ -157,7 +159,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   // and the summary, only with allowed values (template + PR validation); what cannot be derived stays required and empty
   if (requiredEmpty.length && tpl) {
     const { fillOnCreate } = await import("./prFillRun.js");
-    const f = fillOnCreate(description, tpl, root, target, { branch, commits: commits.map((c) => c.subject), files, storyId: wi, storyTitle: wiTitle, prTitle: title, description, nl: nlTeam, emptyText }, requiredEmpty);
+    const f = fillOnCreate(description, tpl, root, target, { branch, commits: commits.map((c) => c.subject), files, storyId: wi, storyTitle: wiTitle, prTitle: title, description, nl: nlTeam, emptyText, ...(o.kind ? { kind: o.kind } : {}) }, requiredEmpty);
     description = f.description;
     requiredEmpty = f.stillEmpty;
     if (f.note) summary = [summary, f.note].filter(Boolean).join("; ");
@@ -166,7 +168,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   // a level the title already has stays (a mismatch is one line)
   if (team?.pullRequest?.titleReleaseLevel?.enabled !== false) {
     const { titleOnWrite } = await import("./prFillRun.js");
-    const t = titleOnWrite(root, target, tpl, title, { branch, commits: commits.map((c) => c.subject), files, storyId: wi, storyTitle: wiTitle, prTitle: title, description, nl: nlTeam, emptyText });
+    const t = titleOnWrite(root, target, tpl, title, { branch, commits: commits.map((c) => c.subject), files, storyId: wi, storyTitle: wiTitle, prTitle: title, description, nl: nlTeam, emptyText, ...(o.kind ? { kind: o.kind } : {}) });
     title = t.title;
     if (t.note) summary = [summary, t.note].filter(Boolean).join("; ");
   }
