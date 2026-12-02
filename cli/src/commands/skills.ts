@@ -8,14 +8,17 @@ import { diffClient } from "../lib/skillsDiff.js";
 import { installClients, parseClients, removedOldSkills, uninstallClients, updateClients, type ClientReport } from "../lib/install.js";
 import { RETIRED_SKILLS } from "../lib/retiredSkills.js";
 import { LEGACY_FIX, legacyFootprint } from "../lib/legacy.js";
+import { writeUserSetting } from "../lib/configHome.js";
+import { DEFAULT_AGENT_SETTING, defaultAgentState } from "../lib/opencodePermission.js";
 
 const USAGE =
-  "usage: aihub skills install|update|diff|uninstall [--client opencode|github-copilot|codex|claude|all] [--into-repo] [--no-agents]\n" +
+  "usage: aihub skills install|update|diff|uninstall [--client opencode|github-copilot|codex|claude|all] [--into-repo] [--no-agents] [--default-agent on|off]\n" +
   "  install    copy the bundled skills and slash commands, and the optional aihub agents (opencode, github-copilot) into each client's global folder\n" +
   "  update     rewrite the copies of every client that has them from the bundled pack (files you edited stay)\n" +
   "  diff       show your edits to the installed skills (and copies behind the bundled pack)\n" +
   "  uninstall  remove only the files aihub wrote and you did not change\n" +
-  "  --no-agents  install: skip the optional aihub and aihub-runner agents (your default agent is never touched)\n" +
+  "  --no-agents  install: skip the optional aihub and aihub-runner agents\n" +
+  "  --default-agent on|off  opencode: a new chat starts with the aihub agent (on, the default) or with opencode's own agent (off); kept for later installs and updates. A default agent you set yourself always stays\n" +
   "  --into-repo  use the current repository instead of the global folders (for teams that keep skills in the repo)";
 
 export function report(reports: ClientReport[], out: (l: string) => void): void {
@@ -34,7 +37,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub !== "install" && sub !== "update" && sub !== "uninstall" && sub !== "diff") throw new AihubError(USAGE);
   let v: Record<string, string | boolean | undefined>;
   try {
-    v = parseArgs({ args: rest, options: { global: { type: "boolean" }, "into-repo": { type: "boolean" }, "no-agents": { type: "boolean" }, client: { type: "string" } } }).values;
+    v = parseArgs({ args: rest, options: { global: { type: "boolean" }, "into-repo": { type: "boolean" }, "no-agents": { type: "boolean" }, "default-agent": { type: "string" }, client: { type: "string" } } }).values;
   } catch (e) {
     throw new AihubError((e as Error).message);
   }
@@ -65,6 +68,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!any) ctx.out("no differences: installed skills match the bundled pack");
     return;
   }
+  if (v["default-agent"] !== undefined) {
+    const want = String(v["default-agent"]).toLowerCase();
+    if (sub !== "install" || (want !== "on" && want !== "off")) throw new AihubError("--default-agent is on or off, with 'aihub skills install'");
+    // remembered: a later install or update keeps the choice
+    writeUserSetting(ctx.env, DEFAULT_AGENT_SETTING, want === "off" ? false : undefined);
+  }
   if (sub === "install") {
     report(installClients(clients, ctx.env, { ...opts, agents: !v["no-agents"], neverTouch: neverTouchList(loadTeamNear(ctx.cwd)) }), ctx.out);
     for (const line of installNotes(ctx, clients)) ctx.out(line);
@@ -85,6 +94,11 @@ function installNotes(ctx: Ctx, clients: string[]): string[] {
     if (old.found.length) out.push(`warning: the old AI Context Hub is still installed (${old.found.join(", ")}); agents keep running 'hub call' instead of aihub. Run: ${LEGACY_FIX}`);
   } catch {
     /* never fail an install because of this check */
+  }
+  if (clients.includes("opencode")) {
+    const d = defaultAgentState(ctx.env);
+    if (d.wanted && d.state === "aihub") out.push("note: a new opencode chat now starts with the aihub agent (Tab switches the agent; opencode's own agent as the default again: aihub skills install --default-agent off)");
+    else if (!d.wanted) out.push("note: aihub is not the default agent of a new opencode chat (your setting; on: aihub skills install --default-agent on)");
   }
   if (clients.includes("opencode")) out.push("note: the opencode aihub agent runs commands without asking (git push to main/staging/release, force pushes and a short dangerous list are denied)");
   if (clients.includes("github-copilot")) out.push('note: Copilot and VS Code ask before each terminal command; set "chat.tools.terminal.autoApprove" in your user settings, for example {"/^(aihub|git|az|npm|python|dbt)\\b/": true, "/^git push\\b.*(--force|\\s-f\\b)/": false} (docs/agents.md)');

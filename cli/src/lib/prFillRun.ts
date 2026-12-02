@@ -1,5 +1,5 @@
 import { spawnSync } from "./proc.js";
-import { getWorkItemTitle, shortBranch, type PullRequest } from "./ado.js";
+import { closedPrLine, getWorkItemTitle, shortBranch, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, showFile, workItemFromBranch } from "./git.js";
@@ -27,7 +27,8 @@ export function validationFiles(root: string, target: string, names: string[]): 
   const paths = r.stdout
     .split("\n")
     .map((l) => l.trim().slice(ref.length + 1))
-    .filter((p) => p && !/pull_request_template|node_modules\/|package-lock\.json/i.test(p))
+    // a test of the validation names values as examples (also wrong ones on purpose): only the validation itself counts
+    .filter((p) => p && !/pull_request_template|node_modules\/|package-lock\.json/i.test(p) && !/(^|\/)(tests?|__tests__|spec)\/|(^|\/)test_[^/]*$|[._-](test|tests|spec)\.[a-z]+$/i.test(p))
     .slice(0, 6);
   return paths.map((p) => ({ path: p, text: showFile(root, target, p) ?? "" })).filter((f) => f.text);
 }
@@ -166,6 +167,8 @@ export function parseSets(set: string[] | undefined): Record<string, string> {
 export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   const { root, client } = repoClient(ctx);
   const pr = await resolvePr(ctx, client, root, o.pr);
+  const closed = closedPrLine(pr.pullRequestId, pr.status);
+  if (closed) throw new AihubError(`PR !${pr.pullRequestId} is ${closed}`);
   const target = shortBranch(pr.targetRefName);
   const { tpl, specs } = specsFor(root, target);
   if (!tpl) throw new AihubError(`no PR template for '${target}' in this repository`);

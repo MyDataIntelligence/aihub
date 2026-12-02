@@ -349,6 +349,28 @@ describe("a chat that waited for the user's answer when the opencode server rest
     expect(m.withNotResumed(mem, { schema: 1, directory: dir, session: "ses_old", state: "working" }).notResumed.map((n: { session: string }) => n.session)).toEqual(["ses_big", "ses_left"]);
   });
 
+  it("a chat left overnight is not continued after a restart, also when opencode put a system message after its restart message", async () => {
+    const m = (await load()) as unknown as { stopResumeAtContext: (mem: unknown, s: string, messages: unknown[], act: unknown, nowMs?: number) => boolean };
+    const mem = newMem();
+    const stopped: string[] = [];
+    const said: string[] = [];
+    const act = { interrupt: (s: string) => void stopped.push(s), say: (_s: string, t: string) => void said.push(t) };
+    const at = Date.parse("2026-12-02T09:21:00Z");
+    const restart = { type: "synthetic", description: "Continuing after restart", metadata: { notice: "restart" }, time: { created: at } };
+    // what opencode 2.4 added after the restart message in the analysed chat: the date (or the skills) changed overnight
+    const dateChanged = { type: "system", metadata: { notice: "instructions" }, description: "Instructions updated: core/date", time: { created: at + 1_000 } };
+    const working = (agoMs: number) => ({ type: "assistant", time: { created: at - agoMs }, tokens: { input: 1_000, cache: { read: 30_000, write: 0 } }, content: [{ type: "tool", name: "bash", state: { status: "error" }, time: { created: at - agoMs, ran: at - agoMs } }] });
+    const asked = { type: "assistant", time: { created: at - 20 * 3600_000 }, content: [{ type: "tool", name: "question", state: { status: "error", input: { questions: [{ question: "Welke branch?", options: [{ label: "main" }] }] } }, time: { created: at - 20 * 3600_000 } }] };
+    expect(m.stopResumeAtContext(mem, "ses_q", [asked, restart, dateChanged], act, at)).toBe(true);
+    expect(said[0]).toMatch(/Open question: Welke branch\? \(main\)/);
+    // quiet for an hour: one line, no work
+    expect(m.stopResumeAtContext(mem, "ses_hour", [working(65 * 60_000), restart, dateChanged], act, at)).toBe(true);
+    expect(said[1]).toMatch(/nothing had happened in it for 1 hour\. Say "ga door"/);
+    // busy a minute ago: continued as opencode does
+    expect(m.stopResumeAtContext(mem, "ses_busy", [working(60_000), restart, dateChanged], act, at)).toBe(false);
+    expect(stopped).toEqual(["ses_q", "ses_hour"]);
+  });
+
   it("'Moved to <worktree>': the status follows the chat to the new folder; 'open dit in VS Code' links that window to the same chat", async () => {
     const m = await load();
     const home = tmp("aihub-home-");

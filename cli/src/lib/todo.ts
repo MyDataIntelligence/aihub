@@ -1,25 +1,21 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
-import { setFolderOf } from "./e2e/state.js";
 import { AihubError } from "./errors.js";
 import { renameInPlace, withFileLock } from "./fileLock.js";
-import { workItemFromBranch } from "./git.js";
-import { folderKey } from "./folderKey.js";
-import { readSetFile } from "./setFile.js";
 
 /**
- * The to-do list of the main agent: what the user asked, in the user's own words, one point per thing, in the order asked.
- * A second request is added to it and never replaces the first; the agent works the list down and ends its turn only when no
- * point is open (or names each open point and why). The list survives a summary (compaction) and a new chat: it is one small
- * JSON file per story, free task or folder in the user's aihub config folder (`<config home>/todo/<key>.json`), never in a
- * work folder, so no editor sees a change. No git process and no network: the branch comes from the `.git/HEAD` file. A file
- * is written only when something changed.
+ * The to-do list of a chat. It is off until the user asks for one ("maak een takenlijst", "zet dit op een lijst", "plan dit
+ * eerst"): without a list one request is one task and a later message steers it. A list the user asked for has one point per
+ * order, in the user's own words and in the order asked; the agent works it down and closes each point in one call.
  *
- * The list follows the chat: `<config home>/sessions/todo-<session>.json` says which list the chat works on and how far it is
- * (the opencode plugin and `aihub session status` read it), so a chat that starts on `main` and moves into a story's worktree
- * keeps its list; the list then moves to the story, where a new chat finds it.
+ * The list is strictly of one chat: its key is the chat's session id (`<config home>/todo/chat-<session>.json`), so two chats
+ * in the same folder or on the same story never share a point and a new chat starts empty. Without a session id there is no
+ * list. A new chat takes the open points of an earlier one only when the user asks (`aihub resume`, `aihub todo take`).
+ * Kept in the user's aihub config folder, never in a work folder, so no editor sees a change; no git process, no network; a
+ * file is written only when something changed. `<config home>/sessions/todo-<session>.json` holds the counts and the open
+ * lines of that chat's list for the opencode plugin, the bar and `aihub session status`.
  */
 
 export const TODO_STATES = ["open", "doing", "waiting", "done", "dropped"] as const;
@@ -42,15 +38,21 @@ export interface TodoItem {
   closedAt?: string;
 }
 
+/** The first thing in a list file: an agent that opens the file of another chat reads this before any point. */
+export const LIST_IS_PRIVATE = "the to-do list of ONE chat. Not yours unless your own aihub todo list shows it: never work on, show or mention these points in another chat. Only when the user asks to take them over: aihub todo take";
+
 export interface TodoList {
+  /** LIST_IS_PRIVATE, written first */
+  private?: string;
   schema: 1;
   key: string;
   label: string;
   rev: number;
   next: number;
   items: TodoItem[];
-  /** per chat: up to which message of the user (its time) the chat's messages are on the list */
-  asksAt?: Record<string, string>;
+  /** the chat this list is of, and the folder it last ran an `aihub todo` in */
+  sessionID?: string;
+  folder?: string;
   updatedAt: string;
 }
 
@@ -67,55 +69,8 @@ const todoDir = (env: NodeJS.ProcessEnv) => join(configHome(env), "todo");
 const sessionsDir = (env: NodeJS.ProcessEnv) => join(configHome(env), "sessions");
 const refOf = (env: NodeJS.ProcessEnv, key: string, label: string): ListRef => ({ key, label, file: join(todoDir(env), `${safe(key)}.json`) });
 
-/** The branch and the top folder of the work tree `cwd` is in, read from `.git` (a folder, or the file of a linked worktree): no process. */
-export function headOf(cwd: string): { root: string; branch?: string } | undefined {
-  let d = resolve(cwd);
-  for (let i = 0; i < 40; i++) {
-    const dot = join(d, ".git");
-    if (existsSync(dot)) {
-      try {
-        let gitDir = dot;
-        if (!statSync(dot).isDirectory()) {
-          const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, "utf8"));
-          if (!m) return { root: d };
-          gitDir = isAbsolute(m[1]) ? m[1] : resolve(d, m[1]);
-        }
-        return { root: d, branch: /^ref:\s*refs\/heads\/(.+?)\s*$/m.exec(readFileSync(join(gitDir, "HEAD"), "utf8"))?.[1] };
-      } catch {
-        return { root: d };
-      }
-    }
-    const up = dirname(d);
-    if (up === d) break;
-    d = up;
-  }
-  return undefined;
-}
-
-/** The list of a place: the story or free task of the set folder, else the story of the branch, else the folder itself. */
-export function placeList(env: NodeJS.ProcessEnv, cwd: string): ListRef {
-  const set = setFolderOf(cwd);
-  const top = set ? readSetFile(set)?.top : undefined;
-  if (top?.story) return refOf(env, `story-${top.story}`, `story ${top.story}`);
-  if (top?.task?.id) return refOf(env, top.task.id, top.task.id);
-  const head = headOf(cwd);
-  const story = head?.branch ? workItemFromBranch(head.branch) : undefined;
-  if (story) return refOf(env, `story-${story}`, `story ${story}`);
-  const folder = set ?? head?.root ?? resolve(cwd);
-  return refOf(env, `folder-${folderKey(folder)}`, basename(folder) || folder);
-}
-
-/** `--id 123` / `--id AB#123` / `--id task-<slug>`: that story's or free task's list; `--list <name>`: a named one. */
-export function namedList(env: NodeJS.ProcessEnv, o: { id?: string; list?: string }): ListRef | undefined {
-  if (o.id) {
-    const t = o.id.trim().replace(/^AB#/i, "");
-    if (/^\d+$/.test(t) && Number(t) > 0) return refOf(env, `story-${Number(t)}`, `story ${Number(t)}`);
-    if (/^task-[a-z0-9-]+$/.test(t)) return refOf(env, t, t);
-    throw new AihubError(`--id is a story number or a task id (task-<slug>), not "${o.id}"`);
-  }
-  if (o.list?.trim()) return refOf(env, `list-${safe(o.list.trim())}`, o.list.trim());
-  return undefined;
-}
+/** The list of one chat (its session id is the key). */
+export const chatList = (env: NodeJS.ProcessEnv, sessionID: string): ListRef => refOf(env, `chat-${sessionID}`, "this chat");
 
 function readJson<T>(file: string): T | undefined {
   try {
@@ -174,8 +129,6 @@ export interface TodoPointer {
   current?: { n: number; text: string };
   /** the points that are not closed, as the list shows them */
   lines: string[];
-  /** the time of the last message of the user in this chat that the list has seen */
-  asksAt?: string;
   updatedAt: string;
 }
 
@@ -184,7 +137,8 @@ export const pointerFile = (env: NodeJS.ProcessEnv, sessionID: string) => join(s
 export function readPointer(env: NodeJS.ProcessEnv, sessionID: string | undefined): TodoPointer | undefined {
   if (!sessionID) return undefined;
   const p = readJson<TodoPointer>(pointerFile(env, sessionID));
-  return p?.key && p.file ? p : undefined;
+  // only a chat's own list counts (a note of an older version names a story's or a folder's list)
+  return p?.key?.startsWith("chat-") && p.file ? p : undefined;
 }
 
 export function summaryOf(l: TodoList): { total: number; done: number; open: number; waiting: number; current?: { n: number; text: string } } {
@@ -199,12 +153,13 @@ export function summaryOf(l: TodoList): { total: number; done: number; open: num
   };
 }
 
-/** Notes the chat's list (only when it differs from what is there): the plugin and the bar read it without a process. */
+/** Notes the list for its chat (only when it differs from what is there): the plugin and the bar read it without a process. */
 function writePointer(ctx: Ctx, ref: ListRef, l: TodoList): void {
-  const sessionID = callerSession(ctx);
+  const sessionID = l.sessionID ?? callerSession(ctx);
   if (!sessionID) return;
   try {
-    const next: Omit<TodoPointer, "updatedAt"> = { schema: 1, sessionID, key: ref.key, label: l.label || ref.label, file: ref.file, rev: l.rev, ...summaryOf(l), lines: l.items.filter(notClosed).map(row), ...(l.asksAt?.[sessionID] ? { asksAt: l.asksAt[sessionID] } : {}) };
+    if (!l.items.length) return void rmSync(pointerFile(ctx.env, sessionID), { force: true });
+    const next: Omit<TodoPointer, "updatedAt"> = { schema: 1, sessionID, key: ref.key, label: l.label || ref.label, file: ref.file, rev: l.rev, ...summaryOf(l), lines: l.items.filter(notClosed).map(row) };
     const old = readPointer(ctx.env, sessionID);
     if (old) {
       const { updatedAt: _at, ...rest } = old;
@@ -216,31 +171,25 @@ function writePointer(ctx: Ctx, ref: ListRef, l: TodoList): void {
   }
 }
 
-/**
- * The list this command works on: --id/--list; else the list of this chat while it has points that are not closed (the chat
- * may have moved to another folder or branch); else the list of this place. A chat's list that belongs to a folder moves to
- * the story (or free task) as soon as the chat works in one, so a new chat on that story finds it.
- */
-export function listFor(ctx: Ctx, o: { id?: string; list?: string } = {}): ListRef {
-  const named = namedList(ctx.env, o);
-  if (named) return named;
-  const place = placeList(ctx.env, ctx.cwd);
-  const p = readPointer(ctx.env, callerSession(ctx));
-  if (!p || p.key === place.key) return place;
-  const mine: ListRef = { key: p.key, label: p.label, file: p.file };
-  const own = readList(mine);
-  if (!own.items.some(notClosed)) return place;
-  if (p.key.startsWith("folder-") && !place.key.startsWith("folder-") && !existsSync(place.file)) {
-    try {
-      // the same list under the story's key (one write, the old file goes)
-      writeAtomic(place.file, { ...own, key: place.key, label: place.label });
-      rmSync(mine.file, { force: true });
-      return place;
-    } catch {
-      return mine;
-    }
-  }
-  return mine;
+/** The list of the chat that runs this command, or undefined when the run has no chat (no session id: no list). */
+export function chatListOf(ctx: Ctx): ListRef | undefined {
+  const session = callerSession(ctx);
+  return session ? chatList(ctx.env, session) : undefined;
+}
+
+/** The chat's list when it is on (the user asked for one and it has points), else undefined: nothing is put on a list that is off. */
+export function listWhenOn(ctx: Ctx): ListRef | undefined {
+  const ref = chatListOf(ctx);
+  return ref && existsSync(ref.file) && readList(ref).items.length ? ref : undefined;
+}
+
+export const NO_CHAT = "the to-do list is per chat and this run has no chat (no session id): there is no list here. One request is one task: do it and say what was done";
+
+/** The list this command works on: the one of this chat. */
+export function listFor(ctx: Ctx): ListRef {
+  const ref = chatListOf(ctx);
+  if (!ref) throw new AihubError(NO_CHAT);
+  return ref;
 }
 
 // ---- changes -----------------------------------------------------------------------------------------------------------------
@@ -255,24 +204,26 @@ export interface TodoChange {
 }
 
 /** One read-change-write of a list under its lock; nothing is written when `fn` changed nothing. */
-export function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: string) => void, steps = false): TodoChange {
+export function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: string) => void): TodoChange {
   if (ctx.env.AIHUB_JOB?.trim()) {
     throw new AihubError(`the to-do list is the main agent's: you run as a subagent (AIHUB_JOB=${ctx.env.AIHUB_JOB}); nothing was changed. Your own progress: aihub jobs update --job ${ctx.env.AIHUB_JOB} --note "..."; a new wish of the user goes into your report`);
   }
   mkdirSync(dirname(ref.file), { recursive: true });
   const c = withFileLock(`${ref.file}.lock`, `the to-do list ${ref.label}`, () => {
     const l = readList(ref);
-    const before = JSON.stringify([l.items, l.asksAt]);
-    const wasEmpty = !l.items.length;
+    const before = JSON.stringify(l.items);
     const out: TodoChange = { list: l, touched: [], notes: [], changed: false };
     const now = new Date((ctx.now ?? Date.now)()).toISOString();
     fn(l, out, now);
-    syncAsks(ctx, l, out, now, wasEmpty, steps);
-    out.changed = JSON.stringify([l.items, l.asksAt]) !== before;
+    out.changed = JSON.stringify(l.items) !== before;
     if (out.changed) {
+      const session = callerSession(ctx);
+      if (!l.sessionID && session && ref.key === `chat-${session}`) l.sessionID = session;
+      if (session && l.sessionID === session) l.folder = resolve(ctx.cwd);
       l.rev = (l.rev ?? 0) + 1;
       l.updatedAt = now;
-      writeAtomic(ref.file, l);
+      const { private: _note, ...rest } = l;
+      writeAtomic(ref.file, { private: LIST_IS_PRIVATE, ...rest });
     }
     return out;
   });
@@ -282,12 +233,41 @@ export function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, 
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
-/** A message of the user in the chat of this run: its time, its words, and the turn of the agent it came in (a message while the agent works has the turn of the message that started the work). */
+/** A message of the user in the chat of this run: its time and its words. */
 interface Ask {
   at: string;
   text: string;
-  turn?: number;
 }
+
+/** The user's words for wanting a list (Dutch and English): "maak een takenlijst", "zet dit op een lijst", "plan dit eerst", "to-do". */
+const ASKS_FOR_LIST = /\b(taken\s?lijst(je)?|to-?do('?s)?|lijst(je)?|list|checklist|plan|stappenplan)\b/i;
+
+/**
+ * A list starts only on the user's word. Where the chat's own messages are known (the opencode plugin keeps the last ones) and
+ * none of them asks for a list, nothing is added; where they are not known, the agent's rule is all there is.
+ */
+function listAsked(ctx: Ctx): boolean {
+  const { asks } = askEntries(ctx);
+  return !asks.length || asks.some((a) => ASKS_FOR_LIST.test(a.text));
+}
+/** A subagent's own chat (opencode notes the subagents of a chat in that chat's agent status): it has no to-do list. */
+function isSubagentChat(ctx: Ctx): boolean {
+  const session = callerSession(ctx);
+  if (!session) return false;
+  try {
+    for (const name of readdirSync(sessionsDir(ctx.env))) {
+      if (!name.endsWith(".agent.json")) continue;
+      const kids = readJson<{ children?: { session?: string }[] }>(join(sessionsDir(ctx.env), name))?.children;
+      if (Array.isArray(kids) && kids.some((k) => k?.session === session)) return true;
+    }
+  } catch {
+    /* no status files: not known as a subagent */
+  }
+  return false;
+}
+export const SUBAGENT_HAS_NO_LIST = "a subagent has no to-do list (the list is the main chat's): nothing was added. Do your part and put it in your report; your own progress: aihub jobs update --job <job> --note \"...\"";
+
+export const LIST_OFF = 'the to-do list is off: the user did not ask for one in this chat ("maak een takenlijst", "zet dit op een lijst", "plan dit eerst"). Nothing was added. One request is one task: do it now; a later message of the user steers it';
 
 /** The messages of the user in the chat of this run, word for word, oldest first (the opencode plugin keeps the last ones). */
 function askEntries(ctx: Ctx): { session?: string; asks: Ask[] } {
@@ -298,35 +278,6 @@ function askEntries(ctx: Ctx): { session?: string; asks: Ask[] } {
 }
 export const userAsks = (ctx: Ctx): string[] => askEntries(ctx).asks.map((a) => a.text);
 
-/**
- * Every message of the user belongs on the list once the chat has one, whether the agent added it or not. At every `aihub todo`
- * call the messages the list has not seen yet are added as points, word for word: for a list that starts now, the messages of
- * this turn (what the agent was already working on comes first); later, every message since the last call. A message the
- * points of this call were made from is not added again. A chat that meets an existing list (a new chat) starts from now.
- */
-function syncAsks(ctx: Ctx, l: TodoList, c: TodoChange, now: string, wasEmpty: boolean, steps = false): void {
-  const { session, asks } = askEntries(ctx);
-  if (!session || !asks.length || !l.items.length) return;
-  const last = asks[asks.length - 1];
-  const seen = l.asksAt?.[session];
-  const pending = wasEmpty ? asks.filter((a) => a.turn === last.turn) : seen ? asks.filter((a) => a.at > seen) : [];
-  const mine = l.items.filter((i) => c.touched.includes(i.n)).map((i) => i.text);
-  const covered = wordsOf(mine.join(" "));
-  const have = new Set(l.items.map((x) => norm(x.text)));
-  const added: TodoItem[] = [];
-  for (const a of pending) {
-    // the steps of a run start the list: the short message that asked for the run ("pak story 123 op") is those steps
-    if (steps && wasEmpty && a.text.replace(/\S+:\/\/\S+/g, "").trim().length <= RUN_ASK_MAX) continue;
-    if (have.has(norm(a.text)) || (mine.length && share(wordsOf(a.text), covered) >= 0.5)) continue;
-    have.add(norm(a.text));
-    added.push({ n: l.next++, text: a.text.slice(0, TEXT_MAX), state: "open", addedAt: now });
-  }
-  if (wasEmpty) l.items.unshift(...added);
-  else l.items.push(...added);
-  if (added.length) c.notes.push(`the user also asked this in the chat; added as ${added.map((i) => i.n).join(", ")} in the user's words: do it, or close it with what was done (aihub todo done <n> --note "<result>")`);
-  l.asksAt = { ...(l.asksAt ?? {}), [session]: last.at };
-}
-
 const wordsOf = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}_.]+/u).map((w) => w.replace(/^\.+|\.+$/g, "")).filter((w) => w.length > 1));
 /** How much of `a` is in `b`, by words (0..1). */
 function share(a: Set<string>, b: Set<string>): number {
@@ -335,8 +286,6 @@ function share(a: Set<string>, b: Set<string>): number {
   for (const w of a) if (b.has(w)) n++;
   return n / a.size;
 }
-/** A message that only asks for the run of a story is at most this long (without its link); a longer one says more and stays a point. */
-const RUN_ASK_MAX = 60;
 /** A message of the user that is one ask: short, and not much longer than the point made from it. */
 const ONE_ASK_MAX = 400;
 
@@ -355,7 +304,7 @@ export function inUserWords(text: string, asks: string[], others: string[] = [])
     if (norm(m) === norm(text)) return text;
     const mw = wordsOf(m);
     if (mw.size > p.size * 2.5 + 4) continue;
-    // a message that another point of this call was made from as well holds several asks: the agent's split stays
+    // a message that another point (of this call or on the list) was made from as well holds several orders: the agent's split stays
     if (rest.some((o) => share(o, mw) >= 0.5)) continue;
     const s = share(p, mw);
     if (s >= bestShare) [best, bestShare] = [m, s];
@@ -378,10 +327,15 @@ export interface AddOpts {
 
 export function addTodos(ctx: Ctx, ref: ListRef, o: AddOpts): TodoChange {
   const texts = o.texts.map((t) => t.replace(/\r\n/g, "\n").trim()).filter(Boolean);
-  if (!texts.length) throw new AihubError('what did the user ask? aihub todo add "<the user\'s own words for one thing>" ["<the next thing>" ...] (one point per thing)');
+  if (!texts.length) throw new AihubError('which orders? aihub todo add "<the user\'s own words for one order>" ["<the next order>" ...] (one point per order; a question, a confirmation or an image is no point)');
   const long = texts.find((t) => t.length > TEXT_MAX);
   if (long) throw new AihubError(`a point has ${long.length} characters, at most ${TEXT_MAX}: one point per thing the user asked; a pasted log or file is context, not a point`);
   const asks = userAsks(ctx);
+  if (!o.steps && !readList(ref).items.length) {
+    // a list starts here: only in a main chat, and only when the user asked for one
+    if (isSubagentChat(ctx)) throw new AihubError(SUBAGENT_HAS_NO_LIST);
+    if (!listAsked(ctx)) throw new AihubError(LIST_OFF);
+  }
   return change(ctx, ref, (l, c, now) => {
     if (o.instead !== undefined) {
       const old = find(l, o.instead);
@@ -390,7 +344,7 @@ export function addTodos(ctx: Ctx, ref: ListRef, o: AddOpts): TodoChange {
     const added: TodoItem[] = [];
     texts.forEach((own, i) => {
       // the user's own words, when this point is one message of the user reworded
-      const text = o.steps ? own : inUserWords(own, asks, texts.filter((_, k) => k !== i));
+      const text = o.steps ? own : inUserWords(own, asks, [...texts.filter((_, k) => k !== i), ...l.items.map((x) => x.text)]);
       const same = l.items.find((x) => (o.steps || notClosed(x)) && norm(x.text) === norm(text));
       if (same && o.steps) return;
       if (same) return void c.notes.push(`${same.n} is on the list already (${same.state}): not added twice`);
@@ -402,12 +356,12 @@ export function addTodos(ctx: Ctx, ref: ListRef, o: AddOpts): TodoChange {
       const at = l.items.findIndex((x) => x.state === "open");
       l.items.splice(at < 0 ? l.items.length : at, 0, ...added);
     } else l.items.push(...added);
-  }, o.steps);
+  });
 }
 
 function find(l: TodoList, n: number): TodoItem {
   const item = l.items.find((x) => x.n === n);
-  if (!item) throw new AihubError(`no point ${n} on the to-do list ${l.label}${l.items.length ? ` (it has ${l.items.map((x) => x.n).join(", ")})` : " (it is empty: aihub todo add \"...\")"}`);
+  if (!item) throw new AihubError(`no point ${n} on the to-do list ${l.label}${l.items.length ? ` (it has ${l.items.map((x) => x.n).join(", ")})` : " (there is no list in this chat)"}`);
   return item;
 }
 
@@ -447,18 +401,87 @@ export function clearTodos(ctx: Ctx, ref: ListRef): { removed: number; list: Tod
   return { removed, list: c.list };
 }
 
-/** Notes the list for this chat without changing it (`aihub todo list`): the bar and the plugin then know it. */
-export function showTodos(ctx: Ctx, ref: ListRef): TodoChange {
+/** `aihub todo drop --all`: the user said "negeer de taken": the list of this chat is gone (off again); the count of points that were not closed. */
+export function dropAll(ctx: Ctx, ref: ListRef): number {
+  if (ctx.env.AIHUB_JOB?.trim()) throw new AihubError(`the to-do list is the main agent's: you run as a subagent (AIHUB_JOB=${ctx.env.AIHUB_JOB}); nothing was changed`);
   const l = readList(ref);
-  // a list that exists takes the user's new messages of this chat along; a subagent only reads
-  if (!l.items.length || ctx.env.AIHUB_JOB?.trim()) return { list: l, touched: [], notes: [], changed: false };
-  return change(ctx, ref, () => {});
+  rmSync(ref.file, { force: true });
+  rmSync(`${ref.file}.lock`, { force: true });
+  const session = l.sessionID ?? callerSession(ctx);
+  if (session) rmSync(pointerFile(ctx.env, session), { force: true });
+  return l.items.filter(notClosed).length;
 }
 
-/** The open points of a story's or free task's list: they hold its goal open (`aihub goal check`). */
-export function openTodos(env: NodeJS.ProcessEnv, id: number | string): number {
-  const ref = typeof id === "number" ? refOf(env, `story-${id}`, `story ${id}`) : refOf(env, id, id);
-  return readList(ref).items.filter(isOpen).length;
+/** A chat's list is history after this long: it is removed when another chat looks for an earlier list. */
+const LIST_KEEP_MS = 14 * 24 * 3600_000;
+
+/** The lists of the other chats that still have points that are not closed, newest first; old lists are removed on the way. */
+function otherChatLists(ctx: Ctx, mine: string): { ref: ListRef; list: TodoList }[] {
+  const now = (ctx.now ?? Date.now)();
+  let names: string[] = [];
+  try {
+    names = readdirSync(todoDir(ctx.env)).filter((f) => /^chat-.+\.json$/.test(f));
+  } catch {
+    return [];
+  }
+  const out: { ref: ListRef; list: TodoList }[] = [];
+  for (const name of names) {
+    const file = join(todoDir(ctx.env), name);
+    const list = readJson<TodoList>(file);
+    if (!list?.sessionID || list.sessionID === mine || !Array.isArray(list.items)) continue;
+    if (now - Date.parse(list.updatedAt || "") > LIST_KEEP_MS) {
+      rmSync(file, { force: true });
+      rmSync(pointerFile(ctx.env, list.sessionID), { force: true });
+      continue;
+    }
+    if (list.items.some(notClosed)) out.push({ ref: { key: list.key, label: list.label, file }, list });
+  }
+  return out.sort((a, b) => b.list.updatedAt.localeCompare(a.list.updatedAt));
+}
+
+export interface Taken {
+  /** the chat the points came from */
+  from: string;
+  change: TodoChange;
+}
+
+/**
+ * The user asked to go on with the points of an earlier chat ("neem de taken van het vorige gesprek over", `aihub resume`): the
+ * points of that chat that are not closed move to this chat's list (there they are closed as taken over). `from`: that chat's
+ * session id; without it the chat that last worked in this folder, else the one that changed its list last. Undefined when no
+ * earlier chat has open points.
+ */
+export function takeTodos(ctx: Ctx, from?: string): Taken | undefined {
+  const mine = callerSession(ctx);
+  if (!mine) throw new AihubError(NO_CHAT);
+  if (ctx.env.AIHUB_JOB?.trim() || isSubagentChat(ctx)) return undefined;
+  const others = otherChatLists(ctx, mine);
+  const here = resolve(ctx.cwd);
+  const src = from ? others.find((o) => o.list.sessionID === from) : (others.find((o) => o.list.folder === here) ?? others[0]);
+  if (!src) return undefined;
+  const moved = src.list.items.filter(notClosed);
+  const c = change(ctx, chatList(ctx.env, mine), (l, out, now) => {
+    for (const i of moved) {
+      if (l.items.some((x) => notClosed(x) && norm(x.text) === norm(i.text))) continue;
+      // the user asks for them now: every point is open here; what it waited for stays as a note
+      const item: TodoItem = { ...i, n: l.next++, state: "open", addedAt: now };
+      delete item.job;
+      if (i.state === "waiting" && i.note) item.note = `was waiting: ${i.note}`.slice(0, 300);
+      else delete item.note;
+      l.items.push(item);
+      out.touched.push(item.n);
+    }
+  });
+  change(ctx, src.ref, (l, _c, now) => {
+    for (const i of l.items) if (notClosed(i)) Object.assign(i, { state: "dropped", note: "taken over by a newer chat", closedAt: now });
+  });
+  return { from: src.list.sessionID!, change: c };
+}
+
+/** The open points of the chat that runs this command: they hold a goal open (`aihub goal check`). */
+export function openTodos(ctx: Ctx): number {
+  const ref = listWhenOn(ctx);
+  return ref ? readList(ref).items.filter(isOpen).length : 0;
 }
 
 // ---- the list as text ------------------------------------------------------------------------------------------------------
@@ -484,26 +507,35 @@ export function headLine(l: TodoList): string {
   const open = l.items.filter((i) => i.state === "open").length;
   const waiting = l.items.filter((i) => i.state === "waiting").length;
   const parts = [doing && `${doing} in progress`, open && `${open} open`, waiting && `${waiting} waiting`].filter(Boolean);
-  return `to-do ${l.label}: ${s.done}/${s.total} done${parts.length ? `, ${parts.join(", ")}` : ""}`;
+  return `to-do: ${s.done}/${s.total} done${parts.length ? `, ${parts.join(", ")}` : ""}`;
 }
 
-/** What the agent does now, in one line: every answer of `aihub todo` ends with it, so the list keeps steering without an extra call. */
+export const LIST_EMPTY = 'to-do: off (this chat has no list). One request is one task. Only when the user asks for a list ("maak een takenlijst", "plan dit eerst"): aihub todo add "<one order>" "<the next order>"';
+
+/** What the agent does now, in one line: every answer of `aihub todo` ends with it, so the list steers without an extra call. */
 export function nextLine(l: TodoList): string {
   const doing = l.items.find((i) => i.state === "doing" && !i.job);
   const open = l.items.filter((i) => i.state === "open");
   const jobs = l.items.filter(handed);
   const waiting = l.items.filter((i) => i.state === "waiting");
   const byJob = jobs.length ? ` ${jobs.map((i) => `${i.n} runs as job ${i.job}`).join(", ")}: when it reports, check it, then aihub todo done <n>.` : "";
-  if (doing) return `next: go on with ${doing.n}${open.length ? `, then ${open.map((i) => i.n).join(", ")}` : ""}; done: aihub todo done ${doing.n} --note "<result>". Do not end your turn with open points.${byJob}`;
-  if (open.length) return `next: aihub todo start ${open[0].n}${open.length > 1 ? `, then ${open.slice(1).map((i) => i.n).join(", ")}` : ""}. Do not end your turn with open points: go on, or aihub todo wait <n> --why "<what it waits for>".${byJob}`;
+  const now = doing ?? open[0];
+  const then = open.filter((i) => i !== now).map((i) => i.n);
+  if (now) return `next: do ${now.n}${then.length ? `, then ${then.join(", ")}` : ""}; close in one call, no start needed: aihub todo done ${now.n} --note "<result>"${then.length ? ` (several at once: done ${now.n} ${then[0]})` : ""}.${byJob}`;
   if (jobs.length) return `next:${byJob}${waiting.length ? ` ${waiting.map((i) => i.n).join(", ")} wait(s).` : ""} Nothing else is open: end your turn, the report comes by itself.`;
   if (waiting.length) return `next: nothing you can do now; end your turn and name ${waiting.map((i) => i.n).join(", ")} as open, each with why.`;
-  return l.items.length ? "next: all points are closed: report per point, one line each, then end your turn." : 'next: aihub todo add "<the user\'s own words for one thing>" ["<the next thing>" ...]';
+  return l.items.length ? "next: all points are closed: report per point, one line each." : LIST_EMPTY;
+}
+
+/** The short answer after a change: the head and the points it touched (the whole list: aihub todo list). */
+export function changeText(l: TodoList, touched: number[]): string {
+  if (!l.items.length) return "";
+  return [headLine(l), ...l.items.filter((i) => touched.includes(i.n)).map(row)].join("\n");
 }
 
 /** The whole list for the model and the user: one head, one line per point, older closed points counted. */
 export function listText(l: TodoList): string {
-  if (!l.items.length) return `to-do ${l.label}: empty`;
+  if (!l.items.length) return "";
   const closed = l.items.filter((i) => !notClosed(i));
   const hidden = new Set(closed.slice(0, Math.max(0, closed.length - CLOSED_ROWS)).map((i) => i.n));
   return [headLine(l), ...l.items.filter((i) => !hidden.has(i.n)).map(row), ...(hidden.size ? [`(+${hidden.size} closed earlier: aihub todo list --all)`] : [])].join("\n");
@@ -511,11 +543,11 @@ export function listText(l: TodoList): string {
 
 /** `--all`: every point, the user's words in full. */
 export function fullText(l: TodoList): string {
-  if (!l.items.length) return `to-do ${l.label}: empty`;
+  if (!l.items.length) return "";
   return [headLine(l), ...l.items.map((i) => `${BOX[i.state]} ${i.n} ${i.text.replace(/\s*\n\s*/g, " / ")}${i.check ? ` (check: ${i.check})` : ""}${i.job ? ` (job ${i.job})` : ""}${i.note ? ` - ${i.note}` : ""}`)].join("\n");
 }
 
-/** The lines for a handoff, `aihub resume` and `aihub session status`: the head and the points that are not closed. */
+/** The lines for a handoff and `aihub resume`: the head and the points that are not closed. */
 export function openText(l: TodoList): string[] {
   const rows = l.items.filter(notClosed);
   return rows.length ? [headLine(l), ...rows.map((i) => `  ${row(i)}`)] : [];

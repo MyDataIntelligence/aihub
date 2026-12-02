@@ -5,7 +5,7 @@ description: "Researches with live probes whether something is possible, and fin
 # Research: is this possible? Where is it in Terraform?
 
 ## When
-A question about what Fabric, Azure DevOps, dbt or CI/CD can do: research it with the CLI, never from memory. A yes/no question in the conversation: one probe, answer in the chat; the report and `research save` only for "zoek uit", "onderzoek" or /kan-dit. Or where something is defined in Terraform. Do not read `team.yaml`.
+A question about what Fabric, Azure DevOps, dbt or CI/CD can do: research it with the CLI, never from memory. A yes/no question in the conversation: one probe, answer in the chat; the report and `research save` only for "zoek uit", "onderzoek", /kan-dit or a question that is the whole request. Or where something is defined in Terraform. Do not read `team.yaml`.
 
 ## Steps
 ### Is this possible ("kan dit?", /kan-dit)

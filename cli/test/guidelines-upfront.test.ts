@@ -36,14 +36,16 @@ describe("guidelines before writing, commit as the safety net", () => {
     expect(started.out).toContain("feature/55-orders-exporteren");
     expect(started.out).toContain("Function names start with a verb");
 
-    const todo = await run(dir, ["todo", "add", "export the orders", "--id", "55"]);
+    // a chat with a to-do list (the user asked for one): starting a point with its files gives the rules too
+    const chat = { OPENCODE_SESSION_ID: "ses_list" };
+    const todo = await run(dir, ["todo", "add", "export the orders"], [], chat);
     expect(todo.code, todo.err).toBe(0);
-    const go = await run(dir, ["todo", "start", "1", "--id", "55", "--paths", "src/orders/export.py,src/orders/report.sql"]);
+    const go = await run(dir, ["todo", "start", "1", "--paths", "src/orders/export.py,src/orders/report.sql"], [], chat);
     expect(go.code, go.err).toBe(0);
     expect(go.out).toContain("Function names start with a verb");
     expect(go.out).toContain("now 1, the user's words: export the orders");
 
-    const again = await run(dir, ["guidelines", "show", "--paths", "src/orders/export.py,src/orders/report.sql"]);
+    const again = await run(dir, ["guidelines", "show", "--paths", "src/orders/export.py,src/orders/report.sql"], [], chat);
     expect(again.out.split("\n")).toHaveLength(1);
     expect(again.out).toMatch(/^Same \d+ rule\(s\) as before for src\/orders\/export\.py, src\/orders\/report\.sql/);
     expect((await run(dir, ["guidelines", "show", "--paths", "src/orders/export.py,src/orders/report.sql", "--full"])).out).toContain("Function names start with a verb");

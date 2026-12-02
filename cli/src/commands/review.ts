@@ -47,7 +47,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
  * were a to-do point) and what happened to each: its point and the point's state and note. Takes new threads onto the list.
  */
 async function prThreadsTodo(ctx: Ctx, o: { pr?: string; json?: boolean }): Promise<string> {
-  const [{ repoClient }, { resolvePr }, { getThreads }, rt, { listFor, readList }] = await Promise.all([
+  const [{ repoClient }, { resolvePr }, { getThreads }, rt, { chatListOf, readList }] = await Promise.all([
     import("../lib/context.js"),
     import("../lib/pr.js"),
     import("../lib/comments.js"),
@@ -58,7 +58,8 @@ async function prThreadsTodo(ctx: Ctx, o: { pr?: string; json?: boolean }): Prom
   const pr = (await resolvePr(ctx, client, root, o.pr)).pullRequestId;
   const threads = await getThreads(client, pr, undefined, true);
   const line = rt.reviewLine(rt.syncReviewTodos(ctx, pr, threads));
-  const list = readList(listFor(ctx));
+  const mine = chatListOf(ctx);
+  const list = readList(mine ?? { key: "", label: "", file: "" });
   if (o.json) {
     const point = (id: number) => list.items.find((i) => i.review?.pr === pr && !i.review.repo && i.review.thread === id);
     const rows = threads.map((t) => ({ threadId: t.threadId, status: t.status, file: t.file, line: t.line, point: point(t.threadId) })).filter((x) => rt.isOpenThread(x) || x.point);

@@ -335,10 +335,19 @@ export interface Change {
 
 const iso = (now: number) => new Date(now).toISOString();
 
+/** A title of at most TASK_MAX characters: cut at a word where it can, with "…". */
+export function shortTitle(task: string): string {
+  if (task.length <= TASK_MAX) return task;
+  const cut = task.slice(0, TASK_MAX - 1);
+  const word = cut.lastIndexOf(" ");
+  return `${(word >= TASK_MAX / 2 ? cut.slice(0, word) : cut).replace(/[\s,;:.-]+$/, "")}…`;
+}
+
 export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachine()): Change {
-  const task = (o.task ?? "").replace(/\s+/g, " ").trim();
-  if (!task) throw new AihubError('what is the job? --task "<short title>", e.g. "test-project: orders module"');
-  if (task.length > TASK_MAX) throw new AihubError(`--task is a title of at most ${TASK_MAX} characters, what tells it apart first ("test-project: orders module"); this one has ${task.length}. Put the details in the subagent's prompt or in --todo.`);
+  const given = (o.task ?? "").replace(/\s+/g, " ").trim();
+  if (!given) throw new AihubError('what is the job? --task "<short title>", e.g. "test-project: orders module"');
+  // a longer title is cut, not refused (a refusal cost two extra calls): the details belong in the prompt or --todo anyway
+  const task = shortTitle(given);
   const same = readJobs(b).find((j) => j.state !== "done" && j.task.toLowerCase() === task.toLowerCase());
   if (same) throw new AihubError(`--task "${task}" is already the title of ${same.id}; start each title with what is different (the repository or the part)`);
   // the folder is checked here, once: a subagent then gets it from `jobs start` and never types a long path (a garbled one hung)
@@ -351,6 +360,9 @@ export function addJob(b: Board, o: AddOpts, now: number, m: Machine = thisMachi
   const job: Job = { ...base, id, rev: 1 };
   // a subagent's job is started by that subagent (aihub jobs start); started here, the board would say running while nobody works on it
   if (o.start && o.agent && o.agent !== "aihub") {
+    // after another job: its subagent starts only when that one is done (started now, it stops on "stays queued")
+    const open = (job.after ?? []).filter((a) => readJobs(b).find((x) => x.id === a)?.state !== "done");
+    if (open.length) return { job, started: false, held: `added, not started: it comes after ${open.join(", ")}; start its subagent only when ${open.length > 1 ? "those are" : "that one is"} done, not now` };
     return { job, started: false, held: `added, not started: ${o.agent} starts it itself with aihub jobs start; start the subagent now` };
   }
   return o.start ? setState(b, id, "running", {}, now, m) : { job };

@@ -5,12 +5,12 @@ plausible repositories, a contradiction in the story).
 
 Resuming? `aihub status` once (the last step on this branch). Only the story id: `aihub story recall --id N`.
 
-First `aihub prompt render story-run --id 123` (the team's goal prompt and limits). It puts the steps on the story's to-do list
-and prints the list: work it down (`aihub todo done <n> --note "<result>"` names the next step); a message of the user on the
-way is one more point (`aihub todo add "<the user's words>"`), never a restart. The steps, with their commands:
+First `aihub prompt render story-run --id 123` (the team's goal prompt and limits). Do its steps in order and report the
+outcome per step at the end; a message of the user on the way steers the running work, never a restart. No to-do list, unless
+the user asked for one in this chat (the steps are then on it). The steps, with their commands:
 1. Start: `aihub story start --id 123` (add `--repos` when the story names several repositories). Several repos, each 3+ min of
    work: skill `orchestrate`.
-2. Code (skill `code`): `aihub todo start <n> --paths <files>` gives their rules once; write by them; `aihub commit` checks
+2. Code (skill `code`): `aihub guidelines show --paths <files>` gives their rules once; write by them; `aihub commit` checks
    them (no `guidelines check` after each step); code and tests; run only the changed tests
    (`aihub test changed --run`), never the whole suite; commit with `aihub commit --type <type> --subject "<what>" --push`,
    never plain git.

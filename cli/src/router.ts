@@ -200,6 +200,8 @@ async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<v
   }
   if (!natural) return;
   try {
+    // the user switched aihub off for this chat: no suggestion
+    if ((await import("./lib/chatMode.js")).callerMode(ctx)) return;
     const m = await import("./lib/newChat.js");
     for (const l of m.newChatHint(ctx)) ctx.out(l);
   } catch {
@@ -254,7 +256,9 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
   ctx = setFolderCtx(name, rest, ctx);
   // a bare clone, or a story link outside any repository: aihub finds (or makes) the work tree itself
   try {
-    const here = await (await import("./lib/repoHere.js")).repoHere(name, rest, ctx);
+    const rh = await import("./lib/repoHere.js");
+    ctx = rh.readOutsideRepo(name, rest, ctx);
+    const here = await rh.repoHere(name, rest, ctx);
     ctx = here.ctx;
     rest.splice(0, rest.length, ...here.args);
   } catch (e) {
@@ -293,7 +297,10 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     else await runWithAutopilot(name, args, run, fn);
     keep(true);
     if (!dryRun) await suggestNewChat(name, args, ctx);
-    if (!dryRun && name !== "prefs" && !args.includes("--json")) await preferenceNotice(ctx);
+    // "zonder aihub" in this chat: one line that this command should be one the user asked for, and no other notice
+    const off = dryRun ? undefined : (await import("./lib/chatMode.js")).offNote(ctx, name, args);
+    if (off) ctx.err(off);
+    if (!dryRun && !off && name !== "prefs" && !args.includes("--json")) await preferenceNotice(ctx);
     if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "speed" && name !== "preflight" && name !== "chats") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {
@@ -302,6 +309,11 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
       return 0;
     }
     keep(false, (e as Error).message);
+    // outside every repository a read that needs one says what to pass, not git's "not a git repository"
+    if (/not a git repository/i.test((e as Error).message)) {
+      const rh = await import("./lib/repoHere.js");
+      if (rh.placeOf(ctx.cwd).kind === "none") (e as Error).message = rh.noRepoLine(name, args, ctx);
+    }
     if (e instanceof AihubError) {
       const msg = name === "fabric" ? e.message : await (await import("./lib/help.js")).shortenUsageError(name, args, e.message);
       ctx.err(`aihub: ${(await import("./lib/errors.js")).repeatedError(ctx.cwd, [name, args[0] && !args[0].startsWith("-") ? args[0] : ""].join(" ").trim(), msg, (ctx.now ?? Date.now)(), ctx.env.AIHUB_REPEAT_FILE)}`);

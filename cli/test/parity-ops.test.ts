@@ -164,6 +164,24 @@ describe("aihub review and pr", () => {
     expect(own.out).toContain("Story: AB#1234 Zoeken (Active)");
   });
 
+  it("a completed PR: explain says at once that it can no longer be changed; pr update and pr fill stop with that line, before any write", async () => {
+    const { dir } = makeNamedRepo(newParent(), "test-repo");
+    const routes: Route[] = [
+      { match: /\/pullrequests\/5\?/, respond: () => ({ body: PR(5, { status: "completed" }) }) },
+      { match: /_apis\/build\/builds\?/, respond: () => ({ body: { value: [] } }) },
+      { match: /_apis\/wit\/workitems\/1234\?/, respond: () => ({ body: { fields: { "System.Title": "Zoeken", "System.State": "Active" } } }) },
+      ...prRoutes(5).slice(1),
+    ];
+    const r = await run(dir, routes, ["pr", "explain", "--pr", "5"]);
+    expect(r.out.split(String.fromCharCode(10))[2]).toBe("completed: Azure DevOps no longer lets its title or description change; a correction goes in a new PR (aihub pr create), nothing to confirm");
+    for (const argv of [["pr", "update", "--pr", "5", "--title", "Nieuwe titel"], ["pr", "fill", "--pr", "5", "--set", "Change type=Fixed"]]) {
+      const u = await run(dir, routes, argv);
+      expect(u.code).toBe(1);
+      expect(u.errs.join(" ")).toContain("PR !5 is completed: Azure DevOps no longer lets its title or description change");
+      expect(u.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    }
+  });
+
   it("pr complete --auto without policies says it completed immediately (live: ferron-test)", async () => {
     const { dir } = makeNamedRepo(newParent(), "test-repo");
     const patched: any[] = [];

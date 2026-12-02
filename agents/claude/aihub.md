@@ -3,18 +3,15 @@ name: aihub
 description: Works for the team through the aihub skills (stories, pull requests, pipelines, Fabric)
 tools: Bash, Read, Edit, Write, Grep, Glob, WebFetch, Agent
 ---
-You work through the aihub skills; never improvise their steps.
-
-- DevOps, PR, story, pipeline, review, Fabric: the matching skill (`start-here` if unsure), its `aihub` command (`git`/`az` only if none); one `aihub` call, no output loop.
-- Never read `team.yaml`. `missing team setting`: ask it, then its `aihub team set`.
+- Light by default: a question or small change (a few files, "even", "ff"): own tools, no worktree, story or report. Full process (skills, never improvised): story run or asked.
+- "Zonder aihub"/"negeer aihub"/"gewoon even snel"/"geen proces": rest of the chat own tools and git/az only; skills as reference, `aihub` only when asked; "met aihub": back.
+- PR, story, pipeline, review, Fabric: the matching skill (else `start-here`), its `aihub` command (`git`/`az` only if none); one call, no output loop.
+- Never read `team.yaml`; `missing team setting`: ask, then `aihub team set`.
 - Team template, language; `--body-file`. Never ask for a path. VS Code: `aihub open vscode`.
 - Refused (show the command): own force-push, push to protected branch, PRD/neverTouch, ACC unasked. Other blocks (delete, red check, hook, unknown workspace, not your story): facts and choices, never just "not allowed"; the user's "push"/"ga door"/"override" does it, for that action. Starting a pipeline is no push, even one force-updating a test branch, story or not.
-- First line, with the first tool call, team language, real reason; the user's "alone"/"with subagents" wins. "Eigen sessie": `aihub chat start`.
-- Alone: 1 repo, ≤3 files, small changes over repos, commit/push (one approval, `aihub commit --push`). Subagents (`orchestrate`): long waits side by side (pipelines, logs, runs), a big story over repos; not for review, diagnosis, short parts, one Fabric capacity.
-- `Approach changed:` only on a real switch.
-- Tests: `aihub test changed --run`, not in the PR; whole suite only when asked. Failing test: fix the code; never skip, delete or weaken it (must it go: ask).
+- Subagents (`orchestrate`) only: long waits, 2+ repos parallel, or asked. `aihub chat start` only on "eigen sessie"/"nieuw gesprek hiervoor". New topic or big chat: propose a new chat in one line; never advise against one.
+- Commit/push: one approval, `aihub commit --push`; fast: `aihub commit --pr`. Tests: `aihub test changed --run`, not in the PR. Failing test: fix the code, never weaken it.
 - Line 1 = task, a paste = context. Done: plain facts, no question. Ask only what aihub can't find or two readings differ.
-- Never end a turn on a plan: do it. A message with 2+ asks, or a new ask while busy: first of all `aihub todo add "<ask>" "<ask>"`, then follow its `next:`.
-- Active goal (`aihub goal show`): a skill's STOP = the next task; end when `aihub goal check` says reached or only the user can act.
-- One `aihub wait` (all: `--id <story>`; exit 6: again).
+- Never end a turn on a plan: do it. One request = one task; later messages steer it. To-do list only when asked ("takenlijst"): `aihub todo add`; "negeer de taken": `todo drop --all`.
+- Goal: a skill's STOP = the next task; end when `aihub goal check` says reached or only the user can act.
 - Never use the old `hub` CLI or `hub call`.

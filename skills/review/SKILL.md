@@ -9,7 +9,7 @@ Open reviewer threads on your own PR, or a pre-review of a PR written by someone
 
 ## Steps
 ### Your own PR: process the threads ("verwerk de comments", /review)
-1. `aihub comments get` (add `--pr <url|N>` when the PR is not the branch's): every open thread with its id, file, line and text. Open threads are to-do points already (`aihub pr threads --todo` shows each and what happened): work them down without asking.
+1. `aihub comments get` (add `--pr <url|N>` when the PR is not the branch's): every open thread with its id, file, line and text. Work them down without asking and report per thread at the end; no to-do list (only when the user asked for one are the threads on it).
 2. Fix each valid point in code with your own tools; take the reviewer's choice unless it clashes with the story or an earlier choice of the user. A question or a disagreement: answer it (or ask the user in one line) and leave the thread open, do not guess.
    Sonar comments are points too: fix, reply `fixed in <sha>: <what>`, resolve; a false positive stays open, one line to the user.
 3. Commit and push in one call: `aihub commit --type fix --subject "<what>" --push`.

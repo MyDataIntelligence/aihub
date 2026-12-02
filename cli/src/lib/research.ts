@@ -5,6 +5,8 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { readUtf8 } from "./team.js";
 import { wikiUpdate } from "./wiki.js";
+import { configHome } from "./configHome.js";
+import { placeOf } from "./repoHere.js";
 
 /** The headings every feasibility report has, in order. */
 export const REPORT_HEADINGS = ["Verdict", "Hoe", "Bewijs", "Waar hoort het: Fabric, DevOps/CI-CD of beide?", "Bronnen", "Grenzen en risico's", "Inschatting inspanning", "Open vragen"];
@@ -65,9 +67,9 @@ export async function researchSave(ctx: Ctx, o: { file: string; wiki?: string; j
   if (!text.trim()) throw new AihubError("the report file is empty");
   const missing = missingHeadings(text);
   if (missing.length) throw new AihubError(`the report lacks the heading(s): ${missing.map((h) => `"## ${h}"`).join(", ")}. Start from aihub research template, fill every section, then save again.`);
-  const { root } = repoClient(ctx);
   const date = new Date((ctx.now ?? Date.now)()).toISOString().slice(0, 10);
-  const dir = ensureDir(aihubDir(root, "research"));
+  // outside a repository (a chat in the home folder): in the aihub config folder, never in the home folder itself
+  const dir = ensureDir(placeOf(ctx.cwd).kind === "none" ? join(configHome(ctx.env), "research") : aihubDir(repoClient(ctx).root, "research"));
   const target = join(dir, `${date}-${slug(titleOf(text, o.file))}.md`);
   copyFileSync(o.file, target);
   const out: Record<string, unknown> = { saved: target };
