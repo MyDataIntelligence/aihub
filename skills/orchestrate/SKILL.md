@@ -2,10 +2,10 @@
 name: orchestrate
 description: "Splits one request over subagents and keeps the job board. Use when one request has two or more parts that can go on at the same time: several repositories of a story, tests next to the PR text, a red pipeline while other work goes on. Hands them to subagents and keeps the board in the chat."
 ---
-# Orchestrate: subagents and the board
+# Orchestrate
 
 ## When
-The agent chose subagents (its rule, or the user asked). "With subagents" counts for that request only; small fix: one `aihub-repo`, local tests, no story or pipeline id. Phases, contract, scaling: [reference](references/phases.md).
+The agent chose subagents (its rule or the user). "With subagents" counts for that request only; small fix: one `aihub-repo`, local tests, no story or pipeline id. Phases, contract, scaling, `aihub chat start`: [reference](references/phases.md).
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
@@ -27,7 +27,7 @@ The agent chose subagents (its rule, or the user asked). "With subagents" counts
 7. A subagent done: its outcome and the card, unasked, then `aihub todo done <n>`. All done or waiting for the user: end with the card.
 
 ## To the user
-Only facts: a commit, PR number, test result, run id, or the card. "status?", "hoe ver": look first (`aihub jobs card`, `aihub session status --folder .`), then per subagent its last action, note and since when; never "no report yet" unlooked. Nothing unasked: no extra check subagent, no whole suite after a commit or push (only when asked or team.yaml `tests.wholeSuite`).
+Only facts: commit, PR number, test result, run id, or the card. "status?", "hoe ver": look first (`aihub jobs card`, `aihub session status --folder .`), then per subagent its last action, note and since when; never "no report yet" unlooked. Nothing unasked: no extra check subagent, no whole suite after a commit or push (only when asked or team.yaml `tests.wholeSuite`).
 
 ## What the CLI fills
 Job ids, the key check, the brakes: a job stays queued with the reason.

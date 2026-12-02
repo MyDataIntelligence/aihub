@@ -21,7 +21,7 @@ Hard (enforced by `npm run lint:skills` in `cli/`, `cli/src/tools/lintSkills.ts`
 - At most 15 skills; all descriptions together at most 2400 tokens (they are in every session and every subagent).
 - References are linked from `SKILL.md` only (one level deep, no link from one reference to another); a reference over 100 lines
   starts with a `## Contents` list.
-- Agent texts (`agents/*/`): the same body in every format, at most 25 lines; 470 tokens for the main agent `aihub`, 400 for a
+- Agent texts (`agents/*/`): the same body in every format, at most 25 lines; 480 tokens for the main agent `aihub`, 400 for a
   subagent.
 - Slash commands (`commands/*/`) are generated from `COMMANDS` in `lintSkills.ts` and name a skill that exists, or run the CLI.
 - A skill that leaves the pack: its name goes into `RETIRED_SKILLS` (`cli/src/lib/retiredSkills.ts`; `aihub skills install`

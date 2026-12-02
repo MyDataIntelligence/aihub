@@ -110,6 +110,7 @@ export const commands: Record<string, CommandFn> = {
   resume: lazy(() => import("./commands/resume.js")),
   budget: lazy(() => import("./commands/budget.js")),
   jobs: lazy(() => import("./commands/jobs.js")),
+  chat: lazy(() => import("./commands/chat.js")),
   todo: lazy(() => import("./commands/todo.js")),
 };
 

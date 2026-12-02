@@ -88,7 +88,7 @@ export const openLinkFile = (env: NodeJS.ProcessEnv, folder: string) => join(ses
  * Every way aihub opens a VS Code window (`open vscode`, `worktree open`, a story's set) links it to the chat that runs the command
  * (the plugin notes it at every aihub call), else to the chat of `statusFolder` (its agent status). Returns the session, if any.
  */
-export function linkChatToWindow(ctx: Ctx, folders: string[], statusFolder?: string): string | undefined {
+export function linkChatToWindow(ctx: Ctx, folders: string[], statusFolder?: string, chat?: string): string | undefined {
   const now = (ctx.now ?? Date.now)();
   const read = <T>(f: string): T | undefined => {
     try {
@@ -98,7 +98,8 @@ export function linkChatToWindow(ctx: Ctx, folders: string[], statusFolder?: str
     }
   };
   const call = read<{ sessionID?: string; at?: string }>(join(sessionsDir(ctx.env), "last-aihub-call.json"));
-  let session = call?.sessionID && now - Date.parse(call.at ?? "") < LAST_CALL_FRESH_MS ? call.sessionID : undefined;
+  // `chat`: the window is for that chat (a chat of its own, `aihub chat`), not for the one that runs the command
+  let session = chat ?? (call?.sessionID && now - Date.parse(call.at ?? "") < LAST_CALL_FRESH_MS ? call.sessionID : undefined);
   if (!session && statusFolder) session = read<{ session?: string }>(join(sessionsDir(ctx.env), `${folderKey(statusFolder)}.agent.json`))?.session || undefined;
   if (!session) return undefined;
   for (const f of new Set(folders.filter(Boolean).map((x) => resolve(x)))) {

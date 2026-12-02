@@ -294,8 +294,8 @@ export function lintSkills(skillsDir: string, opts: LintOptions = {}): string[] 
 
 export const AGENT_MAX_LINES = 25;
 export const AGENT_MAX_TOKENS = 400;
-/** The main `aihub` agent also carries the decision rule (alone or subagents) and the test and commit rules the user asked for: a little more room. */
-export const MAIN_AGENT_MAX_TOKENS = 470;
+/** The main `aihub` agent also carries the decision rule (alone, subagents or a chat of its own) and the test and commit rules the user asked for: a little more room. */
+export const MAIN_AGENT_MAX_TOKENS = 480;
 
 /** One folder per client format under agents/: the front matter differs, the body is one text. */
 const AGENT_SETS: Array<{ kind: "opencode" | "opencode2" | "copilot" | "codex" | "claude"; ext: string }> = [
