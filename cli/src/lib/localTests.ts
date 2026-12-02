@@ -75,6 +75,11 @@ export function localRuns(root: string, branch: string): LocalRun[] {
   return read(root).branches[branch] ?? [];
 }
 
+/** Every kept run of this repository, of all branches: how long a run here takes. */
+export function allLocalRuns(root: string): LocalRun[] {
+  return Object.values(read(root).branches).flat();
+}
+
 const seconds = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
 
 /** "3 passed, 1 failed" or the exit code when the runner printed no counts. */

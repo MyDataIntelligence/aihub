@@ -18,7 +18,8 @@ type Thing =
   | { kind: "run"; target: RunTarget; place?: { org?: string; project?: string } }
   | { kind: "pr"; pr: number; repo?: string }
   | { kind: "branch"; branch: string }
-  | { kind: "job"; board: Board; id: string; task: string };
+  | { kind: "job"; board: Board; id: string; task: string }
+  | { kind: "tests"; root: string };
 
 /** What one thing came to. "timeout" and "stopped" are not an outcome: the agent waits again, or another thing answered first. */
 interface Result {
@@ -29,7 +30,7 @@ interface Result {
 }
 
 const USAGE =
-  "usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name> (each may repeat) [--first | --all] [--until done|comment|vote] [--max 100s]";
+  "usage: aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name> | --tests (each may repeat) [--first | --all] [--until done|comment|vote] [--max 100s]";
 
 /**
  * aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr N | --branch B | --id <story> (each may repeat)
@@ -49,6 +50,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     branch: { type: "string", multiple: true },
     id: { type: "string" },
     board: { type: "string" },
+    tests: { type: "boolean" },
     first: { type: "boolean" },
     all: { type: "boolean" },
     until: { type: "string" },
@@ -58,7 +60,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }).values;
   const list = (x: unknown) => (Array.isArray(x) ? (x as string[]) : typeof x === "string" ? [x] : []);
   const runs = list(v.run), robots = list(v.robot), fabric = list(v["fabric-job"]), prs = list(v.pr), branches = list(v.branch);
-  if (!runs.length && !robots.length && !fabric.length && !prs.length && !branches.length && !v.id && !v.board) throw new AihubError(USAGE);
+  if (!runs.length && !robots.length && !fabric.length && !prs.length && !branches.length && !v.id && !v.board && !v.tests) throw new AihubError(USAGE);
   if (v.first && v.all) throw new AihubError("--first or --all, not both");
   if (v.until && !prs.length && !branches.length && !v.id) throw new AihubError("--until is for --pr and --branch; a run waits until it ends");
   const until = (v.until ?? "done") as "done" | "comment" | "vote";
@@ -82,6 +84,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ...branches.map((b): Thing => ({ kind: "branch", branch: b })),
   ];
   if (v.id) things.push(...(await storyThings(ctx, v.id)));
+  // the background test run of this folder (aihub test changed --run): a file on this PC, no process, no network
+  if (v.tests) {
+    const { gitFolders } = await import("../lib/aihubDir.js");
+    things.push({ kind: "tests", root: gitFolders(ctx.cwd)?.root ?? (await import("../lib/git.js")).repoRoot(ctx.cwd) });
+  }
   // a named board (a task without a story): the open jobs on it; a file on this PC, no repository needed
   if (v.board) {
     const { boardFor, readJobs } = await import("../lib/jobs.js");
@@ -96,7 +103,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     seen.add(k);
     return true;
   });
-  const label = v.id ? `story ${v.id}` : `board ${v.board}`;
+  const label = v.id ? `story ${v.id}` : v.board ? `board ${v.board}` : "tests";
   if (!todo.length) return void ctx.out(v.json ? JSON.stringify({ done: true, what: label, failed: false, outcome: "nothing open" }) : `${label}: no open pull request or job to wait for`);
 
   // a board in the wait: its status card follows every answer, so the user sees the whole board without asking
@@ -184,6 +191,7 @@ function keyOf(t: Thing): string {
   if (t.kind === "pr") return `pr:${t.pr}`;
   if (t.kind === "branch") return `branch:${t.branch}`;
   if (t.kind === "job") return `job:${t.id}`;
+  if (t.kind === "tests") return `tests:${t.root}`;
   return `run:${JSON.stringify(t.target)}`;
 }
 
@@ -210,6 +218,21 @@ async function storyThings(ctx: Ctx, ref: string): Promise<Thing[]> {
 /** Follows one thing until its outcome, --max, or (with several things and --first) another answer. */
 async function waitOne(ctx: Ctx, t: Thing, o: { maxMs: number; intervalMs: number; until: "done" | "comment" | "vote"; stop?: () => boolean }): Promise<Result> {
   const watch = await import("../lib/watch.js");
+  // the background test run: its state file, read every few seconds (no process, no network)
+  if (t.kind === "tests") {
+    const { backgroundStatus } = await import("../lib/testBackground.js");
+    const now = ctx.now ?? Date.now;
+    const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const start = now();
+    for (;;) {
+      const st = backgroundStatus(t.root, now());
+      if (!st) return { what: "tests", reason: "done", message: "no background test run in this folder: nothing to wait for", failed: false };
+      if (st.state !== "running") return { what: "tests", reason: st.state === "passed" ? "done" : "failed", message: st.text, failed: st.state !== "passed" };
+      if (now() - start >= o.maxMs) return { what: "the background tests", reason: "timeout", message: "tests", failed: false };
+      await sleep(Math.min(3_000, o.maxMs));
+      if (o.stop?.()) return { what: "tests", reason: "stopped", message: "tests", failed: false };
+    }
+  }
   // a job on a board first: a file on this PC, no repository needed
   if (t.kind === "job") {
     const { isStale, readJob } = await import("../lib/jobs.js");
