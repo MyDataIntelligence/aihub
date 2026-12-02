@@ -24,15 +24,15 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 ## Steps
 The to-do list of the story: every step is a point, there I see where you are. Work it down in order, without asking: `aihub todo done <n> --note "<result>"` closes a point and names the next (outside the story branch add `--id {{story.id}}`). I ask something on the way: `aihub todo add "<my words>"` (must it be now: `--first`), one line to me, and go on. A step that asks nothing here is closed with the reason.
 - [ ] Read the story and its criteria | every criterion is testable, with How tested and Proof
-- [ ] Plan: the work steps as points | `aihub todo add "<step>" --check "<check>" --first`: per criterion a step with its check
 - [ ] Branch and worktree | `aihub story start --id {{story.id}}`: branch linked to the story
+- [ ] Plan: this list is the plan; add a work step that is missing | `aihub todo add "<step>" --check "<check>" --first`
 - [ ] Build | `aihub guidelines check` without a violation
-- [ ] Targeted tests | `aihub test changed --run` green
-- [ ] Functional test per criterion | `aihub criteria status --id {{story.id}}`: every criterion has an outcome
+- [ ] Run the existing targeted tests | `aihub test changed --run` green; no new unit tests
+{{criteria.steps}}
 - [ ] Commit and push | `aihub commit --type <type> --subject "<what>" --push`
 - [ ] Pull request with the team template filled in | `aihub pr create`: the link
 - [ ] Pipeline of the PR | `aihub wait --pr <n>` green
-- [ ] Review threads | `aihub comments get`: every thread answered or the code changed, and resolved
+- [ ] Review threads | `aihub comments get`: every thread answered and resolved
 - [ ] Final report | what was done and what is proven
 
 ## Definition of done

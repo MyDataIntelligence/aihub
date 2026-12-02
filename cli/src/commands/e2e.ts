@@ -11,7 +11,8 @@ import { BrowseError, errorJson } from "../lib/browse/core.js";
 
 export const PROMPT_USAGE = `usage: aihub prompt render <action> --id N [--json] | list [--json] | save <action> --id N --text-file f | reset <action> --id N
   actions: story-start, story-run, story-criteria, story-refine, story-test-fabric, story-tests, story-pr, story-pr-review, story-fix-pipeline, story-explain, bug-reproduce, bug-run
-  the team prompt (.agents/skills/_shared/prompts/<action>.md) wins over the default; placeholders come from the story, its set and team.yaml`;
+  the team prompt (.agents/skills/_shared/prompts/<action>.md) wins over the default; placeholders come from the story, its set and team.yaml
+  render without --json: the steps of the prompt (its "- [ ] <step> | <check>" lines) go onto the story's to-do list, once, and the list is printed in their place`;
 
 export const CRITERIA_USAGE = `usage: aihub criteria show|status --id N [--json] | record --id N --criterion K --result pass|fail|notrun [--evidence <link>] [--reason <text>]
        aihub criteria proposal-file --id N | proposal --id N [--json] | apply --id N --rev R --take 1,2,3

@@ -24,15 +24,15 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 ## Stappen
 De to-do-lijst van de story: elke stap is een punt, daar zie ik waar je bent. Werk hem af in volgorde, zonder te vragen: `aihub todo done <n> --note "<resultaat>"` sluit een punt en noemt het volgende (buiten de story-branch `--id {{story.id}}` erbij). Vraag ik onderweg iets: `aihub todo add "<mijn woorden>"` (moet het nu: `--first`), één regel aan mij, en door. Een stap die hier niets vraagt sluit je met de reden.
 - [ ] Story en criteria lezen | elk criterium is toetsbaar, met Hoe getest en Bewijs
-- [ ] Plan: de werkstappen als punten erbij | `aihub todo add "<stap>" --check "<toets>" --first`: per criterium een stap met zijn toets
 - [ ] Branch en worktree | `aihub story start --id {{story.id}}`: branch gekoppeld aan de story
+- [ ] Plan: deze lijst is het plan; een werkstap die ontbreekt erbij | `aihub todo add "<stap>" --check "<toets>" --first`
 - [ ] Bouwen | `aihub guidelines check` zonder overtreding
-- [ ] Gerichte tests | `aihub test changed --run` groen
-- [ ] Functionele test per criterium | `aihub criteria status --id {{story.id}}`: elk criterium heeft een uitkomst
+- [ ] Bestaande gerichte tests draaien | `aihub test changed --run` groen; geen nieuwe unit tests
+{{criteria.steps}}
 - [ ] Commit en push | `aihub commit --type <type> --subject "<wat>" --push`
 - [ ] Pull request met het teamtemplate ingevuld | `aihub pr create`: de link
 - [ ] Pipeline van de PR | `aihub wait --pr <n>` groen
-- [ ] Reviewthreads | `aihub comments get`: elke thread beantwoord of de code aangepast, en op opgelost
+- [ ] Reviewthreads | `aihub comments get`: elke thread beantwoord en op opgelost
 - [ ] Eindrapport | wat gedaan en wat bewezen is
 
 ## Definition of done

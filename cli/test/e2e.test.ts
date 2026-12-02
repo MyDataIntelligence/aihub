@@ -545,10 +545,12 @@ describe("a story run is steered by the story's to-do list", () => {
     expect(await go("todo", "list", "--id", "101")).toContain("empty");
 
     const first = await go("prompt", "render", "story-run", "--id", "101");
-    expect(first).toContain("to-do story 101: 0/11 done, 11 open");
+    expect(first).toContain("to-do story 101: 0/13 done, 13 open");
     expect(first).toContain("[ ] 1 Read the story and its criteria (check: every criterion is testable, with How tested and Proof)");
-    expect(first).toContain("[ ] 8 Pull request with the team template filled in (check: `aihub pr create`: the link)");
-    expect(first).toContain("[ ] 11 Final report");
+    // the plan: one point per criterion, checked the way the story says
+    expect(first).toContain("[ ] 8 Prove criterion 3: Testorders (is_test_order) staan er niet in. (check: Data-check: count(is_test_order = 1) = 0)");
+    expect(first).toContain("[ ] 10 Pull request with the team template filled in (check: `aihub pr create`: the link)");
+    expect(first).toContain("[ ] 13 Final report");
     expect(first).toContain("next: aihub todo start 1, then 2, 3");
     // the list stands in place of the step lines, and the short message that asked for the run is not a point of its own
     expect(first).not.toContain("- [ ]");
@@ -558,12 +560,12 @@ describe("a story run is steered by the story's to-do list", () => {
     await go("todo", "done", "1", "--note", "3 criteria, each with How tested and Proof");
     say("pak story 101 op", "zet ook de versie in de README op 1.3");
     const added = await go("todo", "next");
-    expect(added).toContain("the user also asked this in the chat; added as 12");
-    expect(added).toContain("[ ] 12 zet ook de versie in de README op 1.3");
-    expect(added).toContain("now 2, the user's words: Plan: the work steps as points");
+    expect(added).toContain("the user also asked this in the chat; added as 14");
+    expect(added).toContain("[ ] 14 zet ook de versie in de README op 1.3");
+    expect(added).toContain("now 2, the user's words: Branch and worktree");
 
     // rendered again (a new chat, a resume): nothing is added, the closed step stays closed
-    expect(await go("prompt", "render", "story-run", "--id", "101")).toContain("to-do story 101: 1/12 done, 1 in progress, 10 open");
-    expect(JSON.parse(await go("story", "progress", "--id", "101", "--json"))).toMatchObject({ running: true, step: 2, total: 12, label: "Plan: the work steps as points" });
+    expect(await go("prompt", "render", "story-run", "--id", "101")).toContain("to-do story 101: 1/14 done, 1 in progress, 12 open");
+    expect(JSON.parse(await go("story", "progress", "--id", "101", "--json"))).toMatchObject({ running: true, step: 2, total: 14, label: "Branch and worktree" });
   });
 });
