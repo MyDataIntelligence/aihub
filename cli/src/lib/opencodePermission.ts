@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { spawnSync } from "./proc.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { clientDirs } from "./clients.js";
-import { configHome } from "./configHome.js";
+import { configHome, readUserSettings } from "./configHome.js";
 import type { Result } from "./install.js";
 import { trace } from "./trace.js";
 
@@ -135,6 +135,76 @@ export function removeSkillsPermission(env: NodeJS.ProcessEnv): Result {
 // ---- never-touch workspaces: a shell net around aihub -----------------------------------------------------------------------
 
 /** The opencode bash rule for one never-touch workspace (name or id): any command that names it literally. */
+/** The agent a new opencode chat starts with after `aihub skills install`: `default_agent` in opencode's global config. */
+export const DEFAULT_AGENT = "aihub";
+/** `<config home>/settings.json`: false keeps opencode's own agent as the start of a new chat (`aihub skills install --default-agent off`). */
+export const DEFAULT_AGENT_SETTING = "aihubIsDefaultAgent";
+export const defaultAgentWanted = (env: NodeJS.ProcessEnv): boolean => readUserSettings(env)[DEFAULT_AGENT_SETTING] !== false;
+
+export interface DefaultAgentState {
+  file: string;
+  /** aihub: a new chat starts with the aihub agent; own: the user's own choice (kept); none: opencode's own agent; unreadable: a config with comments */
+  state: "aihub" | "own" | "none" | "unreadable";
+  /** the agent named in the config, when one is */
+  agent?: string;
+  /** false: switched off in settings.json */
+  wanted: boolean;
+}
+
+export function defaultAgentState(env: NodeJS.ProcessEnv): DefaultAgentState {
+  const file = configFile(env);
+  const wanted = defaultAgentWanted(env);
+  const cfg = readConfig(file);
+  if (cfg === "unreadable") {
+    // a config with comments: read the one line, never rewrite the file
+    let agent: string | undefined;
+    try {
+      agent = /^\s*"default_agent"\s*:\s*"([^"]+)"/m.exec(readFileSync(file, "utf8"))?.[1];
+    } catch {
+      /* gone */
+    }
+    return { file, state: agent === DEFAULT_AGENT ? "aihub" : agent ? "own" : "unreadable", ...(agent ? { agent } : {}), wanted };
+  }
+  const agent = typeof cfg?.default_agent === "string" && cfg.default_agent.trim() ? cfg.default_agent.trim() : undefined;
+  return { file, state: agent === DEFAULT_AGENT ? "aihub" : agent ? "own" : "none", ...(agent ? { agent } : {}), wanted };
+}
+
+/**
+ * A new opencode chat starts with the aihub agent: `default_agent: "aihub"` in the global config. Another agent the user named
+ * there stays. Switched off (settings.json aihubIsDefaultAgent false): aihub's own line goes, nothing else is touched.
+ */
+export function ensureDefaultAgent(env: NodeJS.ProcessEnv): Result {
+  const s = defaultAgentState(env);
+  const path = `${s.file} default_agent`;
+  if (!s.wanted) return s.state === "aihub" ? removeDefaultAgent(env) : { action: "unchanged", path };
+  if (s.state === "aihub") return { action: "unchanged", path };
+  if (s.state === "own") return { action: "skipped", path, reason: `your own default agent "${s.agent}" stays; for aihub set "default_agent": "${DEFAULT_AGENT}" yourself` };
+  if (s.state === "unreadable") return { action: "skipped", path, reason: `${s.file} has comments or is not plain JSON; add "default_agent": "${DEFAULT_AGENT}" yourself` };
+  if (trace.dryRun) {
+    trace.plan(`would set default_agent "${DEFAULT_AGENT}" in ${s.file}`);
+    return { action: "created", path };
+  }
+  const existed = existsSync(s.file);
+  const cfg = (readConfig(s.file) as Json | undefined) ?? { $schema: "https://opencode.ai/config.json" };
+  cfg.default_agent = DEFAULT_AGENT;
+  mkdirSync(dirname(s.file), { recursive: true });
+  writeFileSync(s.file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+  return { action: existed ? "updated" : "created", path };
+}
+
+/** Takes aihub's own `default_agent` line out (uninstall, or switched off); another agent's line is the user's and stays. */
+export function removeDefaultAgent(env: NodeJS.ProcessEnv): Result {
+  const file = configFile(env);
+  const path = `${file} default_agent`;
+  const cfg = readConfig(file);
+  if (!cfg || cfg === "unreadable") return { action: cfg === "unreadable" && defaultAgentState(env).state === "aihub" ? "skipped" : "unchanged", path, reason: cfg === "unreadable" ? `not plain JSON; remove "default_agent": "${DEFAULT_AGENT}" yourself` : undefined };
+  if (cfg.default_agent !== DEFAULT_AGENT) return { action: "unchanged", path };
+  if (trace.dryRun) return { action: "removed", path };
+  delete cfg.default_agent;
+  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+  return { action: "removed", path };
+}
+
 export const neverTouchShellPattern = (ws: string) => `*${ws}*`;
 
 /**
