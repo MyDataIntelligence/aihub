@@ -66,16 +66,29 @@ export const isNoisyLine = (line: string): boolean => NOISE.some((re) => re.test
 
 const stripComments = (s: string) => s.replace(/<!--[\s\S]*?-->/g, "");
 
+/** Marks the Changes list aihub wrote from the commits (pr create without one): aihub's own text, not the author's. */
+export const FROM_COMMITS_MARK = "<!-- aihub: from the commits -->";
+const OWN = "\u0000aihub-own\u0000";
+
 /** The offending lines of a text written by the author (the CLI's own sections, such as the commit list, are not checked). */
 export function noisyLines(text: string): string[] {
   const parts = parseSections(text);
   const bodies = [parts.preamble, ...parts.sections.filter((s) => !codeKindOf(s.heading)).map((s) => s.body)];
   const out: string[] = [];
-  for (const b of bodies)
-    for (const raw of stripComments(b).split("\n")) {
+  for (const b of bodies) {
+    // the list lines right below the mark are aihub's own; a line the author wrote after them is checked
+    let own = false;
+    for (const raw of stripComments(b.split(FROM_COMMITS_MARK).join(OWN)).split("\n")) {
       const l = raw.trim();
+      if (l.startsWith(OWN)) {
+        own = true;
+        continue;
+      }
+      if (own && l.startsWith("- ")) continue;
+      own = false;
       if (l && isNoisyLine(l)) out.push(l);
     }
+  }
   return out;
 }
 

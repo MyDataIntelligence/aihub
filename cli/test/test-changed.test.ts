@@ -1,6 +1,6 @@
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { main } from "../src/router.js";
 import { commandsFor, planTests } from "../src/lib/testChanged.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
@@ -281,6 +281,43 @@ describe("aihub test changed", () => {
     const c = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(["commit", "--subject", "broken", "--push"], c.ctx)).toBe(1);
     expect(c.errs.join("\n")).toContain("not pushed: the tests of the changed files failed before the push");
+  });
+
+  it("aihub commit --push: the raw test output stays out of the answer; a failure shows only the failing tests and a short tail", async () => {
+    const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node t.js {tests}"\n');
+    sh(dir, ["config", "user.name", "Test"]);
+    sh(dir, ["config", "user.email", "test@example.invalid"]);
+    write(dir, "t.js", "console.log('RAW collected 3 items'); console.log('RAW tests/unit/test_other.py ...'); console.log('RAW 3 passed in 0.1s');\n");
+    write(dir, ".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n      - id: pytest-push\n        name: tests\n        entry: python -m pytest\n        language: system\n        stages: [pre-push]\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "chore: tools"]);
+    write(dir, ".git/hooks/pre-push", '#!/bin/sh\nexit 0\n');
+    chmodSync(join(dir, ".git", "hooks", "pre-push"), 0o755);
+    const written: string[] = [];
+    const out = vi.spyOn(process.stdout, "write").mockImplementation((s: any) => (written.push(String(s)), true));
+    const err = vi.spyOn(process.stderr, "write").mockImplementation((s: any) => (written.push(String(s)), true));
+    try {
+      write(dir, "src/orders/other.py", "def o(): return 11\n");
+      const a = ctxFor(dir, fakeFetch([]).fn);
+      expect(await main(["commit", "--subject", "other", "--push"], a.ctx)).toBe(0);
+      expect([...written, ...a.lines, ...a.errs].join("\n")).not.toContain("RAW");
+      expect(a.lines.join("\n")).toContain("before the push: 1 test file(s) of the changed files passed");
+      // failing: the failing test and the last lines, not the whole run
+      const noise = Array.from({ length: 30 }, (_, i) => `console.log('RAW line ${i}');`).join(" ");
+      write(dir, "t.js", `${noise} console.log('FAILED tests/unit/test_other.py::test_o - assert 11 == 12'); console.log('== 1 failed in 0.2s =='); process.exit(1);\n`);
+      write(dir, "src/orders/other.py", "def o(): return 12\n");
+      const b = ctxFor(dir, fakeFetch([]).fn);
+      expect(await main(["commit", "--subject", "broken", "--push"], b.ctx)).toBe(1);
+      const said = b.errs.join("\n");
+      expect(said).toContain("failing tests:\n  FAILED tests/unit/test_other.py::test_o - assert 11 == 12");
+      expect(said).toContain("== 1 failed in 0.2s ==");
+      expect(said).toContain("not pushed: the tests of the changed files failed before the push");
+      expect(said).not.toContain("RAW line 0");
+      expect(written.join("")).not.toContain("RAW");
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+    }
   });
 
   it("aihub commit --push: only the tests of the changed files run, the lint hook of the push still runs, the suite hook is skipped", async () => {
