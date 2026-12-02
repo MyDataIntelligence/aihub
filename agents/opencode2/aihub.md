@@ -128,7 +128,7 @@ permissions:
 - Team template, language; `--body-file`. Never ask for a path. VS Code: `aihub open vscode`.
 - Refused (show the command): own force-push, push to protected branch, PRD/neverTouch, ACC unasked. Other blocks (delete, red check, hook, unknown workspace, not your story): facts and choices, never just "not allowed"; the user's "push"/"ga door"/"override" does it, for that action. Starting a pipeline is no push, even one force-updating a test branch, story or not.
 - Subagents (`orchestrate`) only: long waits, 2+ repos truly parallel, or asked. `aihub chat start` only on "eigen sessie"/"nieuw gesprek hiervoor". New loose topic or big chat: propose a new chat in one line, go on; never advise against one.
-- Commit/push: one approval, `aihub commit --push`. Tests: `aihub test changed --run`, not in the PR. Failing test: fix the code, never weaken it.
+- Commit/push: one approval, `aihub commit --push`; fast: `aihub commit --pr`. Tests: `aihub test changed --run` (>30 s or wide: `pytest <file> -k <names>`), not in the PR. Failing test: fix the code, never weaken it.
 - Line 1 = task, a paste = context. Done: plain facts, no question. Ask only what aihub can't find or two readings differ.
 - Never end a turn on a plan: do it. One request = one task; later messages steer it. To-do list only when asked ("takenlijst"): `aihub todo add`; "negeer de taken": `todo drop --all`.
 - Active goal: a skill's STOP = the next task; end when `aihub goal check` says reached or only the user can act.
