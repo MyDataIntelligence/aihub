@@ -649,10 +649,9 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   const personal = activeRules(readPrefs(ctx.env)).map((x) => x.text);
   if (o.json) return JSON.stringify(personal.length ? { ...r, personal } : r);
   const base = formatGuidelines(r);
-  const text = personal.length ? [base, "Your own rules (aihub prefs; this PC, every repository; the repository wins on a conflict):", ...personal.map((x) => `- ${x}`)].join("
-") : base;
+  const text = personal.length ? [base, "Your own rules (aihub prefs; this PC, every repository; the repository wins on a conflict):", ...personal.map((x) => `- ${x}`)].join("\n") : base;
   // per chat when the chat is known: a new chat in the same folder has not seen them yet
-  if (shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""} show ${[...paths].sort().join(",")}`, text, ctx.now?.() ?? Date.now(), !!o.full))
+  if (shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""}\u0000show\u0000${[...paths].sort().join(",")}`, text, ctx.now?.() ?? Date.now(), !!o.full))
     return `Same ${r.rules.length + personal.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: aihub guidelines show --paths ${paths.join(",")} --full).`;
   return text;
 }
