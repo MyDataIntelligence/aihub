@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { opencodeServiceRuns } from "../src/lib/opencodePermission.js";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, tmp } from "./helpers.js";
@@ -215,3 +216,15 @@ async function doctorOf(env: NodeJS.ProcessEnv) {
   await main(["doctor"], ctx);
   return lines.join("\n");
 }
+
+describe("opencode's background service is never started for the model list", () => {
+  it("runs only when its state file names a living process", () => {
+    const state = tmp("aihub-oc-state-");
+    expect(opencodeServiceRuns({ XDG_STATE_HOME: state })).toBe(false);
+    mkdirSync(join(state, "opencode"));
+    writeFileSync(join(state, "opencode", "service.json"), JSON.stringify({ pid: 2147483646, url: "http://127.0.0.1:1" }));
+    expect(opencodeServiceRuns({ XDG_STATE_HOME: state })).toBe(false);
+    writeFileSync(join(state, "opencode", "service.json"), JSON.stringify({ pid: process.pid, url: "http://127.0.0.1:1" }));
+    expect(opencodeServiceRuns({ XDG_STATE_HOME: state })).toBe(true);
+  });
+});

@@ -221,6 +221,23 @@ export function catalogFromModelList(text: string): Catalog {
 let askedModelList: string | undefined;
 
 /**
+ * Does an opencode background service run for this user (or test world)? Its state file names the process; a missing file or a
+ * process that is gone means none, and then nothing may start one: `opencode api` would start `serve --service` itself.
+ */
+export function opencodeServiceRuns(env: NodeJS.ProcessEnv): boolean {
+  const base = env.XDG_STATE_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".local", "state");
+  try {
+    const pid = Number((JSON.parse(readFileSync(join(base, "opencode", "service.json"), "utf8")) as { pid?: number }).pid);
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    // EPERM: the process runs under another account, it still runs
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
  * opencode 2.4 and later keep their model list in the background service, not in models.json: asked once. A service that this
  * call itself just started answers with an empty list for a second or two (seen on 2.4.2), so an empty answer is asked again,
  * at most 3 times.
@@ -228,10 +245,12 @@ let askedModelList: string | undefined;
 function serviceModelList(env: NodeJS.ProcessEnv): string {
   if (env.AIHUB_OPENCODE_MODEL_LIST !== undefined) return env.AIHUB_OPENCODE_MODEL_LIST; // tests, overrides ("" = none)
   if (env.AIHUB_OPENCODE_VERSION !== undefined) return ""; // a given version (tests): opencode itself is not asked
+  // no service running, or switched off: never start one for a model list (it hung an install for two minutes)
+  if (env.AIHUB_OPENCODE_NO_SERVICE === "1" || !opencodeServiceRuns(env)) return "";
   if (askedModelList === undefined) {
     askedModelList = "";
     for (let attempt = 0; attempt < 3; attempt++) {
-      const r = spawnSync("opencode", ["api", "GET", "/api/model"], { encoding: "utf8", timeout: 20_000, shell: process.platform === "win32", env });
+      const r = spawnSync("opencode", ["api", "GET", "/api/model"], { encoding: "utf8", timeout: 5_000, shell: process.platform === "win32", env });
       if (r.status !== 0) break;
       askedModelList = String(r.stdout ?? "");
       if (Object.keys(catalogFromModelList(askedModelList)).length) break;
