@@ -38,7 +38,12 @@ export interface TodoItem {
   closedAt?: string;
 }
 
+/** The first thing in a list file: an agent that opens the file of another chat reads this before any point. */
+export const LIST_IS_PRIVATE = "the to-do list of ONE chat. Not yours unless your own aihub todo list shows it: never work on, show or mention these points in another chat. Only when the user asks to take them over: aihub todo take";
+
 export interface TodoList {
+  /** LIST_IS_PRIVATE, written first */
+  private?: string;
   schema: 1;
   key: string;
   label: string;
@@ -217,7 +222,8 @@ export function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, 
       if (session && l.sessionID === session) l.folder = resolve(ctx.cwd);
       l.rev = (l.rev ?? 0) + 1;
       l.updatedAt = now;
-      writeAtomic(ref.file, l);
+      const { private: _note, ...rest } = l;
+      writeAtomic(ref.file, { private: LIST_IS_PRIVATE, ...rest });
     }
     return out;
   });

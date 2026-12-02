@@ -23,6 +23,8 @@ permission:
     "*git push * *:release/*": deny
     "*--allow-env prd*": deny
     "*--allow-env=prd*": deny
+    "*aihub/todo/chat-*": deny
+    "*aihub\\todo\\chat-*": deny
     "*rm -rf /*": ask
     "*rm -rf ~*": ask
     "*az * delete*": ask

@@ -58,6 +58,12 @@ permissions:
     resource: "*--allow-env=prd*"
     effect: deny
   - action: shell
+    resource: "*aihub/todo/chat-*"
+    effect: deny
+  - action: shell
+    resource: "*aihub\\todo\\chat-*"
+    effect: deny
+  - action: shell
     resource: "*rm -rf /*"
     effect: ask
   - action: shell
@@ -93,6 +99,12 @@ permissions:
   - action: read
     resource: "*"
     effect: allow
+  - action: read
+    resource: "*aihub/todo/chat-*"
+    effect: deny
+  - action: read
+    resource: "*aihub\\todo\\chat-*"
+    effect: deny
   - action: edit
     resource: "*"
     effect: allow
