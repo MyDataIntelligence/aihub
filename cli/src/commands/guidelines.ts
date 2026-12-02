@@ -4,7 +4,7 @@ import { AihubError } from "../lib/errors.js";
 import { guidelinesCheck, guidelinesLint, guidelinesShow } from "../lib/guidelines.js";
 import { reportInit, runGuidelinesInit } from "../lib/init.js";
 
-export const USAGE = "usage: aihub guidelines show --paths <file>[,<file>...] [--json] | guidelines check [--base <branch>] [--full] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr]";
+export const USAGE = "usage: aihub guidelines show --paths <file>[,<file>...] [--full] [--json] | guidelines check [--base <branch>] [--full] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr]";
 
 /** Exit code 1 after the findings were printed: the check found violations on the changed lines. */
 class Violations extends AihubError {
@@ -21,7 +21,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const p = parse(rest, { paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, full: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, repo: { type: "string" } }, true);
   if (sub === "show") {
     const paths = [...(p.values.paths ?? []), ...p.positionals].flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean);
-    return void ctx.out(guidelinesShow(ctx, { paths, json: p.values.json }));
+    return void ctx.out(guidelinesShow(ctx, { paths, json: p.values.json, full: !!p.values.full }));
   }
   if (sub === "check") {
     const r = await guidelinesCheck(ctx, { base: p.values.base, json: p.values.json, full: !!p.values.full });

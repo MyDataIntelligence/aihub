@@ -10,7 +10,8 @@ and prints the list: work it down (`aihub todo done <n> --note "<result>"` names
 way is one more point (`aihub todo add "<the user's words>"`), never a restart. The steps, with their commands:
 1. Start: `aihub story start --id 123` (add `--repos` when the story names several repositories). Several repos, each 3+ min of
    work: skill `orchestrate`.
-2. Code (skill `code`: `guidelines show` before, `guidelines check` after): code and tests; run only the changed tests
+2. Code (skill `code`): `aihub todo start <n> --paths <files>` gives their rules once; write by them; `aihub commit` checks
+   them (no `guidelines check` after each step); code and tests; run only the changed tests
    (`aihub test changed --run`), never the whole suite; commit with `aihub commit --type <type> --subject "<what>" --push`,
    never plain git.
 3. Per criterion a test and its outcome: `aihub criteria record --id 123 --criterion 2 --result pass --evidence <link>`.

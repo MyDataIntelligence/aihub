@@ -190,7 +190,7 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 | Branch named per `branches.feature`, own git tools | code |
 | `aihub guidelines show --paths` first; code and test with own tools; minimal change; `aihub test changed --run`, never the whole suite | code |
 | dbt project: `dbt`; YAML under `preflight.watch`: `aihub preflight` first (`test`) | code |
-| `aihub guidelines check` until exit 0; one logical change per commit; `aihub commit` with `commits.format`, else plain git and the commit template (else `<type>: <summary> (#<id>)`) | code |
+| `aihub commit` checks the guidelines on its own lines (no `guidelines check` after each step); one logical change per commit; `aihub commit` with `commits.format`, else plain git and the commit template (else `<type>: <summary> (#<id>)`) | code |
 | Push; hooks report and slowness; a hook stops it: fix, again; `--no-verify` only on the user's word; `--all-repos` in a set; then `pr` | code |
 | The CLI fills story text, links, branch pattern; never ask for the story or the format | code |
 | Unknown id: `aihub doctor`; unclear requirement: decide and note it in the PR | code |
@@ -201,7 +201,7 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 |---|---|
 | Triggers: "follow the code rules", "volg de richtlijnen", "check the guidelines", "controleer de codestijl"; before and after a change | desc:code |
 | `aihub guidelines show --paths ...` before the first edit: rules with source (AGENTS.md nearest first, CLAUDE.md, copilot instructions, `.instructions.md`, team `guidelines:`); do not open them yourself | code |
-| `aihub guidelines check` after: changed lines incl. uncommitted, linters, rules; exit 1: do each finding, again; never reword or hide code to silence a linter; a rule over the task: say so; exit 0: check the lines against the rules yourself | code |
+| `aihub commit` after (the safety net; `guidelines check` for the whole branch): its lines, linters, rules with a check; stopped: fix, again; never reword or hide code to silence a linter; a rule over the task: say so; exit 0: check the lines against the rules yourself | code |
 | Rules contradict: nearest AGENTS.md wins | code |
 | Example (CSV export) | code/guidelines |
 | What the CLI fills; `base ... not found`: `git fetch` or `--base`; a linter `skipped`: go on and say so; an unfixable violation: name it under the open points in one sentence | code/guidelines |
@@ -220,7 +220,7 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 | Rule | Place |
 |---|---|
 | Triggers: "maak een PR", "create a PR", "open a pull request", "/pr"; one command | desc:pr, /pr |
-| First in parallel: `guidelines check`, `pr impact`, `dbt impact` (dbt changed); fix what guidelines lists | pr |
+| First in parallel: `pr impact`, `dbt impact` (dbt changed); `guidelines check` only for commits not made with `aihub commit` | pr |
 | `aihub pr create --summary-text "<1-2 sentences>"`; `--all-repos`; `--title`, `--draft`, `--target`, `--work-item`, `--body-file` only when given; show the link | pr (top) |
 | Criteria table; not all proven: exit 5, nothing written; ask: test first, `--draft` or `--anyway` | pr |
 | Short, for the reviewer, only team headings; no unit-test counts, environment problems or coordination | pr |
