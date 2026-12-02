@@ -29,4 +29,4 @@ Project folder, profile target, `--project-dir`, `.env`, the selector words for 
 ## If it fails
 `capacity is full` (HTTP 430): `aihub fabric spark sessions --workspace <ws>`, stop an idle one, run again. No dbt found: install dbt in the project `.venv`. Errors and selectors: [dbt reference](references/dbt.md).
 
-Rules: never print profile secrets; never run against ACC or PRD; a model change without its tests run is "nog niet uitgevoerd" in the PR.
+Rules: never print profile secrets; never run against ACC or PRD; a model change without its tests run is "nog niet uitgevoerd" in the PR. `aihub dbt check` says dbt or `profiles.yml` is missing: that fact in the PR, no retry or extra subagent.

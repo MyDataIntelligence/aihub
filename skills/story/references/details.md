@@ -23,7 +23,8 @@
 - Do not read `team.yaml` or the templates yourself: the CLI applies them. The CLI fills the branch name from `team.yaml`
   (`branches.feature`), the base branch, the push, the link between story and branch, and the story state. Without
   `workItems.states` the state comes from the process (first "in progress" state). A wrong state name fails before anything is
-  created. A branch that already exists is reused.
+  created. A branch that already exists is reused. Its base differs from the target (commits ahead of it): one question (a new
+  branch from the target / keep it), and nothing else until the answer; never a second worktree beside it.
 - Report the error text in one line. Not signed in: `aihub doctor`. A dirty checkout is not switched: say so. Never invent ids.
   One command, 0 questions; done is done, no closing question.
 
