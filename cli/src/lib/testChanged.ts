@@ -270,13 +270,28 @@ export function pushTestsAlreadyGreen(root: string, branch: string): { ids: stri
  * push skips just those test hooks (SKIP); lint, secrets and format hooks still run. The whole suite runs in CI.
  * undefined: no such hook, the push goes as it is. Throws (AihubError "tests failed ...") when the tests of the changed files fail.
  */
-export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: (cmd: string, cwd: string) => number | { code: number; output: string } = defaultRunner): { ids: string[]; line: string } | undefined {
+export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = quietRunner): { ids: string[]; line: string } | undefined {
   const ids = testHooksOnPush(root);
   if (!ids.length) return undefined;
   const skipped = `push hook tests skipped (${ids.join(", ")}), the other hooks run; the whole suite runs in CI`;
   const green = pushTestsAlreadyGreen(root, branch);
   if (green) return { ids, line: `before the push: the tests of the changed files passed already on this work (${green.at.slice(11, 16)} UTC); ${skipped}` };
-  const r = JSON.parse(testChanged({ ...ctx, cwd: root }, { run: true, json: true }, runner)) as { tests: { file: string }[]; runs?: LocalRun[]; tooBroad?: boolean; skipped?: string };
+  // the runner's own output stays out of the commit answer; only a failure shows its failing tests and a short tail
+  let lastOutput = "";
+  const keep = (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => {
+    const r = runner(cmd, cwd, env);
+    lastOutput = typeof r === "number" ? "" : r.output;
+    return r;
+  };
+  let json: string;
+  try {
+    json = testChanged({ ...ctx, cwd: root }, { run: true, json: true }, keep);
+  } catch (e) {
+    const digest = /^tests failed/.test((e as Error).message) ? failedTestsDigest(lastOutput) : "";
+    if (digest) ctx.err(digest);
+    throw e;
+  }
+  const r = JSON.parse(json) as { tests: { file: string }[]; runs?: LocalRun[]; tooBroad?: boolean; skipped?: string };
   const what = r.runs?.length
     ? `${r.tests.length} test file(s) of the changed files passed (${r.runs.map((x) => outcomeOf(x, false)).join("; ")})`
     : r.skipped
@@ -448,12 +463,28 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   return o.json ? JSON.stringify({ ...result, ...(tooBroad ? { tooBroad: true } : {}), ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}), ...(off.length ? { switchedOff: off } : {}) }) : lines.join("\n");
 }
 
+const FAILED_TEST = /^(?:FAILED|ERROR)\s+\S|^\s*(?:FAIL|×|✗|✖)\s+\S/;
+const TAIL_LINES = 5;
+
+/** A failed test run in a few lines: the failing tests the runner names (pytest, vitest) and the last lines of its output. */
+export function failedTestsDigest(output: string): string {
+  const lines = output.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "").split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
+  const failed = [...new Set(lines.filter((l) => FAILED_TEST.test(l)).map((l) => l.trim()))].slice(0, 10);
+  const tail = lines.slice(-TAIL_LINES).filter((l) => !failed.includes(l.trim()));
+  return [...(failed.length ? ["failing tests:", ...failed.map((l) => `  ${l}`)] : []), ...(tail.length ? ["last lines of the test output:", ...tail.map((l) => `  ${l.trim()}`)] : [])].join("\n");
+}
+
+/** Like the default runner, without echoing the output (the commit answer holds only aihub's own summary line). */
+function quietRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv): { code: number; output: string } {
+  return defaultRunner(cmd, cwd, env, false);
+}
+
 /** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */
-function defaultRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv): { code: number; output: string } {
+function defaultRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv, echo = true): { code: number; output: string } {
   const opts = { cwd, ...(env ? { env } : {}), encoding: "utf8" as const, maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] as ["inherit", "pipe", "pipe"] };
   const direct = withoutShell(cmd, cwd); // `python -m pytest a.py` needs no shell: one process start less
   const r = direct ? spawnSync(direct.cmd, direct.args, opts) : spawnSync(cmd, { ...opts, shell: true });
-  if (r.stdout) process.stdout.write(r.stdout);
-  if (r.stderr) process.stderr.write(r.stderr);
+  if (echo && r.stdout) process.stdout.write(r.stdout);
+  if (echo && r.stderr) process.stderr.write(r.stderr);
   return { code: r.status ?? 1, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
 }
