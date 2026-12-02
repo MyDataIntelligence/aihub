@@ -234,7 +234,7 @@ interface Ask {
 }
 
 /** The user's words for wanting a list (Dutch and English): "maak een takenlijst", "zet dit op een lijst", "plan dit eerst", "to-do". */
-const ASKS_FOR_LIST = /\b(taken\s?lijst(je)?|to-?do('?s)?|lijst(je)?|list|checklist|plan|stappenplan|punten|taken)\b/i;
+const ASKS_FOR_LIST = /\b(taken\s?lijst(je)?|to-?do('?s)?|lijst(je)?|list|checklist|plan|stappenplan)\b/i;
 
 /**
  * A list starts only on the user's word. Where the chat's own messages are known (the opencode plugin keeps the last ones) and
