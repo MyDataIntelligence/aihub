@@ -306,6 +306,8 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
       ctx.err(`aihub: ${(await import("./lib/errors.js")).repeatedError(ctx.cwd, [name, args[0] && !args[0].startsWith("-") ? args[0] : ""].join(" ").trim(), msg, (ctx.now ?? Date.now)(), ctx.env.AIHUB_REPEAT_FILE)}`);
     }
     else ctx.err(`aihub: unexpected error: ${(e as Error).message}`);
+    // a failed command is a natural point too: the proposal does not wait for the next command that works
+    if (!dryRun && name !== "prefs" && !args.includes("--json")) await preferenceNotice(ctx);
     // 3: one team setting is unclear (MissingTeamSetting); the agent asks the user and runs the `aihub team set` it names
     return (e as { exitCode?: number }).exitCode ?? 1;
   } finally {

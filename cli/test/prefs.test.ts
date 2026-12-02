@@ -58,8 +58,10 @@ describe("aihub prefs: a correction said in two chats becomes the user's own rul
     expect(await aihub("guidelines", "show", "--paths", "src/export.py")).not.toMatch(/you said this|Your own rules/);
     say("ses_2", "kun je aub geen unit test toevoegen");
 
-    // the next aihub command says it once, in one line, and does not stop the work
-    const first = await aihub("guidelines", "show", "--paths", "src/export.py");
+    // the next aihub command says it once, in one line, and does not stop the work; also when that command fails
+    lines.length = 0;
+    expect(await main(["guidelines", "show"], ctx, commands)).toBe(1);
+    const first = lines.join("\n");
     expect(first).toContain('aihub: you said this in 2 chats: "kun je aub geen unit test toevoegen". Make it a standing rule? aihub prefs accept 1');
     expect(await aihub("guidelines", "show", "--paths", "src/export.py")).not.toContain("you said this");
 
