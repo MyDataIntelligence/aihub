@@ -2,6 +2,8 @@ import { parseArgs } from "node:util";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
+import { neverTouchList } from "../lib/never-touch.js";
+import { loadTeamNear } from "../lib/team.js";
 import { diffClient } from "../lib/skillsDiff.js";
 import { installClients, parseClients, removedOldSkills, uninstallClients, updateClients, type ClientReport } from "../lib/install.js";
 import { RETIRED_SKILLS } from "../lib/retiredSkills.js";
@@ -64,7 +66,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return;
   }
   if (sub === "install") {
-    report(installClients(clients, ctx.env, { ...opts, agents: !v["no-agents"] }), ctx.out);
+    report(installClients(clients, ctx.env, { ...opts, agents: !v["no-agents"], neverTouch: neverTouchList(loadTeamNear(ctx.cwd)) }), ctx.out);
     for (const line of installNotes(ctx, clients)) ctx.out(line);
   }
   else if (sub === "uninstall") report(uninstallClients(clients, ctx.env, opts), ctx.out);

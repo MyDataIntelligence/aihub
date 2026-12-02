@@ -6,6 +6,7 @@ import { AihubError } from "./errors.js";
 import { redact } from "./fabric-redact.js";
 import { anyGlob } from "./glob.js";
 import { trace } from "./trace.js";
+import { hasNeverTouch, isNeverTouchWorkspace, learnNeverTouchId, neverTouchNamesWithoutId, refuseNeverTouch, refuseNeverTouchCall, registerNeverTouch } from "./never-touch.js";
 import type { TeamConfig } from "./team.js";
 
 export const FABRIC_API = "https://api.fabric.microsoft.com/v1";
@@ -29,8 +30,10 @@ export interface FabricWorkspace {
 
 export function fabricWorkspaces(team: TeamConfig): FabricWorkspace[] {
   const f = (team as { fabric?: { workspaces?: Partial<FabricWorkspace>[] } }).fabric;
+  registerNeverTouch(team);
+  // a never-touch workspace is never chosen for a branch and never offered as a choice
   return (f?.workspaces ?? [])
-    .filter((w) => !!w?.name && ENVS.includes(String(w.environment).toLowerCase() as Env))
+    .filter((w) => !!w?.name && ENVS.includes(String(w.environment).toLowerCase() as Env) && !isNeverTouchWorkspace(w))
     .map((w) => ({ ...w, environment: String(w.environment).toLowerCase() as Env }) as FabricWorkspace);
 }
 
@@ -149,6 +152,7 @@ export function selectWorkspaces(
   }
   const out: FabricWorkspace[] = [];
   for (const n of names) {
+    refuseNeverTouch(n);
     // a workspace that team.yaml does not list is still usable: the signed-in user's access decides, the name decides ACC/PRD
     const w = chooseWorkspace(list, { workspace: n }) ?? { name: n, environment: inferEnv(n) };
     if (!out.some((o) => o.name === w.name)) out.push(w);
@@ -404,6 +408,7 @@ export class FabricClient {
   /** One HTTP call with 429 back-off (Retry-After, else exponential). `path` may be an absolute URL (OneLake). */
   async request(method: string, path: string, body?: unknown, o: { storage?: boolean; powerbi?: boolean; kusto?: boolean; accept?: string; raw?: string | Uint8Array; headers?: Record<string, string> } = {}): Promise<Res> {
     const url = /^https?:\/\//.test(path) ? path : `${FABRIC_API}${path}`;
+    if (hasNeverTouch()) await this.refuseNeverTouch(url, body, o.raw);
     let refreshed = false;
     for (let attempt = 0; ; attempt++) {
       const provider: AuthFn = o.storage && this.opts.storageAuth ? this.opts.storageAuth : o.powerbi && this.opts.powerbiAuth ? this.opts.powerbiAuth : o.kusto && this.opts.kustoAuth ? this.opts.kustoAuth : this.auth;
@@ -505,14 +510,42 @@ export class FabricClient {
     throw new AihubError(`Fabric operation ${opId} did not finish in time`);
   }
 
+  /** Never-touch workspaces left out of the last workspace list (team.yaml fabric.neverTouchWorkspaces). */
+  hiddenWorkspaces = 0;
+  private neverTouchIdsKnown = false;
+
+  /**
+   * team.yaml fabric.neverTouchWorkspaces: no call reaches such a workspace, whatever form it takes in the URL or the body. A name
+   * on the list whose id is not on it is looked up once in the workspace list (a list call, nothing inside the workspace).
+   */
+  private async refuseNeverTouch(url: string, body: unknown, raw: unknown): Promise<void> {
+    const text = typeof raw === "string" ? raw : body !== undefined ? JSON.stringify(body) : undefined;
+    refuseNeverTouchCall(url, text);
+    if (!this.neverTouchIdsKnown && neverTouchNamesWithoutId() && /[0-9a-f]{8}-[0-9a-f]{4}-/i.test(url + (text ?? ""))) {
+      this.neverTouchIdsKnown = true; // before the list: its own paging calls must not look it up again
+      await this.workspaces();
+      refuseNeverTouchCall(url, text);
+    }
+  }
+
   async workspaces(): Promise<{ id: string; displayName: string; type?: string; capacityId?: string; description?: string }[]> {
-    return this.list("/workspaces");
+    const all = await this.list<{ id: string; displayName: string; type?: string; capacityId?: string; description?: string }>("/workspaces");
+    if (!hasNeverTouch()) return all;
+    // a never-touch workspace is never listed, proposed or picked: its id is remembered so a call by id is refused too
+    for (const w of all) learnNeverTouchId(w.displayName, w.id);
+    this.neverTouchIdsKnown = true;
+    const shown = all.filter((w) => !isNeverTouchWorkspace(w));
+    this.hiddenWorkspaces = all.length - shown.length;
+    return shown;
   }
 
   async workspaceId(w: FabricWorkspace): Promise<string> {
+    refuseNeverTouch(w.name);
+    refuseNeverTouch(w.id);
     if (w.id) return w.id;
     if (isGuid(w.name)) return w.name;
     const all = await this.workspaces();
+    refuseNeverTouch(w.name); // a link or path with the id of a never-touch workspace: known once the list was read
     const hit = all.find((x) => x.displayName.toLowerCase() === w.name.toLowerCase());
     // "did you mean" never proposes an ACC or PRD workspace: an agent would take the hint
     if (!hit) throw new AihubError(`Fabric workspace '${w.name}' not found for your account${hint(w.name, notAccPrd(all.map((x) => x.displayName)))}`);

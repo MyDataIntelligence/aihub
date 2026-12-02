@@ -85,6 +85,7 @@ fabric:                            # Fabric workspaces for `aihub fabric` (optio
       environment: dev             # dev | feature | test | acc | prd (optional); acc and prd are never run by the CLI
       branches: []                 # branch patterns tested in this workspace, e.g. ["feature/*"]; several matches run in each (optional)
       servicePrincipal: <name>     # name of a service principal registered on this PC; the secret is never here (optional)
+  neverTouchWorkspaces: []         # workspace names or ids where aihub and agents never do anything: no run, write, delete or read; no flag or override reaches them, e.g. [orchestration-prd] (optional)
   branchWhenNoWorkspaceLinked: feature/integration_test  # no workspace linked to the story's branch: run and test in the workspace of this branch instead; never a reason to skip Fabric (optional)
   branchWorkspacePrefixes: []      # prefixes of per-branch workspaces "<prefix> <branch label>" for aihub fabric failures (optional)
   livyKeepWarmSeconds: 120         # a Livy session stays open this long after a statement for the next aihub call on that lakehouse, then it is closed; 0: close at once (optional)

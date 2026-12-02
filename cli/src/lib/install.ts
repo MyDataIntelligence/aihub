@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync
 import { trace } from "./trace.js";
 import { configHome } from "./configHome.js";
 import { dirname, join } from "node:path";
-import { configFile, ensureCompactionAt150K, ensureSkillsPermission, removeSkillsPermission } from "./opencodePermission.js";
+import { configFile, ensureCompactionAt150K, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeSkillsPermission } from "./opencodePermission.js";
+import { neverTouchList } from "./never-touch.js";
+import { loadTeamNear } from "./team.js";
 import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, opencodeHasCopilotLogin, type AgentSource, type Client } from "./clients.js";
 import { cliVersion, listFiles, packRoot, readPackFile, sha256, stamp } from "./pack.js";
 import { RETIRED_SKILLS, sweepRetired } from "./retiredSkills.js";
@@ -201,12 +203,40 @@ export function withModels(content: string, models: Partial<Record<ModelTier, st
   return content.replace(/^model: "\{\{aihub\.model\.(orchestrator|cheap|strong)\}\}"\r?\n/m, (_m, tier: ModelTier) => (models[tier] ? `model: ${JSON.stringify(models[tier])}\n` : ""));
 }
 
+/**
+ * team.yaml fabric.neverTouchWorkspaces in an opencode agent file: a deny for every shell command that names such a workspace,
+ * last in the agent's rules (opencode: the last matching rule wins, and the agent's own "*": allow comes after the global config).
+ */
+export function withNeverTouch(content: string, workspaces: string[]): string {
+  if (!workspaces.length) return content;
+  const nl = content.includes("\r\n") ? "\r\n" : "\n";
+  const patterns = workspaces.map((w) => JSON.stringify(neverTouchShellPattern(w)));
+  const lines = content.split(/\r?\n/);
+  const end = lines.indexOf("---", 1);
+  if (end < 0) return content;
+  // opencode 2.x: the permissions list is the last key of the front matter
+  if (lines.slice(1, end).includes("permissions:")) {
+    lines.splice(end, 0, ...patterns.flatMap((p) => ["  - action: shell", `    resource: ${p}`, "    effect: deny"]));
+    return lines.join(nl);
+  }
+  // opencode 1.x: after the last rule of permission.bash
+  const bash = lines.indexOf("  bash:");
+  if (bash < 0 || bash > end) return content;
+  let last = bash;
+  while (last + 1 < end && lines[last + 1].startsWith("    ")) last++;
+  lines.splice(last + 1, 0, ...patterns.map((p) => `    ${p}: deny`));
+  return lines.join(nl);
+}
+
+/** The never-touch workspaces of the team file of the folder aihub runs in (no file: none). */
+export const neverTouchHere = (cwd = process.cwd()): string[] => neverTouchList(loadTeamNear(cwd));
+
 /** The optional aihub agents of one client (agents/<source> in the pack). */
-export function agentEntries(source: AgentSource, version = cliVersion(), env: NodeJS.ProcessEnv = {}): Entry[] {
+export function agentEntries(source: AgentSource, version = cliVersion(), env: NodeJS.ProcessEnv = {}, neverTouch: string[] = neverTouchHere()): Entry[] {
   const src = join(packRoot(), "agents", source);
   if (!existsSync(src)) return [];
   const models = subagentModels(env);
-  return listFiles(src).map((rel) => ({ rel, content: stamp(rel, withModels(readPackFile(join(src, rel)), models), version) }));
+  return listFiles(src).map((rel) => ({ rel, content: stamp(rel, withNeverTouch(withModels(readPackFile(join(src, rel)), models), neverTouch), version) }));
 }
 
 /** The old skills (RETIRED_SKILLS) whose folder a skills install removed: from the removed files and the sweep. */
@@ -239,9 +269,20 @@ export function clientHasAgents(env: NodeJS.ProcessEnv, client: Client): boolean
   return !!a && [a.dir, a.other].some((d) => !!d && Object.keys(readManifest(d).files).length > 0);
 }
 
+/** After `aihub team set fabric.neverTouchWorkspaces`: the opencode shell net right away (global config, and the aihub agents when installed). */
+export function applyNeverTouchToOpencode(env: NodeJS.ProcessEnv, workspaces: string[]): Result[] {
+  const out: Result[] = [];
+  if (existsSync(configFile(env))) out.push(ensureNeverTouchShellDeny(env, workspaces));
+  const a = clientHasAgents(env, "opencode") ? clientDirs("opencode", env, { global: true }).agents : undefined;
+  if (a) out.push(...installEntries(a.dir, agentEntries(a.source, cliVersion(), env, workspaces), cliVersion()).filter((r) => r.action !== "unchanged"));
+  return out;
+}
+
 /** `agents: false` is --no-agents; "installed" (update) refreshes agents only for clients that already have them. */
-export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: { global: boolean; root?: string; agents?: boolean | "installed" }): ClientReport[] {
+/** `neverTouch`: team.yaml fabric.neverTouchWorkspaces of the folder the install runs in (opencode denies shell commands naming them). */
+export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: { global: boolean; root?: string; agents?: boolean | "installed"; neverTouch?: string[] }): ClientReport[] {
   const version = cliVersion();
+  const neverTouch = opts.neverTouch ?? neverTouchHere();
   const out: ClientReport[] = [];
   for (const c of clients) {
     const d = clientDirs(c, env, opts);
@@ -254,11 +295,11 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
     if (d.commands) out.push({ client: c, dir: d.commands.dir, results: installEntries(d.commands.dir, commandEntries(d.commands.source, version), version) });
     const wantAgents = opts.agents === "installed" ? clientHasAgents(env, c) : opts.agents !== false;
     if (d.agents && wantAgents) {
-      out.push({ client: c, dir: d.agents.dir, results: installEntries(d.agents.dir, agentEntries(d.agents.source, version, env), version) });
+      out.push({ client: c, dir: d.agents.dir, results: installEntries(d.agents.dir, agentEntries(d.agents.source, version, env, neverTouch), version) });
       // opencode changed from 1.x to 2.x (or back): take our unmodified files out of the folder of the other format
       if (d.agents.other && Object.keys(readManifest(d.agents.other).files).length) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
     }
-    if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [ensureSkillsPermission(env)] });
+    if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [ensureSkillsPermission(env), ...(neverTouch.length ? [ensureNeverTouchShellDeny(env, neverTouch)] : [])] });
     if (c === "opencode" && opts.global && opencodeAgentSource(env) === "opencode2") {
       const m = subagentModels(env);
       out.push({ client: c, dir: "compaction", results: [ensureCompactionAt150K(env, [m.orchestrator, m.cheap, m.strong])] });
