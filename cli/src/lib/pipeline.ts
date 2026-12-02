@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { GENERIC_ERROR } from "./errorSignature.js";
 import { parse } from "yaml";
 import { branchRef, findActivePr, getPr, shortBranch, type AdoClient } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -213,7 +214,10 @@ export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: strin
         const bad = latest.filter(isBad);
         for (const b of bad) {
           ctx.out(`${line(b)}`);
-          for (const l of await failureReport(client, b)) ctx.out(l);
+          const report = await failureReport(client, b);
+          for (const l of report) ctx.out(l);
+          const seen = errorLines(report.join("\n")).map((message) => ({ source: "pipeline" as const, message, repo: client.remote.repo || undefined, branch: b.sourceBranch ? shortBranch(b.sourceBranch) : undefined, ref: `run ${b.id}` }));
+          if (seen.length) for (const l of await (await import("./workErrors.js")).noteWorkErrors(ctx, seen)) ctx.out(l);
         }
         if (bad.length) throw new AihubError(`${bad.length} of ${latest.length} pipeline run(s) did not succeed`);
         ctx.out(`${label}: all ${latest.length} pipeline run(s) finished green`);
@@ -299,8 +303,7 @@ const PROTECTED_DEFAULT = ["main", "master", "develop", "staging", "release/*"];
 const isProtectedBranch = (patterns: string[], branch: string) =>
   patterns.some((p) => new RegExp("^" + p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$").test(branch));
 
-/** Generic lines that only say a step ended badly; the line before them names the cause. */
-export const GENERIC_ERROR = /exited with code|Process completed with exit code|exit code \d+ returned|The process '.*' failed|Error: The operation was canceled/i;
+export { GENERIC_ERROR };
 
 /** The real error lines of a log ("##[error] ..."), the generic "exited with code 1" left out, at most `max`. */
 export function errorLines(log: string, max = 3): string[] {
@@ -344,9 +347,12 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   const logs = await pipelineLogs(ctx, { run: build.id, tail: o.tail, project: o.project, org: o.org });
   // the cause in the words of the log, first: quote it, do not paraphrase it
   const errors = errorLines(logs);
-  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, errors, logs });
+  // the work error log: seen before? then its known cause and fix come right under the error
+  const failedRun = `run ${build.id}`;
+  const known = errors.length ? await (await import("./workErrors.js")).noteWorkErrors(ctx, errors.map((message) => ({ source: "pipeline" as const, message, repo: client.remote.repo || undefined, branch: branch || undefined, ref: failedRun }))) : [];
+  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, errors, ...(known.length ? { known } : {}), logs });
   const cause = errors.length ? `error (quote it as is): ${errors.join(" | ")}` : "";
-  return [head, cause, note, logs].filter(Boolean).join("\n");
+  return [head, cause, ...known, note, logs].filter(Boolean).join("\n");
 }
 
 /**
