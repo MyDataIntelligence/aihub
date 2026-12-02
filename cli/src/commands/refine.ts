@@ -90,6 +90,8 @@ async function storyFacts(ctx: Ctx, id: number): Promise<{ title?: string; state
 
 /** The context package of a story, read from Azure DevOps (or the one read less than two minutes ago). */
 async function contextOf(ctx: Ctx, id: number, refresh = false): Promise<C.RefineContext> {
+  const kept = refresh ? undefined : C.freshContext(ctx.env, id, (ctx.now ?? Date.now)());
+  if (kept) return kept;
   const core = await import("../lib/stories/core.js");
   return C.refineContext(await core.storiesForItem(ctx, core.storiesOf(ctx, { refresh }, false), id), id, { refresh });
 }

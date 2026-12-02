@@ -284,6 +284,13 @@ export function storedContext(env: NodeJS.ProcessEnv, storyId: number): RefineCo
   }
 }
 
+/** The package when it was read less than two minutes ago: used again without a request (the page opens, the agent asks right after). */
+export function freshContext(env: NodeJS.ProcessEnv, storyId: number, now: number): RefineContext | undefined {
+  const kept = storedContext(env, storyId);
+  const at = kept ? Date.parse(kept.readAt) : Number.NaN;
+  return kept && now >= at && now - at < CONTEXT_FRESH_MS ? kept : undefined;
+}
+
 function store(env: NodeJS.ProcessEnv, c: RefineContext): void {
   try {
     mkdirSync(refinementsDir(env), { recursive: true });
@@ -302,8 +309,8 @@ function store(env: NodeJS.ProcessEnv, c: RefineContext): void {
  */
 export async function refineContext(s: Stories, storyId: number, o: { refresh?: boolean } = {}): Promise<RefineContext> {
   const now = s.b.now();
-  const kept = o.refresh || s.b.refresh ? undefined : storedContext(s.b.env, storyId);
-  if (kept && now - Date.parse(kept.readAt) < CONTEXT_FRESH_MS && now >= Date.parse(kept.readAt)) return kept;
+  const kept = o.refresh || s.b.refresh ? undefined : freshContext(s.b.env, storyId, now);
+  if (kept) return kept;
 
   const problems: string[] = [];
   const omitted: Record<string, number> = {};
