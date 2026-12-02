@@ -52,7 +52,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   };
   const said = (c: TodoChange, lines: string[] = []) => answer(c.list, [...c.notes.map((n) => `note: ${n}`), ...lines], { touched: c.touched, changed: c.changed });
 
-  if (sub === "list") return answer(showTodos(ctx, ref));
+  if (sub === "list") return said(showTodos(ctx, ref));
   if (sub === "add") {
     const texts = [...p.positionals, ...(v.file ? pointsOf(v.file) : [])];
     const instead = v.instead === undefined ? undefined : numbers([v.instead], "add --instead")[0];

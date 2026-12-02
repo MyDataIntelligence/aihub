@@ -18,6 +18,11 @@
 // - <config home>/sessions/said-<session>.json: the user's own corrections and prohibitions in this chat ("geen unit tests"),
 //   verbatim. A summary (compaction) tends to soften them, so after each compaction they go back into the chat word for word,
 //   and `aihub handoff --new-chat` puts them in the handoff.
+// - <config home>/sessions/asks-<session>.json: the last messages of the user in this chat, word for word (one write per
+//   message of the user). `aihub todo add` reads them: a point gets the user's own words, and an earlier ask that is not on
+//   the list is named.
+// - <config home>/sessions/todo-<session>.json (written by `aihub todo`, only read here): the to-do list of this chat. After a
+//   summary in the middle of a turn its points that are not closed go back into the chat, word for word, with the user's words.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -62,6 +67,26 @@ const mtimeOf = (file) => {
 
 export const saidFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `said-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
 export const SAID_MAX = 12;
+
+/** The user's own messages in a chat, newest last: at most ASKS_KEEP, each cut at ASK_MAX characters. */
+export const asksFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `asks-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
+export const ASKS_KEEP = 12;
+export const ASK_MAX = 2000;
+/** A follow-up a plugin sent as a message (the to-do list, a goal, a retry) is not the user speaking. */
+/** "Hoe staat het?", "status?": a question about the work, not work. */
+export const STATUS_QUESTION = /^(hoe staat het( ermee)?|hoe ver( ben je| is het)?|status|how far( are you)?|how is it going|where are we)[\s?.!]*$/i;
+const notTheUser = (text) => /^(aihub: |The goal is not reached yet|Still not reached and no progress|The last attempt stopped on an error)/.test(text);
+
+/** The to-do list of a chat as `aihub todo` notes it (cli/src/lib/todo.ts): counts, the current point and the lines that are not closed. */
+export const todoFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `todo-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
+export function readTodo(sessionID, env = process.env) {
+  const p = sessionID ? read(todoFile(sessionID, env)) : undefined;
+  return p && typeof p.total === "number" && Array.isArray(p.lines) ? p : undefined;
+}
+
+/** The open points again after a summary: the list itself is in a file, the summary may have lost it. */
+export const todoAgain = (todo) =>
+  `aihub: the to-do list of this chat (${todo.done}/${todo.total} done; it still holds after the summary):\n${todo.lines.join("\n")}\nGo on with it (aihub todo next); a new wish of the user is added (aihub todo add), never replaces a point.`;
 
 /**
  * The user's corrections and prohibitions in one message, verbatim: short sentences with "geen", "nooit", "never", "don't",
@@ -145,6 +170,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
   const childCost = new Map();
   const ourChildren = new Set();
   const state = { current: undefined };
+  const busy = new Set(); // chats in the middle of a turn
   let lastCall; // what this tracker wrote last into last-aihub-call.json: { key, at, mtimeMs }
   const fresh = (sessionID) => {
     const old = read(fileOf(sessionID));
@@ -202,7 +228,16 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       ours.add(id);
     } else if (!ours.has(id)) return;
     if (type === "session.inbox.enqueued" && data.item && data.item.type === "user") {
-      const found = correctionsIn(data.item.payload && data.item.payload.text);
+      const text = String((data.item.payload && data.item.payload.text) || "").trim();
+      if (text && !notTheUser(text) && !STATUS_QUESTION.test(text)) {
+        const old = (read(asksFile(id, env)) || {}).asks;
+        const asks = Array.isArray(old) ? old : [];
+        const before = asks.length ? Number(asks[asks.length - 1].turn) || 0 : 0;
+        // a message while the agent works belongs to the turn of the message that started the work
+        const turn = busy.has(id) && before ? before : before + 1;
+        write(asksFile(id, env), { sessionID: id, asks: [...asks, { at: new Date(now()).toISOString(), turn, text: text.slice(0, ASK_MAX) }].slice(-ASKS_KEEP) });
+      }
+      const found = notTheUser(text) ? [] : correctionsIn(text);
       if (found.length) {
         const f = saidFile(id, env);
         const said = (read(f) || { said: [] }).said;
@@ -222,7 +257,9 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       lastCall = { key, at: t, mtimeMs: mtimeOf(file) };
       return;
     }
+    if (type === "session.execution.succeeded" || type === "session.execution.failed") busy.delete(id);
     if (type === "session.execution.started") {
+      busy.add(id);
       if (!state.current || state.current.sessionID !== id) {
         state.current = fresh(id);
         childCost.clear();
@@ -247,7 +284,10 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       s.compactions = num(s.compactions) + 1;
       save();
       const said = (read(saidFile(id, env)) || {}).said;
-      if (notify && Array.isArray(said) && said.length) notify(id, saidAgain(said), "aihub: the user's own words");
+      // in the middle of a turn only: such a line is delivered into the running turn; at rest it would wait in the inbox (opencode 2.4)
+      const todo = busy.has(id) ? readTodo(id, env) : undefined;
+      const lines = [...(Array.isArray(said) && said.length ? [saidAgain(said)] : []), ...(todo && todo.lines.length ? [todoAgain(todo)] : [])];
+      if (notify && lines.length) notify(id, lines.join("\n"), "aihub: the user's own words");
     } else if (type === "session.execution.succeeded") {
       s.turns = num(s.turns) + 1;
       const at = suggestAt(env);
