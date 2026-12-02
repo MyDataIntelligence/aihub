@@ -6,7 +6,8 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git } from "./git.js";
 import { parsePrRef } from "./pr.js";
-import { readUtf8 } from "./team.js";
+import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
+import { trace } from "./trace.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
 
 export interface Build {
@@ -368,6 +369,7 @@ export async function pipelineRerun(ctx: Ctx, o: { run?: string }): Promise<{ id
   const failed = o.run ? await client.get<Build>(`build/builds/${parseRunRef(o.run)}`) : builds.find((b) => b.status === "completed" && b.result === "failed");
   if (!failed?.definition) throw new AihubError(`no failed run on ${branch} to run again; pass --run <id>`);
   const pipeline = failed.definition.name;
+  refuseNeverTouchPipelineAt(ctx.cwd, "starts", pipeline, failed.definition.id);
   const ownOf = (list: Build[]) => list.find((b) => b.definition?.id === failed.definition!.id && b.sourceVersion === head && b.id !== failed.id && isDeepStrictEqual(b.templateParameters ?? {}, failed.templateParameters ?? {}));
   let own = ownOf(builds);
   // a CI trigger needs a few seconds after the push to create its run: look twice more before queuing a second one
@@ -389,7 +391,9 @@ export async function pipelineRerun(ctx: Ctx, o: { run?: string }): Promise<{ id
 export async function pipelineRun(ctx: Ctx, o: { name?: string; branch?: string; paramsFile?: string; json?: boolean }): Promise<string> {
   if (!o.name) throw new AihubError("aihub pipeline run needs --name <pipeline>");
   const { root, client } = repoClient(ctx);
+  refuseNeverTouchPipelineAt(ctx.cwd, "starts", o.name);
   const id = await definitionId(client, o.name);
+  refuseNeverTouchPipelineAt(ctx.cwd, "starts", id);
   const branch = o.branch ?? currentBranch(root);
   let templateParameters: Record<string, string> | undefined;
   if (o.paramsFile) {
@@ -439,6 +443,10 @@ export async function pipelineRunMany(ctx: Ctx, o: { names: string[]; branch?: s
 /** Re-runs the failed stage(s) of a finished run (or the named one); a run without stages is queued again as a new run. */
 export async function pipelineRetry(ctx: Ctx, o: { run: number; stage?: string; json?: boolean; project?: string; org?: string }): Promise<string> {
   const { client } = await runClientFor(ctx, o);
+  if (trace.agent) {
+    const run = await client.get<Build>(`build/builds/${o.run}`);
+    refuseNeverTouchPipelineAt(ctx.cwd, "retries", run.definition?.name, run.definition?.id);
+  }
   const t = await client.get<{ records?: (TimelineRecord & { identifier?: string })[] }>(`build/builds/${o.run}/timeline`);
   const stages = (t.records ?? []).filter((r) => r.type === "Stage");
   if (!stages.length) {

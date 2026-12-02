@@ -87,10 +87,12 @@ export function deriveTarget(ctx: { env: NodeJS.ProcessEnv }, root: string, bran
   const def = originDefaultBranch(root);
   const local = localOrigins(root, branch);
   const names = [...new Set([def, ...(team.branches?.protected ?? []).filter((p) => !/[*?]/.test(p)), ...local].filter((b) => b && b !== branch))];
-  const scored = names
-    .map((name) => {
-      const ref = hasRef(root, `origin/${name}`) ? `origin/${name}` : hasRef(root, name) ? name : undefined;
-      const d = ref ? distance(root, ref) : undefined;
+  const refs = names.map((name) => ({ name, ref: hasRef(root, `origin/${name}`) ? `origin/${name}` : hasRef(root, name) ? name : undefined }));
+  // one candidate: no distances to compare; the merge-base check below decides (two git processes less)
+  const alone = refs.filter((r) => r.ref).length === 1;
+  const scored = refs
+    .map(({ name, ref }) => {
+      const d = ref ? (alone ? ([0, 0] as [number, number]) : distance(root, ref)) : undefined;
       return d && ref ? { name, ref, behind: d[0], ahead: d[1], local: local.includes(name) } : undefined;
     })
     .filter((x): x is NonNullable<typeof x> => !!x);
@@ -107,7 +109,7 @@ export function deriveTarget(ctx: { env: NodeJS.ProcessEnv }, root: string, bran
   const win = said.length === 1 ? said[0] : staging ?? (leastMoved.length === 1 ? leastMoved[0] : undefined);
   if (!win) throw missingSetting(KEY, leastMoved.map((s) => s.name), HINT);
   // the closest candidate shares no history with HEAD: then none does (rev-list counts work without a merge-base)
-  if (!git(root, ["merge-base", win.ref, "HEAD"], { allowFail: true }).trim()) throw missingSetting(KEY, scored.map((s) => s.name), HINT);
+  if (!git(root, ["merge-base", "HEAD", win.ref], { allowFail: true }).trim()) throw missingSetting(KEY, scored.map((s) => s.name), HINT);
   const result: DerivedTarget = { target: win.name, how: scored.length === 1 && win.name === def ? "default branch" : "branch point" };
   try {
     const all = readCache(ctx.env);

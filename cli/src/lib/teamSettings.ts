@@ -37,6 +37,7 @@ const GROUP_OF: Record<string, GroupId> = {
   branches: "branches",
   cherryPick: "branches",
   worktrees: "branches",
+  clones: "branches",
   repositories: "branches",
   pullRequest: "pullRequests",
   pipelines: "pullRequests",

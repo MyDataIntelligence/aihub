@@ -36,6 +36,8 @@ export const PR_USAGE = [
   "aihub pr impact [--target b] [--json]",
   "    What changed in the platform contract (team.yaml pullRequest.userImpact) and which user files still use removed keys: the facts for the user-actions section.",
   "aihub pr changes [--pr <url|N>]",
+  "aihub pr threads --todo [--pr <url|N>] [--json]",
+  "    The open review threads and what happened to each: they are to-do points (status, pr update and wait put them there); a reply closes or parks the point.",
 ].join("\n");
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {

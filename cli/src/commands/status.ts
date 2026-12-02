@@ -27,7 +27,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   let s: Awaited<ReturnType<typeof getStatus>>;
   try {
-    s = await getStatus(ctx);
+    s = await getStatus(ctx, { reviewTodos: true });
   } catch (e) {
     // outside a repository (the start of many chats) is a fact, not a failure: no error, no "same answer" count
     if (!/not a git repository/i.test((e as Error).message)) throw e;
