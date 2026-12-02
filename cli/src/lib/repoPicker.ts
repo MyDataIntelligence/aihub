@@ -8,6 +8,7 @@ import { chooseClone, samePath, usedAt } from "./cloneChoice.js";
 import { configHome } from "./notifyPolicy.js";
 import { loadTeam, type TeamConfig } from "./team.js";
 import { isCloneDir, mainGitDir } from "./bareClone.js";
+import { newCloneOptions } from "./partialClone.js";
 
 /**
  * The repo opener: every repository you could open as a set, local and in Azure DevOps. The local list is read from
@@ -329,7 +330,7 @@ export async function cloneRepos(ctx: Ctx, specs: string[], o: { root?: string }
       continue;
     }
     mkdirSync(root, { recursive: true });
-    const res = tryGit(root, [...auth, "clone", "--quiet", r.remoteUrl, dir]);
+    const res = tryGit(root, [...auth, "clone", "--quiet", ...newCloneOptions(ctx.cwd), r.remoteUrl, dir]);
     out.push(res.ok ? { repo: r.name, project: r.project, path: dir, status: "cloned" } : { repo: r.name, project: r.project, path: dir, status: "failed", error: res.err.split("\n").filter(Boolean).slice(-2).join(" ") || "git clone failed" });
   }
   return out;

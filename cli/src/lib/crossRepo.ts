@@ -7,6 +7,7 @@ import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { git, gitRaw, remoteUrl, repoRoot } from "./git.js";
 import type { TeamConfig } from "./team.js";
+import { newCloneOptions } from "./partialClone.js";
 
 export interface PathMapping {
   from: string;
@@ -137,7 +138,7 @@ function tempClone(here: string, name: string, mk: (root: string, release: () =>
     });
   const base = mkdtempSync(join(tmpdir(), "aihub-clone-"));
   const dir = join(base, name);
-  const r = gitRaw(base, [...rewrites.flatMap(([k, v]) => ["-c", `${k}=${v}`]), "clone", "--quiet", url, dir]);
+  const r = gitRaw(base, [...rewrites.flatMap(([k, v]) => ["-c", `${k}=${v}`]), "clone", "--quiet", ...newCloneOptions(here), url, dir]);
   if (r.status !== 0) {
     rmSync(base, { recursive: true, force: true });
     throw new AihubError(`repository '${name}' is not cloned next to this one and cloning failed: ${r.stderr.split("\n")[0]}`);

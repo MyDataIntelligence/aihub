@@ -11,6 +11,7 @@ import { commonRoots, configuredClones, machineFolders } from "./machineFolders.
 import { adoKey, readLocal, readPreferredClones, scanLocal, type CloneResult, type LocalRepo } from "./repoPicker.js";
 import { readCopy, readSources, type TeamRepo } from "./teamSource.js";
 import { isCloneDir } from "./bareClone.js";
+import { newCloneOptions } from "./partialClone.js";
 
 /**
  * `aihub repos clone` outside a git repository (an agent started in the home folder): the repository is found by name in
@@ -179,7 +180,7 @@ export async function cloneOutsideRepo(ctx: Ctx, specs: string[], o: { root?: st
       /* the user's own git credential helper then */
     }
     const auth = header ? ["-c", `http.extraheader=Authorization: ${header}`] : [];
-    const res = tryGit(root, [...auth, "clone", "--quiet", r.remoteUrl, dir]);
+    const res = tryGit(root, [...auth, "clone", "--quiet", ...newCloneOptions(ctx.cwd), r.remoteUrl, dir]);
     if (res.ok) browseOf(ctx, { org: r.org }); // remembered as the last organisation: the next lookup outside a clone knows it
     out.push(res.ok ? { repo: r.name, project: r.project, path: dir, status: "cloned" } : { repo: r.name, project: r.project, path: dir, status: "failed", error: res.err.split("\n").filter(Boolean).slice(-2).join(" ") || "git clone failed" });
     if (res.ok) local.push({ name: r.name, path: resolve(dir), branch: "", remoteUrl: r.remoteUrl, key: adoKey(r.remoteUrl), project: r.project });

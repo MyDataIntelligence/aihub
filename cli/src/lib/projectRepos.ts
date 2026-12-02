@@ -4,6 +4,7 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { tryGit } from "./gitx.js";
 import { shortBranch } from "./ado.js";
+import { newCloneOptions } from "./partialClone.js";
 
 interface RawRepo {
   id: string;
@@ -64,7 +65,7 @@ export async function reposClone(ctx: Ctx, o: { names: string[]; root?: string; 
       continue;
     }
     mkdirSync(base, { recursive: true }); // --root may not exist yet (git would fail with ENOENT on the missing cwd)
-    const args = [...(token ? ["-c", `http.extraheader=Authorization: Basic ${token}`] : []), "clone", "--quiet", r.remoteUrl, dir];
+    const args = [...(token ? ["-c", `http.extraheader=Authorization: Basic ${token}`] : []), "clone", "--quiet", ...newCloneOptions(ctx.cwd), r.remoteUrl, dir];
     const res = tryGit(base, args);
     if (!res.ok) throw new AihubError(`git clone of '${r.name}' failed: ${res.err.split("\n")[0]}`);
     out.push({ name: r.name, dir, status: "cloned" });
