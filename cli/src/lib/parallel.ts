@@ -1,9 +1,10 @@
+import { gitSignInEnv } from "./gitSignIn.js";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "./proc.js";
 import { configHome } from "./configHome.js";
 import { AihubError } from "./errors.js";
-import { bareHint, type GitResult } from "./git.js";
+import { bareHint, originSha, type GitResult } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
 import { gitGate } from "./trace.js";
 import { pool } from "./pool.js";
@@ -135,7 +136,9 @@ export function fetchOriginsSync(dirs: string[], env: NodeJS.ProcessEnv): void {
     spawnSync("git", FETCH, { cwd: todo[0], stdio: "ignore" });
     return;
   }
-  spawnSync(process.execPath, ["-e", FETCH_HELPER, String(parallelRepos(env)), JSON.stringify(FETCH), ...todo], { stdio: "ignore", timeout: 10 * 60_000 });
+  // the helper's git processes inherit its environment: aihub's sign-in for git when that setting is on (gitSignIn.ts)
+  const signIn = gitSignInEnv(todo[0], FETCH, process.env);
+  spawnSync(process.execPath, ["-e", FETCH_HELPER, String(parallelRepos(env)), JSON.stringify(FETCH), ...todo], { stdio: "ignore", timeout: 10 * 60_000, ...(signIn ? { env: { ...process.env, ...signIn } } : {}) });
 }
 
 /** argv: n, the git arguments as JSON, the folders. Every git process hidden; at most n at once. */
@@ -158,7 +161,7 @@ Promise.all(Array.from({ length: Math.min(Number(n) || 1, dirs.length) }, one)).
 
 /** pushIfNeeded without blocking (the push of `pr create` may run a pre-push hook): true when a push happened. */
 export async function pushIfNeededAsync(cwd: string, branch: string, noVerify = false): Promise<boolean> {
-  const remoteSha = (await gitAsync(cwd, ["ls-remote", "--heads", "origin", branch], { allowFail: true })).split(/\s+/)[0];
+  const remoteSha = originSha(cwd, branch); // the remote-tracking ref, not a network call (see originSha)
   const local = (await gitAsync(cwd, ["rev-parse", "HEAD"])).trim();
   const pushArgs = ["push", ...(noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`];
   if (remoteSha === local) {

@@ -254,3 +254,65 @@ describe("opencode is asked its version once per installed version", () => {
     }
   });
 });
+
+describe("network git (A2)", () => {
+  it("commit --push and a push before a pull request ask origin nothing first (no ls-remote); the upstream is origin/<branch>", async () => {
+    const dir = storyRepo();
+    write(dir, "src/orders/export.py", "def export(): return 1\n");
+    const r = await counted(dir, ["commit", "--type", "feat", "--subject", "export orders", "--push"], (d) => ctxFor(d, fakeFetch([]).fn));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/pushed/);
+    expect(r.gits.filter((a) => a.startsWith("ls-remote"))).toEqual([]);
+    expect(sh(dir, ["rev-parse", "--abbrev-ref", "@{u}"])).toBe("origin/feature/77-export");
+    // nothing new: no second push
+    const again = await counted(dir, ["commit", "--type", "feat", "--subject", "nothing", "--push"], (d) => ctxFor(d, fakeFetch([]).fn));
+    expect(again.gits.filter((a) => a.startsWith("push") || a.startsWith("ls-remote"))).toEqual([]);
+    // the push of pr create
+    write(dir, "src/orders/more.py", "x = 2\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: more"]);
+    // imported together: a test above starts a fresh module graph (a new aihub process)
+    const [{ pushIfNeededAsync }, proc] = await Promise.all([import("../src/lib/parallel.js"), import("../src/lib/proc.js")]);
+    const calls: string[] = [];
+    proc.observeSpawns((_c, a) => calls.push(a.join(" ")));
+    expect(await pushIfNeededAsync(dir, "feature/77-export")).toBe(true);
+    expect(await pushIfNeededAsync(dir, "feature/77-export")).toBe(false);
+    proc.observeSpawns(undefined);
+    expect(calls.filter((a) => a.startsWith("ls-remote"))).toEqual([]);
+    expect(calls.filter((a) => a.startsWith("push"))).toHaveLength(1);
+  });
+
+  it("with gitSignInWithAihubToken git gets aihub's token in its environment only, for origin's Azure DevOps host", async () => {
+    const { gitSignInEnv, resetGitSignIn } = await import("../src/lib/gitSignIn.js");
+    const dir = storyRepo(); // origin is an Azure DevOps URL (rewritten to a local bare repository)
+    const cfg = tmp("aihub-cfg-");
+    const env = { AIHUB_CONFIG_HOME: cfg, AIHUB_ADO_PAT: "synthetic-pat" };
+    resetGitSignIn();
+    expect(gitSignInEnv(dir, ["fetch", "origin"], env)).toBeUndefined(); // off by default
+    write(cfg, "settings.json", JSON.stringify({ gitSignInWithAihubToken: true }));
+    resetGitSignIn();
+    const on = gitSignInEnv(dir, ["fetch", "--quiet", "origin"], env)!;
+    expect(on).toEqual({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://dev.azure.com/.extraHeader", GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(":synthetic-pat").toString("base64")}` });
+    expect(gitSignInEnv(dir, ["status"], env)).toBeUndefined(); // not a network call
+    expect(gitSignInEnv(dir, ["fetch"], { ...env, AIHUB_GIT_SIGN_IN_WITH_AIHUB_TOKEN: "0" })).toBeUndefined();
+    sh(dir, ["config", "remote.origin.url", "https://example.invalid/team/repo.git"]);
+    expect(gitSignInEnv(dir, ["fetch"], env)).toBeUndefined(); // not Azure DevOps: no header
+
+    // through aihub: a push works, and the token is in no argument and not in .git/config
+    sh(dir, ["config", "remote.origin.url", "https://dev.azure.com/ferron-org/test-project/_git/test-repo"]);
+    const old = { pat: process.env.AIHUB_ADO_PAT, on: process.env.AIHUB_GIT_SIGN_IN_WITH_AIHUB_TOKEN };
+    process.env.AIHUB_ADO_PAT = "synthetic-pat";
+    process.env.AIHUB_GIT_SIGN_IN_WITH_AIHUB_TOKEN = "1";
+    try {
+      write(dir, "src/orders/export.py", "def export(): return 1\n");
+      const r = await counted(dir, ["commit", "--type", "feat", "--subject", "export orders", "--push"], (d) => ctxFor(d, fakeFetch([]).fn));
+      expect(r.code, r.err).toBe(0);
+      expect(r.gits.join("\n")).not.toMatch(/Authorization|synthetic-pat|extraHeader/i);
+      expect(readFileSync(join(dir, ".git", "config"), "utf8")).not.toMatch(/Authorization|extraHeader/i);
+    } finally {
+      for (const [k, v] of [["AIHUB_ADO_PAT", old.pat], ["AIHUB_GIT_SIGN_IN_WITH_AIHUB_TOKEN", old.on]] as const) if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+      resetGitSignIn();
+    }
+  });
+});

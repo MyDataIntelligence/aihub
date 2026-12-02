@@ -2,6 +2,7 @@ import * as cp from "node:child_process";
 import { perfOn, recordChild } from "./perf.js";
 import { scrubGitOptions } from "./gitEnv.js";
 import { gitMemoBeforeSpawn, gitMemoGet, gitMemoPut } from "./gitMemo.js";
+import { gitSignInEnv } from "./gitSignIn.js";
 
 /**
  * The only way aihub starts a child process. Every call gets `windowsHide: true`, so no console window ever appears or
@@ -18,7 +19,18 @@ export function withHidden(args: unknown[]): unknown[] {
 }
 
 /** The arguments every child process of aihub starts with: hidden, and without the repository variables (dbt deps, a test command or a hook may run git). */
-const prepared = (args: unknown[]): unknown[] => nonInteractive(withHidden(withGitEnvironment(oneShellLine(args))));
+const prepared = (args: unknown[]): unknown[] => nonInteractive(withHidden(withGitSignIn(withGitEnvironment(oneShellLine(args)))));
+
+/** A network git call (fetch, push, ...) to Azure DevOps with the setting on: aihub's own token in its environment (gitSignIn.ts). */
+function withGitSignIn(args: unknown[]): unknown[] {
+  const [cmd, list] = args;
+  if (cmd !== "git" || !Array.isArray(list)) return args;
+  const at = args.length > 2 ? args.length - 1 : args.length; // after withGitEnvironment the options are always last
+  const o = (args[at] && typeof args[at] === "object" && !Array.isArray(args[at]) ? args[at] : {}) as { cwd?: string; env?: NodeJS.ProcessEnv };
+  const extra = gitSignInEnv(o.cwd, list.map(String), o.env ?? process.env);
+  if (!extra) return args;
+  return [...args.slice(0, at), { ...o, env: { ...(o.env ?? process.env), ...extra } }];
+}
 
 /**
  * `shell: true` with an argument list: Node 24 prints DEP0190 ("Passing args to a child process with shell option true") into
