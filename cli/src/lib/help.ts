@@ -231,6 +231,7 @@ export const USAGES: Record<string, Load> = {
   resume: async () => "aihub resume [--id <story>] [--json]   (the handoff of the previous chat and where the work stands now; local only)",
   jobs: async () => (await import("../commands/jobs.js")).JOBS_USAGE,
   todo: async () => (await import("../commands/todo.js")).TODO_USAGE,
+  insights: async () => (await import("../commands/insights.js")).INSIGHTS_USAGE,
 };
 
 const EXAMPLES_JOBS_ADD = 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start';
@@ -300,6 +301,7 @@ export const EXAMPLES: Record<string, string> = {
   learn: "aihub learn change --json",
   standup: "aihub standup",
   handoff: "aihub handoff --new-chat",
+  insights: "aihub insights --days 7 --share",
   resume: "aihub resume --id 4711",
   budget: "aihub budget set 5%",
 };
