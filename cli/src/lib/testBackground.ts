@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { cpus, freemem } from "node:os";
@@ -10,7 +9,7 @@ import { workItemFromBranch } from "./git.js";
 import { addJob, boardFor, readJobs, setState, type Board } from "./jobs.js";
 import { allLocalRuns, countsOf, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
 import { firstErrorOf, parseLines } from "./pipelineLog.js";
-import { spawnSync } from "./proc.js";
+import { spawn, spawnSync } from "./proc.js";
 import { noteWorkErrorsNow } from "./workErrors.js";
 
 /**
