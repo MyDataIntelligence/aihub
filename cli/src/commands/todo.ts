@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parse } from "../lib/args.js";
+import { callerMode } from "../lib/chatMode.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { addTodos, changeText, chatListOf, clearTodos, dropAll, fullText, LIST_EMPTY, listFor, listText, nextLine, nextTodo, readList, setTodo, summaryOf, takeTodos, type TodoChange, type TodoList } from "../lib/todo.js";
@@ -48,6 +49,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const v = p.values;
   // a read without a chat (no session id) is a fact, not an error: there is no list
   if (sub === "list" && !chatListOf(ctx)) return void ctx.out(v.json ? JSON.stringify({ list: null, total: 0, done: 0, open: 0, waiting: 0, items: [] }) : LIST_EMPTY);
+  if (sub === "add" || sub === "take") {
+    const off = callerMode(ctx);
+    if (off) throw new AihubError(`aihub is off for this chat (the user said: "${off.words.slice(0, 80)}"): no to-do list. Do the request with your own tools and say what was done`);
+  }
   const ref = listFor(ctx);
   // `whole`: the list itself (add, list); else the head and the points the change touched
   const answer = (l: TodoList, lines: string[] = [], extra: Record<string, unknown> = {}, whole = true) => {

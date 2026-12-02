@@ -18,11 +18,13 @@
 // one model turn per follow-up. A chat without a list gets none: a message of the user is never put on a list by the plugin.
 // Not while its subagents run, while a goal pushes it on already, after a handoff, or when every point waits (for a run, the
 // user, a job). The brake: at most two follow-ups while nothing was closed, at most twelve per message of the user.
+// A chat in which the user switched aihub off ("zonder aihub"; <config home>/sessions/mode-<session>.json) gets no follow-up
+// at all: not for a goal, not for a to-do list, not after a model error.
 // A chat handed off with `aihub handoff --new-chat` starts no new work: opencode's own goal follow-up and its resume after a
 // server restart are interrupted for that chat (the marker <config home>/sessions/handed-off-<session>.json).
 import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { configHome, readTodo } from "./aihub-session-size.js";
+import { aihubOff, configHome, readTodo } from "./aihub-session-size.js";
 
 const RUN_FILE = /^\.aihub-run-(\d+|task-[a-z0-9-]+)\.json$/; // a story run or a free task (task-<slug>)
 
@@ -554,12 +556,14 @@ export function onEvent(directory, sessions, event, act) {
       run.error = reasonOf(data.error);
       return true;
     });
-    if (act) retry(directory, data.sessionID, reasonOf(data.error), act.send, act.later, event.id);
+    if (act && !aihubOff(data.sessionID, act.env)) retry(directory, data.sessionID, reasonOf(data.error), act.send, act.later, event.id);
   } else if (type === "session.execution.succeeded") {
     // a goal that is not reached: the agent goes on; else the turn ended while the run says busy: it waits for the user
-    if (act && nudge(directory, data.sessionID, act.send, event.id)) return;
+    // the user switched aihub off for this chat: nothing is sent into it
+    const quiet = act && aihubOff(data.sessionID, act.env);
+    if (act && !quiet && nudge(directory, data.sessionID, act.send, event.id)) return;
     // open points on the to-do list the user asked for in this chat: one follow-up with them (one read of a small file, only at a turn end)
-    const todo = act && act.todo ? readTodo(data.sessionID, act.env) : undefined;
+    const todo = act && act.todo && !quiet ? readTodo(data.sessionID, act.env) : undefined;
     const more = todo ? todoFollowUp(act.todo, data.sessionID, todo, handedOff(data.sessionID, act.env)) : undefined;
     if (more) return void act.send(data.sessionID, more);
     update(directory, (run) => (run.error || run.waiting ? false : wait("input", "idle")(run)));

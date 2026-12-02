@@ -18,8 +18,7 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 - Acceptatiecriteria uit Azure DevOps, elk met Hoe getest en Bewijs:
 {{criteria}}
 - Taken: {{tasks}}
-- Eerste regel, met de echte reden, en werk daarna in dezelfde beurt door: bijvoorbeeld `Aanpak: alleen - 1 repo, 2 bestanden` of `Aanpak: 3 subagents (orders, service, fabric) - elk 8+ bestanden`. Tel na elke stap opnieuw; gewijzigd: bijvoorbeeld `Aanpak gewijzigd: alleen -> 1 subagent (PR-tekst) - de Fabric-run duurt 6 min`. Het woord van de gebruiker gaat voor ("met subagents", "alleen").
-- Raakt de story meerdere repo's met elk 3+ minuten werk (of lange tests of Fabric-runs): volg de skill `orchestrate` (een `aihub-repo` per repo, jij leest zelf geen code of logs). Kleine wijzigingen, ook over meerdere repo's: doe het zelf, met tool-aanroepen naast elkaar.
+- Subagents alleen bij lang wachtwerk naast elkaar (pipelines, runs), bij twee of meer repo's die echt tegelijk kunnen, of als ik erom vraag: volg dan de skill `orchestrate` (een `aihub-repo` per repo, jij leest zelf geen code of logs). Anders doe je het zelf, ook kleine wijzigingen over meerdere repo's, met tool-aanroepen naast elkaar. Zeg de aanpak in één regel als je subagents start of als hij wisselt, niet boven elk antwoord.
 
 ## Stappen
 Doe de stappen in volgorde, zonder te vragen; in het eindrapport staat per stap de uitkomst. Een stap die hier niets vraagt sla je over met de reden. Vraag ik onderweg iets, dan stuurt dat het lopende werk bij. Alleen als ik in dit gesprek om een takenlijst vroeg, staan de stappen daarop (`aihub todo done <n> --note "<resultaat>"`).

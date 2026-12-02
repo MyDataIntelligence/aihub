@@ -200,6 +200,8 @@ async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<v
   }
   if (!natural) return;
   try {
+    // the user switched aihub off for this chat: no suggestion
+    if ((await import("./lib/chatMode.js")).callerMode(ctx)) return;
     const m = await import("./lib/newChat.js");
     for (const l of m.newChatHint(ctx)) ctx.out(l);
   } catch {
@@ -293,7 +295,10 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     else await runWithAutopilot(name, args, run, fn);
     keep(true);
     if (!dryRun) await suggestNewChat(name, args, ctx);
-    if (!dryRun && name !== "prefs" && !args.includes("--json")) await preferenceNotice(ctx);
+    // "zonder aihub" in this chat: one line that this command should be one the user asked for, and no other notice
+    const off = dryRun ? undefined : (await import("./lib/chatMode.js")).offNote(ctx, name, args);
+    if (off) ctx.err(off);
+    if (!dryRun && !off && name !== "prefs" && !args.includes("--json")) await preferenceNotice(ctx);
     if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "speed" && name !== "preflight" && name !== "chats") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {

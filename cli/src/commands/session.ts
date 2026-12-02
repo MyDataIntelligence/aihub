@@ -9,6 +9,7 @@ import { budgetFile } from "../lib/budget.js";
 import { folderKey } from "../lib/newChat.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { answerValue } from "./jobs.js";
+import { chatMode } from "../lib/chatMode.js";
 import { headLine, readList, readPointer, summaryOf } from "../lib/todo.js";
 
 const USAGE = "usage: aihub session status --folder <dir> [--folder <dir2> ...] [--json] | answer --folder <dir> [--session <subagent session>] [--choice <n> | --text-file <file>] [--json]";
@@ -126,8 +127,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const point = readPointer(ctx.env, st?.session);
     const todoList = point ? readList({ key: point.key, label: point.label, file: point.file }) : undefined;
     const todo = todoList?.items.length ? { list: todoList.key, label: todoList.label, ...summaryOf(todoList) } : undefined;
-    if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}), ...(todo ? { todo } : {}) }));
+    // "zonder aihub" in the chat of this window: said so, for the bar
+    const off = chatMode(ctx.env, st?.session);
+    if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}), ...(todo ? { todo } : {}), ...(off ? { aihub: "off" } : {}) }));
     const extra = [
+      ...(off ? [`aihub: off for this chat (the user said: "${off.words.slice(0, 80)}"; "met aihub" switches it on again)`] : []),
       ...(todoList && todo && todo.done < todo.total ? [`${headLine(todoList)}${todo.current ? `; now ${todo.current.n}: ${todo.current.text}` : ""}`] : []),
       ...(budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : []),
       // the chat is big and still growing: the plugin's note (no model turn, nothing in the chat)
