@@ -2,6 +2,14 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.17
+
+- opencode: a new chat starts with the aihub agent (`default_agent`, your own choice stays, `--default-agent off`); main agent on Terra, subagents on Luna with GitHub Copilot; `aihub doctor` shows both (#769).
+- Light by default and "zonder aihub" per chat (own tools, no worktree, story or report; "met aihub" switches it on again); a chat of its own only on the user's words (#771). The to-do list only when the user asks for it, strictly per chat (#760).
+- `aihub commit --pr` (/fast): from a fix to a filled PR in one call (feature branch first on a protected branch, Ruff and the changed tests, commit, push, PR with the template and the release level) (#770).
+- Only the changed tests, per function; Ruff on the changed Python files in `aihub commit`; more test hooks recognised (#764). `skills install` never starts the opencode service for the model list (#773).
+- Fixes: one follow-up per event after a folder move, no resume of a chat left an hour (#748); subagents without new-chat line or board noise, dependent jobs wait (#750); read commands outside a repository (#754); arguments as agents type them (`--repos 'a b'`, `todo --paths`, `--reason`, `todo show`) (#756); `pr fill` reads allowed values right, a completed PR is final at once (#761); agent and skill texts (#763).
+
 ## 2.0.16
 
 - aihub's own Changes text (from the commits) is never reported as noise by `pr update`; `commit --push` no longer prints raw test output above its summary (#738).
