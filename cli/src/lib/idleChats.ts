@@ -96,6 +96,9 @@ export function kindOf(cmd: string): { kind: "chat" | "service" | "command"; ses
   return out;
 }
 
+/** opencode itself (`opencode`, `opencode2`, with or without .exe), never one of its helpers (`opencode-pty`: the terminals of every chat). */
+export const isOpencode = (cmd: string): boolean => /^opencode\d*(\.exe|\.cmd)?$/i.test((wordsOf(cmd)[0] ?? "").split(/[\\/]/).pop() ?? "");
+
 /** One PowerShell call for every opencode process: `P|pid|parent|memory|start ms|command line`. */
 export const WINDOWS_LIST =
   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; " +
@@ -150,6 +153,7 @@ function folderOfProcess(pid: number): string | undefined {
  * the chat), the background service and one-off commands are left out.
  */
 export function viewersOf(procs: Proc[], folderOf: (pid: number) => string | undefined = folderOfProcess): Viewer[] {
+  procs = procs.filter((p) => isOpencode(p.cmd));
   const byPid = new Map(procs.map((p) => [p.pid, p]));
   const top = (p: Proc): Proc => {
     let cur = p;

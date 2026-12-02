@@ -27,6 +27,8 @@ function world() {
   t.ctx.now = () => NOW;
   const procs: Proc[] = [
     { pid: 100, ppid: 1, mem: 400e6, created: NOW - 3 * 24 * 60 * MIN, cmd: `${EXE} serve --service` },
+    // opencode's own helper for the terminals of every chat: never a chat, never closed
+    { pid: 101, ppid: 1, mem: 30e6, created: NOW - 3 * 24 * 60 * MIN, cmd: `C:\tools\opencode-pty.exe daemon --runtime-dir C:\tools\run` },
     { pid: 201, ppid: 2, mem: 190 * 1024 * 1024, created: NOW - 120 * MIN, cmd: `"${EXE}" --session ses_idle1 "${idle}"` },
     { pid: 202, ppid: 2, mem: 190 * 1024 * 1024, created: NOW - 120 * MIN, cmd: `"${EXE}" "${asks}"` },
     { pid: 203, ppid: 2, mem: 190 * 1024 * 1024, created: NOW - 120 * MIN, cmd: `"${EXE}" "${busy}"` },
@@ -84,7 +86,7 @@ describe("aihub chats close-idle: idle opencode chats are closed, the others sta
     expect(note.line).toBe("1 idle chat closed (190 MB freed); reopen: aihub chats list");
     expect(note.closed[0]).toMatchObject({ session: "ses_idle1", title: "orders export", memMb: 190, idleMinutes: 45 });
     w.lines.length = 0;
-    w.procs.splice(1, 1);
+    w.procs.splice(2, 1);
     await chats(["list"], w.ctx, w.deps);
     expect(w.lines.join("\n")).toMatch(/2 opencode chats on screen[\s\S]*closed by aihub[\s\S]*opencode --session ses_idle1/);
   });
@@ -106,7 +108,7 @@ describe("aihub chats close-idle: idle opencode chats are closed, the others sta
     expect(off.asked).toEqual([]);
 
     const none = world();
-    none.procs.splice(1);
+    none.procs.splice(2);
     await chats(["close-idle"], none.ctx, none.deps);
     expect(none.asked).toEqual([]);
     expect(none.lines.join("\n")).toBe("no opencode chat is on screen");
@@ -121,8 +123,8 @@ describe("aihub chats close-idle: idle opencode chats are closed, the others sta
 
     // started as plain `opencode`: Windows does not tell its folder, so it may be any chat no other window claims
     const u = world();
-    u.procs[1] = { ...u.procs[1], cmd: `"${EXE}"` };
-    u.procs.splice(3, 1); // nobody shows the busy folder: the unknown chat may be the one that works
+    u.procs[2] = { ...u.procs[2], cmd: `"${EXE}"` };
+    u.procs.splice(4, 1); // nobody shows the busy folder: the unknown chat may be the one that works
     await chats(["close-idle"], u.ctx, u.deps);
     expect(u.killed).toEqual([]);
     expect(parseWindowsList(`P|201|2|199229440|1796180000000|"${EXE}" --server http://127.0.0.1:1 "C:\\w 1"\r\n`)).toEqual([{ pid: 201, ppid: 2, mem: 199229440, created: 1796180000000, cmd: `"${EXE}" --server http://127.0.0.1:1 "C:\\w 1"` }]);
