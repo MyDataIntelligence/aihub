@@ -18,5 +18,7 @@ Refine {{story.type}} #{{story.id}} {{story.title}}. Write nothing to Azure DevO
    story browser, or here by naming the parts; then run
    `aihub stories refine-apply --id {{story.id}} --rev {{story.rev}} --parts <description,criteria,tasks,...>`.
 
+When the user reviews it per line (the Refine page, or a message "Refine story {{story.id}}: ..."): `aihub refine ask --id {{story.id}}` says the form, then `aihub refine write --id {{story.id}} --file <file>`; no proposal file.
+
 ## Limits
 {{limits}}
