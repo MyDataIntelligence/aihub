@@ -52,11 +52,14 @@ step "npm i -g $PACKAGE@$TAG" npm i -g "$PACKAGE@$TAG" || { echo "npm install fa
 # 3. Skills and slash commands for opencode, Codex and Copilot.
 step "aihub skills install --global --client all" aihub skills install --global --client all
 
-# 4. Check.
+# 4. Check, and the speed advice (only shown; aihub speed fix changes it when you want).
 if [ "$DRY" = 1 ]; then
   echo "PLAN: aihub doctor"
+  echo "PLAN: aihub speed check (advice only)"
   exit 0
 fi
+speed=$(aihub speed check 2>&1)
+case "$speed" in *"unknown command 'speed'"*) ;; *) echo "==> aihub speed check (advice only)"; echo "$speed" ;; esac
 echo "==> aihub doctor"
 doctor=$(aihub doctor)
 echo "$doctor"
