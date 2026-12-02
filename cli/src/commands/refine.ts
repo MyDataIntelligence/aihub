@@ -12,11 +12,11 @@ export const USAGE =
   "aihub refine <sub> --id <story> [--json]   (the refinement of a story the user reviews line by line; kept on this PC, never in a repository; it belongs to the opencode chat that wrote it, and comments go to that chat only)\n" +
   "  the agent:  ask   (how to write the next version, and the user's open comments)   |   write --file <refinement.json>   (the next version; lines keep their ids, the sent comments become processed)\n" +
   "  reading:    show [--check-session]   |   list [--local]   (your stories with the state of their refinement; --local: without Azure DevOps)\n" +
-  '  the review: comment --item <line id|sec-<section>> --kind change|add|remove|note (--text "<t>" | --text-file <f>) [--quote "<words>"]   |   comment --remove <comment id>\n' +
+  '  the review: comment --item <line id|sec-<section>> --kind change|add|remove|note (--text "<t>" | --text-file <f>) [--quote "<words>" | --quote-file <f>]   |   comment --remove <comment id>\n' +
   '              verdict --item <id> --verdict approve|reject|none   |   answer --item <question id> (--text "<t>" | --text-file <f>)\n' +
-  "  to the chat: request [--session <id> | --new-chat --folder <dir>] [--title <t>] [--state <s>]   (asks the chat to write the first version)\n" +
+  "  to the chat: request [--session <id> | --new-chat [--folder <dir>]] [--title <t>] [--state <s>]   (asks the chat to write the first version)\n" +
   '              send   (the open comments, to the chat of this refinement)   |   take-back   |   approve [--note "<t>" | --note-file <f>]   (starts the story run in that chat)   |   reopen\n' +
-  "  the chat:   session (--resume | --attach <session> | --new-chat --folder <dir>)   (only when the user chooses: a closed or missing chat is never replaced by itself)";
+  "  the chat:   session (--resume | --attach <session> | --new-chat [--folder <dir>])   (only when the user chooses: a closed or missing chat is never replaced by itself)";
 
 const SUBS = ["ask", "write", "show", "list", "comment", "verdict", "answer", "request", "send", "take-back", "approve", "reopen", "session"];
 
@@ -49,7 +49,42 @@ function markSent(r: R.Refinement, list: R.Comment[], d: R.Delivery, now: number
   }
 }
 
+/**
+ * A message to the chat of the refinement, with the state it leads to. The state is written first: the chat may answer (write
+ * the next version) before this command ends, and that write must stay. Not delivered: the state goes back and the comments
+ * say why. The answer is the refinement as it is on disk afterwards.
+ */
+function sendToChat(env: NodeJS.ProcessEnv, r: R.Refinement, text: string, mine: R.Comment[], status: R.RefinementStatus, now: number, api?: ApiRunner): { r: R.Refinement; d: R.Delivery } {
+  const before = { status: r.status, requestedAt: r.requestedAt };
+  markSent(r, mine, { delivered: true, session: r.session?.id ?? "" }, now);
+  r.status = status;
+  if (status === "waiting_agent") r.requestedAt = new Date(now).toISOString();
+  R.saveRefinement(env, r, now);
+  const d = R.deliver(env, r, text, api);
+  if (d.delivered) return { r: R.readRefinement(env, r.storyId) ?? r, d };
+  r.status = before.status;
+  if (before.requestedAt) r.requestedAt = before.requestedAt;
+  else delete r.requestedAt;
+  markSent(r, mine, d, now);
+  for (const c of mine) delete c.sentAt;
+  R.saveRefinement(env, r, now);
+  return { r, d };
+}
+
 const REASON: Record<R.DeliveryReason, string> = { noSession: "no chat chosen", sessionClosed: "the chat is closed", sessionGone: "the chat no longer exists", opencodeUnreachable: "opencode did not answer" };
+
+/** Title, state and the first lines of a story the caller did not name (one read of Azure DevOps; nothing when it cannot be read). */
+async function storyFacts(ctx: Ctx, id: number): Promise<{ title?: string; state?: string; description?: string }> {
+  try {
+    const core = await import("../lib/stories/core.js");
+    const read = await import("../lib/stories/read.js");
+    const it = await read.storyShow(await core.storiesForItem(ctx, core.storiesOf(ctx, {}, false), id), id);
+    const first = it.sections.find((x) => x.markdown.trim())?.markdown.replace(/\s+/g, " ").trim() ?? "";
+    return { title: it.title, state: it.state, description: first.length > 300 ? `${first.slice(0, 299)}…` : first };
+  } catch {
+    return {};
+  }
+}
 
 /** Your stories from Azure DevOps with the refinements of this PC; when Azure DevOps cannot be read, the refinements alone. */
 async function list(ctx: Ctx, local: boolean): Promise<{ stories: unknown[]; comments: unknown[]; problem?: string }> {
@@ -93,6 +128,7 @@ export async function run(argv: string[], ctx: Ctx, api?: ApiRunner): Promise<vo
       text: { type: "string" },
       "text-file": { type: "string" },
       quote: { type: "string" },
+      "quote-file": { type: "string" },
       remove: { type: "string" },
       verdict: { type: "string" },
       session: { type: "string" },
@@ -130,9 +166,9 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
   if (!id) throw new AihubError(`aihub refine ${sub} needs the story: --id <number>`);
   const own = env.OPENCODE_SESSION_ID?.trim() || undefined;
   const save = (r: R.Refinement) => R.saveRefinement(env, r, now);
+  // a new chat works in --folder, else in the folder the command runs in
   const folderOf = () => {
-    if (!v.folder) throw new AihubError("--new-chat needs --folder <the repository or worktree folder the chat works in>");
-    const folder = resolve(ctx.cwd, v.folder as string);
+    const folder = resolve(ctx.cwd, (v.folder as string | undefined) ?? ".");
     if (!existsSync(folder)) throw new AihubError(`--folder ${v.folder} does not exist`);
     return folder;
   };
@@ -180,7 +216,7 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       if (v.remove) R.removeComment(r, v.remove as string);
       else {
         if (!v.item) throw new AihubError("aihub refine comment needs --item <line id> (or --remove <comment id>)");
-        R.addComment(r, { itemId: v.item as string, kind: (v.kind as string | undefined) ?? "change", text: textOf(v, "text") ?? "", quote: v.quote as string | undefined }, now);
+        R.addComment(r, { itemId: v.item as string, kind: (v.kind as string | undefined) ?? "change", text: textOf(v, "text") ?? "", quote: textOf(v, "quote") }, now);
       }
       save(r);
       return void ctx.out(v.json ? jsonOf(r) : v.remove ? `comment ${v.remove} removed` : `comment added on ${v.item}; send the open comments: aihub refine send --id ${id}`);
@@ -200,17 +236,13 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       return void ctx.out(v.json ? jsonOf(r) : `answer kept for ${v.item}; send it: aihub refine send --id ${id}`);
     }
     case "request": {
-      const r = R.openRefinement(env, id, { title: v.title as string | undefined, state: v.state as string | undefined }, now);
+      const r = R.openRefinement(env, id, { title: v.title as string | undefined, state: v.state as string | undefined, ...(v.title || R.readRefinement(env, id) ? {} : await storyFacts(ctx, id)) }, now);
       if (r.status === "ready" || r.status === "running") throw new AihubError(`refinement v${r.currentVersion} of story ${id} is approved; reopen it first: aihub refine reopen --id ${id}`);
       if (v.session) R.attachSession(r, v.session as string, now, api);
       else if (v["new-chat"]) R.newSession(r, folderOf(), now, api);
-      const d = R.deliver(env, r, R.requestText(r), api);
-      if (d.delivered) {
-        r.status = "waiting_agent";
-        r.requestedAt = new Date(now).toISOString();
-      }
-      save(r);
-      return void ctx.out(v.json ? jsonOf(r, { delivery: d }) : d.delivered ? `asked the chat ${d.session} to write v${r.currentVersion + 1} of story ${id}` : d.message);
+      const next = r.currentVersion + 1;
+      const sent = sendToChat(env, r, R.requestText(r), [], "waiting_agent", now, api);
+      return void ctx.out(v.json ? jsonOf(sent.r, { delivery: sent.d }) : sent.d.delivered ? `asked the chat ${sent.d.session} to write v${next} of story ${id}` : sent.d.message);
     }
     case "send": {
       const r = R.needRefinement(env, id);
@@ -218,14 +250,9 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       if (r.status === "ready" || r.status === "running") throw new AihubError(`refinement v${r.currentVersion} of story ${id} is approved; reopen it first: aihub refine reopen --id ${id}`);
       const mine = r.comments.filter(R.isUnsent);
       if (!mine.some((c) => c.kind !== "approve")) throw new AihubError(`nothing to send: add a comment or answer a question first (aihub refine comment --id ${id} --item <line id> --text "<what must change>")`);
-      const d = R.deliver(env, r, R.commentsText(r, mine, INLINE_MAX), api);
-      markSent(r, mine, d, now);
-      if (d.delivered) {
-        r.status = "waiting_agent";
-        r.requestedAt = new Date(now).toISOString();
-      }
-      save(r);
-      return void ctx.out(v.json ? jsonOf(r, { delivery: d }) : d.delivered ? `${mine.length} comment${mine.length === 1 ? "" : "s"} sent to the chat ${d.session}; it writes v${r.currentVersion + 1}` : d.message);
+      const next = r.currentVersion + 1;
+      const sent = sendToChat(env, r, R.commentsText(r, mine, INLINE_MAX), mine, "waiting_agent", now, api);
+      return void ctx.out(v.json ? jsonOf(sent.r, { delivery: sent.d }) : sent.d.delivered ? `${mine.length} comment${mine.length === 1 ? "" : "s"} sent to the chat ${sent.d.session}; it writes v${next}` : sent.d.message);
     }
     case "take-back": {
       const r = R.needRefinement(env, id);
@@ -233,8 +260,8 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       r.status = r.currentVersion ? "waiting_user" : "new";
       for (const c of r.comments) if (c.status === "sent") c.status = "open";
       // the chat hears it when it can be reached; taking back does not depend on that
-      const d = R.deliver(env, r, `Stop refining story ${id}: the user took it back. Write no new version until the user sends the comments again.`, api);
       save(r);
+      const d = R.deliver(env, r, `Stop refining story ${id}: the user took it back. Write no new version until the user sends the comments again.`, api);
       return void ctx.out(v.json ? jsonOf(r, { delivery: d }) : `story ${id} taken back${d.delivered ? "; the chat was told to stop" : ""}`);
     }
     case "approve": {
@@ -244,11 +271,8 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       // approved before, but the chat did not get it: the same agreement is sent again
       if (r.status !== "ready" || !r.agreedSummary) R.agree(r, textOf(v, "note") ?? "", now);
       const mine = r.comments.filter(R.isUnsent);
-      const d = R.deliver(env, r, R.runText(r, INLINE_MAX), api);
-      markSent(r, mine, d, now);
-      if (d.delivered) r.status = "running";
-      save(r);
-      return void ctx.out(v.json ? jsonOf(r, { delivery: d }) : d.delivered ? `refinement v${r.currentVersion} of story ${id} approved; the story run starts in the chat ${d.session}` : `refinement v${r.currentVersion} of story ${id} is approved, but the run did not start: ${d.message}`);
+      const { r: after, d } = sendToChat(env, r, R.runText(r, INLINE_MAX), mine, "running", now, api);
+      return void ctx.out(v.json ? jsonOf(after, { delivery: d }) : d.delivered ? `refinement v${r.currentVersion} of story ${id} approved; the story run starts in the chat ${d.session}` : `refinement v${r.currentVersion} of story ${id} is approved, but the run did not start: ${d.message}`);
     }
     case "reopen": {
       const r = R.needRefinement(env, id);
@@ -258,8 +282,8 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       delete r.agreedSummary;
       // what went along as an instruction is an open comment again
       for (const c of r.comments) if (c.status === "sent") c.status = "open";
-      const d = ran ? R.deliver(env, r, `Stop the run of story ${id}: the user reopened the refinement for changes. Finish the step you are in, start no new one, and say in one line where it stands.`, api) : undefined;
       save(r);
+      const d = ran ? R.deliver(env, r, `Stop the run of story ${id}: the user reopened the refinement for changes. Finish the step you are in, start no new one, and say in one line where it stands.`, api) : undefined;
       return void ctx.out(v.json ? jsonOf(r, d ? { delivery: d } : {}) : `story ${id} reopened for changes${d?.delivered ? "; the chat was told to stop the run" : ""}`);
     }
     case "session": {
@@ -276,8 +300,8 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       const from = r.session;
       if (v.attach) R.attachSession(r, v.attach as string, now, api);
       else R.newSession(r, folderOf(), now, api);
-      const d = R.deliver(env, r, R.handoffText(r, from && from.id !== r.session!.id ? from : undefined), api);
       save(r);
+      const d = R.deliver(env, r, R.handoffText(r, from && from.id !== r.session!.id ? from : undefined), api);
       const open = reopenCommand({ session: r.session!.id, directory: r.session!.folder });
       return void ctx.out(v.json ? jsonOf(r, { delivery: d, open }) : `the refinement of story ${id} now belongs to the chat ${r.session!.id}${d.delivered ? " (it got the handoff)" : `; the handoff was not delivered: ${d.message}`}; show it: ${open}`);
     }

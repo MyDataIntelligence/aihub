@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { run as refine } from "../src/commands/refine.js";
 import { closedFile } from "../src/lib/idleChats.js";
 import type { ApiRunner } from "../src/lib/opencodeApi.js";
-import { readRefinement } from "../src/lib/refinement.js";
+import { addVersion, readRefinement, saveRefinement } from "../src/lib/refinement.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch } from "./helpers.js";
 import { setup } from "./storiesWorld.js";
@@ -20,6 +20,8 @@ function fakeOpencode(known: string[] = [WRITER, OTHER]) {
   const prompts: { session: string; text: string }[] = [];
   const sessions = new Set(known);
   let down = false;
+  /** what the chat does the moment it takes a message (before the sending command ends) */
+  const hooks: { onPrompt?: (session: string) => void } = {};
   const run: ApiRunner = (args) => {
     const [, method, path, , data] = args;
     if (down) return { status: 1, stdout: "", stderr: "connect ECONNREFUSED 127.0.0.1:4096" };
@@ -32,12 +34,13 @@ function fakeOpencode(known: string[] = [WRITER, OTHER]) {
     if (m && !sessions.has(m[1])) return { status: 1, stdout: "", stderr: "HTTP 404 Not Found: session not found" };
     if (m && method === "POST" && m[2]) {
       prompts.push({ session: m[1], text: (JSON.parse(data) as { text: string }).text });
+      hooks.onPrompt?.(m[1]);
       return ok({});
     }
     if (m && method === "GET") return ok({ id: m[1], title: `chat ${m[1]}`, location: { directory: "C:/work/test-project" }, time: { busy: 1, idle: 2 } });
     return ok([]);
   };
-  return { run, prompts, sessions, stop: () => (down = true), start: () => (down = false) };
+  return { run, prompts, sessions, hooks, stop: () => (down = true), start: () => (down = false) };
 }
 
 function world(session: string | undefined = WRITER) {
@@ -204,6 +207,25 @@ describe("aihub refine: a story's refinement as a review, tied to the chat that 
     await expect(refine(["write", "--id", "4827", "--file", w.file("bad.json", { sections: { criteria: [{ id: "ac-1", text: "a" }, { id: "ac-1", text: "b" }] } })], w.as(WRITER), api.run)).rejects.toThrow(/ac-1 is used twice/);
     await expect(refine(["write", "--id", "4827", "--file", w.file("bad2.json", { sections: { summary: ["x"] } })], w.as(WRITER), api.run)).rejects.toThrow(/at least one acceptance criterion/);
     await expect(refine(["comment", "--id", "4827", "--item", "ac-1", "--text", "x"], w.ctx, api.run)).rejects.toThrow(/no refinement to comment on yet/);
+  });
+
+  it("a chat that answers at once: the version it writes while send is still running is kept", async () => {
+    const w = world();
+    const api = fakeOpencode();
+    await withV1(w, api);
+    const page = w.as(undefined);
+    await refine(["comment", "--id", "4827", "--item", "ac-2", "--text", "Make it incremental."], page, api.run);
+    api.hooks.onPrompt = () => {
+      const r = readRefinement(w.ctx.env, 4827)!;
+      // the chat sees what send wrote first: the comment is sent and the story waits for the agent
+      expect(r.status).toBe("waiting_agent");
+      addVersion(r, { sections: { ...V1.sections, criteria: [V1.sections.criteria[0], { id: "ac-2", text: "The model is incremental." }] } }, WRITER, NOW + 60_000);
+      saveRefinement(w.ctx.env, r, NOW + 60_000);
+    };
+    await refine(["send", "--id", "4827", "--json"], page, api.run);
+    expect(w.last().story).toMatchObject({ status: "waiting_user", currentVersion: 2 });
+    expect(w.last().comments[0]).toMatchObject({ status: "processed", processedInVersion: 2 });
+    expect(readRefinement(w.ctx.env, 4827)!.versions.length).toBe(2);
   });
 
   it("list: your stories from Azure DevOps with the refinements of this PC; without Azure DevOps the refinements alone, with the reason", async () => {
