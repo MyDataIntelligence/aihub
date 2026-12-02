@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.18
+
+- `aihub refine`: a story's refinement as a review (write, per-line approve/reject/comment, send to the chat that wrote it, approve), kept on this PC only and tied to one opencode chat; a closed or gone chat is never replaced by itself (the answer names the choices). The refine prompt names it (#777).
+
 ## 2.0.17
 
 - opencode: a new chat starts with the aihub agent (`default_agent`, your own choice stays, `--default-agent off`); main agent on Terra, subagents on Luna with GitHub Copilot; `aihub doctor` shows both (#769).
