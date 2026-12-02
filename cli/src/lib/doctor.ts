@@ -11,7 +11,7 @@ import { defaultExec, type Exec, ADO_RESOURCE } from "./auth.js";
 import { CLIENTS, clientDirs, opencodeAgentSource, opencodeVersion } from "./clients.js";
 import type { Ctx } from "./context.js";
 import { originDefaultBranch, remoteUrl, repoRoot } from "./git.js";
-import { COMPACT_AT_TOKENS, compactionState, permissionState } from "./opencodePermission.js";
+import { COMPACT_AT_TOKENS, compactionState, DEFAULT_AGENT, DEFAULT_AGENT_SETTING, defaultAgentState, permissionState } from "./opencodePermission.js";
 import { clientHasAgents, compareVersions, COPILOT_CHEAP_MODEL, installedVersion, subagentModels } from "./install.js";
 import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
 import { cliVersion, packRoot } from "./pack.js";
@@ -230,7 +230,8 @@ export function runChecks(ctx: Ctx): Check[] {
       const m = subagentModels(ctx.env);
       const settings = join(configHome(ctx.env), "settings.json");
       const setCheap = `set "subagentModels": { "cheap": "<provider>/<cheap model>" } in ${settings} (with GitHub Copilot: ${COPILOT_CHEAP_MODEL}), then run 'aihub skills install'`;
-      const sameAsChat = !!m.cheap && (m.cheap === m.chat || m.cheap === m.orchestrator);
+      // the main agent runs on its own model, else on the chat's: a cheap model equal to that one saves nothing
+      const sameAsChat = !!m.cheap && m.cheap === (m.orchestrator ?? m.chat);
       checks.push(
         m.refused?.length
           ? fix("models:opencode", `flex-tier model refused (never used): ${m.refused.join(", ")}`, "set a model without flex: AIHUB_MODEL_CHEAP / AIHUB_MODEL_STRONG / AIHUB_MODEL_ORCHESTRATOR or subagentModels in settings.json")
@@ -238,7 +239,19 @@ export function runChecks(ctx: Ctx): Check[] {
             ? fix("models:opencode", "no cheap model for the subagents: every subagent runs on the chat's model", setCheap)
             : sameAsChat
               ? fix("models:opencode", `the cheap model of the subagents (${m.cheap}) is the chat's model: every subagent runs on it`, setCheap)
-              : ok("models:opencode", `subagents ${m.cheap}${m.cheapIsCopilotDefault ? " (default for GitHub Copilot; subagentModels.cheap in settings.json wins)" : ""}, orchestrator ${m.orchestrator ?? "the chat's model"}, second try ${m.strong ?? m.orchestrator ?? "the chat's model"}`),
+              : ok("models:opencode", `main agent ${m.orchestrator ?? `the chat's model${m.chat ? ` (${m.chat})` : ""}`}${m.orchestratorIsCopilotDefault ? " (default for GitHub Copilot; subagentModels.orchestrator in settings.json wins)" : ""}, subagents ${m.cheap}${m.cheapIsCopilotDefault ? " (default for GitHub Copilot; subagentModels.cheap in settings.json wins)" : ""}, second try ${m.strong ?? m.orchestrator ?? "the chat's model"}`),
+      );
+      // the agent a new chat starts with (opencode's global config); the user's own choice stays
+      const d = defaultAgentState(ctx.env);
+      const off = `off: aihub skills install --default-agent off`;
+      checks.push(
+        !d.wanted
+          ? ok("default-agent:opencode", `a new chat starts with ${d.agent && d.state !== "aihub" ? `your agent "${d.agent}"` : "opencode's own agent"}: aihub as the default agent is switched off ("${DEFAULT_AGENT_SETTING}": false in ${settings}; on: aihub skills install --default-agent on)`)
+          : d.state === "aihub"
+            ? ok("default-agent:opencode", `a new chat starts with the ${DEFAULT_AGENT} agent (default_agent in ${d.file}; ${off})`)
+            : d.state === "own"
+              ? ok("default-agent:opencode", `a new chat starts with your own default agent "${d.agent}" (${d.file}); it stays. For aihub: set "default_agent": "${DEFAULT_AGENT}" there`)
+              : fix("default-agent:opencode", d.state === "unreadable" ? `${d.file} has comments, aihub cannot edit it: a new chat starts with opencode's own agent` : "a new chat starts with opencode's own agent, not with aihub", d.state === "unreadable" ? `add "default_agent": "${DEFAULT_AGENT}" to ${d.file} (${off})` : `run 'aihub skills install' (${off})`),
       );
     }
     if (c === "opencode" && found.some((p) => p.label === "global")) {

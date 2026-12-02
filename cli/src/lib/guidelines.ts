@@ -975,7 +975,11 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   if (findings.length) {
     out.push(`${findings.length} violation(s) on changed lines:`);
     for (const f of findings) out.push(`- ${f.source}: ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`);
-  } else out.push("No linter violations on the changed lines.");
+  } else {
+    // never "no violations" when no linter looked: that read as "lint is green" right before a red pipeline
+    const looked = guidelinesSettings(team).linters.filter((l) => files.some((f) => l.files.some((g) => globMatches(g, f))) && !skipped.some((s) => s.name === l.name));
+    out.push(looked.length ? `No linter violations on the changed lines. Ran: ${looked.map((l) => l.name).join(", ")}.` : "No linter is set for these files (team.yaml guidelines.linters), so none ran; aihub commit runs Ruff on changed Python files where the repository uses it, the pipeline lints the rest.");
+  }
   for (const s of skipped) out.push(`skipped ${s.name}: ${s.why}`);
   if (notes.length) {
     out.push(`${notes.length} note(s) on error handling, logging and reuse: the team rules for code you wrote. Fix each one now (its text says how), or name it in your report with the reason; they do not fail the check:`);

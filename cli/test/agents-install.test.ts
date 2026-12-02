@@ -87,7 +87,7 @@ describe("aihub skills install: optional agents", () => {
     expect(subagentModels(own).refused).toEqual(["openai/gpt-5.6-luna-flex"]);
   });
 
-  it("with GitHub Copilot as opencode's provider the subagents get Luna, the user's own cheap model wins, and doctor warns when cheap is the chat's model", async () => {
+  it("with GitHub Copilot as opencode's provider the main agent gets Terra and the subagents Luna; the user's own models win, and doctor warns when cheap is the chat's model", async () => {
     const { h, env } = fakeHome();
     const v2 = { ...env, AIHUB_OPENCODE_VERSION: "2.0.0" };
     mkdirSync(join(h, ".local", "share", "opencode"), { recursive: true });
@@ -95,18 +95,65 @@ describe("aihub skills install: optional agents", () => {
     expect((await run(["skills", "install", "--global", "--client", "opencode"], v2)).code).toBe(0);
     const oc2 = join(h, ".config", "opencode", "agents");
     expect(readFileSync(join(oc2, "aihub-repo.md"), "utf8")).toMatch(/^model: "github-copilot\/gpt-6-luna"$/m);
-    expect(readFileSync(join(oc2, "aihub.md"), "utf8")).not.toMatch(/^model:/m);
+    // the main agent: Terra, also when the chat's model in opencode's config is the cheap Luna
+    expect(readFileSync(join(oc2, "aihub.md"), "utf8")).toMatch(/^model: "github-copilot\/gpt-6.1-terra"$/m);
+    writeFileSync(join(h, ".config", "opencode", "opencode.json"), JSON.stringify({ model: "github-copilot/gpt-6-luna" }));
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], v2)).code).toBe(0);
+    expect(readFileSync(join(oc2, "aihub.md"), "utf8")).toMatch(/^model: "github-copilot\/gpt-6.1-terra"$/m);
     const models = async (e: NodeJS.ProcessEnv) => {
       const r = await run(["doctor", "--json"], e);
       return (JSON.parse(r.lines.join("\n")) as { checks: { name: string; status: string; detail: string }[] }).checks.find((c) => c.name === "models:opencode")!;
     };
-    expect(await models(v2)).toMatchObject({ status: "OK", detail: expect.stringContaining("github-copilot/gpt-6-luna (default for GitHub Copilot") });
+    expect((await models(v2)).detail).toBe("main agent github-copilot/gpt-6.1-terra (default for GitHub Copilot; subagentModels.orchestrator in settings.json wins), subagents github-copilot/gpt-6-luna (default for GitHub Copilot; subagentModels.cheap in settings.json wins), second try github-copilot/gpt-6.1-terra");
+    // a main model the user chose stays: AIHUB_MODEL_ORCHESTRATOR (or subagentModels.orchestrator), or another chat model in opencode's config
+    const sol = { ...v2, AIHUB_MODEL_ORCHESTRATOR: "github-copilot/gpt-6-sol" };
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], sol)).code).toBe(0);
+    expect(readFileSync(join(oc2, "aihub.md"), "utf8")).toMatch(/^model: "github-copilot\/gpt-6-sol"$/m);
+    expect((await models(sol)).detail).toMatch(/^main agent github-copilot\/gpt-6-sol, subagents github-copilot\/gpt-6-luna \(default/);
     // the user's own choice stays, and a cheap model equal to the chat's model is a warning
     writeFileSync(join(h, ".config", "opencode", "opencode.json"), JSON.stringify({ model: "github-copilot/gpt-6.1-terra" }));
     const own = { ...v2, AIHUB_MODEL_CHEAP: "github-copilot/gpt-6.1-terra" };
     expect((await run(["skills", "install", "--global", "--client", "opencode"], own)).code).toBe(0);
     expect(readFileSync(join(oc2, "aihub-repo.md"), "utf8")).toMatch(/^model: "github-copilot\/gpt-6.1-terra"$/m);
     expect(await models(own)).toMatchObject({ status: "FIX", detail: expect.stringContaining("is the chat's model") });
+    // the chat model in opencode's config is the user's own choice (not the cheap one): the main agent follows it, no model line
+    expect(readFileSync(join(oc2, "aihub.md"), "utf8")).not.toMatch(/^model:/m);
+  });
+
+  it("a new opencode chat starts with the aihub agent; the user's own default agent stays; --default-agent off is remembered; doctor says which", async () => {
+    const { h, env } = fakeHome();
+    const e = { ...env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_CONFIG_HOME: join(h, "aihub-config") };
+    const config = join(h, ".config", "opencode", "opencode.json");
+    const agent = () => (JSON.parse(readFileSync(config, "utf8")) as { default_agent?: string }).default_agent;
+    const doctor = async () => {
+      const r = await run(["doctor", "--json"], e);
+      return (JSON.parse(r.lines.join("\n")) as { checks: { name: string; status: string; detail: string }[] }).checks.find((c) => c.name === "default-agent:opencode")!;
+    };
+    const first = await run(["skills", "install", "--global", "--client", "opencode"], e);
+    expect(first.code).toBe(0);
+    expect(agent()).toBe("aihub");
+    expect(first.lines.join("\n")).toContain("note: a new opencode chat now starts with the aihub agent");
+    expect(await doctor()).toMatchObject({ status: "OK", detail: expect.stringContaining("a new chat starts with the aihub agent") });
+    // the off switch: aihub's line goes, the choice is remembered over a later update
+    expect((await run(["skills", "install", "--global", "--client", "opencode", "--default-agent", "off"], e)).code).toBe(0);
+    expect(agent()).toBeUndefined();
+    expect((await run(["skills", "update"], e)).code).toBe(0);
+    expect(agent()).toBeUndefined();
+    expect(await doctor()).toMatchObject({ status: "OK", detail: expect.stringContaining("aihub as the default agent is switched off") });
+    expect((await run(["skills", "install", "--global", "--client", "opencode", "--default-agent", "on"], e)).code).toBe(0);
+    expect(agent()).toBe("aihub");
+    // a default agent the user named himself is never replaced, and uninstall leaves it
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), default_agent: "build" }));
+    const own = await run(["skills", "install", "--global", "--client", "opencode"], e);
+    expect(agent()).toBe("build");
+    expect(own.lines.join("\n")).toContain('your own default agent "build" stays');
+    expect(await doctor()).toMatchObject({ status: "OK", detail: expect.stringContaining('your own default agent "build"') });
+    expect((await run(["skills", "uninstall", "--client", "opencode"], e)).code).toBe(0);
+    expect(agent()).toBe("build");
+    // uninstall takes aihub's own line out again
+    writeFileSync(config, JSON.stringify({ default_agent: "aihub" }));
+    expect((await run(["skills", "uninstall", "--client", "opencode"], e)).code).toBe(0);
+    expect(agent()).toBeUndefined();
   });
 
   it("accepts --client copilot as an alias for github-copilot", async () => {

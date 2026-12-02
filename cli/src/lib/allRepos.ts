@@ -147,6 +147,22 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     for (const n of r.said.filter((l) => /^note: .*switch tests off/.test(l))) ctx.out(`${r.repo}: ${n}`);
     if (r.error) ctx.out([`${r.repo}:`, ...r.error.split("\n").map((l) => `  ${l}`)].join("\n"));
   }
+  // aihub commit --pr in several repositories: the PRs list each other, and one line holds every link
+  if (name === "commit" && rest.includes("--pr")) {
+    const made = rows.map((r, i) => ({ dir: dirs[i].dir, id: Number(/^PR !(\d+) /m.exec(r.said.join("\n"))?.[1] ?? 0) })).filter((x) => x.id > 0);
+    if (made.length > 1) {
+      try {
+        const { linkPrsInDirs } = await import("./crossRepoOps.js");
+        ctx.out(`PRs (linked to each other): ${(await linkPrsInDirs(ctx, made)).join("; ")}`);
+      } catch (e) {
+        ctx.out(`PRs not linked to each other: ${(e as Error).message.split("\n")[0]}`);
+      }
+    }
+    for (const r of rows) {
+      const last = [...r.said].reverse().find((l) => /^PR !\d+ /.test(l));
+      if (last) ctx.out(`${r.repo}: ${last}`);
+    }
+  }
   if (name === "pr" && sub === "create" && story) {
     if (rows.filter((r) => r.status?.pr).length > 1) {
       try {

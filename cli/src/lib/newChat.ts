@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { aihubDir } from "./aihubDir.js";
 import { configHome } from "./configHome.js";
@@ -13,7 +13,7 @@ import { readJournal } from "./journal.js";
 import { resume } from "./resume.js";
 import { readSetFile } from "./setFile.js";
 import { loadTeam } from "./team.js";
-import { listFor, openText, readList } from "./todo.js";
+import { callerSession, chatListOf, openText, readList, takeTodos } from "./todo.js";
 
 /**
  * A new chat that goes on where this one stopped. A long conversation costs more with every turn (the whole context is sent
@@ -375,6 +375,22 @@ export function handOver(ctx: Ctx, o: { id?: number; text?: string } = {}): Hand
   return { ...h, pausedGoal, sessionID };
 }
 
+/** The chat that wrote this handoff file with `aihub handoff --new-chat` (its marker names the file), newest first. */
+function handedOffBy(env: NodeJS.ProcessEnv, file: string): string | undefined {
+  const dir = dirname(handedOffFile(env, "x"));
+  let best: { sessionID: string; at: string } | undefined;
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith("handed-off-")) continue;
+      const m = JSON.parse(readFileSync(join(dir, name), "utf8")) as { sessionID?: string; at?: string; handoff?: string };
+      if (m.sessionID && m.handoff && resolve(m.handoff) === resolve(file) && (!best || String(m.at) > best.at)) best = { sessionID: m.sessionID, at: String(m.at) };
+    }
+  } catch {
+    /* no marker: nothing to take over */
+  }
+  return best?.sessionID;
+}
+
 /** A handoff is for the next chat: one older than this is history, not the state. */
 export const HANDOFF_FRESH_MS = 7 * 24 * 3600_000;
 
@@ -407,10 +423,14 @@ export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; 
       /* not a branch: no live state */
     }
   }
-  // the to-do list of this story, task or folder: what the user asked and is not closed yet goes on in the new chat
+  // `aihub resume` is the user asking to go on: the points the handed-off chat left open move to this chat's list. No handoff
+  // of a chat, or no chat here: this chat keeps its own list (a new chat has none).
   let todo: string[] = [];
   try {
-    todo = openText(readList(listFor(ctx, o.id ? { id: String(o.id) } : {})));
+    const from = handoff ? handedOffBy(ctx.env, file) : undefined;
+    if (from && callerSession(ctx) && from !== callerSession(ctx)) takeTodos(ctx, from);
+    const mine = chatListOf(ctx);
+    if (mine) todo = openText(readList(mine));
   } catch {
     /* no list */
   }
@@ -420,7 +440,7 @@ export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; 
   // the "last time" line of the handoff only differs from the live one by its "... ago": the live one is enough
   const lastLine = /^(Vorige keer|Last time): /;
   const kept = handoff ? handoff.split("\n").filter((l) => !live.has(l) && !(now && lastLine.test(l))) : [];
-  const todoLines = todo.length ? [...todo, "  (aihub todo next: go on with the first open point; end only when no point is open)"] : [];
+  const todoLines = todo.length ? [...todo, '  (the to-do list of this chat: do the first open point; close it with aihub todo done <n> --note "<result>")'] : [];
   const text = [...kept, ...(now ? [w.lang === "nl" ? "Nu:" : "Now:", ...now.split("\n").map((l) => `  ${l}`)] : []), ...todoLines].join("\n");
   return { file: handoff ? file : undefined, handoff, now, todo: todo.length ? todo : undefined, text };
 }
@@ -448,8 +468,11 @@ const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
  * another step of the context or cost threshold; [] when the chat is small, has no size (not opencode 2.0) or was told already. With an active goal the agent goes on and the run state carries the suggestion.
  */
 export function newChatHint(ctx: Ctx, nowMs = (ctx.now ?? Date.now)()): string[] {
+  // a subagent never suggests a new chat: the size is its orchestrator's chat, and only the user can start a new one
+  if (ctx.env.AIHUB_JOB?.trim()) return [];
   const s = sessionSize(ctx);
   if (!s) return [];
+  if (ctx.env.OPENCODE_SESSION_ID && s.sessionID && ctx.env.OPENCODE_SESSION_ID !== s.sessionID) return [];
   const reasons = passed(s, thresholds(ctx.env));
   if (!reasons.length) return [];
   const tf = toldFile(ctx, s);

@@ -3,13 +3,15 @@ import { getThreads } from "./comments.js";
 import type { Ctx } from "./context.js";
 import { changeSonarStore, readSonarStore, rememberSonar, sonarOf, sonarSettings, type SonarFinding } from "./sonar.js";
 import { loadTeamNear } from "./team.js";
-import { change, listFor, readList, TEXT_MAX, type TodoItem, type TodoList } from "./todo.js";
+import { change, listWhenOn, readList, TEXT_MAX, type TodoItem, type TodoList } from "./todo.js";
 
 /**
- * Review threads become to-do points: every open thread of the branch's pull request is one point with the reviewer's words,
- * the file and the line, on the chat's to-do list (lib/todo.ts). `aihub status`, `aihub pr update` and `aihub wait --pr` take
- * the threads along (status and wait read them anyway; pr update reads them once); `aihub comments reply` closes the point of a
- * resolved thread and lets the point of an answered question wait for the reviewer. A new reply on such a thread opens it again.
+ * Review threads and the chat's to-do list (lib/todo.ts). The list is on only when the user asked for one in this chat. On:
+ * every open thread of the branch's pull request is one point with the reviewer's words, the file and the line. `aihub status`,
+ * `aihub pr update` and `aihub wait --pr` take the threads along (status and wait read them anyway; pr update reads them once);
+ * `aihub comments reply` closes the point of a resolved thread and lets the point of an answered question wait for the
+ * reviewer. A new reply on such a thread opens it again. Off (the usual case): nothing is kept; the same commands name the
+ * open threads in one short line and the agent works them down with `aihub comments get` and reports at the end.
  * No git process; a file is written only when something changed. A SonarCloud/SonarQube comment (lib/sonar.ts) is a point
  * too, marked "sonar <rule>"; its Quality Gate summary is no point, only named. aihub remembers the Sonar rules per
  * repository (for the guidelines) and the rules the user declined (a later finding of that rule: wontFix with that reason).
@@ -41,6 +43,8 @@ export function reviewText(pr: number, t: ReviewThread, repo?: string, sonar?: S
 
 export interface ReviewSync {
   pr: number;
+  /** the chat has no to-do list: the numbers below are thread ids, nothing was kept */
+  off?: boolean;
   added: number[];
   reopened: number[];
   closed: number[];
@@ -59,10 +63,10 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
   const out: ReviewSync = { pr, added: [], reopened: [], closed: [] };
   // a subagent never writes the main agent's list
   if (ctx.env.AIHUB_JOB?.trim()) return out;
-  const ref = listFor(ctx);
+  const ref = listWhenOn(ctx);
   const mine = pointOf(pr, repo);
   // nothing open and no point of this PR: no lock, no write
-  if (!threads.some(isOpenThread) && !readList(ref).items.some(mine)) return out;
+  if (!threads.some(isOpenThread) && !(ref && readList(ref).items.some(mine))) return out;
   // Sonar: which threads are the bot's (by its name or by the comment's form); no file read without threads
   const settings = threads.length ? sonarSettings(loadTeamNear(ctx.cwd)) : undefined;
   const sonar = new Map<number, SonarFinding>();
@@ -86,6 +90,16 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
     (out.sonar ??= []).push(n);
     if (f.rule && declined[f.rule] !== undefined) (out.declined ??= []).push({ n, thread: t.threadId, rule: f.rule, reason: declined[f.rule] });
   };
+  if (!ref) {
+    // no list in this chat: the open threads by their ids, nothing written
+    out.off = true;
+    for (const t of threads) {
+      if (!isOpenThread(t) || !t.comments.length || sonar.get(t.threadId)?.kind === "gate") continue;
+      out.added.push(t.threadId);
+      noteSonar(t.threadId, t);
+    }
+    return out;
+  }
   change(ctx, ref, (l, c, now) => {
     for (const t of threads) {
       const open = isOpenThread(t);
@@ -136,6 +150,17 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
 export function reviewLine(s: ReviewSync): string {
   const parts: string[] = [];
   const isSonar = new Set(s.sonar ?? []);
+  if (s.off) {
+    // no to-do list: one short line per kind, with the thread ids
+    const no = new Set((s.declined ?? []).map((d) => d.n));
+    const todo = [...isSonar].filter((n) => !no.has(n));
+    if (todo.length) parts.push(`sonar: ${todo.length} Sonar finding(s) on PR !${s.pr} (thread ${todo.join(", ")}). Without asking: a small fix, aihub commit --type fix --subject "<what>" --push, then aihub comments reply --pr ${s.pr} --reply "<thread>:fixed:fixed in <sha>: <what changed>". A false positive stays open: one line to the user (only on their word: "<thread>:wontFix:<reason>").`);
+    for (const d of s.declined ?? []) parts.push(`sonar: thread ${d.thread} (${d.rule}): the user declined this rule before${d.reason ? ` (${d.reason})` : ""}: aihub comments reply --pr ${s.pr} --reply "${d.thread}:wontFix:${d.reason || "<reason>"}"`);
+    if (s.gate) parts.push(`sonar: Quality Gate ${s.gate} on PR !${s.pr}`);
+    const people = s.added.filter((n) => !isSonar.has(n));
+    if (people.length) parts.push(`review: ${people.length} open thread(s) on PR !${s.pr} (thread ${people.join(", ")}): aihub comments get, then fix, commit, reply and resolve them without asking (skill review).`);
+    return parts.join("\n");
+  }
   if (isSonar.size) {
     const no = new Set((s.declined ?? []).map((d) => d.n));
     const todo = [...isSonar].filter((n) => !no.has(n));
@@ -171,8 +196,15 @@ export async function reviewTodosFor(ctx: Ctx, client: AdoClient, pr: number, re
 export function markReplied(ctx: Ctx, pr: number, replies: { threadId: number; text?: string; status?: string }[], repo?: string): void {
   if (ctx.env.AIHUB_JOB?.trim()) return;
   try {
-    const ref = listFor(ctx);
+    const ref = listWhenOn(ctx);
     const mine = pointOf(pr, repo);
+    if (!ref) {
+      // no list: only a declined Sonar rule is remembered (the rule of the thread is in the Sonar memory of the repository)
+      const seen = repo ? {} : readSonarStore(ctx.cwd, ctx.env).seen;
+      const no = replies.flatMap((r) => (r.status === "wontFix" && seen[`${pr}/${r.threadId}`]?.rule && seen[`${pr}/${r.threadId}`].rule !== "?" ? [[seen[`${pr}/${r.threadId}`].rule, r.text ?? ""] as [string, string]] : []));
+      if (no.length) changeSonarStore(ctx.cwd, ctx.env, (st) => (no.forEach(([rule, why]) => (st.declined[rule] = why)), true));
+      return;
+    }
     if (!readList(ref).items.some((i) => mine(i) && replies.some((r) => r.threadId === i.review!.thread))) return;
     const declined: [string, string][] = [];
     change(ctx, ref, (l, c, now) => {
@@ -206,9 +238,9 @@ export function threadsTodoText(pr: number, threads: ReviewThread[], list: TodoL
     .filter((x) => isOpenThread(x.t) || x.item);
   const open = rows.filter((x) => isOpenThread(x.t)).length;
   if (!rows.length) return `PR !${pr}: no open review thread`;
-  const what = (i?: TodoItem) => (!i ? "not on the to-do list" : `point ${i.n} ${i.state}${i.note ? `: ${i.note}` : ""}`);
+  const what = (i?: TodoItem) => (!i ? "" : ` -> point ${i.n} ${i.state}${i.note ? `: ${i.note}` : ""}`);
   return [
     `PR !${pr}: ${open} open review thread(s)${rows.length > open ? `, ${rows.length - open} resolved` : ""}`,
-    ...rows.map(({ t, item }) => `[${t.threadId}] ${t.status} ${where(t)} ${cut(`${t.comments[0]?.author ?? "?"}: ${t.comments[0]?.text ?? ""}`, 100)} -> ${what(item)}`),
+    ...rows.map(({ t, item }) => `[${t.threadId}] ${t.status} ${where(t)} ${cut(`${t.comments[0]?.author ?? "?"}: ${t.comments[0]?.text ?? ""}`, 100)}${what(item)}`),
   ].join("\n");
 }

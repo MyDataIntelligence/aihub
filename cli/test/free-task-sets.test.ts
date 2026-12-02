@@ -68,3 +68,15 @@ describe("a set without a story (a free task), rename and link to a story", { ti
     expect(JSON.parse(readFileSync(join(a, ".git", "aihub", "story-worktrees.json"), "utf8")).branches["fix/login"].label).toBe("Login (story)");
   });
 });
+
+describe("--repos a,b as the shell may pass it (analysis 2-12: \"can't find the clone of 'a b'\")", { timeout: 120_000 }, () => {
+  it("worktree open --repos 'repo-a repo-b' (one argument, as PowerShell 7 joins a,b) opens both repositories", async () => {
+    const parent = newParent();
+    const a = makeNamedRepo(parent, "repo-a").dir;
+    makeNamedRepo(parent, "repo-b");
+    const r = await run(a, ["worktree", "open", "--repos", "repo-a repo-b", "--branch", "feature/x", "--window", "none", "--json"]);
+    expect(r.err).not.toMatch(/can't find the clone/);
+    expect(r.code).toBe(0);
+    expect((JSON.parse(r.out) as { repos: { path: string }[] }).repos.map((x) => x.path.replace(/\\/g, "/").split("/").pop()).sort()).toEqual(["repo-a", "repo-b"]);
+  });
+});

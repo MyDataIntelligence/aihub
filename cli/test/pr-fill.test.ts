@@ -54,6 +54,42 @@ describe("template fields and their allowed values", () => {
   });
 });
 
+describe("a release template with TODO lines and a Python validation (analysis 2-12: allowed: Added; allowed: release_summary, impact)", () => {
+  const TEMPLATE = "## Release metadata (required for feature/* -> staging)\n\nChange type: TODO: Choose Added, Improved, Fixed, or Breaking\nRelease summary: TODO: Explain what changed and why it matters to users\nImpact: TODO: Describe the affected behavior and compatibility, or write None\nRequired user actions: TODO: List required actions, or write None\n";
+  const SCRIPT = [
+    'CHANGE_TYPES = {',
+    '    "added": "Added",',
+    '    "improved": "Improved",',
+    '    "fixed": "Fixed",',
+    '    "breaking": "Breaking",',
+    '}',
+    'METADATA_LABELS = {',
+    '    "Change type": "change_type",',
+    '    "Release summary": "release_summary",',
+    '    "Impact": "impact",',
+    '    "Required user actions": "required_user_actions",',
+    '}',
+    'EXAMPLE = ("Change type", "Added")',
+    '',
+    'def validate(values):',
+    '    for key in ("release_summary", "impact", "required_user_actions"):',
+    '        check(key, values.get(key, ""))',
+    '    check_change_type(values.get("change_type", ""))',
+  ].join("\n");
+
+  it("Change type takes the four types, Required user actions stays free with None; a list of field names is no list of values", () => {
+    const specs = withRules(templateSpecs(TEMPLATE), [{ path: "scripts/validate_release.py", text: SCRIPT }]);
+    const f = Object.fromEntries(specs[0].fields.map((x) => [x.name, x]));
+    expect(f["Change type"].allowed).toEqual(["Added", "Improved", "Fixed", "Breaking"]);
+    expect(f["Required user actions"]).toMatchObject({ free: true });
+    expect(f["Required user actions"].allowed).not.toContain("release_summary");
+    expect(f["Impact"].allowed).not.toContain("release_summary");
+    // one value twice in a test of the validation is no list ("allowed: Added")
+    expect(rulesIn(['def test_change_type():', '    for v in ("Added", "added"):', "        assert ok(v)"].join("\n"), "Change type")).toBeUndefined();
+    expect(rulesIn(SCRIPT, "Required user actions", ["Change type", "Release summary", "Impact"])).toBeUndefined();
+  });
+});
+
 describe("suggested values", () => {
   const spec = parseTemplateSection(BLOCK, STAGING.split("\n").slice(1).join("\n"), true);
   const field = (n: string) => spec.fields.find((f) => f.name === n)!;

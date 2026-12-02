@@ -1,35 +1,29 @@
 # Orchestrate: when, phases and the contract
 
 ## When a subagent pays off
-Measured (situation measurements, opencode 2.0):
+Only in these three cases; in every other case you do the work yourself:
 
 | Situation | Subagents |
 |---|---|
 | long waits side by side: pipelines, log searches over many runs, several test or pipeline runs at once | yes, about 2.5x faster |
-| a big story over several repositories, much work in each | yes, about 1/3 faster |
-| a review of one pull request | no, about 2.5x slower |
-| diagnosing one red run | no, about 25x slower |
-| short parts (a few minutes or less), small changes over repositories | no, slower and about 3x the tokens |
-| Fabric parts on one capacity | no: they queue on the same capacity; one `aihub fabric run --item A --item B` |
+| two or more repositories that can really go on at the same time (no part needs the output of another), much work in each | yes, about 1/3 faster |
+| the user asks for it ("met subagents", "parallel") | yes, for that request |
 
-Besides that the parts need no output of each other, share no key (the same repository, pull request, work item or Fabric workspace), and the contract is fixed or the part only reads. No other threshold: the table decides.
+Never for: a review of one pull request (about 2.5x slower), diagnosing one red run (about 25x slower), short parts or small changes over repositories (slower, about 3x the tokens), Fabric parts on one capacity (they queue: one `aihub fabric run --item A --item B`), or parts that share a key (the same repository, pull request, work item or Fabric workspace).
 
-Measured: a subagent takes about 100 s to start (it loads its skills) and a small story over 3 repositories was slower with subagents (189 s against 165 s) at about 3 times the tokens. Small changes over several repositories: one agent, tool calls side by side. The rule is met when it is never slower than one agent. A quick fix (1 repository, 3 files or fewer, the cause known or in one log) never gets a subagent: search and check in one message (log, file, test; then `aihub test changed --run`), one approval for `aihub commit --push` (it checks the guidelines).
+Measured: a subagent takes about 100 s to start (it loads its skills) and a small story over 3 repositories was slower with subagents (189 s against 165 s) at about 3 times the tokens. Small changes over several repositories: one agent, tool calls side by side. A quick fix (1 repository, a few files, the cause known or in one log) never gets a subagent: search and check in one message (log, file, test; then `aihub test changed --run`), one approval for `aihub commit --push` (it checks the guidelines).
 
-## Decide at the start, again on the way, and as the user says
-- At the start of every task one line, in the chat and on the board: `approach: alone | N subagents, because <independent parts, estimated minutes per part, long waits for tests, Fabric or pipelines>`.
-- On the way: a part turns out bigger (3+ minutes, many files, a long test or Fabric run): start subagents for the rest and say so in one line (`scale up: 2 subagents for tests + Fabric`). Smaller than thought: start nothing new.
-- The user says "do it with subagents", "parallel" or "only you": follow that at once, whatever the rule says. It counts for that request: a later small request in the same chat follows the table again (a quick fix: yourself).
+## Decide at the start, and as the user says
+- Say the approach in one line only when you start subagents, or when it changes between alone and subagents; never above every answer.
+- The user says "do it with subagents", "parallel" or "only you": follow that at once, whatever the rule says. It counts for that request: a later small request in the same chat follows the three cases again (a quick fix: yourself).
 - While a job runs, "doe gewoon snel" or "doe het zelf": `aihub jobs update --job <job> --state waiting --reason "user takes over"`, then do it yourself.
 - "Waarom doe je X?" about a subagent: first `aihub jobs card` and the `git log` of its repository, then answer with what it really did.
 - A change of state by you (`jobs update --state`, `done`, `answer`) prints the card: show that, no second call. Several chats or folders: one `aihub session status --folder <a> --folder <b>`.
 
-## Signals to count again after each step
+## On the way
 | Signal | Choice |
 |---|---|
-| a part turns out to touch 5+ files or a second repository | that part to `aihub-repo` |
 | a test, Fabric run or pipeline takes over 2 min and other work is left | the other work to a subagent; waiting stays `aihub wait` |
-| your own reading goes past about 30K tokens (a big log, many files) | a subagent reads it and reports in 5 lines |
 | 2+ red PRs, each with long runs | one subagent per PR; one red run you diagnose yourself |
 | one part left, or the rest is under 2 min | finish it yourself |
 | parts turn out to share a key (repository, PR, workspace) | one after the other, one writer |
@@ -37,14 +31,15 @@ Measured: a subagent takes about 100 s to start (it loads its skills) and a smal
 
 The user's "with subagents" on a small task: 1 cheap subagent (you read no code). "Alone" on a big task: no subagent, and say the fact once ("alone, as you asked; 3 repositories one after the other").
 
-## A chat of its own instead of a subagent
-`aihub chat start --task-file <the user's words> --folder <worktree> --job T1` starts a top-level chat on the same opencode service (opencode 2.4 or later). The user sees it in opencode's session list, can type in it and steer it, and it lives on when you stop or are summarised. A subagent is hidden from that list and ends with you.
+## A chat of its own: only on the user's words
+`aihub chat start --task-file <the user's words> --folder <worktree> --job T1` starts a top-level chat on the same opencode service (opencode 2.4 or later). The user sees it in opencode's session list, can type in it and steer it, and it lives on when you stop or are summarised. It is the user's screen and overview: never start one by your own choice, however big the work is.
 
-| Part | Choice |
+| The user says | Choice |
 |---|---|
-| the user says "eigen sessie", "eigen gesprek", "own chat", "a new session for this" | a chat of its own |
-| big work the user wants to follow or steer: a whole repository of a story, a long diagnosis of a pipeline, work in another repository | a chat of its own |
-| short and well-defined, nothing to steer | a subagent, or yourself (the table above) |
+| "eigen sessie", "eigen gesprek", "own chat", "nieuw gesprek hiervoor", "a new session for this" | a chat of its own |
+| nothing about it | no chat of its own: yourself, or a subagent in the three cases above |
+
+A new, loose topic in a running chat, or a chat that is big (summarised more than once): propose a new chat in one line ("nieuw onderwerp: een nieuw gesprek scheelt kosten, zeg 'nieuw gesprek'") and go on with the work. The user proposes a new chat himself: never advise against it; `aihub handoff --new-chat` and give its line.
 
 - The part goes on the board first, as always (`aihub jobs add`, then `--job T1`; `--id <story>` or `--board <name>` adds the job for you). The task is the user's words, word for word; criteria and context go as files (`--criteria-file`, `--context-file`); `--model provider/model` for a cheaper model on simple work.
 - After the start: one line to the user (what runs, and where: its title in opencode's session list; `aihub chat open` puts it in a VS Code window when the user asks), then end your turn. Its outcome, an error or a question comes into your chat by itself: report it at once, never poll. Blocking instead: `aihub chat wait` (exit 6: again).
