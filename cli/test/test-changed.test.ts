@@ -60,6 +60,15 @@ describe("planTests heuristics", () => {
     const p = planTests(".", ["jobs/orders.yaml", "jobs/billing.yaml"], all, {}, rd);
     expect(p.tests).toEqual([{ file: "tests/unit/test_jobs_yaml.py", for: ["jobs/orders.yaml"] }]);
     expect(p.unmapped).toEqual([]);
+    // a shared file named by more than 3 test files: none chosen locally (the pipeline runs them), said once
+    const many = ["a", "b", "c", "d"].map((n) => `tests/unit/test_${n}.py`);
+    const wide = planTests(".", ["pipelines/deploy.yml"], [...many, "pipelines/deploy.yml"], {}, () => 'PIPELINE = "pipelines/deploy.yml"\n');
+    expect(wide.tests).toEqual([]);
+    expect(wide.wide).toEqual([{ file: "pipelines/deploy.yml", tests: 4 }]);
+    // the path wins over the bare name: one test loads jobs/orders.yaml, another only a different orders.yaml
+    const texts: Record<string, string> = { "tests/unit/test_jobs.py": 'load("jobs/orders.yaml")\n', "tests/unit/test_other.py": 'load("other/orders.yaml")\n' };
+    const byPath = planTests(".", ["jobs/orders.yaml"], [...Object.keys(texts), "jobs/orders.yaml"], {}, (rel) => texts[rel] ?? "");
+    expect(byPath.tests.map((t) => t.file)).toEqual(["tests/unit/test_jobs.py"]);
   });
 
   it("a package's __init__.py runs only the tests that import the package itself; a test folder's __init__.py runs nothing", () => {
@@ -339,6 +348,66 @@ describe("aihub test changed", () => {
     expect(lines.join("\n")).toContain("push hook tests skipped (pytest-all), the other hooks run; the whole suite runs in CI");
     expect(readFileSync(join(dir, ".git", "ran-tests.txt"), "utf8").trim()).toBe("tests/unit/test_other.py");
     expect(readFileSync(join(dir, ".git", "ran-hooks.txt"), "utf8").trim()).toBe("lint-check");
+  });
+
+  it("only the test functions that touch the change: a fix in one function, a changed test, a changed fixture; a same-named module elsewhere is no match", async () => {
+    const dir = repo();
+    write(dir, "src/orders/discount.py", "def big(total):\n    return total * 0.9\n\n\ndef small(total):\n    return total\n");
+    write(dir, "tests/unit/test_discount.py", "from src.orders.discount import big, small\n\n\ndef test_big():\n    assert big(200) == 180\n\n\ndef test_small():\n    assert small(50) == 50\n\n\nclass TestBoth:\n    def test_both(self, amount):\n        assert big(amount) > small(1)\n");
+    write(dir, "tests/unit/test_uses_small.py", "from src.orders.discount import small\n\n\ndef test_small_only():\n    assert small(1) == 1\n");
+    write(dir, "tests/conftest.py", "import pytest\n\n\n@pytest.fixture\ndef amount():\n    return 200\n");
+    write(dir, "src/billing/discount.py", "def other():\n    return 1\n");
+    write(dir, "tests/unit/test_billing.py", "from src.billing.discount import other\n\n\ndef test_other():\n    assert other() == 1\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "more"]);
+    sh(dir, ["push", "origin", "HEAD:main"]);
+    const plan = async () => JSON.parse((await run(dir, ["changed", "--json", "--base", "main"])).out) as { tests: { file: string; only?: string[] }[]; commands: string[]; unmapped: string[] };
+
+    write(dir, "src/orders/discount.py", "def big(total):\n    return round(total * 0.9, 2)\n\n\ndef small(total):\n    return total\n");
+    let p = await plan();
+    expect(p.tests).toEqual([{ file: "tests/unit/test_discount.py", for: ["src/orders/discount.py"], only: ["tests/unit/test_discount.py::TestBoth::test_both", "tests/unit/test_discount.py::test_big"] }]);
+    expect(p.commands).toEqual(["python -m pytest tests/unit/test_discount.py::TestBoth::test_both tests/unit/test_discount.py::test_big"]);
+    expect((await run(dir, ["changed", "--base", "main"])).out).toContain("tests to run (1 file(s), 2 test(s) picked by the changed functions):\n  tests/unit/test_discount.py -> TestBoth::test_both, test_big");
+    sh(dir, ["checkout", "--", "."]);
+
+    write(dir, "tests/unit/test_uses_small.py", "from src.orders.discount import small\n\n\ndef test_small_only():\n    assert small(2) == 2\n");
+    expect((await plan()).tests).toEqual([{ file: "tests/unit/test_uses_small.py", for: ["tests/unit/test_uses_small.py"], only: ["tests/unit/test_uses_small.py::test_small_only"] }]);
+    sh(dir, ["checkout", "--", "."]);
+
+    write(dir, "tests/conftest.py", "import pytest\n\n\n@pytest.fixture\ndef amount():\n    return 300\n");
+    expect((await plan()).tests).toEqual([{ file: "tests/unit/test_discount.py", for: ["tests/conftest.py"], only: ["tests/unit/test_discount.py::TestBoth::test_both"] }]);
+    sh(dir, ["checkout", "--", "."]);
+
+    // src/billing/discount.py: test_discount.py has its name but tests src/orders/discount.py; nothing names `other` there
+    write(dir, "src/billing/discount.py", "def other():\n    return 2\n");
+    p = await plan();
+    expect(p.tests).toEqual([{ file: "tests/unit/test_billing.py", for: ["src/billing/discount.py"], only: ["tests/unit/test_billing.py::test_other"] }]);
+    sh(dir, ["checkout", "--", "."]);
+
+    // a change at module level (an import) may touch every user: the whole file, never narrowed
+    write(dir, "src/orders/discount.py", "import math\n\n\ndef big(total):\n    return total * 0.9\n\n\ndef small(total):\n    return total\n");
+    p = await plan();
+    expect(p.tests.map((t) => [t.file, t.only])).toEqual([["tests/unit/test_discount.py", undefined], ["tests/unit/test_uses_small.py", undefined]]);
+  });
+
+  it("a test hook named as one (unit-tests: make test) on the commit is skipped after aihub ran only the changed tests", async () => {
+    const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node rec.js {tests}"\n');
+    sh(dir, ["config", "user.name", "Test"]);
+    sh(dir, ["config", "user.email", "test@example.invalid"]);
+    write(dir, "rec.js", "require('fs').appendFileSync('.git/ran-tests.txt', process.argv.slice(2).join(' ') + '\\n');\n");
+    write(dir, ".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n      - id: ruff\n        entry: ruff check\n        language: system\n      - id: unit-tests\n        name: unit tests\n        entry: make test\n        language: system\n        pass_filenames: false\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "chore: tools"]);
+    write(dir, ".git/hooks/pre-commit", '#!/bin/sh\nfor id in ruff unit-tests; do\n  case ",$SKIP," in *,$id,*) continue;; esac\n  echo $id >> .git/ran-hooks.txt\ndone\nexit 0\n');
+    chmodSync(join(dir, ".git", "hooks", "pre-commit"), 0o755);
+    write(dir, "src/orders/other.py", "def o(): return 10\n");
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--subject", "other"], ctx)).toBe(0);
+    expect(errs).toEqual([]);
+    expect(lines.join("\n")).toContain("before the commit: 1 test file(s) of the changed files passed");
+    expect(lines.join("\n")).toContain("commit hook tests skipped (unit-tests), the other hooks run; the whole suite runs in CI");
+    expect(readFileSync(join(dir, ".git", "ran-tests.txt"), "utf8").trim()).toBe("tests/unit/test_other.py");
+    expect(readFileSync(join(dir, ".git", "ran-hooks.txt"), "utf8").trim()).toBe("ruff");
   });
 
   it("usage", async () => {

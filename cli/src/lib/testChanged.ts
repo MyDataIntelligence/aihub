@@ -41,9 +41,12 @@ export interface TestPlan {
   base: string;
   baseRef: string;
   changed: string[];
-  tests: { file: string; for: string[] }[];
+  /** only: the pytest node ids of this file that touch the change (absent: the whole file) */
+  tests: { file: string; for: string[]; only?: string[] }[];
   /** changed code files that no test maps to */
   unmapped: string[];
+  /** a changed config file named by more than MAX_CONFIG_TESTS test files: none chosen, the pipeline runs them */
+  wide: { file: string; tests: number }[];
   commands: string[];
   /** dbt projects this branch changes: the models to build and test */
   dbt: DbtPlan[];
@@ -52,6 +55,8 @@ export interface TestPlan {
 const PY_TEST = /(^|\/)(test_[^/]+|[^/]+_test)\.py$/i;
 const JS_TEST = /\.(test|spec)\.[cm]?[jt]sx?$/i;
 const isTest = (p: string): boolean => PY_TEST.test(p) || JS_TEST.test(p) || /(^|\/)__tests__\//.test(p);
+/** A YAML/JSON/SQL file named by more test files than this is a shared file: its tests are the pipeline's, not a local check. */
+const MAX_CONFIG_TESTS = 3;
 const CONFIG = /\.(ya?ml|json|sql|toml)$/i;
 const CODE = /\.(py|[cm]?[jt]sx?)$/i;
 /** A file no test belongs to (markdown, text, images): changing only these never needs the tests again. */
@@ -73,14 +78,191 @@ function readSome(root: string, rel: string): string {
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Does this test file import the changed module? (`import a.b.mod`, `from a.b import mod`, `from "./mod"`.) */
+const pairKey = (test: string, source: string) => `${test}|${source}`;
+
+/** The modules a Python file imports, dotted (`from a.b import c, d` gives a.b, a.b.c and a.b.d; relative dots dropped). */
+function pyImports(text: string): string[] {
+  const out: string[] = [];
+  const body = text.replace(/\(\s*([^)]*)\)/g, (_, inner: string) => inner.replace(/\s+/g, " "));
+  for (const m of body.matchAll(/^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+([^\n#]+)/gm)) {
+    const mod = m[2];
+    if (mod) out.push(mod);
+    for (const n of m[3].split(",").map((x) => x.trim().split(/\s+/)[0]).filter((x) => /^\w+$/.test(x))) out.push(mod ? `${mod}.${n}` : n);
+  }
+  for (const m of body.matchAll(/^[ \t]*import[ \t]+([^\n#]+)/gm)) for (const n of m[1].split(",").map((x) => x.trim().split(/\s+/)[0]).filter(Boolean)) out.push(n);
+  return out;
+}
+
+/**
+ * Does this test file import the changed module? A Python import names the module by its dotted path, so `from b.utils import x`
+ * is not a test of `a/utils.py`: the imported path must be the end of the changed file's own path (`orders.export` for
+ * `src/orders/export.py`). JS/TS: `from "./mod"`.
+ */
 function importsModule(text: string, changed: string): boolean {
   const m = esc(stem(changed));
   // a package's __init__.py: only a test that imports the package itself (`from scripts import x`, `import scripts`), not every
   // test under it (`from scripts.functions.x import y` named the whole suite on the work laptop)
   if (/(^|\/)__init__\.py$/i.test(changed)) return new RegExp(`(^|\\n)\\s*(from\\s+([\\w]+\\.)*${m}\\s+import|import\\s+([\\w]+\\.)*${m}(?![\\w.]))`).test(text);
-  if (/\.py$/i.test(changed)) return new RegExp(`(^|\\n)\\s*(from\\s+[\\w.]*\\b${m}\\b[\\w.]*\\s+import|import\\s+[\\w.]*\\b${m}\\b|from\\s+[\\w.]+\\s+import\\s+[^\\n]*\\b${m}\\b)`).test(text);
+  if (/\.py$/i.test(changed)) {
+    const segs = changed.replace(/\.py$/i, "").split("/");
+    const tail = (mod: string) => {
+      const ms = mod.split(".");
+      return ms.length <= segs.length && ms.every((s, i) => s === segs[segs.length - ms.length + i]);
+    };
+    return pyImports(text).some(tail);
+  }
   return new RegExp(`(from|require\\(|import\\()\\s*['"][^'"]*[/.]${m}(\\.[cm]?[jt]sx?)?['"]`).test(text);
+}
+
+/** A Python def or class with its lines (1-based, decorators included) and the name path (`Class.method`). */
+interface PyBlock {
+  name: string;
+  path: string[];
+  start: number;
+  end: number;
+}
+
+/** The defs and classes of a Python file by indentation: enough to know which function a changed line is in. */
+export function pyBlocks(text: string): PyBlock[] {
+  const lines = text.replace(/\r/g, "").split("\n");
+  const blocks: PyBlock[] = [];
+  const open: { b: PyBlock; indent: number }[] = [];
+  const ind = (l: string) => l.length - l.trimStart().length;
+  let lastCode = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!l.trim() || /^\s*#/.test(l)) continue;
+    const n = i + 1;
+    const indent = ind(l);
+    // a line at or left of an open block's indent closes it (a continuation line inside brackets is indented further)
+    while (open.length && indent <= open[open.length - 1].indent && !/^\s*[)\]}]/.test(l)) open.pop()!.b.end = lastCode;
+    const d = /^\s*(?:async\s+)?(def|class)\s+(\w+)/.exec(l);
+    if (d) {
+      let start = n;
+      while (start > 1 && /^\s*@/.test(lines[start - 2]) && ind(lines[start - 2]) === indent) start--;
+      const b: PyBlock = { name: d[2], path: [...open.map((o) => o.b.name), d[2]], start, end: n };
+      blocks.push(b);
+      open.push({ b, indent });
+    }
+    lastCode = n;
+  }
+  for (const o of open) o.b.end = lastCode;
+  return blocks;
+}
+
+/** The test items of a pytest file: `test_x` at the top and `TestX.test_y` in a class, as node ids. */
+function pyTestItems(file: string, blocks: PyBlock[]): { id: string; block: PyBlock }[] {
+  return blocks
+    .filter((b) => /^test/.test(b.name) && (b.path.length === 1 || (b.path.length === 2 && /^Test/.test(b.path[0]))))
+    .map((b) => ({ id: `${file}::${b.path.join("::")}`, block: b }));
+}
+
+/**
+ * The names a change touches: per changed line the def or class it is in (the method and its class). undefined when a line is
+ * outside every def (an import, a constant at module level): then every user of the module may be touched.
+ */
+function touchedNames(blocks: PyBlock[], changed: number[]): Set<string> | undefined {
+  const names = new Set<string>();
+  for (const n of changed) {
+    const inner = blocks.filter((b) => b.start <= n && n <= b.end);
+    if (!inner.length) return undefined;
+    for (const b of inner) names.add(b.name);
+  }
+  return names;
+}
+
+/**
+ * The files changed since base and the new-side line numbers of each, from one `git diff -U0` (the same process the file names
+ * came from before, so no extra process start). A file without line numbers (binary, only renamed) counts as changed as a whole.
+ */
+export function diffOfWork(root: string, base: string): { names: string[]; lines: Map<string, number[]> } {
+  const lines = new Map<string, number[]>();
+  const names = new Set<string>();
+  if (!base) return { names: [], lines };
+  let file = "";
+  for (const raw of git(root, ["diff", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base], { allowFail: true }).split("\n")) {
+    const l = raw.replace(/\r$/, "");
+    const head = /^diff --git a\/(.*) b\/(.*)$/.exec(l);
+    if (head) {
+      file = head[2].replace(/\\/g, "/");
+      names.add(file);
+      continue;
+    }
+    const renamed = /^rename to (.*)$/.exec(l);
+    if (renamed) {
+      names.delete(file);
+      file = renamed[1].replace(/\\/g, "/");
+      names.add(file);
+      continue;
+    }
+    const h = file ? /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(l) : null;
+    if (h) {
+      const start = Number(h[1]);
+      const count = h[2] === undefined ? 1 : Number(h[2]);
+      // only deleted lines: the place between line start and start + 1
+      const nums = count ? Array.from({ length: count }, (_, i) => start + i) : [start, start + 1];
+      lines.set(file, [...(lines.get(file) ?? []), ...nums]);
+    }
+  }
+  return { names: [...names], lines };
+}
+
+/**
+ * Narrow the tests of a Python change to the test functions that touch it (pytest node ids), where that is cheap to know:
+ * - a changed test file: only its changed tests; a change outside a test (an import, a helper) keeps the whole file;
+ * - a changed function: in its own test file the tests that name it (none names it: the whole file); in a file that only
+ *   imports the module, the tests that name it (none: the file is dropped, it tests other functions of the module);
+ * - a changed fixture in conftest.py: the tests under that folder that use it.
+ * A file without line facts (new, untracked) or a change at module level keeps the file-level choice.
+ */
+function narrowPython(
+  tests: Map<string, Set<string>>,
+  changedFiles: string[],
+  lines: Map<string, number[]>,
+  read: (rel: string) => string,
+  byName: Set<string>,
+): Map<string, string[]> {
+  const only = new Map<string, string[] | "all">();
+  const keep = (t: string, ids: string[] | "all") => {
+    const was = only.get(t);
+    only.set(t, was === "all" || ids === "all" ? "all" : [...new Set([...(was ?? []), ...ids])]);
+  };
+  const blocksOf = new Map<string, PyBlock[]>();
+  const blocks = (f: string) => blocksOf.get(f) ?? (blocksOf.set(f, pyBlocks(read(f))), blocksOf.get(f)!);
+  const dropped = new Set<string>();
+  for (const [t, forSet] of tests) {
+    if (!/\.py$/i.test(t)) continue;
+    for (const f of forSet) {
+      const changed = lines.get(f);
+      if (!changed?.length) {
+        keep(t, "all");
+        continue;
+      }
+      if (f === t) {
+        const items = pyTestItems(t, blocks(t));
+        const hit = items.filter((i) => changed.some((n) => i.block.start <= n && n <= i.block.end));
+        keep(t, hit.length && changed.every((n) => hit.some((i) => i.block.start <= n && n <= i.block.end)) ? hit.map((i) => i.id) : "all");
+        continue;
+      }
+      const names = touchedNames(blocks(f), changed);
+      if (!names) {
+        keep(t, "all");
+        continue;
+      }
+      const text = read(t).replace(/\r/g, "").split("\n");
+      const mentions = pyTestItems(t, blocks(t)).filter((i) => [...names].some((n) => new RegExp(`\\b${esc(n)}\\b`).test(text.slice(i.block.start - 1, i.block.end).join("\n"))));
+      if (mentions.length) keep(t, mentions.map((i) => i.id));
+      else if (byName.has(pairKey(t, f))) keep(t, "all");
+      else dropped.add(pairKey(t, f));
+    }
+  }
+  const res = new Map<string, string[]>();
+  for (const [t, forSet] of tests) {
+    const o = only.get(t);
+    if (o === undefined && [...forSet].every((f) => dropped.has(pairKey(t, f)))) res.set(t, []); // no test of it touches the change
+    else if (Array.isArray(o)) res.set(t, o.sort());
+  }
+  return res;
 }
 
 export function planTests(
@@ -89,40 +271,72 @@ export function planTests(
   allFiles: string[],
   cfg: TestsConfig,
   read: (rel: string) => string = (rel) => readSome(root, rel),
-): { tests: TestPlan["tests"]; unmapped: string[]; commands: string[] } {
+  /** the changed lines per Python file (diffOfWork): with them a pytest run is narrowed to the test functions that touch the change */
+  lines?: Map<string, number[]>,
+): { tests: TestPlan["tests"]; unmapped: string[]; commands: string[]; wide: { file: string; tests: number }[] } {
+  const wide: { file: string; tests: number }[] = [];
   const testFiles = allFiles.filter(isTest);
   const found = new Map<string, Set<string>>();
   const add = (t: string, forFile: string) => found.set(t, (found.get(t) ?? new Set()).add(forFile));
   const unmapped: string[] = [];
+  // pairs found by the test's own name or a team rule: such a test file stays even when none of its tests names the change
+  const ownTests = new Set<string>();
   for (const f of changedFiles) {
     let any = false;
     for (const rule of cfg.map ?? []) {
       if (!anyGlob(arr(rule.source), f)) continue;
-      for (const t of allFiles.filter((x) => anyGlob(arr(rule.tests), x))) (add(t, f), (any = true));
+      for (const t of allFiles.filter((x) => anyGlob(arr(rule.tests), x))) (add(t, f), ownTests.add(pairKey(t, f)), (any = true));
     }
     if (isTest(f)) (add(f, f), (any = true));
     else if (/(^|\/)tests?\/(.+\/)?__init__\.py$/i.test(f)) continue; // a test folder's __init__.py: no test of its own
-    else if (CODE.test(f)) {
+    else if (/(^|\/)conftest\.py$/i.test(f)) {
+      // a changed fixture: the tests under this folder that use it; a change outside a fixture (or no line facts): none chosen
+      const changed = lines?.get(f);
+      const names = changed?.length ? touchedNames(pyBlocks(read(f)), changed) : undefined;
+      const dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : "";
+      if (names) for (const t of testFiles) if (/\.py$/i.test(t) && t.startsWith(dir) && [...names].some((n) => new RegExp(`\\b${esc(n)}\\b`).test(read(t)))) (add(t, f), (any = true));
+    } else if (CODE.test(f)) {
       const s = stem(f);
       const isPy = /\.py$/i.test(f);
       const names = isPy ? [`test_${s}.py`, `${s}_test.py`] : [`${s}.test`, `${s}.spec`];
       for (const t of testFiles) {
         if (/\.py$/i.test(t) !== isPy) continue; // Python code is tested by Python tests, JS/TS by JS/TS tests
         const bn = basename(t).toLowerCase();
-        const byName = isPy ? names.some((n) => bn === n.toLowerCase()) : names.some((n) => bn.startsWith(n.toLowerCase() + "."));
-        if (byName || importsModule(read(t), f)) (add(t, f), (any = true));
+        let byName = isPy ? names.some((n) => bn === n.toLowerCase()) : names.some((n) => bn.startsWith(n.toLowerCase() + "."));
+        // test_discount.py that imports orders.discount is not the test of billing/discount.py
+        if (byName && isPy && !importsModule(read(t), f) && pyImports(read(t)).some((m) => m.split(".").pop() === s)) byName = false;
+        if (byName) {
+          add(t, f);
+          ownTests.add(pairKey(t, f));
+          any = true;
+        } else if (importsModule(read(t), f)) (add(t, f), (any = true));
       }
     } else if (CONFIG.test(f)) {
       // a YAML, JSON, SQL or TOML file: the tests that name it (a validator test that loads jobs/orders.yaml)
+      // its path (folder/name) first, the bare name only when no test names the path; more than 3 is a shared file the pipeline tests
       const name = basename(f).toLowerCase();
-      for (const t of testFiles) if (read(t).toLowerCase().includes(name)) (add(t, f), (any = true));
+      const path = f.split("/").slice(-2).join("/").toLowerCase();
+      const named = testFiles.filter((t) => read(t).toLowerCase().includes(name));
+      const byPath = path !== name ? named.filter((t) => read(t).toLowerCase().replace(/\\/g, "/").includes(path)) : [];
+      const chosen = byPath.length ? byPath : named;
+      if (chosen.length > MAX_CONFIG_TESTS) wide.push({ file: f, tests: chosen.length });
+      else for (const t of chosen) (add(t, f), (any = true));
       if (!any) continue; // config without a test of its own: nothing to run, and nothing to report
     } else continue; // docs: no test belongs to them
     if (!any) unmapped.push(f);
   }
-  const tests = [...found].map(([file, forSet]) => ({ file, for: [...forSet].sort() })).sort((a, b) => a.file.localeCompare(b.file));
+  // pytest (the default runner, or a team command that is pytest): only the test functions that touch the change
+  const narrow = lines && (!cfg.command || /\bpytest\b/.test(cfg.command)) ? narrowPython(found, changedFiles, lines, read, ownTests) : new Map<string, string[]>();
+  const tests: TestPlan["tests"] = [];
+  for (const [file, forSet] of [...found].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const only = narrow.get(file);
+    if (only && !only.length) continue; // its tests use other functions of the changed module
+    tests.push({ file, for: [...forSet].sort(), ...(only ? { only } : {}) });
+  }
+  // a changed file whose only tests were dropped: said like any file without a test ("no test touched")
+  for (const f of changedFiles) if (!unmapped.includes(f) && [...found].some(([, s]) => s.has(f)) && !tests.some((t) => t.for.includes(f))) unmapped.push(f);
   // a JS test written for node's own runner (node:test) runs with `node --test`, never with vitest
-  return { tests, unmapped, commands: commandsFor(tests.map((t) => t.file), cfg.command, (f) => /['"]node:test['"]/.test(read(f))) };
+  return { tests, unmapped, wide, commands: commandsFor(tests.flatMap((t) => t.only ?? [t.file]), cfg.command, (f) => /['"]node:test['"]/.test(read(f))) };
 }
 
 const q = (p: string) => (/[\s"']/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p);
@@ -130,18 +344,24 @@ const q = (p: string) => (/[\s"']/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p);
 export function commandsFor(files: string[], template?: string, nodeTest: (file: string) => boolean = () => false): string[] {
   if (!files.length) return [];
   if (template) return [template.replace(/\{tests\}/g, files.map(q).join(" "))];
-  const py = files.filter((f) => /\.py$/i.test(f));
-  const node = files.filter((f) => !/\.py$/i.test(f) && nodeTest(f));
-  const js = files.filter((f) => !/\.py$/i.test(f) && !node.includes(f));
+  // a pytest node id (tests/test_a.py::test_x) is a Python test too
+  const isPy = (f: string) => /\.py(::|$)/i.test(f);
+  const py = files.filter(isPy);
+  const node = files.filter((f) => !isPy(f) && nodeTest(f));
+  const js = files.filter((f) => !isPy(f) && !node.includes(f));
   return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(node.length ? [`node --test ${node.map(q).join(" ")}`] : []), ...(js.length ? [`npx vitest run ${js.map(q).join(" ")}`] : [])];
 }
 
 /** Test runners a repository's own pre-commit hook starts: aihub commit triggers it, so the agent does not run them again. */
-const TEST_RUNNER = /\b(pytest|vitest|jest|tox|nox|npm (run )?test|yarn test|pnpm test|dotnet test|go test|mvn test|gradlew? test)\b/i;
+const TEST_RUNNER = /\b(pytest|vitest|jest|tox|nox|npm (run )?test|yarn test|pnpm test|dotnet test|go test|mvn test|gradlew? test|make (unit-?)?tests?)\b/i;
+/** A pre-commit hook named as a test run (`unit-tests`, `run tests`) whose entry is a script or make target the runner list cannot see. */
+const TEST_HOOK_NAME = /(^|[-_\s])(unit|integration|all|run)?[-_\s]?tests?($|[-_\s])/i;
 
 /** The hook file that runs tests on every commit (pre-commit framework, husky or a plain git hook), or undefined. */
 export function testsInCommitHook(root: string): string | undefined {
-  const cands = [".pre-commit-config.yaml", ".husky/pre-commit", ".githooks/pre-commit"];
+  // the pre-commit framework: only a test hook of the commit stage (one of the push is handled by aihub commit --push)
+  if (testHooksOn(root, "commit").length) return ".pre-commit-config.yaml";
+  const cands = [".husky/pre-commit", ".githooks/pre-commit"];
   try {
     const hooks = git(root, ["rev-parse", "--git-path", "hooks"], { allowFail: true }).trim();
     if (hooks) cands.push(join(hooks.startsWith(root) ? hooks.slice(root.length + 1) : hooks, "pre-commit"));
@@ -156,10 +376,12 @@ export function testsInCommitHook(root: string): string | undefined {
 }
 
 /** Committed since the merge base, plus uncommitted and untracked, minus deleted files. */
-export function changedFiles(root: string, base: string, untracked?: string[]): string[] {
+export function changedFiles(root: string, base: string, untracked?: string[], diffNames?: string[]): string[] {
   const out = new Set<string>();
   const add = (s: string) => s.split("\n").filter(Boolean).forEach((f) => out.add(f.replace(/\\/g, "/")));
-  if (base) add(git(root, ["diff", "--name-only", base], { allowFail: true }));
+  // the names diffOfWork read already: no second git diff
+  if (diffNames) add(diffNames.join("\n"));
+  else if (base) add(git(root, ["diff", "--name-only", base], { allowFail: true }));
   add(untracked ? untracked.join("\n") : git(root, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }));
   return [...out].filter((f) => existsSync(join(root, f))).sort();
 }
@@ -237,16 +459,26 @@ export function workTree(root: string): string {
 
 /** Hook ids (pre-commit framework, `.pre-commit-config.yaml`) that run tests on push. */
 export function testHooksOnPush(root: string): string[] {
+  return testHooksOn(root, "push");
+}
+
+/**
+ * Hook ids (pre-commit framework) that run tests on this stage: a known runner in the id, name or entry (`pytest`, `make test`),
+ * or a hook named as a test run (`unit-tests`) whose entry is the team's own script.
+ */
+export function testHooksOn(root: string, stage: "commit" | "push"): string[] {
   const text = readSome(root, ".pre-commit-config.yaml");
   if (!text) return [];
   try {
     type Hook = { id?: string; name?: string; entry?: string; stages?: string[] };
     const cfg = (parseYaml(text) ?? {}) as { default_stages?: string[]; repos?: { hooks?: Hook[] }[] };
-    const onPush = (s?: string[]) => !!s?.some((x) => x === "pre-push" || x === "push");
+    const names = stage === "push" ? ["pre-push", "push"] : ["pre-commit", "commit"];
+    const on = (s?: string[]) => !!s?.some((x) => names.includes(x));
     return (cfg.repos ?? [])
       .flatMap((r) => r.hooks ?? [])
       // a hook without stages runs on every installed hook type (pre-commit's default), the push too
-      .filter((h) => h.id && (h.stages ? onPush(h.stages) : !cfg.default_stages || onPush(cfg.default_stages)) && TEST_RUNNER.test(`${h.id} ${h.name ?? ""} ${h.entry ?? ""}`))
+      .filter((h) => h.id && (h.stages ? on(h.stages) : !cfg.default_stages || on(cfg.default_stages)))
+      .filter((h) => TEST_RUNNER.test(`${h.id} ${h.name ?? ""} ${h.entry ?? ""}`) || TEST_HOOK_NAME.test(h.id!) || TEST_HOOK_NAME.test(h.name ?? ""))
       .map((h) => h.id!);
   } catch {
     return [];
@@ -270,12 +502,13 @@ export function pushTestsAlreadyGreen(root: string, branch: string): { ids: stri
  * push skips just those test hooks (SKIP); lint, secrets and format hooks still run. The whole suite runs in CI.
  * undefined: no such hook, the push goes as it is. Throws (AihubError "tests failed ...") when the tests of the changed files fail.
  */
-export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = quietRunner): { ids: string[]; line: string } | undefined {
-  const ids = testHooksOnPush(root);
+export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = quietRunner, stage: "commit" | "push" = "push"): { ids: string[]; line: string } | undefined {
+  const ids = testHooksOn(root, stage);
   if (!ids.length) return undefined;
-  const skipped = `push hook tests skipped (${ids.join(", ")}), the other hooks run; the whole suite runs in CI`;
-  const green = pushTestsAlreadyGreen(root, branch);
-  if (green) return { ids, line: `before the push: the tests of the changed files passed already on this work (${green.at.slice(11, 16)} UTC); ${skipped}` };
+  const skipped = `${stage} hook tests skipped (${ids.join(", ")}), the other hooks run; the whole suite runs in CI`;
+  const before = `before the ${stage}`;
+  const green = stage === "push" ? pushTestsAlreadyGreen(root, branch) : undefined;
+  if (green) return { ids, line: `${before}: the tests of the changed files passed already on this work (${green.at.slice(11, 16)} UTC); ${skipped}` };
   // the runner's own output stays out of the commit answer; only a failure shows its failing tests and a short tail
   let lastOutput = "";
   const keep = (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => {
@@ -299,7 +532,7 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
       : r.tooBroad
         ? "the changed files touch more than half of the suite: not run here"
         : "no test belongs to the changed files";
-  return { ids, line: `before the push: ${what}; ${skipped}` };
+  return { ids, line: `${before}: ${what}; ${skipped}` };
 }
 
 /** A plain pre-push hook script (not the pre-commit framework) that starts a test runner: its path, or undefined. */
@@ -340,9 +573,11 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     .split("\n")
     .filter((l) => l.length > 2)
     .map((l) => ({ isNew: l.startsWith("? "), file: l.slice(2).replace(/\\/g, "/") }));
-  const changed = changedFiles(root, base, listed.filter((l) => l.isNew).map((l) => l.file));
+  // one git diff -U0: the changed files and their changed lines (a pytest run then takes only the test functions that touch the change)
+  const diff = diffOfWork(root, base);
+  const changed = changedFiles(root, base, listed.filter((l) => l.isNew).map((l) => l.file), diff.names);
   const all = listed.map((l) => l.file);
-  const plan = planTests(root, changed, all, cfg);
+  const plan = planTests(root, changed, all, cfg, undefined, diff.lines);
   const dbt = dbtPlans(ctx, root, changed, base, target, cfg.dbt ?? {});
   const result: TestPlan = { base: base.slice(0, 7), baseRef: target, changed, ...plan, dbt };
 
@@ -352,7 +587,9 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     if (foreign) lines.push(foreign.note);
     if (foreign && !o.base) lines.push(`tests chosen for this work only: the ${changed.length} file(s) changed since ${foreign.other} (all of the branch: --base ${target})`);
     if (plan.tests.length) {
-      lines.push(`tests to run (${plan.tests.length}):`, ...plan.tests.map((t) => `  ${t.file}  (for ${t.for.join(", ")})`));
+      const n = plan.tests.reduce((a, t) => a + (t.only?.length ?? 0), 0);
+      const head = plan.tests.some((t) => t.only) ? `tests to run (${plan.tests.length} file(s)${n ? `, ${n} test(s) picked by the changed functions` : ""}):` : `tests to run (${plan.tests.length}):`;
+      lines.push(head, ...plan.tests.map((t) => `  ${t.file}${t.only ? ` -> ${t.only.map((id) => id.slice(t.file.length + 2)).join(", ")}` : ""}  (for ${t.for.join(", ")})`));
       lines.push(...plan.commands.map((c) => `command: ${c}`));
     } else if (!dbt.length) lines.push(`no test belongs to these ${changed.length} changed file(s): run no tests now, and never the whole suite (the pipeline runs it)`);
     for (const d of dbt) {
@@ -360,6 +597,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       if (d.command) lines.push(`command: ${d.command}`);
       lines.push(...d.notes.map((n) => `  note: ${n}`));
     }
+    for (const w of plan.wide) lines.push(`not chosen: ${w.file} is named by ${w.tests} test files (more than ${MAX_CONFIG_TESTS}: a shared file); the pipeline runs them`);
     if (plan.unmapped.length) lines.push(`no test found for: ${plan.unmapped.join(", ")} (add tests.map in team.yaml, or write the test)`);
   }
   // more than half of the suite is the pipeline's job, not a local check; only when the user asks (--all)

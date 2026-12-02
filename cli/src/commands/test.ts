@@ -7,7 +7,7 @@ import { testChanged } from "../lib/testChanged.js";
 
 export const TEST_USAGE =
   "aihub test changed [--base <branch>] [--run [--criterion <n>] [--all] [--foreground]] [--json] | status [--json]\n" +
-  "    Lists the tests that belong to the files this branch changed (vs the merge base with the target) and with --run runs only those.\n" +
+  "    Lists the tests that belong to the files this branch changed (vs the merge base with the target) and with --run runs only those. Python with pytest: only the test functions that touch the changed functions (file::test); a change at module level keeps the whole file.\n" +
   "    A branch with another feature's commits: only this work's own changes count. Not run: a selection of more than half of the suite (--all only when the user asks), or the same work that passed already.\n" +
   "    A run that took longer than 90 s here last time starts in the background (output in a file, a job on the board) and answers at once; the outcome: aihub wait --tests or aihub test status (on a failure only the failing tests and the end of the stack trace). --foreground waits for it. A long run uses the runner's own workers (pytest -n with pytest-xdist in the project's .venv, vitest/jest --maxWorkers), at most cores - 1, fewer on a busy machine.\n" +
   "    The team sets tests.command (for example \"pytest {tests}\") and optional tests.map in team.yaml; never run the whole suite locally, the pipeline does.";

@@ -207,3 +207,67 @@ describe("aihub commit: a hook that stops the commit or the push", () => {
     expect(sh(bare, ["branch", "--list", "feature/77-export"])).toContain("feature/77-export");
   });
 });
+
+describe("aihub commit: Ruff on only the changed Python files, before the commit", () => {
+  // a stand-in for ruff in the project's .venv: format rewrites "x=1", check reports a line with BAD
+  const stubRuff = (dir: string) => {
+    write(dir, ".venv/ruff.js", [
+      "const fs = require('fs');",
+      "const [cmd, ...rest] = process.argv.slice(2);",
+      "const files = rest.filter((a) => a.endsWith('.py'));",
+      "fs.appendFileSync('.git/ruff-calls.txt', cmd + ' ' + files.join(' ') + '\\n');",
+      "if (cmd === 'format') { let n = 0; for (const f of files) { const t = fs.readFileSync(f, 'utf8'); const u = t.replace(/x=1/g, 'x = 1'); if (u !== t) { fs.writeFileSync(f, u); n++; } } console.log(n + ' files reformatted'); process.exit(0); }",
+      "const bad = files.filter((f) => fs.readFileSync(f, 'utf8').includes('BAD'));",
+      "for (const f of bad) console.log(f + ':1:1: E999 something ruff cannot fix');",
+      "process.exit(bad.length ? 1 : 0);",
+    ].join("\n"));
+    write(dir, ".venv/bin/ruff", '#!/bin/sh\nexec node "$(dirname "$0")/../ruff.js" "$@"\n');
+    chmodSync(join(dir, ".venv", "bin", "ruff"), 0o755);
+    write(dir, ".venv/Scripts/ruff.cmd", '@node "%~dp0../ruff.js" %*\n');
+  };
+  const calls = (dir: string) => (existsSync(join(dir, ".git", "ruff-calls.txt")) ? readFileSync(join(dir, ".git", "ruff-calls.txt"), "utf8").trim().split(/\r?\n/) : []);
+
+  it("formats and fixes only the changed files, stages them again in the same round; what it cannot fix stops the commit", async () => {
+    const { dir } = setup();
+    stubRuff(dir);
+    write(dir, "pyproject.toml", "[tool.ruff]\nline-length = 120\n");
+    write(dir, ".pre-commit-config.yaml", "repos:\n  - repo: https://github.com/astral-sh/ruff-pre-commit\n    hooks:\n      - id: ruff\n      - id: ruff-format\n");
+    write(dir, "src/untouched.py", "y=2\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "chore: ruff settings"]);
+    write(dir, "src/a.py", "x=1\n");
+    const a = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(COMMIT, a.ctx)).toBe(0);
+    expect(a.lines.join("\n")).toContain("ruff on 1 changed Python file(s) (check and format): 1 reformatted, clean; 1 file(s) staged again");
+    expect(calls(dir)).toEqual(["format src/a.py", "check src/a.py"]);
+    expect(sh(dir, ["show", "HEAD:src/a.py"]).trim()).toBe("x = 1");
+    expect(sh(dir, ["status", "--porcelain"]).trim()).toBe("");
+
+    write(dir, "src/b.py", "BAD = 1\n");
+    const before = sh(dir, ["rev-parse", "HEAD"]);
+    const b = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(COMMIT, b.ctx)).toBe(1);
+    const said = b.errs.join("\n");
+    expect(said).toContain("not committed: ruff found 1 problem(s) it cannot fix in the changed Python files");
+    expect(said).toContain("- src/b.py:1:1: E999 something ruff cannot fix");
+    expect(said).toContain('--skip-hooks ruff');
+    expect(sh(dir, ["rev-parse", "HEAD"])).toBe(before);
+    // the user's choice: commit anyway
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main([...COMMIT, "--skip-hooks", "ruff"], c.ctx)).toBe(0);
+  });
+
+  it("a repository that does not use Ruff: not run; one that only checks: no format", async () => {
+    const { dir } = setup();
+    stubRuff(dir);
+    write(dir, "src/a.py", "x=1\n");
+    expect(await main(COMMIT, ctxFor(dir, fakeFetch([]).fn).ctx)).toBe(0);
+    expect(calls(dir)).toEqual([]);
+    write(dir, "ruff.toml", "line-length = 120\n");
+    write(dir, "src/a.py", "x=1\nz=3\n");
+    const r = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(COMMIT, r.ctx)).toBe(0);
+    expect(calls(dir)).toEqual(["check src/a.py"]);
+    expect(sh(dir, ["show", "HEAD:src/a.py"])).toContain("x=1");
+  });
+});
