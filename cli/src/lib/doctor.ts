@@ -32,6 +32,9 @@ export interface Check {
   fix?: string;
 }
 
+/** Above this a single git start is slow (antivirus); doctor then points to aihub speed check. */
+export const SLOW_GIT_START_MS = 300;
+
 const ok = (name: string, detail: string): Check => ({ name, status: "OK", detail });
 const fix = (name: string, detail: string, how: string): Check => ({ name, status: "FIX", detail, fix: how });
 
@@ -77,8 +80,12 @@ export function runChecks(ctx: Ctx): Check[] {
       ? ok("node", `v${process.versions.node}`)
       : fix("node", `v${process.versions.node} is too old (needs 18 or newer)`, "install Node 18 or newer from nodejs.org"),
   );
+  const t0 = performance.now();
   const g = spawnSync("git", ["--version"], { encoding: "utf8" });
+  const gitMs = Math.round(performance.now() - t0);
   checks.push(g.status === 0 ? ok("git", g.stdout.trim()) : fix("git", "git is not available", "install git and make sure it is on the PATH"));
+  // an antivirus that scans every process start makes every git call slow: aihub speed check measures it and says what helps
+  if (g.status === 0 && gitMs > SLOW_GIT_START_MS) checks.push(fix("speed", `git needs ${gitMs} ms to start (normal < 80 ms)`, "aihub speed check"));
 
   let root: string | undefined;
   try {

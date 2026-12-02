@@ -36,6 +36,8 @@ export interface TodoItem {
   note?: string;
   /** the job of the board that does it (a subagent) */
   job?: string;
+  /** a review thread of a pull request (lib/reviewTodos.ts): which one, and how many comments it had when last seen */
+  review?: { pr: number; thread: number; seen: number; repo?: string };
   addedAt: string;
   closedAt?: string;
 }
@@ -253,7 +255,7 @@ export interface TodoChange {
 }
 
 /** One read-change-write of a list under its lock; nothing is written when `fn` changed nothing. */
-function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: string) => void, steps = false): TodoChange {
+export function change(ctx: Ctx, ref: ListRef, fn: (l: TodoList, c: TodoChange, now: string) => void, steps = false): TodoChange {
   if (ctx.env.AIHUB_JOB?.trim()) {
     throw new AihubError(`the to-do list is the main agent's: you run as a subagent (AIHUB_JOB=${ctx.env.AIHUB_JOB}); nothing was changed. Your own progress: aihub jobs update --job ${ctx.env.AIHUB_JOB} --note "..."; a new wish of the user goes into your report`);
   }

@@ -36,7 +36,7 @@ describe("advisor rules on simulated measurements", () => {
     const d = decide(base({ gitStartMs: 240, nodeStartMs: 420 }))[0];
     expect(d).toMatchObject({ scope: "admin", cause: "defender" });
     expect(d.evidence.join(" ")).toMatch(/git starts in 240 ms.*node starts in 420 ms|node starts in 420 ms/);
-    expect(d.apply[0]).toBe("Add-MpPreference -ExclusionPath 'C:\\git\\test-project' -ExclusionProcess 'C:\\Program Files\\nodejs\\node.exe','C:\\Program Files\\Git\\cmd\\git.exe'");
+    expect(d.apply[0]).toBe("Add-MpPreference -ExclusionPath 'C:\\git\\test-project'"); // folders only: never node.exe or git.exe
     expect(d.revert[0]).toMatch(/^Remove-MpPreference -ExclusionPath 'C:\\git\\test-project'/);
     expect(d.itRequest).toBeUndefined();
   });
@@ -49,9 +49,8 @@ describe("advisor rules on simulated measurements", () => {
 
   it("never proposes a broad path, and skips what is already excluded", () => {
     const broad = base({ gitStartMs: 240, repos: [{ path: "C:\\", oneDrive: false, network: false, git: {} }, { path: home, oneDrive: false, network: false, git: {} }] });
-    const d = decide(broad)[0];
-    expect(d.apply[0]).not.toMatch(/ExclusionPath/); // only the node/git processes remain
-    const done = decide(base({ gitStartMs: 240, nodePath: undefined, gitPath: undefined, defender: { realtime: true, exclusionsReadable: true, exclusionPaths: [repo] } }));
+    expect(decide(broad)).toEqual([]); // no narrow folder left: nothing (a program is never excluded)
+    const done = decide(base({ gitStartMs: 240, defender: { realtime: true, exclusionsReadable: true, exclusionPaths: [repo] } }));
     expect(done).toEqual([]);
   });
 

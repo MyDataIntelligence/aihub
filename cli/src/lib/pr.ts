@@ -442,12 +442,14 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     if (testsNotRun(final)) pending = pendingFunctionalTest(root, team, { files, branch: shortBranch(pr.sourceRefName), storyId: workItemFromBranch(shortBranch(pr.sourceRefName)), nl: lang === "nl" });
     devOnly = devOnlyUserActions(final, files, emptyFor(team));
   }
-  if (o.json) return JSON.stringify({ id: pr.pullRequestId, url, changed, ...(rerun.length ? { failedBeforeUpdate: rerun } : {}), ...(noise.length ? { noise } : {}), ...(pending ? { testsPending: pending } : {}), ...(devOnly ? { userActions: devOnly } : {}) });
+  // new review threads become to-do points (one read of the threads)
+  const review = await (await import("./reviewTodos.js")).reviewTodosFor(ctx, client, pr.pullRequestId);
+  if (o.json) return JSON.stringify({ id: pr.pullRequestId, url, changed, ...(review ? { review } : {}), ...(rerun.length ? { failedBeforeUpdate: rerun } : {}), ...(noise.length ? { noise } : {}), ...(pending ? { testsPending: pending } : {}), ...(devOnly ? { userActions: devOnly } : {}) });
   const again = rerun.length ? `\n${rerun.join(", ")} failed on the old description: run it again with 'aihub pr requeue --pr ${pr.pullRequestId}'` : "";
   const noiseLine = noise.length ? `\n${noiseText(noise, pr.pullRequestId)}` : "";
   const pendingLine = pending ? `\n${pendingHint(pending)}` : "";
   const devLine = devOnly ? `\n${devOnly}` : "";
-  return `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${again}${noiseLine}${pendingLine}${devLine}`;
+  return `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${again}${noiseLine}${pendingLine}${devLine}${review ? `\n${review}` : ""}`;
 }
 
 /** Branch notes without the lines a reviewer does not need (counts, lint, files, refs): those stay private, the rest is woven in. */

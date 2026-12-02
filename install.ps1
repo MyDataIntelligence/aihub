@@ -51,6 +51,12 @@ Step 'aihub skills install --global --client all' { & aihub skills install --glo
 $doctor = ''
 Step 'aihub doctor' { $script:doctor = (& aihub doctor | Out-String); Write-Host $script:doctor }
 
+# 5. Speed advice only; nothing is changed without you (aihub speed fix).
+Step 'aihub speed check (advice only)' {
+    $speed = (& aihub speed check 2>&1 | Out-String)
+    if ($speed -notmatch "unknown command 'speed'") { Write-Host $speed }
+}
+
 if (-not $WhatIf) {
     Write-Host ''
     Write-Host 'Next steps:'
