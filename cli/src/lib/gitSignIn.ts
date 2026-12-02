@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitFolders } from "./aihubDir.js";
 import { configHome } from "./configHome.js";
+import { isPartialClone } from "./partialClone.js";
 
 /**
  * Git signs in to Azure DevOps with the token aihub already has, instead of starting the credential helper.
@@ -89,10 +90,16 @@ export function tokenHeader(env: NodeJS.ProcessEnv, now: number): string | undef
  * The extra environment for one git process: the Authorization header for origin's Azure DevOps host, as git configuration
  * in the environment. Undefined when the setting is off, the call is not a network call, or there is no token or no Azure
  * DevOps origin.
+ *
+ * In a partial clone (partialClone.ts) every git command may fetch a missing old file version (blame, checkout, worktree add):
+ * those fetches get the same sign-in as the clone itself had, without the setting, so they never start the credential
+ * manager per fetch or fail where only aihub can sign in. AIHUB_GIT_SIGN_IN_WITH_AIHUB_TOKEN=0 switches that off too.
  */
 export function gitSignInEnv(cwd: string | undefined, args: string[], env: NodeJS.ProcessEnv, now = Date.now()): Record<string, string> | undefined {
-  if (!NETWORK.has(subOf(args)) || !gitSignInOn(env)) return undefined;
-  const host = azureDevOpsHost(cwd ?? process.cwd());
+  const dir = cwd ?? process.cwd();
+  const network = NETWORK.has(subOf(args)) && gitSignInOn(env);
+  if (!network && (env.AIHUB_GIT_SIGN_IN_WITH_AIHUB_TOKEN === "0" || !isPartialClone(dir))) return undefined;
+  const host = azureDevOpsHost(dir);
   if (!host) return undefined;
   const header = tokenHeader(env, now);
   if (!header) return undefined;

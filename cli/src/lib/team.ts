@@ -1,11 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { gitFolders } from "./aihubDir.js";
 import { findSet } from "./setInfo.js";
 import { hasTeamSources, readCopy, teamRepoFor } from "./teamSource.js";
 
 export interface TeamConfig {
   repositories?: { name?: string; defaultTarget?: string }[];
+  /** new clones aihub makes; `fetchOldFileVersionsOnlyWhenNeeded` (default true): partial clones, see partialClone.ts */
+  clones?: { fetchOldFileVersionsOnlyWhenNeeded?: boolean };
   pullRequest?: {
     template?: string;
     /** title pattern: {storyId} {storyTitle} {branch}; used by aihub pr create (a pattern naming the story only when the story is known) */
@@ -85,6 +88,11 @@ export function defaultTargetFor(team: TeamConfig, repoName: string): string | u
   const repos = team.repositories ?? [];
   const r = repos.find((x) => x.name?.toLowerCase() === repoName.toLowerCase()) ?? (repos.length === 1 && !repos[0].name ? repos[0] : undefined);
   return r?.defaultTarget;
+}
+
+/** The options of a new clone made from `dir` (in or outside a repository): a partial clone (partialClone.ts) unless the team switched it off. */
+export function newCloneOptions(dir: string): string[] {
+  return loadTeam(gitFolders(dir)?.root ?? dir).clones?.fetchOldFileVersionsOnlyWhenNeeded === false ? [] : ["--filter=blob:none"];
 }
 
 export function globToRegExp(glob: string): RegExp {
