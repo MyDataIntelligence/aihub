@@ -101,6 +101,52 @@ export function placeOf(cwd: string): { kind: "worktree" } | { kind: "bare"; clo
   return { kind: "none" };
 }
 
+/** The organisation and project a link in the arguments names (a PR, run, work item or repository link), lower case. */
+export function placeInArgs(args: string[]): { org: string; project: string } | undefined {
+  for (const a of args) {
+    const m = /^https?:\/\/(?:[^@/]+@)?(?:dev\.azure\.com\/([^/]+)|([^./]+)\.visualstudio\.com(?:\/DefaultCollection)?)\/([^/?#]+)\//i.exec(a.trim());
+    if (m) return { org: decodeURIComponent(m[1] ?? m[2]).toLowerCase(), project: decodeURIComponent(m[3]).toLowerCase() };
+  }
+  return undefined;
+}
+
+/** Reads that need a repository only for its organisation and project; outside one they run in a clone (readOutsideRepo). */
+const NEEDS_A_CLONE: Record<string, string[]> = {
+  pr: ["explain"],
+  robot: ["logs"],
+  pipeline: ["logs", "log", "status", "runs", "show", "follow", "poll", "def"],
+  story: ["recall", "context"],
+};
+
+const projectOf = (c: { key?: string }) => (c.key ?? "").split("/").slice(0, 2).join("/");
+
+/**
+ * A read that needs a repository only for its organisation and project (`pr explain --pr 12`, `pipeline logs --run 812`,
+ * `robot logs --run <link>`, `story recall`), started outside any repository (most chats start in the home folder): it runs
+ * in a clone on this PC of the project the link names, or of the only project the clones on this PC are in, and says so in
+ * one line. Otherwise it runs as it is (a run link or --project needs no clone); when it then fails on "not a git
+ * repository", noRepoLine says what to pass. Files only, no process.
+ */
+export function readOutsideRepo(name: string, args: string[], ctx: Ctx): Ctx {
+  if (!NEEDS_A_CLONE[name]?.includes(args[0] ?? "") || args.includes("--project")) return ctx;
+  if (placeOf(ctx.cwd).kind !== "none" || findSet(ctx.cwd)) return ctx;
+  const link = placeInArgs(args);
+  const clones = clonesOnThisPc(ctx).filter((c) => c.key && existsSync(join(c.path, ".git")));
+  const match = link ? clones.filter((c) => projectOf(c) === `${link.org}/${link.project}`) : clones;
+  if (new Set(match.map(projectOf)).size !== 1) return ctx;
+  const c = match[0];
+  ctx.err(`note: not in a repository: ran in ${c.path} (project ${c.key!.split("/")[1]})`);
+  return { ...ctx, cwd: c.path };
+}
+
+/** "not a git repository" outside every repository: one line with what to pass instead (the clones' projects when several). */
+export function noRepoLine(name: string, args: string[], ctx: Ctx): string {
+  const what = `aihub ${name}${args[0] && !args[0].startsWith("-") ? ` ${args[0]}` : ""}`;
+  const projects = [...new Set(clonesOnThisPc(ctx).filter((c) => c.key).map((c) => projectOf(c).split("/")[1]))];
+  const where = projects.length > 1 ? `; the clones on this PC are in ${projects.length} projects (${projects.slice(0, 4).join(", ")})` : "";
+  return `${what} needs a repository of the project and this folder is none${where}: pass the link (it names the project), or cd into a clone of the project first`;
+}
+
 /** The context (and arguments) a command runs with; unchanged when the folder is a work tree or the command needs none. */
 export async function repoHere(name: string, args0: string[], ctx: Ctx): Promise<{ ctx: Ctx; args: string[]; moved?: "bare" | "story" }> {
   const { args, ref } = normaliseStoryArgs(name, args0);

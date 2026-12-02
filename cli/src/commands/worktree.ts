@@ -5,6 +5,7 @@ import { findGroup, groupDirs, listGroups, removeGroup, resolveRepos, saveGroup,
 import { addToSet, currentBranches, dropFromSet, formatOpenSet, listBranches, openSet, repairSet, type OpenMode, type OpenSetResult, type OpenWindow } from "../lib/repoSet.js";
 import { createSet, listSets, removeSet } from "../lib/worktree.js";
 import { listEverything } from "../lib/allSets.js";
+import { findSet } from "../lib/setInfo.js";
 import { machineFolders } from "../lib/machineFolders.js";
 import { readLookIn, resetLookIn, writeLookIn } from "../lib/machineScan.js";
 import { pathKey } from "../lib/recentUse.js";
@@ -62,7 +63,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (r !== undefined) ctx.out(r);
   } else if (sub === "list") {
     // --all: every set and repository on this PC, whichever folder this runs in
-    ctx.out(v.all ? listEverything(ctx, { json, refresh: !!v.refresh }) : listSets(ctx, { root, json }));
+    // outside any repository or set (a chat in the home folder): the sets and clones on this PC, not "not a git repository"
+    const nowhere = !v.all && !root && (await import("../lib/repoHere.js")).placeOf(ctx.cwd).kind === "none" && !findSet(ctx.cwd);
+    if (nowhere && !json) ctx.out("not in a repository: the sets and clones on this PC (aihub worktree list --all)");
+    ctx.out(v.all || nowhere ? listEverything(ctx, { json, refresh: !!v.refresh }) : listSets(ctx, { root, json }));
   } else if (sub === "remove") {
     ctx.out(removeSet(ctx, { story: optInt(v.story, "--story"), branch: v.branch as string | undefined, root, folder: v.folder as string | undefined, json, discardLocalWork: ex.discardLocalWork }));
   } else if (sub === "rename" || sub === "link-story") {
