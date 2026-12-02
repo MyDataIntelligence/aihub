@@ -43,11 +43,26 @@ export interface CommandSpec {
   hint: string;
   /** One more line after the load line, for a command whose first step must not be skipped. */
   extra?: string;
+  /** opencode: the agent the command runs with, also when another agent is active */
+  agent?: string;
 }
 
 /** The slash commands, each loading one skill. Files must equal expectedCommand(). */
 export const COMMANDS: CommandSpec[] = [
   { name: "pr", skill: "pr", description: "Create a pull request", hint: "optional story id or remarks" },
+  {
+    name: "fast",
+    agent: "aihub",
+    run:
+      "Fast path from a task to a PR; start at once. No plan, to-do list, worktree, guidelines step, research, subagent, doctor or status; no question unless a real choice cannot be derived. " +
+      "1) Search the code for the task, read the files around it before the first edit, make the smallest fix. " +
+      "2) One call: `aihub commit --pr --type <fix|feat|...> --subject \"<what changed>\" --summary-text \"<what changes for the user, 1-2 sentences, team language>\"` (repositories the input names together, or a worktree set: add `--all-repos`, the PRs get linked). It makes the feature branch, runs Ruff and only the tests of the changed files, pushes, and creates or updates the PR with the team template filled (release metadata, level in the title). A failing test or Ruff line: fix the code, the same call again. `template still empty` in its last line: `aihub pr fill` once, before you give the link. " +
+      "3) Another repository needs a change too but the input did not name it: leave it; one line at the end: 'ook nodig in <repo>, doen?'. " +
+      "4) End with the question tool, one question in the team language, options Ja / Nee: 'Klaar: <PR links>, getest: <tests and Ruff from the last line>. Wil je ook de integratietest?' Ja: run the `integration test:` command of the last line (none: say so), `aihub wait --run <id>` until it ends, then `aihub pr tests add --from-run <id> --checked \"<what>\" --actual \"<result>\"` and report the outcome. Nee: done. " +
+      "Not for 'zonder aihub': /fast is the short aihub route.",
+    description: "Fix it fast and open a filled PR (smallest fix, changed tests, Ruff, push)",
+    hint: "what to fix",
+  },
   {
     name: "commit",
     run: "Run ONE command, nothing before it: `aihub commit --type <feat|fix|docs|test|chore|refactor> --subject \"<what changed, in the team language>\"`; add `--push` only when the input asks to push, `--all-repos` in a worktree set or for 'in alle repos'. No questions. A hook or another error stops it: load the `code` skill.",
@@ -146,7 +161,7 @@ export function expectedCommand(kind: "opencode" | "copilot", c: CommandSpec): s
   const load = `${c.run ?? `Load the \`${c.skill}\` skill and follow it exactly.`}${c.extra ? `
 ${c.extra}` : ""}`;
   if (kind === "opencode") {
-    return `---\ndescription: ${c.description}\n---\n${load}\nArguments: $ARGUMENTS\n`;
+    return `---\ndescription: ${c.description}\n${c.agent ? `agent: ${c.agent}\n` : ""}---\n${load}\nArguments: $ARGUMENTS\n`;
   }
   return `---\nmode: agent\ndescription: ${c.description}\n---\n${load}\nInput: \${input:args:${c.hint}}\n`;
 }

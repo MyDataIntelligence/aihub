@@ -468,8 +468,11 @@ const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
  * another step of the context or cost threshold; [] when the chat is small, has no size (not opencode 2.0) or was told already. With an active goal the agent goes on and the run state carries the suggestion.
  */
 export function newChatHint(ctx: Ctx, nowMs = (ctx.now ?? Date.now)()): string[] {
+  // a subagent never suggests a new chat: the size is its orchestrator's chat, and only the user can start a new one
+  if (ctx.env.AIHUB_JOB?.trim()) return [];
   const s = sessionSize(ctx);
   if (!s) return [];
+  if (ctx.env.OPENCODE_SESSION_ID && s.sessionID && ctx.env.OPENCODE_SESSION_ID !== s.sessionID) return [];
   const reasons = passed(s, thresholds(ctx.env));
   if (!reasons.length) return [];
   const tf = toldFile(ctx, s);

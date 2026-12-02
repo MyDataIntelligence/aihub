@@ -39,6 +39,17 @@ export function list(v: unknown): string[] {
   return v === undefined ? [] : String(v).split(",").map((s) => s.trim()).filter(Boolean);
 }
 
+/**
+ * The repository names of `--repos a,b`. A shell can turn `a,b` into one argument "a b" (PowerShell 7 joins an array that
+ * way): without a comma or a path, names are split on spaces too. A repository name with a space: end it with a comma ("my repo,").
+ */
+export function repoList(v: unknown): string[] {
+  if (v === undefined) return [];
+  const s = String(v);
+  // a folder path may hold spaces: only names are split on them
+  return s.includes(",") || /[\\/]/.test(s) ? list(s) : s.split(/\s+/).filter(Boolean);
+}
+
 export function intList(v: unknown, flag: string): number[] {
   return list(v).map((x) => posInt(x, flag));
 }

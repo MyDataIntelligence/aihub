@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse, stringify } from "yaml";
-import { findActivePr, getPr, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
+import { closedPrLine, findActivePr, getPr, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
 import { aihubDir, ensureDir } from "./aihubDir.js";
 import { getThreads, type ThreadView } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -313,6 +313,9 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
   };
   if (o.json) return JSON.stringify(facts);
   const l = [`!${id} ${facts.title} (${facts.status}${facts.draft ? ", draft" : ""}) by ${facts.author ?? "?"}`, `${facts.source} -> ${facts.target}`];
+  // said at once, so nobody asks the user three times whether a closed PR may be changed
+  const closed = closedPrLine(id, pr.status);
+  if (closed) l.push(closed);
   if (story) l.push(`Story: ${story}`);
   if (facts.description) l.push("", "Description:", facts.description);
   l.push("", `Files: ${facts.files} (${Object.entries(byType).map(([k, v]) => `${v} ${k}`).join(", ") || "none"})`, ...facts.changedFiles.map((f) => `  ${f}`));

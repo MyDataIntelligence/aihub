@@ -1,10 +1,11 @@
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { branchFor, list, optInt, parseFlags, posInt } from "../lib/cliargs.js";
+import { branchFor, list, optInt, parseFlags, posInt, repoList } from "../lib/cliargs.js";
 import { findGroup, groupDirs, listGroups, removeGroup, resolveRepos, saveGroup, saveTeamGroup } from "../lib/repoGroups.js";
 import { addToSet, currentBranches, dropFromSet, formatOpenSet, listBranches, openSet, repairSet, type OpenMode, type OpenSetResult, type OpenWindow } from "../lib/repoSet.js";
 import { createSet, listSets, removeSet } from "../lib/worktree.js";
 import { listEverything } from "../lib/allSets.js";
+import { findSet } from "../lib/setInfo.js";
 import { machineFolders } from "../lib/machineFolders.js";
 import { readLookIn, resetLookIn, writeLookIn } from "../lib/machineScan.js";
 import { pathKey } from "../lib/recentUse.js";
@@ -58,11 +59,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   // the answer to "worktree already exists", and the command the question repeats
   const ex = { existing: existingFlag(v.existing), discardLocalWork: !!v["discard-local-work"], again: againOf(["worktree", ...argv]) };
   if (sub === "create") {
-    const r = await orChoiceAsync(json, ctx.out, () => createSet(ctx, { story: posInt(v.story, "--story"), repos: list(v.repos), root, branch: v.branch as string | undefined, branches: branchFor(v["branch-for"]), base: v.base as string | undefined, json, ...ex }));
+    const r = await orChoiceAsync(json, ctx.out, () => createSet(ctx, { story: posInt(v.story, "--story"), repos: repoList(v.repos), root, branch: v.branch as string | undefined, branches: branchFor(v["branch-for"]), base: v.base as string | undefined, json, ...ex }));
     if (r !== undefined) ctx.out(r);
   } else if (sub === "list") {
     // --all: every set and repository on this PC, whichever folder this runs in
-    ctx.out(v.all ? listEverything(ctx, { json, refresh: !!v.refresh }) : listSets(ctx, { root, json }));
+    // outside any repository or set (a chat in the home folder): the sets and clones on this PC, not "not a git repository"
+    const nowhere = !v.all && !root && (await import("../lib/repoHere.js")).placeOf(ctx.cwd).kind === "none" && !findSet(ctx.cwd);
+    if (nowhere && !json) ctx.out("not in a repository: the sets and clones on this PC (aihub worktree list --all)");
+    ctx.out(v.all || nowhere ? listEverything(ctx, { json, refresh: !!v.refresh }) : listSets(ctx, { root, json }));
   } else if (sub === "remove") {
     ctx.out(removeSet(ctx, { story: optInt(v.story, "--story"), branch: v.branch as string | undefined, root, folder: v.folder as string | undefined, json, discardLocalWork: ex.discardLocalWork }));
   } else if (sub === "rename" || sub === "link-story") {
@@ -75,7 +79,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const window = (v.window as string | undefined) ?? "new";
     if (mode !== undefined && mode !== "worktree" && mode !== "switch") throw new AihubError("--mode must be worktree or switch");
     if (window !== "new" && window !== "this" && window !== "none") throw new AihubError("--window must be new, this or none");
-    const r = orChoice(json, ctx.out, () => openSet(ctx, { group: v.group as string | undefined, repos: list(v.repos), branch: String(v.branch ?? ""), from: (v.from ?? v.base) as string | undefined, mode: mode as OpenMode | undefined, window: window as OpenWindow, root, storyId: optInt(v.story, "--story"), newSet: !!v["new-set"], branches: branchFor(v["branch-for"]), froms: branchFor(v["from-for"]), title: v.title as string | undefined, instructionsFile: v["instructions-file"] as string | undefined, ...ex }));
+    const r = orChoice(json, ctx.out, () => openSet(ctx, { group: v.group as string | undefined, repos: repoList(v.repos), branch: String(v.branch ?? ""), from: (v.from ?? v.base) as string | undefined, mode: mode as OpenMode | undefined, window: window as OpenWindow, root, storyId: optInt(v.story, "--story"), newSet: !!v["new-set"], branches: branchFor(v["branch-for"]), froms: branchFor(v["from-for"]), title: v.title as string | undefined, instructionsFile: v["instructions-file"] as string | undefined, ...ex }));
     if (!r) return;
     ctx.out(json ? JSON.stringify(r) : formatOpenSet(r));
     const bad = r.repos.filter((x) => !x.ok).length;
@@ -84,7 +88,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   } else if (sub === "add" || sub === "drop" || sub === "repair") {
     // inside a set: a repository in or out, or the worktrees the set file lacks; the window stays
     const r: OpenSetResult | undefined = orChoice(json, ctx.out, () =>
-      sub === "add" ? addToSet(ctx, { repos: list(v.repos), branch: v.branch as string | undefined, from: (v.from ?? v.base) as string | undefined, ...ex }) : sub === "drop" ? dropFromSet(ctx, { repos: list(v.repos), discardLocalWork: ex.discardLocalWork }) : repairSet(ctx, ex),
+      sub === "add" ? addToSet(ctx, { repos: repoList(v.repos), branch: v.branch as string | undefined, from: (v.from ?? v.base) as string | undefined, ...ex }) : sub === "drop" ? dropFromSet(ctx, { repos: repoList(v.repos), discardLocalWork: ex.discardLocalWork }) : repairSet(ctx, ex),
     );
     if (!r) return;
     ctx.out(json ? JSON.stringify(r) : formatOpenSet(r));
@@ -92,13 +96,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (bad && !json) throw new AihubError(`${bad} of ${r.repos.length} repositories need attention`);
   } else if (sub === "cleanup") {
     // aihub worktree cleanup [--json] [--repos a,b] [--no-size] [--offline] [--remove p1,p2 [--delete-branch]]
-    const rows = await listCleanup(ctx, { repos: list(v.repos), sizes: !v["no-size"], offline: !!v.offline });
+    const rows = await listCleanup(ctx, { repos: repoList(v.repos), sizes: !v["no-size"], offline: !!v.offline });
     if (v.remove) {
       const done = removeCleanup(rows, String(v.remove).split(",").map((p) => p.trim()).filter(Boolean), { deleteBranch: !!v["delete-branch"], discardLocalWork: ex.discardLocalWork });
       ctx.out(json ? JSON.stringify({ removed: done, freedBytes: done.reduce((n, r) => n + r.freedBytes, 0) }) : formatRemoved(done));
     } else ctx.out(json ? JSON.stringify({ worktrees: rows, preselected: rows.filter((r) => r.preselected).length, preselectedBytes: rows.filter((r) => r.preselected).reduce((n, r) => n + (r.sizeBytes ?? 0), 0) }) : formatCleanup(rows));
   } else if (sub === "branches") {
-    const dirs = v.group ? groupDirs(ctx, findGroup(ctx, String(v.group))).dirs : resolveRepos(ctx, list(v.repos));
+    const dirs = v.group ? groupDirs(ctx, findGroup(ctx, String(v.group))).dirs : resolveRepos(ctx, repoList(v.repos));
     if (!dirs.length) throw new AihubError("--group <name> or --repos a,b needed");
     const rows = listBranches(dirs);
     ctx.out(json ? JSON.stringify({ repos: dirs.map((d) => d.name), current: currentBranches(dirs), branches: rows }) : rows.map((b) => `${b.name}  (${b.in.length}/${dirs.length}${b.missing.length ? `, missing in ${b.missing.join(", ")}` : ""})`).join("\n"));
@@ -112,7 +116,7 @@ function groups(argv: string[], ctx: Ctx): void {
   if (sub === "save") {
     if (!name) throw new AihubError("usage: aihub worktree groups save <name> --repos a,b,c [--team]");
     // --team: in team.yaml of this repository (for everyone, commit it); else personal
-    const g = v.team ? saveTeamGroup(ctx, name, list(v.repos)) : saveGroup(ctx, name, list(v.repos));
+    const g = v.team ? saveTeamGroup(ctx, name, repoList(v.repos)) : saveGroup(ctx, name, repoList(v.repos));
     return void ctx.out(v.json ? JSON.stringify(g) : `group ${g.name}: ${g.repos.map((r) => r.name).join(", ")}`);
   }
   if (sub === "remove") {

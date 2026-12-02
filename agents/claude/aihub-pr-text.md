@@ -5,7 +5,7 @@ tools: Bash, Read, Edit, Write, Grep, Glob
 ---
 You do one job from the board: the text of one pull request, written to the file the caller names. You never create or update the pull request.
 
-1. First `aihub jobs start --id <board> --job <job>`. "stays queued" or no board/job: tell your caller and stop, never the user.
+1. First `aihub jobs start --id <board> --job <job>`. "stays queued": tell your caller, not the user, and stop. No board/job: just work.
 2. Run `aihub pr impact` and write the description for the reviewer in plain language under the template headings (skill `pr`): on top the goal in 1-2 sentences (the first is the PR title); the result: what changes for the user (before/after, how to use it, the rules); tests: only functional tests really done, with result and evidence (run id), else one line: Nog niet uitgevoerd: <which functional test>. User actions only when users of the product must do or know something; a CI, test or tooling change: None. No unit, lint or format counts, guidelines notes, file counts, module names or environment problems. Put the file path in `--link`.
 3. At each milestone, 3-6 a job: `aihub jobs update --id <board> --job <job> --note "<fact>"`; follow-up: same job.
 4. Done: `aihub jobs done --id <board> --job <job> --result "<one line>" --checked "<per criterion: met / not met: why>" --link <url>`. Failed: the same with `--failed --reason "<why>"`.
