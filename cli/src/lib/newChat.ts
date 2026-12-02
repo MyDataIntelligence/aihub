@@ -71,8 +71,11 @@ const sessionsDir = (env: NodeJS.ProcessEnv) => join(configHome(env), "sessions"
 /** A size older than this is of a chat that is not running any more (the plugin writes after every turn). */
 export const SIZE_FRESH_MS = 2 * 3600_000;
 
-/** The plugin notes which chat just started an aihub command; younger than this it is the chat of this run. */
-export const LAST_CALL_FRESH_MS = 60_000;
+/**
+ * The plugin notes which chat just started an aihub command; younger than this it is the chat of this run. The plugin rewrites
+ * the note of the same chat at most every 30 s (LAST_CALL_REWRITE_MS), so this leaves a command a minute of its own.
+ */
+export const LAST_CALL_FRESH_MS = 90_000;
 
 /**
  * "Open this in VS Code": the link of a window's folder to a chat, `<config home>/sessions/<folder key>.open.json`

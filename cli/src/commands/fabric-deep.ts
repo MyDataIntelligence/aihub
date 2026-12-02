@@ -642,6 +642,9 @@ export async function failuresCmd(s: Setup): Promise<void> {
     chain = await rootCause(client, t.id, failed[0].item, failed[0].job);
     lines.push(`root cause chain of the newest failure (${failed[0].item.displayName}):`, ...formatChain(chain));
     lines.push(`details: aihub fabric logs --workspace ${t.ws.name} --item ${failed[0].item.displayName} --job ${failed[0].job.id}`);
+    // the work error log: seen before? then its known cause and fix come right under the chain
+    const deepest = [...chain].reverse().find((l) => l.error)?.error ?? failed[0].job.failureReason?.message;
+    if (deepest) lines.push(...(await (await import("../lib/workErrors.js")).noteWorkErrors(s.ctx, [{ source: failed[0].item.type === "Notebook" ? "notebook" : "fabric-job", message: deepest, branch: s.branch || undefined, ref: `job ${failed[0].job.id}` }])));
   }
   let sinceGreen: unknown;
   if (s.v["since-green"]) {

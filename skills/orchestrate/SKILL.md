@@ -5,7 +5,7 @@ description: "Splits one request over subagents and keeps the job board. Use whe
 # Orchestrate: subagents and the board
 
 ## When
-The agent chose subagents (its rule, or the user asked). "With subagents" counts for that request only; on a small fix: one `aihub-repo`, local tests, no story or pipeline id needed. Phases, contract, scaling: [reference](references/phases.md).
+The agent chose subagents (its rule, or the user asked). "With subagents" counts for that request only; small fix: one `aihub-repo`, local tests, no story or pipeline id. Phases, contract, scaling: [reference](references/phases.md).
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
@@ -33,4 +33,4 @@ Only facts: a commit, PR number, test result, run id, or the card. "status?", "h
 Job ids, the key check, the brakes: a job stays queued with the reason.
 
 ## If it fails
-Queued: start it again when another job is done, never on a timer. Stale, or a board or tool error: the same subagent once more, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. Stopped on a hanging tool: once more, "at most 5 files per patch". The work failed: `aihub-retry` once (stronger model), without asking; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"`, go on.
+Queued: start it again when another job is done, never on a timer. Stale, or a board or tool error: the same subagent once more, else mark it failed. A job waits with a question: answer it in its session from the request, else mark it failed. Hanging tool: once more, "at most 5 files per patch". The work failed: `aihub-retry` once (stronger model), unasked; failed again: `aihub jobs update --job <job> --state waiting --reason "<why>"` (it prints the card: show it), go on.

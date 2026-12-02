@@ -1,6 +1,7 @@
 import * as cp from "node:child_process";
 import { perfOn, recordChild } from "./perf.js";
 import { scrubGitOptions } from "./gitEnv.js";
+import { gitMemoBeforeSpawn, gitMemoGet, gitMemoPut } from "./gitMemo.js";
 
 /**
  * The only way aihub starts a child process. Every call gets `windowsHide: true`, so no console window ever appears or
@@ -55,14 +56,27 @@ const rawSpawn = cp.spawn as unknown as (...x: unknown[]) => unknown;
 type SpawnSyncFn = typeof cp.spawnSync;
 type SpawnFn = typeof cp.spawn;
 
+/** Tests count the processes a command starts (the process budget per command); off otherwise. */
+let observer: ((command: string, args: string[]) => void) | undefined;
+export function observeSpawns(fn: ((command: string, args: string[]) => void) | undefined): void {
+  observer = fn;
+}
+const optsOf = (a: unknown[]): unknown => (Array.isArray(a[1]) ? a[2] : a[1]);
+
 export const spawnSync: SpawnSyncFn = ((...a: unknown[]) => {
-  if (!perfOn()) return rawSync(...prepared(a));
-  const t0 = performance.now();
+  const remembered = gitMemoGet(a[0], a[1], optsOf(a));
+  if (remembered) return remembered;
+  gitMemoBeforeSpawn(a[0], a[1]);
+  observer?.(String(a[0]), Array.isArray(a[1]) ? a[1].map(String) : []);
+  const t0 = perfOn() ? performance.now() : 0;
   const r = rawSync(...prepared(a)) as { status?: number | null };
-  recordChild(a[0], a[1], performance.now() - t0, r?.status);
+  if (perfOn()) recordChild(a[0], a[1], performance.now() - t0, r?.status);
+  gitMemoPut(a[0], a[1], optsOf(a), r);
   return r;
 }) as SpawnSyncFn;
 export const spawn: SpawnFn = ((...a: unknown[]) => {
+  gitMemoBeforeSpawn(a[0], a[1]);
+  observer?.(String(a[0]), Array.isArray(a[1]) ? a[1].map(String) : []);
   const child = rawSpawn(...prepared(a)) as cp.ChildProcess;
   if (perfOn()) {
     const t0 = performance.now();

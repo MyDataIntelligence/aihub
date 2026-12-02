@@ -351,6 +351,33 @@ describe("jobs card: the board for the user, unasked", () => {
   });
 });
 
+describe("one aihub call per change of a job: the card comes with it", () => {
+  it("the orchestrator's update --state, done and failed print the card; a subagent's note, start and its own done do not", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-card-"));
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = { ...ctx.env, AIHUB_CONFIG_HOME: dir, OPENCODE_SESSION_ID: "" };
+    const go = async (argv: string[], env: NodeJS.ProcessEnv = {}) => {
+      lines.length = 0;
+      expect(await main(["jobs", ...argv, "--board", "once"], { ...ctx, env: { ...ctx.env, ...env } })).toBe(0);
+      return lines.join("\n");
+    };
+    await go(["add", "--task", "repo-a: build", "--key", "repo:repo-a"]);
+    await go(["add", "--task", "repo-b: build", "--key", "repo:repo-b"]);
+    // the subagents, each in its own opencode session
+    expect(await go(["start", "--job", "T1"], { OPENCODE_SESSION_ID: "ses_t1" })).not.toContain("Board once");
+    expect(await go(["start", "--job", "T2"], { OPENCODE_SESSION_ID: "ses_t2" })).not.toContain("Board once");
+    expect(await go(["update", "--job", "T1", "--note", "tests 12/12 green"], { OPENCODE_SESSION_ID: "ses_t1" })).toBe("T1 updated: repo-a: build");
+    expect(await go(["done", "--job", "T1", "--result", "pushed 70e7838"], { OPENCODE_SESSION_ID: "ses_t1" })).not.toContain("Board once");
+    expect(await go(["update", "--job", "T2", "--note", "half way"], { AIHUB_JOB: "T2" })).not.toContain("Board once");
+    // the orchestrator (its own session, or none): one call changes the job and gives the card to show
+    const waiting = await go(["update", "--job", "T2", "--state", "waiting", "--reason", "user takes over"], { OPENCODE_SESSION_ID: "ses_main" });
+    expect(waiting).toMatch(/^T2 waiting: repo-b: build\nBoard once: 1\/2 done · 1 waiting for you/);
+    expect(waiting).toContain("✓ T1 repo-a: repo-a: build — pushed 70e7838");
+    expect(await go(["done", "--job", "T2", "--failed", "--reason", "user takes over"])).toMatch(/\nBoard once: 1\/2 done · 1 failed/);
+    expect(await go(["update", "--job", "T2", "--state", "waiting", "--json"])).not.toContain("Board once");
+  });
+});
+
 describe("jobs criteria: word for word to the subagent (G10: a summary lost 'at least six test files')", () => {
   it("add --criteria-file keeps them as written; start prints them; done without --checked says so and the card shows it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "aihub-jobs-cli-"));

@@ -100,6 +100,7 @@ export const commands: Record<string, CommandFn> = {
   preflight: lazy(() => import("./commands/preflight.js")),
   legacy: lazy(() => import("./commands/legacy.js")),
   fix: lazy(() => import("./commands/fix.js")),
+  errors: lazy(() => import("./commands/errors.js")),
   team: lazy(() => import("./commands/team.js")),
   probe: lazy(() => import("./commands/probe.js")),
   research: lazy(() => import("./commands/research.js")),
@@ -201,6 +202,16 @@ async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<v
 
 /** Returns the process exit code. */
 export async function main(argv: string[], ctx: Ctx, registry: Record<string, CommandFn> = commands): Promise<number> {
+  // one answer per git read while the command runs (gitMemo.ts): the parts of a command asked git the same things again
+  const endMemo = (await import("./lib/gitMemo.js")).beginGitMemo();
+  try {
+    return await runCommand(argv, ctx, registry);
+  } finally {
+    endMemo();
+  }
+}
+
+async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, CommandFn>): Promise<number> {
   const [name, ...rest] = argv;
   if (!name || name === "--help" || name === "-h" || name === "help") {
     ctx.out(`aihub ${VERSION}: Azure DevOps team workflows in one call. Commands: ${Object.keys(registry).join(", ")}. Usage of one: aihub <command> --help.`);

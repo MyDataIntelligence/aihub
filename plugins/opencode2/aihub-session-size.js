@@ -24,7 +24,7 @@
 // - <config home>/sessions/todo-<session>.json (written by `aihub todo`, only read here): the to-do list of this chat. After a
 //   summary in the middle of a turn its points that are not closed go back into the chat, word for word, with the user's words.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -51,6 +51,19 @@ export const SUGGEST_AT = 150_000;
 export const SUGGEST_AGAIN_AFTER = 50_000;
 
 export const lastCallFile = (env = process.env) => join(configHome(env), "sessions", "last-aihub-call.json");
+/**
+ * The same chat in the same folder rewrites last-aihub-call.json only when it is this old: a turn of ten aihub calls is one
+ * write, not ten. Half of what the CLI still accepts (cli/src/lib/newChat.ts LAST_CALL_FRESH_MS, 90 s), so a command that runs
+ * up to a minute still finds its chat. Another chat or folder, or a file another process wrote since, is written at once.
+ */
+export const LAST_CALL_REWRITE_MS = 30_000;
+const mtimeOf = (file) => {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return undefined;
+  }
+};
 
 export const saidFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `said-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
 export const SAID_MAX = 12;
@@ -158,6 +171,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
   const ourChildren = new Set();
   const state = { current: undefined };
   const busy = new Set(); // chats in the middle of a turn
+  let lastCall; // what this tracker wrote last into last-aihub-call.json: { key, at, mtimeMs }
   const fresh = (sessionID) => {
     const old = read(fileOf(sessionID));
     // after a restart of the server the same session goes on with what was counted
@@ -234,7 +248,13 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
     }
     if (type === "session.tool.called" && /\baihub\b/.test(String((data.input && (data.input.command || data.input.cmd)) || ""))) {
       // the chat that starts an aihub command: the CLI reads its size, wherever the command runs
-      write(lastCallFile(env), { sessionID: id, directory: resolve(String(hereOf(id))), at: new Date(now()).toISOString() });
+      const file = lastCallFile(env);
+      const directory = resolve(String(hereOf(id)));
+      const key = `${id}|${directory}`;
+      const t = now();
+      if (lastCall && lastCall.key === key && t - lastCall.at < LAST_CALL_REWRITE_MS && mtimeOf(file) === lastCall.mtimeMs) return;
+      write(file, { sessionID: id, directory, at: new Date(t).toISOString() });
+      lastCall = { key, at: t, mtimeMs: mtimeOf(file) };
       return;
     }
     if (type === "session.execution.succeeded" || type === "session.execution.failed") busy.delete(id);

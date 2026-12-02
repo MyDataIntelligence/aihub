@@ -1,6 +1,6 @@
 {
   "name": "@ferronhooi/aihub",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "description": "One small CLI for Azure DevOps team workflows used by coding agents (stories, pull requests, reviews, cherry-picks).",
   "license": "MIT",
   "type": "module",
@@ -15,13 +15,14 @@
     "node": ">=18.17"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/copy-pack.mjs",
+    "build": "tsc -p tsconfig.json --noEmit && node scripts/bundle.mjs && node scripts/copy-pack.mjs",
     "prepack": "npm run build",
     "test": "vitest run",
     "lint:skills": "node dist/tools/lintSkills.js ../skills"
   },
   "devDependencies": {
     "@types/node": "^20.17.6",
+    "esbuild": "^0.21.5",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"
   },
