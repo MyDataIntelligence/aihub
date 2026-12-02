@@ -6,19 +6,21 @@ import { AihubError } from "../lib/errors.js";
 import { reopenCommand } from "../lib/idleChats.js";
 import type { ApiRunner } from "../lib/opencodeApi.js";
 import * as R from "../lib/refinement.js";
+import * as C from "../lib/refineContext.js";
 import { INLINE_MAX } from "./chat.js";
 
 export const USAGE =
   "aihub refine <sub> --id <story> [--json]   (the refinement of a story the user reviews line by line; kept on this PC, never in a repository; it belongs to the opencode chat that wrote it, and comments go to that chat only)\n" +
   "  the agent:  ask   (how to write the next version, and the user's open comments)   |   write --file <refinement.json>   (the next version; lines keep their ids, the sent comments become processed)\n" +
   "  reading:    show [--check-session]   |   list [--local]   (your stories with the state of their refinement; --local: without Azure DevOps)\n" +
+  "              context [--expand pr:<n>|story:<n>|all] [--refresh] [--budget <characters>]   (the feature above the story, its sister stories, their branches and pull requests, how it was done and tested before, the repositories, wiki pages and pipelines: a short text with sources, read-only; ask and request give it to the agent by themselves)\n" +
   '  the review: comment --item <line id|sec-<section>> --kind change|add|remove|note (--text "<t>" | --text-file <f>) [--quote "<words>" | --quote-file <f>]   |   comment --remove <comment id>\n' +
   '              verdict --item <id> --verdict approve|reject|none   |   answer --item <question id> (--text "<t>" | --text-file <f>)\n' +
   "  to the chat: request [--session <id> | --new-chat [--folder <dir>]] [--title <t>] [--state <s>]   (asks the chat to write the first version)\n" +
   '              send   (the open comments, to the chat of this refinement)   |   take-back   |   approve [--note "<t>" | --note-file <f>]   (starts the story run in that chat)   |   reopen\n' +
   "  the chat:   session (--resume | --attach <session> | --new-chat [--folder <dir>])   (only when the user chooses: a closed or missing chat is never replaced by itself)";
 
-const SUBS = ["ask", "write", "show", "list", "comment", "verdict", "answer", "request", "send", "take-back", "approve", "reopen", "session"];
+const SUBS = ["ask", "write", "show", "context", "list", "comment", "verdict", "answer", "request", "send", "take-back", "approve", "reopen", "session"];
 
 function textOf(v: Record<string, unknown>, flag: string): string | undefined {
   const file = v[`${flag}-file`] as string | undefined;
@@ -86,6 +88,25 @@ async function storyFacts(ctx: Ctx, id: number): Promise<{ title?: string; state
   }
 }
 
+/** The context package of a story, read from Azure DevOps (or the one read less than two minutes ago). */
+async function contextOf(ctx: Ctx, id: number, refresh = false): Promise<C.RefineContext> {
+  const kept = refresh ? undefined : C.freshContext(ctx.env, id, (ctx.now ?? Date.now)());
+  if (kept) return kept;
+  const core = await import("../lib/stories/core.js");
+  return C.refineContext(await core.storiesForItem(ctx, core.storiesOf(ctx, { refresh }, false), id), id, { refresh });
+}
+
+/** The same for the agent's instructions: a story whose context cannot be read is refined from the story alone, and says so. */
+async function contextBlock(ctx: Ctx, id: number): Promise<{ text: (budget: number) => string; pointer: string }> {
+  try {
+    const c = await contextOf(ctx, id);
+    return { text: (budget) => `${C.contextText(c, budget)}\n${C.USE_CONTEXT}`, pointer: `Read the context of the feature first (one call, a short text): aihub refine context --id ${id}. ${C.USE_CONTEXT}` };
+  } catch (e) {
+    const line = `The context of the feature (sister stories, earlier pull requests) could not be read: ${String((e as Error).message).split("\n")[0].replace(/^aihub:\s*/, "")}. Refine from the story alone and say so in one risk line.`;
+    return { text: () => line, pointer: line };
+  }
+}
+
 /** Your stories from Azure DevOps with the refinements of this PC; when Azure DevOps cannot be read, the refinements alone. */
 async function list(ctx: Ctx, local: boolean): Promise<{ stories: unknown[]; comments: unknown[]; problem?: string }> {
   const mine = R.listRefinements(ctx.env);
@@ -122,6 +143,9 @@ export async function run(argv: string[], ctx: Ctx, api?: ApiRunner): Promise<vo
       json: { type: "boolean" },
       file: { type: "string" },
       "check-session": { type: "boolean" },
+      expand: { type: "string" },
+      refresh: { type: "boolean" },
+      budget: { type: "string" },
       local: { type: "boolean" },
       item: { type: "string" },
       kind: { type: "string" },
@@ -179,8 +203,28 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       const session = v["check-session"] && r.session ? R.sessionState(env, r.session, api) : undefined;
       if (v.json) return void ctx.out(jsonOf(r, session ? { sessionState: session } : {}));
       ctx.out(R.showText(r));
+      // the context read for this story goes along while it is being refined (a local file, no request)
+      const kept = r.status === "ready" || r.status === "running" ? undefined : C.storedContext(env, id);
+      if (kept) ctx.out(`${C.contextText(kept, 3500)}\n${C.USE_CONTEXT}`);
       if (session) ctx.out(`chat ${session.title ? `"${session.title}" ` : ""}(${session.id}): ${session.state}${session.detail ? `, ${session.detail}` : ""}`);
       return;
+    }
+    case "context": {
+      const c = await contextOf(ctx, id, !!v.refresh);
+      if (v.json) return void ctx.out(JSON.stringify(c));
+      const what = String(v.expand ?? "").trim().toLowerCase();
+      if (!what) return void ctx.out(C.contextText(c, v.budget ? Math.max(1000, num(v.budget, "--budget") ?? C.CONTEXT_BUDGET) : C.CONTEXT_BUDGET));
+      const m = /^(pr|story|feature)(?::!?#?(\d+))?$/.exec(what);
+      if (what === "all") {
+        const { saveOutput } = await import("../lib/aihubDir.js");
+        const all = C.fullText(c);
+        const file = saveOutput(ctx.cwd, `refine-context-${id}.txt`, all);
+        return void ctx.out(file ? `the whole context of story ${id} (${all.length} characters, ${c.prs.length} pull requests, ${c.siblings.length} sister stories) is in ${file}; read or search only the part you need` : all);
+      }
+      if (!m || (m[1] !== "feature" && !m[2])) throw new AihubError("--expand is pr:<number>, story:<number>, feature or all");
+      if (m[1] === "pr") return void ctx.out(C.expandPr(c, Number(m[2])));
+      if (m[1] === "feature" && !c.feature) return void ctx.out(`story ${id} has no feature above it`);
+      return void ctx.out(C.expandStory(c, m[1] === "feature" ? c.feature!.id : Number(m[2])));
     }
     case "ask": {
       const r = R.openRefinement(env, id, { title: v.title as string | undefined, state: v.state as string | undefined }, now);
@@ -194,7 +238,7 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       r.status = "waiting_agent";
       r.requestedAt = new Date(now).toISOString();
       save(r);
-      const lines = [...(pending.length ? [`The user's comments on v${r.currentVersion}:`, ...R.commentLines(r, pending)] : []), ...R.writeInstructions(r)];
+      const lines = [...(pending.length ? [`The user's comments on v${r.currentVersion}:`, ...R.commentLines(r, pending)] : []), ...R.writeInstructions(r, (await contextBlock(ctx, id)).text(C.CONTEXT_BUDGET))];
       return void ctx.out(v.json ? jsonOf(r, { instructions: lines.join("\n") }) : lines.join("\n"));
     }
     case "write": {
@@ -241,7 +285,7 @@ async function answer(sub: string, v: Record<string, unknown>, positionals: stri
       if (v.session) R.attachSession(r, v.session as string, now, api);
       else if (v["new-chat"]) R.newSession(r, folderOf(), now, api);
       const next = r.currentVersion + 1;
-      const sent = sendToChat(env, r, R.requestText(r), [], "waiting_agent", now, api);
+      const sent = sendToChat(env, r, R.requestText(r, await contextBlock(ctx, id), INLINE_MAX), [], "waiting_agent", now, api);
       return void ctx.out(v.json ? jsonOf(sent.r, { delivery: sent.d }) : sent.d.delivered ? `asked the chat ${sent.d.session} to write v${next} of story ${id}` : sent.d.message);
     }
     case "send": {
