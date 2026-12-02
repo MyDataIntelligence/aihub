@@ -396,6 +396,10 @@ export interface TestChangedOpts {
   all?: boolean;
   /** a run expected to take longer than BACKGROUND_AFTER_MS starts in the background (the CLI command; never inside another command) */
   background?: boolean;
+  /** the whole branch against its target; default: only what changed since the last green run of this branch here */
+  branch?: boolean;
+  /** whole test files instead of the test functions that touch the change */
+  wide?: boolean;
 }
 
 /** The branch this work targets and its merge base: --base, the team's default target for the repository, origin's default branch. */
@@ -545,7 +549,7 @@ export function testsInPushScript(root: string): string | undefined {
   return undefined;
 }
 
-export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target: string; base: string; team: ReturnType<typeof loadTeam> } {
+export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target: string; base: string; team: ReturnType<typeof loadTeam>; note?: string } {
   const team = loadTeam(root);
   // the target of this branch's PR, found as pr create and guidelines check find it: team.yaml, else the branch point
   // (staging for a branch cut from staging, never main by default: that diff is the whole suite)
@@ -555,19 +559,33 @@ export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target:
   } catch {
     /* detached HEAD: origin's default branch */
   }
-  const target = baseArg ?? (branch ? targetFor(ctx, root, branch, team, repoNameOf(root))?.target : undefined) ?? (originDefaultBranch(root) || "main");
+  // an unclear target never stops the tests: the default branch, said in one line
+  let note: string | undefined;
+  let derived: string | undefined;
+  if (!baseArg && branch) {
+    try {
+      derived = targetFor(ctx, root, branch, team, repoNameOf(root))?.target;
+    } catch (e) {
+      note = `note: the target of this branch is not clear (${(e as Error).message.split("\n")[0]}); compared with the default branch. Another: --base <branch>`;
+    }
+  }
+  const target = baseArg ?? derived ?? (originDefaultBranch(root) || "main");
   const base = mergeBase(root, target);
   if (!base) throw new AihubError(`no merge base with '${target}' (git fetch, or pass --base <branch>)`);
-  return { target, base, team };
+  return { target, base, team, ...(note ? { note } : {}) };
 }
 
 export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = defaultRunner): string {
   const root = repoRoot(ctx.cwd);
-  const { target, base: mergeBaseSha, team } = resolveBase(ctx, root, o.base);
+  const { target, base: mergeBaseSha, team, note: targetNote } = resolveBase(ctx, root, o.base);
   const cfg = ((team as { tests?: TestsConfig }).tests ?? {}) as TestsConfig;
   // a branch that carries another feature's commits: only this work's own changes choose the tests (--base: as given)
   const foreign = foreignBase(root, mergeBaseSha, git(root, ["branch", "--show-current"], { allowFail: true }).trim(), target);
-  const base = foreign && !o.base ? foreign.shared : mergeBaseSha;
+  const branchBase = foreign && !o.base ? foreign.shared : mergeBaseSha;
+  // only what changed since the last green run of this branch here: a small follow-up change does not run everything again
+  const branchName = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
+  const lastGreen = !o.base && !o.branch && branchName ? localRuns(root, branchName).filter((r) => r.exit === 0 && r.head).pop() : undefined;
+  const base = lastGreen?.head ?? branchBase;
   // tracked and new files in one list: `-t` marks the new ones with "?" (the changed files need those)
   const listed = git(root, ["ls-files", "-t", "--cached", "--others", "--exclude-standard"], { allowFail: true })
     .split("\n")
@@ -577,15 +595,17 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const diff = diffOfWork(root, base);
   const changed = changedFiles(root, base, listed.filter((l) => l.isNew).map((l) => l.file), diff.names);
   const all = listed.map((l) => l.file);
-  const plan = planTests(root, changed, all, cfg, undefined, diff.lines);
+  const plan = planTests(root, changed, all, cfg, undefined, o.wide ? undefined : diff.lines);
   const dbt = dbtPlans(ctx, root, changed, base, target, cfg.dbt ?? {});
   const result: TestPlan = { base: base.slice(0, 7), baseRef: target, changed, ...plan, dbt };
 
   const lines: string[] = [];
   if (!o.json) {
     lines.push(`changed vs ${target} (merge base ${mergeBaseSha.slice(0, 7)}): ${changed.length} file(s)`);
+    if (targetNote) lines.push(targetNote);
     if (foreign) lines.push(foreign.note);
-    if (foreign && !o.base) lines.push(`tests chosen for this work only: the ${changed.length} file(s) changed since ${foreign.other} (all of the branch: --base ${target})`);
+    if (lastGreen) lines.push(`only what changed since the last green run here (${lastGreen.at.slice(11, 16)} UTC, ${lastGreen.head!.slice(0, 7)}): ${changed.length} file(s); the whole branch: --branch`);
+    if (foreign && !o.base && !lastGreen) lines.push(`tests chosen for this work only: the ${changed.length} file(s) changed since ${foreign.other} (all of the branch: --base ${target})`);
     if (plan.tests.length) {
       const n = plan.tests.reduce((a, t) => a + (t.only?.length ?? 0), 0);
       const head = plan.tests.some((t) => t.only) ? `tests to run (${plan.tests.length} file(s)${n ? `, ${n} test(s) picked by the changed functions` : ""}):` : `tests to run (${plan.tests.length}):`;

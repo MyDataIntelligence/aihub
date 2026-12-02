@@ -216,7 +216,7 @@ describe("aihub test changed", () => {
     expect(other.out).not.toMatch(/whole suite \(team/);
   });
 
-  it("after a change to docs only (markdown) the tests that passed are not run again; a code change runs them", async () => {
+  it("after a change to docs only (markdown) the tests that passed are not run again; a code change runs them; --branch takes the whole branch", async () => {
     const team = 'repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n';
     const dir = repo(team);
     write(dir, "ok.js", "process.exit(0);\n");
@@ -227,8 +227,12 @@ describe("aihub test changed", () => {
     write(dir, "README.md", "# Orders\n\nHow to run.\n");
     write(dir, "docs/handleiding.md", "Stap 1\n");
     const docs = await run(dir, ["changed", "--run"]);
-    expect(docs.out).toMatch(/not run again: since these tests passed \(\w{7}\) only docs changed \(README\.md, docs\/handleiding\.md\)/);
+    // only what changed since the green run counts: two docs, no test belongs to them
+    expect(docs.out).toMatch(/only what changed since the last green run here \(\d\d:\d\d UTC, \w{7}\): 2 file\(s\); the whole branch: --branch/);
+    expect(docs.out).toContain("no test belongs to these 2 changed file(s)");
     expect(docs.out).not.toContain("running:");
+    // the whole branch: the same tests, and they passed on this work already (only docs changed since)
+    expect((await run(dir, ["changed", "--run", "--branch"])).out).toMatch(/not run again: since these tests passed \(\w{7}\) only docs changed \(README\.md, docs\/handleiding\.md\)/);
     write(dir, "src/orders/other.py", "def o(): return 5\n");
     expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js tests/unit/test_other.py");
   });
@@ -287,6 +291,7 @@ describe("aihub test changed", () => {
     expect(b.lines.join("\n")).toContain("before the push: 1 test file(s) of the changed files passed");
     // the tests of the changed files fail: not pushed, the push hook is not started
     write(dir, "ok.js", "process.exit(1);\n");
+    write(dir, "src/orders/other.py", "def o(): return 10\n");
     const c = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(["commit", "--subject", "broken", "--push"], c.ctx)).toBe(1);
     expect(c.errs.join("\n")).toContain("not pushed: the tests of the changed files failed before the push");
@@ -382,6 +387,11 @@ describe("aihub test changed", () => {
     write(dir, "src/billing/discount.py", "def other():\n    return 2\n");
     p = await plan();
     expect(p.tests).toEqual([{ file: "tests/unit/test_billing.py", for: ["src/billing/discount.py"], only: ["tests/unit/test_billing.py::test_other"] }]);
+    sh(dir, ["checkout", "--", "."]);
+
+    // --wide: whole test files
+    write(dir, "src/orders/discount.py", "def big(total):\n    return round(total * 0.9, 2)\n\n\ndef small(total):\n    return total\n");
+    expect(JSON.parse((await run(dir, ["changed", "--json", "--base", "main", "--wide"])).out).tests).toEqual([{ file: "tests/unit/test_discount.py", for: ["src/orders/discount.py"] }, { file: "tests/unit/test_uses_small.py", for: ["src/orders/discount.py"] }]);
     sh(dir, ["checkout", "--", "."]);
 
     // a change at module level (an import) may touch every user: the whole file, never narrowed

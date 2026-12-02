@@ -257,7 +257,7 @@ describe("aihub commit: Ruff on only the changed Python files, before the commit
     expect(await main([...COMMIT, "--skip-hooks", "ruff"], c.ctx)).toBe(0);
   });
 
-  it("a repository that does not use Ruff: not run; one that only checks: no format", async () => {
+  it("a repository that does not use Ruff: not run; one with Ruff settings: check and format, like the pipeline step", async () => {
     const { dir } = setup();
     stubRuff(dir);
     write(dir, "src/a.py", "x=1\n");
@@ -267,7 +267,7 @@ describe("aihub commit: Ruff on only the changed Python files, before the commit
     write(dir, "src/a.py", "x=1\nz=3\n");
     const r = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(COMMIT, r.ctx)).toBe(0);
-    expect(calls(dir)).toEqual(["check src/a.py"]);
-    expect(sh(dir, ["show", "HEAD:src/a.py"])).toContain("x=1");
+    expect(calls(dir)).toEqual(["format src/a.py", "check src/a.py"]);
+    expect(sh(dir, ["show", "HEAD:src/a.py"])).toContain("x = 1");
   });
 });
