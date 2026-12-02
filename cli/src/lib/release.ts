@@ -1,3 +1,4 @@
+import { refTemplateSource } from "./prTemplate.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,7 +6,6 @@ import { parse, stringify } from "yaml";
 import { branchRef, getPr, getWorkItemPrIds, shortBranch, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { showFile } from "./git.js";
 import { isAncestor, mustGit, refSha, tryGit } from "./gitx.js";
 import { fetchOrigin } from "./repos.js";
 import { releaseEnvPlan } from "./releaseEnv.js";
@@ -206,7 +206,7 @@ export async function releaseRun(ctx: Ctx, o: { planFile: string; json?: boolean
       steps.push(`${tag}: branch '${branch}' pushed`);
       const stories = [...new Set(applied.map((a) => a.story).filter((s): s is number => !!s))];
       const commits = applied.map((a) => `- ${a.title} (${lab(a)})`).join("\n");
-      const tpl = resolveTemplate(target, { readRef: (b, p) => showFile(root, b, p), localRoot: root });
+      const tpl = resolveTemplate(target, refTemplateSource(root));
       const emptyText = emptyFor(team);
       const code = { story: stories.length ? stories.map((s) => `AB#${s}`).join(", ") : undefined, commits };
       const description = tpl ? compose({ template: tpl.content, body: "", code, emptyText }).text : `Release ${plan.name}\n\n## Commits\n\n${commits}\n`;

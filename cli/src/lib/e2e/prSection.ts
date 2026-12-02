@@ -79,7 +79,7 @@ export function withCriteria(description: string, st: CriteriaStatus, lang: Lang
  * purpose (it runs in every `pr create` with a story): one read of the work item, no git process, no template lookup.
  */
 export async function prCriteria(ctx: Ctx, client: AdoClient, story: number, language?: string): Promise<{ status: CriteriaStatus; lang: Lang } | undefined> {
-  const w = await client.get<{ fields?: Record<string, unknown> }>(`wit/workitems/${story}`); // all fields: a type without the criteria field would refuse a named list
+  const w = await (await import("../ado.js")).getWorkItemFull(client, story); // all fields (a type without the criteria field would refuse a named list); read once per client
   if (/^bug$/i.test(String(w.fields?.["System.WorkItemType"] ?? "").trim())) return undefined; // bugs have no acceptance criteria
   const criteria = parseCriteria(plainCriteria(w.fields)); // the same rule as the fallback of `criteria status`
   if (!criteria.length) return undefined;

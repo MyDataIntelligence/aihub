@@ -1,3 +1,4 @@
+import { refTemplateSource } from "./prTemplate.js";
 import { spawnSync } from "./proc.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import { repoClient, type Ctx } from "./context.js";
 import { parseSources, resolveSources, type Source } from "./cherryPick.js";
 import { crossRepoConfig, mapPaths, parsePathMap, resolveRepo, slug, storyPrs, type PathMapping, type RepoHandle } from "./crossRepo.js";
 import { AihubError } from "./errors.js";
-import { fetchBranch, git, gitRaw, originDefaultBranch, showFile, withTempWorktree } from "./git.js";
+import { fetchBranch, git, gitRaw, originDefaultBranch, withTempWorktree } from "./git.js";
 import { commitList } from "./pr.js";
 import { compose, DEFAULT_EMPTY, emptyFor, resolveTemplate } from "./templates.js";
 import { defaultTargetFor, loadTeam, readUtf8, type TeamConfig } from "./team.js";
@@ -224,7 +225,7 @@ async function createPortPr(
   const wiTitle = i.story ? await getWorkItemTitle(b.client, i.story) : undefined;
   const title = `Port ${i.label} from ${a.name}: ${commits[0].subject}`.slice(0, 200);
   const body = i.bodyFile ? readUtf8(i.bodyFile) : "";
-  const tpl = resolveTemplate(i.target, { readRef: (br, p) => showFile(b.root, br, p), localRoot: b.root });
+  const tpl = resolveTemplate(i.target, refTemplateSource(b.root));
   const linked = i.prIds.map((id) => `- [${a.name} !${id}](${a.client.prUrl(id)})`).join("\n") || undefined;
   const code = { story: i.story ? `AB#${i.story}${wiTitle ? ` ${wiTitle}` : ""}` : undefined, commits: commitList(commits), linked };
   const unmappedNote = i.unmapped.length ? `Not ported (outside the path mapping): ${i.unmapped.join(", ")}` : "";

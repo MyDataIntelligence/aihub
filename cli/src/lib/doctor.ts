@@ -1,3 +1,4 @@
+import { refTemplateSource } from "./prTemplate.js";
 import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import { effective, questions } from "./team-guide.js";
 import { defaultExec, type Exec, ADO_RESOURCE } from "./auth.js";
 import { CLIENTS, clientDirs, opencodeAgentSource, opencodeVersion } from "./clients.js";
 import type { Ctx } from "./context.js";
-import { originDefaultBranch, remoteUrl, repoRoot, showFile } from "./git.js";
+import { originDefaultBranch, remoteUrl, repoRoot } from "./git.js";
 import { COMPACT_AT_TOKENS, compactionState, permissionState } from "./opencodePermission.js";
 import { clientHasAgents, compareVersions, COPILOT_CHEAP_MODEL, installedVersion, subagentModels } from "./install.js";
 import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
@@ -165,7 +166,7 @@ export function runChecks(ctx: Ctx): Check[] {
     if (existsSync(join(root, TEAM_FILE)) && !hasBuiltinKey)
       checks.push(ok("guidelines-builtin", "tip: aihub ships a generic guidelines set (python, logging, testing, pipelines, ...), off for this team.yaml; switch it on with guidelines: { builtin: { enabled: true } } (aihub team set guidelines.builtin.enabled true), see docs/team-yaml.md"));
     const target = defaultTargetFor(team, repoName) || originDefaultBranch(root) || "main";
-    const tpl = resolveTemplate(target, { readRef: (b, p) => showFile(root!, b, p), localRoot: root });
+    const tpl = resolveTemplate(target, refTemplateSource(root!));
     checks.push(
       tpl
         ? ok("pr-template", `${tpl.path} (${tpl.from === "ref" ? `on origin/${target}` : "in the working tree only"})`)

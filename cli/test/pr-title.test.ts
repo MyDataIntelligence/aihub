@@ -20,7 +20,8 @@ function setup(team: string, branch = "feature/1234-zoekfunctie") {
 
 const routes = [
   { match: /_apis\/wit\/workitems\/1234\?.*fields=/, respond: () => ({ body: { fields: { "System.Title": "Zoekfunctie bouwen" } } }) },
-  { match: /expand=relations/, respond: () => ({ body: { relations: [] } }) },
+  // $expand=relations returns all fields too (Azure DevOps): pr create reads the work item once
+  { match: /expand=relations/, respond: () => ({ body: { fields: { "System.Title": "Zoekfunctie bouwen" }, relations: [] } }) },
   { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [] } }) },
 ];
 

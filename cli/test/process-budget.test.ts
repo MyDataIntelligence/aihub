@@ -148,3 +148,109 @@ describe("the git memo of one command", () => {
     expect(calls).toHaveLength(2);
   });
 });
+
+describe("process budget: commands that asked the same thing twice (A4)", () => {
+  it("guidelines check: one diff for names, status and lines; at most 14 git processes", async () => {
+    const dir = storyRepo();
+    write(dir, "src/orders/export.py", "def export():\n    return 1\n");
+    write(dir, "tests/unit/test_orders.py", "x = 1\n"); // the test is gone: the switched-off note still comes from the same diff
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: export"]);
+    const r = await counted(dir, ["guidelines", "check"], (d) => ctxFor(d, fakeFetch([]).fn));
+    expect(r.out).toContain("2 changed file(s) against main");
+    expect(r.out).toMatch(/note: 1 test change\(s\) that switch tests off: tests\/unit\/test_orders\.py: test removed: test_o/);
+    expect(r.gits.filter((a) => a.startsWith("diff ")).length, r.gits.join("\n")).toBeLessThanOrEqual(2);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(14);
+  });
+
+  it("pr create --dry-run: one merge-base and one read of the work item; at most 18 git processes", async () => {
+    const dir = storyRepo();
+    write(dir, "src/orders/export.py", "def export(): return 1\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: export"]);
+    const f = fakeFetch([
+      { match: /_apis\/wit\/workitems\/77\?/, respond: () => ({ body: { fields: { "System.Title": "Export orders", "System.WorkItemType": "User Story" }, relations: [] } }) },
+      { match: /pullrequests\?/, respond: () => ({ body: { value: [] } }) },
+    ]);
+    const r = await counted(dir, ["pr", "create", "--summary-text", "Exports the orders.", "--dry-run"], () => ctxFor(dir, f.fn));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("77 Export orders");
+    expect(f.calls.filter((c) => /wit\/workitems\/77/.test(c.url))).toHaveLength(1);
+    expect(r.gits.filter((a) => a.startsWith("merge-base "))).toHaveLength(1);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(18);
+  });
+
+  it("status reads the pull requests of the branch once and finds a completed one in that answer", async () => {
+    const dir = storyRepo();
+    const f = fakeFetch([
+      { match: /_apis\/wit\/workitems\/77/, respond: () => ({ body: { id: 77, fields: { "System.Title": "Export orders", "System.State": "Active" } } }) },
+      { match: /pullrequests\?/, respond: () => ({ body: { value: [{ pullRequestId: 5, title: "Export", status: "completed" }] } }) },
+    ]);
+    const r = await counted(dir, ["status", "--json"], () => ctxFor(dir, f.fn));
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out).pr).toMatchObject({ id: 5, status: "completed" });
+    expect(f.calls.filter((c) => /\/pullrequests\?/.test(c.url))).toHaveLength(1);
+  });
+
+  it("wait --max 5s never sleeps longer than --max (it waited the whole 30 s interval)", async () => {
+    const dir = storyRepo();
+    const c = ctxFor(dir, fakeFetch([{ match: /./, respond: () => ({ body: { value: [] } }) }]).fn);
+    const slept: number[] = [];
+    let t = 0;
+    c.ctx.now = () => t;
+    c.ctx.sleep = async (ms: number) => void slept.push(ms, (t += ms));
+    expect(await main(["wait", "--branch", "feature/77-export", "--max", "5s"], c.ctx)).toBe(6);
+    expect(slept.length).toBeGreaterThan(0);
+    expect(Math.max(...slept)).toBeLessThanOrEqual(5000);
+    expect(t).toBeLessThanOrEqual(7000);
+  });
+
+  it("doctor: at most 10 git processes; the template through one file list", async () => {
+    const dir = storyRepo();
+    const h = tmp("aihub-home-");
+    const r = await counted(dir, ["doctor", "--json"], () => {
+      const c = ctxFor(dir, fakeFetch([]).fn);
+      c.ctx.env = { HOME: h, USERPROFILE: h, AIHUB_HOME: join(h, ".aihub"), AIHUB_OPENCODE_VERSION: "", AIHUB_ADO_PAT: "synthetic-pat" };
+      return c;
+    });
+    expect(r.gits.filter((a) => a.startsWith("show "))).toEqual([]);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(10);
+  });
+});
+
+describe("opencode is asked its version once per installed version", () => {
+  it("a second aihub process reads the remembered answer; a new opencode is asked again", async () => {
+    const { vi } = await import("vitest");
+    const { chmodSync, writeFileSync, utimesSync } = await import("node:fs");
+    const bin = tmp("aihub-oc-bin-");
+    const unix = join(bin, "opencode");
+    writeFileSync(unix, "#!/bin/sh\necho 1.2.3\n");
+    chmodSync(unix, 0o755);
+    writeFileSync(join(bin, "opencode.cmd"), "@echo 1.2.3\r\n");
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin}${process.platform === "win32" ? ";" : ":"}${oldPath}`;
+    const env = { ...process.env, AIHUB_HOME: tmp("aihub-home-") };
+    delete env.AIHUB_OPENCODE_VERSION;
+    const ask = async () => {
+      vi.resetModules(); // a new aihub process: nothing in memory
+      const proc = await import("../src/lib/proc.js");
+      const clients = await import("../src/lib/clients.js");
+      const started: string[] = [];
+      proc.observeSpawns((c) => started.push(c));
+      try {
+        return { version: clients.opencodeVersion(env), started: started.filter((c) => c === "opencode").length };
+      } finally {
+        proc.observeSpawns(undefined);
+      }
+    };
+    try {
+      expect(await ask()).toEqual({ version: "1.2.3", started: 1 });
+      expect(await ask()).toEqual({ version: "1.2.3", started: 0 });
+      const later = new Date(Date.now() + 60_000);
+      for (const f of [unix, join(bin, "opencode.cmd")]) utimesSync(f, later, later); // opencode was updated
+      expect((await ask()).started).toBe(1);
+    } finally {
+      process.env.PATH = oldPath;
+    }
+  });
+});

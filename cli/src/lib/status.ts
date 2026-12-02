@@ -1,4 +1,4 @@
-import { findActivePr, type AdoClient, type PullRequest } from "./ado.js";
+import { branchRef, type AdoClient, type PullRequest } from "./ado.js";
 import { NOT_SIGNED_IN } from "./auth.js";
 import { reviewersOf, type Reviewer } from "./prList.js";
 import { getThreads } from "./comments.js";
@@ -89,12 +89,13 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   return { done, next: "green and no open threads: report to the user; completing the PR is story-finish and their call" };
 }
 
-async function completedPr(client: AdoClient, branch: string): Promise<PullRequest | undefined> {
+/** The active pull request of the branch, else its last completed one: one read of the branch's pull requests (was two). */
+async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: PullRequest; completed?: PullRequest }> {
   const prs = await client.list<PullRequest>(`${client.repoPath()}/pullrequests`, {
-    "searchCriteria.sourceRefName": `refs/heads/${branch}`,
-    "searchCriteria.status": "completed",
+    "searchCriteria.sourceRefName": branchRef(branch),
+    "searchCriteria.status": "all",
   });
-  return prs[0];
+  return { active: prs.find((p) => p.status === "active"), completed: prs.find((p) => p.status === "completed") };
 }
 
 export async function getStatus(ctx: Ctx): Promise<Status> {
@@ -130,13 +131,14 @@ export async function getStatus(ctx: Ctx): Promise<Status> {
 
   const storyId = workItemFromBranch(branch);
   // the work item and the active pull request side by side; then the builds and the threads side by side
-  const [wi, active] = await Promise.all([storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined, remote("pull request", () => findActivePr(client, branch))]);
+  const [wi, prs] = await Promise.all([storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined, remote("pull request", () => branchPrs(client, branch))]);
+  const active = prs?.active;
   // the work item could not be read (not signed in, no access): the title the set file keeps, else "(unknown)"
   const setTitle = storyId && !wi?.title ? findSet(ctx.cwd)?.storyTitle : undefined;
   const story = storyId ? { id: storyId, title: wi?.title ?? (setTitle || "(unknown)"), state: wi?.state ?? "?" } : null;
 
   const [done, sel, threads] = await Promise.all([
-    !active ? remote("pull request", () => completedPr(client, branch)) : undefined,
+    !active ? prs?.completed : undefined,
     active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) })) : story ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
     active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, false)) : undefined,
   ]);
