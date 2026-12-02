@@ -199,6 +199,7 @@ export const USAGES: Record<string, Load> = {
   wait: async () =>
     "aihub wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name>   (each may repeat)\n  [--first | --all] [--until done|comment|vote] [--max 4m] [--json]\n(waits in the foreground and prints one line per outcome; several things side by side, --all (default) waits for every one, --first for the first; --id: every open PR of the story and every open job on its board; exit 6: nothing yet, run it again)",
   chat: async () => (await import("../commands/chat.js")).USAGE,
+  chats: async () => (await import("../commands/chats.js")).USAGE,
   session: async () => "aihub session status --folder <dir> [--folder <dir2> ...] [--json] | answer --folder <dir> [--choice <n> | --text-file <file>] [--json]   (the agent of a folder, from the opencode 2.0 plugin: working, waiting with its question, done, error; answer what it waits for)",
   task: async () => "aihub task show [--folder <set>] [--json]   (the free task of a set without a story: its title and instructions; board --board <task id>)",
   watch: async () =>
@@ -275,6 +276,7 @@ export const EXAMPLES: Record<string, string> = {
   goal: "aihub goal set --id 123 --text \"PR with all criteria proven\"",
   wait: "aihub wait --run 1234",
   chat: 'aihub chat start --task "fix the orders export" --folder ../test-project-wt',
+  chats: "aihub chats close-idle --dry-run",
   session: "aihub session status --folder .",
   task: "aihub task show",
   watch: "aihub watch --pr 42 --notify",

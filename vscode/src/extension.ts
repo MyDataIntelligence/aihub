@@ -459,7 +459,8 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
     t.show(false);
     // YOLO in a story set (its .aihub-yolo.json): --auto approves what is not denied; the deny list of the set's opencode.json and the agent stays
     const auto = cwd && existsSync(join(cwd, ".aihub-yolo.json")) ? " --auto" : "";
-    t.sendText(`${name && (await opencodeTakesAgentFlag()) ? `opencode --agent ${name}` : "opencode"}${auto}`, true);
+    // the folder as an argument: `aihub chats close-idle` knows from the command line which folder's chat this program shows
+    t.sendText(`${name && (await opencodeTakesAgentFlag()) ? `opencode --agent ${name}` : "opencode"}${auto}${cwd ? ` "${cwd}"` : ""}`, true);
     // give the TUI time to start before the text goes to its prompt
     await new Promise((r) => setTimeout(r, 12000));
     return t;
