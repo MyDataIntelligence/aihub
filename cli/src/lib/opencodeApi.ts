@@ -20,14 +20,17 @@ export type ApiRunner = (args: string[], commandLine: string) => { status: numbe
 /** cmd.exe takes a command line of at most 8191 characters: a longer request is refused before it is cut off there. */
 export const WINDOWS_LINE_MAX = 8000;
 
-const realRunner: ApiRunner = (args, line) => {
-  if (process.platform === "win32" && line.length > WINDOWS_LINE_MAX) return { status: 1, stdout: "", stderr: `the request is too long for one command line on Windows (${line.length} characters, at most ${WINDOWS_LINE_MAX}): give long text as a file` };
-  const r =
-    process.platform === "win32"
-      ? spawnSync(line, { shell: true, encoding: "utf8", timeout: 30_000 })
-      : spawnSync("opencode", args, { encoding: "utf8", timeout: 30_000 });
-  return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? "") };
-};
+/** A runner with its own time limit; the answer may be large (a whole conversation is tens of MB). */
+export const apiRunner =
+  (timeoutMs: number): ApiRunner =>
+  (args, line) => {
+    if (process.platform === "win32" && line.length > WINDOWS_LINE_MAX) return { status: 1, stdout: "", stderr: `the request is too long for one command line on Windows (${line.length} characters, at most ${WINDOWS_LINE_MAX}): give long text as a file` };
+    const o = { encoding: "utf8" as const, timeout: timeoutMs, maxBuffer: 512 * 1024 * 1024 };
+    const r = process.platform === "win32" ? spawnSync(line, { ...o, shell: true }) : spawnSync("opencode", args, o);
+    return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? "") };
+  };
+
+const realRunner = apiRunner(30_000);
 
 /** A flag of `opencode api` itself (`--server <url>`, `--param limit=200`): only characters that are safe on a command line. */
 const API_FLAG = /^[A-Za-z0-9_.:/=[\]-]+$/;
@@ -37,7 +40,8 @@ const API_FLAG = /^[A-Za-z0-9_.:/=[\]-]+$/;
  * that runs on another server than the background service, `--param key=value` for a query parameter).
  */
 export function opencodeApi(method: "GET" | "POST", path: string, body?: unknown, run: ApiRunner = realRunner, flags: string[] = []): unknown {
-  if (!/^\/api\/[A-Za-z0-9_/-]+$/.test(path)) throw new AihubError(`not an opencode api path: ${path}`);
+  // a list continues with its own cursor (`?cursor=<opaque>`): the only query in the path
+  if (!/^\/api\/[A-Za-z0-9_/-]+(\?cursor=[A-Za-z0-9_=-]+)?$/.test(path)) throw new AihubError(`not an opencode api path: ${path}`);
   const bad = flags.find((f) => !API_FLAG.test(f));
   if (bad !== undefined) throw new AihubError(`not a flag for opencode api: ${bad}`);
   const args = ["api", method, path, ...(body === undefined ? [] : ["--data", shellSafeJson(body)]), ...flags];
