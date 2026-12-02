@@ -2,6 +2,7 @@ import { branchRef, type AdoClient, type PullRequest } from "./ado.js";
 import { NOT_SIGNED_IN } from "./auth.js";
 import { reviewersOf, type Reviewer } from "./prList.js";
 import { getThreads } from "./comments.js";
+import { isOpenThread, reviewLine, syncReviewTodos } from "./reviewTodos.js";
 import { repoClientAt, type Ctx } from "./context.js";
 import { rememberCommonDir } from "./aihubDir.js";
 import { workItemFromBranch } from "./git.js";
@@ -25,6 +26,8 @@ export interface Status {
   pipeline: { name: string; state: string }[];
   checks: Checks;
   openThreads: number;
+  /** the open review threads that just became (or again are) to-do points, in one line (aihub status only) */
+  review?: string;
   dirty: boolean;
   unpushed: number;
   notes: number;
@@ -84,7 +87,7 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   if (s.checks === "running") return { done, next: "wait for the pipeline: aihub pipeline follow" };
   if (s.checks === "red") return { done, next: "fix the failing pipeline: aihub pipeline follow shows the failed step (skill pipeline)" };
   if (s.checks === "green") done.push("pipeline green");
-  if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s): aihub comments get (skill review)` };
+  if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s): they are to-do points (aihub todo list); fix, commit, reply and resolve (skill review)` };
   if (s.checks === "none") return { done, next: "no pipeline run found yet: check aihub pipeline status, or ask for review" };
   return { done, next: "green and no open threads: report to the user; completing the PR is story-finish and their call" };
 }
@@ -98,7 +101,8 @@ async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: 
   return { active: prs.find((p) => p.status === "active"), completed: prs.find((p) => p.status === "completed") };
 }
 
-export async function getStatus(ctx: Ctx): Promise<Status> {
+/** `reviewTodos`: the open review threads go on the chat's to-do list (aihub status; the threads are read anyway). */
+export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean } = {}): Promise<Status> {
   // root, branch, changes and unpushed commits in two git calls (status --porcelain=v2 --branch)
   const git = repoState(ctx.cwd);
   const { root, branch } = git;
@@ -140,13 +144,21 @@ export async function getStatus(ctx: Ctx): Promise<Status> {
   const [done, sel, threads] = await Promise.all([
     !active ? prs?.completed : undefined,
     active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) })) : story ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
-    active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, false)) : undefined,
+    active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, true)) : undefined,
   ]);
   const pr = active ?? done;
   const latest = latestPerDefinition(sel?.builds ?? []);
   const checks = checksOf(latest);
 
-  const openThreads = threads?.length ?? 0;
+  const openThreads = threads?.filter(isOpenThread).length ?? 0;
+  let review: string | undefined;
+  if (o.reviewTodos && active && threads) {
+    try {
+      review = reviewLine(syncReviewTodos(ctx, active.pullRequestId, threads)) || undefined;
+    } catch {
+      /* the to-do list is a convenience; the status is the answer */
+    }
+  }
   const { dirty, unpushed } = git;
   const branchNotes = readNotes(root, branch);
   const notes = branchNotes.length;
@@ -176,6 +188,7 @@ export async function getStatus(ctx: Ctx): Promise<Status> {
     pipeline: latest.map((b) => ({ name: b.definition?.name ?? "pipeline", state: stateOf(b) })),
     checks,
     openThreads,
+    ...(review ? { review } : {}),
     dirty,
     unpushed,
     notes,
@@ -202,6 +215,7 @@ export function formatStatus(s: Status): string {
   L.push(s.pr ? `PR: !${s.pr.id} ${s.pr.title} [${s.pr.status}${s.pr.draft ? ", draft" : ""}] ${s.pr.url}` : "PR: none");
   if (s.pipeline.length) L.push(`Pipeline: ${s.pipeline.map((p) => `${p.name} ${p.state}`).join("; ")}`);
   if (s.pr) L.push(`Open threads: ${s.openThreads}`);
+  if (s.review) L.push(s.review);
   L.push(`Working tree: ${s.dirty ? "uncommitted changes" : "clean"}${s.unpushed ? `, ${s.unpushed} unpushed commit(s)` : ""}${s.notes ? `, ${s.notes} private note(s)` : ""}`);
   if (s.last) L.push(`Last time: ${s.last.command} -> ${s.last.status === "ok" ? "" : "FAILED: "}${s.last.result} (${s.last.ago})`);
   if (s.note) L.push(`Note: ${s.note}`);
