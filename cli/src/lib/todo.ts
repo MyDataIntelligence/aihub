@@ -250,6 +250,23 @@ function listAsked(ctx: Ctx): boolean {
   const { asks } = askEntries(ctx);
   return !asks.length || asks.some((a) => ASKS_FOR_LIST.test(a.text));
 }
+/** A subagent's own chat (opencode notes the subagents of a chat in that chat's agent status): it has no to-do list. */
+function isSubagentChat(ctx: Ctx): boolean {
+  const session = callerSession(ctx);
+  if (!session) return false;
+  try {
+    for (const name of readdirSync(sessionsDir(ctx.env))) {
+      if (!name.endsWith(".agent.json")) continue;
+      const kids = readJson<{ children?: { session?: string }[] }>(join(sessionsDir(ctx.env), name))?.children;
+      if (Array.isArray(kids) && kids.some((k) => k?.session === session)) return true;
+    }
+  } catch {
+    /* no status files: not known as a subagent */
+  }
+  return false;
+}
+export const SUBAGENT_HAS_NO_LIST = "a subagent has no to-do list (the list is the main chat's): nothing was added. Do your part and put it in your report; your own progress: aihub jobs update --job <job> --note \"...\"";
+
 export const LIST_OFF = 'the to-do list is off: the user did not ask for one in this chat ("maak een takenlijst", "zet dit op een lijst", "plan dit eerst"). Nothing was added. One request is one task: do it now; a later message of the user steers it';
 
 /** The messages of the user in the chat of this run, word for word, oldest first (the opencode plugin keeps the last ones). */
@@ -314,7 +331,11 @@ export function addTodos(ctx: Ctx, ref: ListRef, o: AddOpts): TodoChange {
   const long = texts.find((t) => t.length > TEXT_MAX);
   if (long) throw new AihubError(`a point has ${long.length} characters, at most ${TEXT_MAX}: one point per thing the user asked; a pasted log or file is context, not a point`);
   const asks = userAsks(ctx);
-  if (!o.steps && !readList(ref).items.length && !listAsked(ctx)) throw new AihubError(LIST_OFF);
+  if (!o.steps && !readList(ref).items.length) {
+    // a list starts here: only in a main chat, and only when the user asked for one
+    if (isSubagentChat(ctx)) throw new AihubError(SUBAGENT_HAS_NO_LIST);
+    if (!listAsked(ctx)) throw new AihubError(LIST_OFF);
+  }
   return change(ctx, ref, (l, c, now) => {
     if (o.instead !== undefined) {
       const old = find(l, o.instead);
@@ -433,7 +454,7 @@ export interface Taken {
 export function takeTodos(ctx: Ctx, from?: string): Taken | undefined {
   const mine = callerSession(ctx);
   if (!mine) throw new AihubError(NO_CHAT);
-  if (ctx.env.AIHUB_JOB?.trim()) return undefined;
+  if (ctx.env.AIHUB_JOB?.trim() || isSubagentChat(ctx)) return undefined;
   const others = otherChatLists(ctx, mine);
   const here = resolve(ctx.cwd);
   const src = from ? others.find((o) => o.list.sessionID === from) : (others.find((o) => o.list.folder === here) ?? others[0]);
