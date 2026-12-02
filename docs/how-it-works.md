@@ -36,6 +36,12 @@ reports. Files you edited are never overwritten; `aihub skills diff` shows what 
 ## See and test what happens
 
 `aihub explain <command>`, `--dry-run` (writes are printed, not done) and `--verbose` (real calls on stderr).
+
+Azure DevOps reads an agent repeats from one call to the next (`status`, then `pr update`, then `status` again) come from a
+small cache in the aihub config folder (`ado-cache/`): pull requests, threads and runs for 20 s, work items 30 s, pipeline
+definitions, policies and templates 10 min, iterations 1 hour, repositories, projects and teams 1 day. Every write and every
+push drops what it changes; a command that writes reads the pull request, the work item and the runs live. `--fresh` (any
+command) or `AIHUB_ADO_CACHE=0` skips the cache. No token or secret is ever kept.
 `aihub doctor` checks sign-in, remote, team file, templates, guidelines and installed skills.
 ## A new chat when a chat gets big
 

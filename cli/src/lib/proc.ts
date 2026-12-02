@@ -3,6 +3,7 @@ import { perfOn, recordChild } from "./perf.js";
 import { scrubGitOptions } from "./gitEnv.js";
 import { gitMemoBeforeSpawn, gitMemoGet, gitMemoPut } from "./gitMemo.js";
 import { gitSignInEnv } from "./gitSignIn.js";
+import { dropAdoCacheAfterPush } from "./adoCache.js";
 
 /**
  * The only way aihub starts a child process. Every call gets `windowsHide: true`, so no console window ever appears or
@@ -27,7 +28,9 @@ function withGitSignIn(args: unknown[]): unknown[] {
   if (cmd !== "git" || !Array.isArray(list)) return args;
   const at = args.length > 2 ? args.length - 1 : args.length; // after withGitEnvironment the options are always last
   const o = (args[at] && typeof args[at] === "object" && !Array.isArray(args[at]) ? args[at] : {}) as { cwd?: string; env?: NodeJS.ProcessEnv };
-  const extra = gitSignInEnv(o.cwd, list.map(String), o.env ?? process.env);
+  const words = list.map(String);
+  if (words.find((w, i) => !w.startsWith("-") && !(i > 0 && (words[i - 1] === "-c" || words[i - 1] === "-C"))) === "push") dropAdoCacheAfterPush(); // adoCache.ts
+  const extra = gitSignInEnv(o.cwd, words, o.env ?? process.env);
   if (!extra) return args;
   return [...args.slice(0, at), { ...o, env: { ...(o.env ?? process.env), ...extra } }];
 }

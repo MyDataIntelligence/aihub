@@ -5,6 +5,7 @@ import { findSet } from "./lib/setInfo.js";
 import { AihubError } from "./lib/errors.js";
 import { cliVersion } from "./lib/pack.js";
 import { agentOf, setTrace } from "./lib/trace.js";
+import { setAdoCacheMode } from "./lib/adoCache.js";
 import { runAllRepos, wantsAllRepos } from "./lib/allRepos.js";
 import { appendJournal, isJournaled } from "./lib/journal.js";
 
@@ -251,7 +252,8 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
   const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
   const verbose = rest.includes("--verbose");
   const dryRun = rest.includes("--dry-run");
-  const args = mergeDashValues(rest.filter((a) => a !== "--verbose" && (ownDryRun || a !== "--dry-run")));
+  // --fresh: read Azure DevOps live, skip the short cache of repeated reads (adoCache.ts)
+  const args = mergeDashValues(rest.filter((a) => a !== "--verbose" && a !== "--fresh" && (ownDryRun || a !== "--dry-run")));
   let planned = 0;
   setTrace({
     dryRun,
@@ -267,6 +269,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
   const base: Ctx = dryRun && !ownDryRun ? { ...ctx, out: (l) => ctx.out(`  (simulated) ${l}`) } : ctx;
   const run: Ctx = { ...base, out: (l) => (outLines.push(l), base.out(l)) };
   const journal = isJournaled(name, args) && !wantsAllRepos(name, args);
+  setAdoCacheMode(rest.includes("--fresh") ? "off" : isJournaled(name, args) ? "stable" : "all");
   const keep = (ok: boolean, err = "") => {
     if (journal) appendJournal(ctx.cwd, name, args, ok, name === "pipeline" && args[0] === "follow" ? [...outLines].reverse() : outLines, err, (ctx.now ?? Date.now)());
   };
@@ -292,6 +295,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     return (e as { exitCode?: number }).exitCode ?? 1;
   } finally {
     setTrace({});
+    setAdoCacheMode("all");
   }
 }
 
