@@ -16,6 +16,8 @@ function storyRepo() {
   sh(dir, ["commit", "-m", "chore: team"]);
   sh(dir, ["push", "origin", "main"]);
   sh(dir, ["checkout", "-b", "feature/77-export"]);
+  sh(dir, ["config", "user.name", "Test"]);
+  sh(dir, ["config", "user.email", "test@example.invalid"]);
   return dir;
 }
 
