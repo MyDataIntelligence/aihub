@@ -5,7 +5,7 @@ description: "Splits one request over subagents and keeps the job board. Use whe
 # Orchestrate: subagents and the board
 
 ## When
-The agent chose subagents (its rule, or the user asked). "With subagents" counts for that request only; on a small fix: one `aihub-repo`, local tests, no story or pipeline id needed. Phases, contract, scaling: [reference](references/phases.md).
+The agent chose subagents (its rule, or the user asked). "With subagents" counts for that request only; small fix: one `aihub-repo`, local tests, no story or pipeline id. Phases, contract, scaling: [reference](references/phases.md).
 
 ## Steps
 1. One `aihub` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
@@ -23,11 +23,11 @@ The agent chose subagents (its rule, or the user asked). "With subagents" counts
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Asked to push: writer first, tester after.
 5. After every report: show the card as it is; check it against the user's request: `checked` against the criteria (`aihub jobs list --json`), a file the user named in its `git show --stat`; one not met: back to that subagent once; start what may start now.
-6. Research, one run's diagnosis, a review: yourself. Never read code you hand out.
-7. A subagent done: its outcome and the card, unasked. All done or waiting for the user: end with the card.
+6. Research, one run's diagnosis, a review: yourself; never read code you hand out.
+7. A subagent done: its outcome and the card, unasked, then `aihub todo done <n>`. All done or waiting for the user: end with the card.
 
 ## To the user
-Only facts: a commit, PR number, test result, run id, or the card. "status?", "hoe ver", "why so slow?": look first (`aihub jobs card`, `aihub session status --folder .`), then per subagent its last action, note and since when; never "no report yet" unlooked. Nothing unasked: no extra check subagent, no whole suite after a commit or push (only when asked or team.yaml `tests.wholeSuite`).
+Only facts: a commit, PR number, test result, run id, or the card. "status?", "hoe ver": look first (`aihub jobs card`, `aihub session status --folder .`), then per subagent its last action, note and since when; never "no report yet" unlooked. Nothing unasked: no extra check subagent, no whole suite after a commit or push (only when asked or team.yaml `tests.wholeSuite`).
 
 ## What the CLI fills
 Job ids, the key check, the brakes: a job stays queued with the reason.

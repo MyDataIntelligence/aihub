@@ -229,6 +229,7 @@ export const USAGES: Record<string, Load> = {
   budget: async () => (await import("../commands/budget.js")).BUDGET_USAGE,
   resume: async () => "aihub resume [--id <story>] [--json]   (the handoff of the previous chat and where the work stands now; local only)",
   jobs: async () => (await import("../commands/jobs.js")).JOBS_USAGE,
+  todo: async () => (await import("../commands/todo.js")).TODO_USAGE,
 };
 
 const EXAMPLES_JOBS_ADD = 'aihub jobs add --id 123 --task "repo-a: build and test" --agent aihub-repo --key repo:repo-a --start';
@@ -264,6 +265,7 @@ export const EXAMPLES: Record<string, string> = {
   guidelines: "aihub guidelines show --paths src/orders/export.py",
   note: 'aihub note add "ask about the date format"',
   jobs: EXAMPLES_JOBS_ADD,
+  todo: 'aihub todo add "fix the date in the export" "update the PR text" --check "pytest tests/test_export.py" --check "aihub pr show"',
   status: "aihub status",
   bar: "aihub bar --json",
   token: "aihub token refresh --resource <r> --cache <f>",
@@ -304,6 +306,9 @@ export const EXAMPLES: Record<string, string> = {
 export const SUB_EXAMPLES: Record<string, string> = {
   "browse file": "aihub browse file --project test-project --repo test-consumer --path /src/app.py --ref commit:<sha>   (branch: --ref feature/x, tag: --ref tag:v1.2)",
   "jobs add": EXAMPLES_JOBS_ADD,
+  "todo done": 'aihub todo done 2 --note "PR !42 updated"',
+  "todo wait": 'aihub todo wait 3 --why "pipeline run 812 still runs"',
+  "todo drop": 'aihub todo drop 4 --why "the user: not needed any more"',
   "jobs update": 'aihub jobs update --job T1 --note "tests 12/12 green"',
   "jobs done": 'aihub jobs done --job T1 --result "PR !42 created"',
   "policy list": "aihub policy list --branch main",

@@ -4,6 +4,7 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { agentStatusFile } from "./session.js";
+import { openTodos } from "../lib/todo.js";
 import { goalStory, isTaskId, openJobs, parseGoalId, reachedByWork, readGoal, taskCheck, writeGoal, type Goal, type GoalCriterion } from "../lib/goal.js";
 
 const USAGE =
@@ -78,10 +79,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "check") {
     let g = readGoal(ctx, id);
     const open = openJobs(ctx, id);
+    // the to-do list of this story or task: an open point holds the goal open, like an open job
+    const todo = openTodos(ctx.env, id);
     let by: string | undefined;
     let missing: string[] = [];
     let facts: string[] = [];
-    if (g?.state === "active" && !open) {
+    if (g?.state === "active" && !open && !todo) {
       if (isTaskId(id)) {
         // a free task: its own criteria, pushed, a PR when the goal asks for one; what cannot be checked is a fact, not an error
         const t = await taskCheck(ctx, g);
@@ -91,8 +94,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     }
     if (by) g = writeGoal(ctx, id, (cur) => (cur ? { ...cur, state: "done" } : cur));
     const reached = !g || g.state === "done";
-    const state = !g ? "no goal" : reached ? "reached" : g.state === "paused" ? "paused" : open ? `not reached: ${open} open task(s) on the board` : missing.length ? `not reached: ${missing.join("; ")}` : "not reached";
-    if (v.json) return void ctx.out(JSON.stringify({ id, reached, state: g?.state ?? null, openJobs: open, goal: g?.text ?? null, ...(by ? { by } : {}), ...(missing.length ? { missing } : {}), ...(facts.length ? { facts } : {}) }));
+    const state = !g ? "no goal" : reached ? "reached" : g.state === "paused" ? "paused" : open ? `not reached: ${open} open task(s) on the board` : todo ? `not reached: ${todo} open point(s) on the to-do list (aihub todo list)` : missing.length ? `not reached: ${missing.join("; ")}` : "not reached";
+    if (v.json) return void ctx.out(JSON.stringify({ id, reached, state: g?.state ?? null, openJobs: open, ...(todo ? { openTodos: todo } : {}), goal: g?.text ?? null, ...(by ? { by } : {}), ...(missing.length ? { missing } : {}), ...(facts.length ? { facts } : {}) }));
     return void ctx.out([`goal ${state}${g ? `: ${g.text}` : ""}${by ? ` (${by})` : ""}`, ...facts.map((f) => `note: ${f}`)].join("\n"));
   }
 

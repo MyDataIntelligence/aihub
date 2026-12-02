@@ -19,6 +19,12 @@ Every board subagent starts with `aihub jobs start`, updates the board only when
 
 The source files live in `agents/<format>/` (`opencode`, `opencode2`, `copilot`, `codex`, `claude`): one body, a front matter per client. `npm run lint:skills` checks that the bodies are equal and that every front matter is valid.
 
+## The to-do list of the main agent
+
+Several things asked in one message, or a new wish while the agent works, go on a to-do list first: `aihub todo add "<the user's own words>" "<the next thing>"`. Every answer of `aihub todo` is the whole list and one `next:` line, so the rules are in the output and not in the agent text: show the list once, work it down in the order asked, a later message is added and never replaces a point (`--instead <n>` only when the user says "instead of"), and no turn ends with an open point (`aihub todo done <n> --note "<result>"`, `wait <n> --why "<a run, the user's answer>"`, `drop <n> --why "<the user's words>"`). A part a subagent does: `aihub todo start <n> --job T1`; it then waits for that job.
+
+The list belongs to the story or free task of the folder (the set file, or the branch in `.git/HEAD`), else to the folder, and is kept in `<config home>/todo/`, never in a work folder; no git process, no network, and a file is written only when something changed. It follows the chat into a story's worktree, survives a summary and shows up in a new chat (`aihub resume`), in `aihub session status` (field `todo` with `--json`, for a status bar) and in `aihub goal check` (an open point holds the goal open).
+
 ## Where the files go
 
 | Client | Global (`aihub skills install`) | In the repository (`--into-repo`) |

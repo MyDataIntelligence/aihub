@@ -9,6 +9,8 @@ Reads that do not depend on each other (status, standup, handoff, pr watch, pipe
 side by side, at most 15 at a time (`AIHUB_PARALLEL`, 1 to 50); the output keeps its order. A throttled Azure DevOps request (429, or 503
 on a read) waits as `Retry-After` says and is tried again, three times.
 
+`aihub todo list --json` (and every `aihub todo` change with `--json`): `{list, label, rev, total, done, open, waiting, current?: {n, text}, items: [{n, text, check?, state: "open"|"doing"|"waiting"|"done"|"dropped", note?, job?, addedAt, closedAt?}], touched?, changed?}`; `open` counts the points the agent itself can go on with, `waiting` the ones that wait for a run, the user or a job. `aihub session status --json` has the same counts as `todo: {list, label, total, done, open, waiting, current?}` when the chat of that folder has a list.
+
 `aihub robot logs --run N --json`: `{run, source: "test results"|"output.xml"|"none", artifact?, status: "PASS"|"FAIL"|"unknown", pass, fail, failed: [{name, message}], note?}`. `aihub pipeline run --name A --name B --json` (dev and test only, at most 6): `{branch, runs: [{name, id} | {name, error}]}`. `aihub jobs list --json`: a job has `details` (the path of its notes) after `jobs done --details-file`.
 
 ## `aihub pr list [--mine|--reviewer] [--branch <b>] [--status active|completed|abandoned|all] [--repo <r>] [--json]`

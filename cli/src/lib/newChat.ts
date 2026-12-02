@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { aihubDir } from "./aihubDir.js";
@@ -6,6 +5,7 @@ import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
 import { AihubError } from "./errors.js";
+import { folderKey } from "./folderKey.js";
 import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
 import { autopilotOn, goalStory, readGoal, writeGoal, type GoalId } from "./goal.js";
 import { boardFor, boardText, view } from "./jobs.js";
@@ -13,6 +13,7 @@ import { readJournal } from "./journal.js";
 import { resume } from "./resume.js";
 import { readSetFile } from "./setFile.js";
 import { loadTeam } from "./team.js";
+import { listFor, openText, readList } from "./todo.js";
 
 /**
  * A new chat that goes on where this one stopped. A long conversation costs more with every turn (the whole context is sent
@@ -63,12 +64,7 @@ export interface SessionSize {
   updatedAt: string;
 }
 
-/** The same key as the plugin: one spelling for every way a Windows path can be written. */
-export function folderKey(directory: string): string {
-  let d = resolve(directory).replace(/\\/g, "/").replace(/\/+$/, "");
-  if (process.platform === "win32" || /^[a-z]:\//i.test(d)) d = d.toLowerCase();
-  return createHash("sha1").update(d).digest("hex").slice(0, 16);
-}
+export { folderKey };
 
 const sessionsDir = (env: NodeJS.ProcessEnv) => join(configHome(env), "sessions");
 
@@ -382,7 +378,7 @@ export function handOver(ctx: Ctx, o: { id?: number; text?: string } = {}): Hand
 export const HANDOFF_FRESH_MS = 7 * 24 * 3600_000;
 
 /** `aihub resume`: the handoff (when there is a recent one) and what is true now, in few tokens. */
-export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; handoff?: string; now?: string; text: string } {
+export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; handoff?: string; now?: string; todo?: string[]; text: string } {
   const w = where(ctx, o.id);
   const nowMs = (ctx.now ?? Date.now)();
   // the handoff of this set or worktree, else the newest of the story's (or branch's) shared copy: written in another set
@@ -410,14 +406,22 @@ export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; 
       /* not a branch: no live state */
     }
   }
-  if (!handoff && !now) throw new AihubError(w.lang === "nl" ? "geen overdracht en geen repository hier: aihub status, of aihub story recall --id <story>" : "no handoff and no repository here: aihub status, or aihub story recall --id <story>");
+  // the to-do list of this story, task or folder: what the user asked and is not closed yet goes on in the new chat
+  let todo: string[] = [];
+  try {
+    todo = openText(readList(listFor(ctx, o.id ? { id: String(o.id) } : {})));
+  } catch {
+    /* no list */
+  }
+  if (!handoff && !now && !todo.length) throw new AihubError(w.lang === "nl" ? "geen overdracht en geen repository hier: aihub status, of aihub story recall --id <story>" : "no handoff and no repository here: aihub status, or aihub story recall --id <story>");
   // the live state wins: from the handoff only what the live lines do not say again (goal, PR, board, the agent's words)
   const live = new Set((now ?? "").split("\n"));
   // the "last time" line of the handoff only differs from the live one by its "... ago": the live one is enough
   const lastLine = /^(Vorige keer|Last time): /;
   const kept = handoff ? handoff.split("\n").filter((l) => !live.has(l) && !(now && lastLine.test(l))) : [];
-  const text = [...kept, ...(now ? [w.lang === "nl" ? "Nu:" : "Now:", ...now.split("\n").map((l) => `  ${l}`)] : [])].join("\n");
-  return { file: handoff ? file : undefined, handoff, now, text };
+  const todoLines = todo.length ? [...todo, "  (aihub todo next: go on with the first open point; end only when no point is open)"] : [];
+  const text = [...kept, ...(now ? [w.lang === "nl" ? "Nu:" : "Now:", ...now.split("\n").map((l) => `  ${l}`)] : []), ...todoLines].join("\n");
+  return { file: handoff ? file : undefined, handoff, now, todo: todo.length ? todo : undefined, text };
 }
 
 // ---- the suggestion at a natural point -------------------------------------------------------------------------------------

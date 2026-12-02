@@ -110,6 +110,7 @@ export const commands: Record<string, CommandFn> = {
   resume: lazy(() => import("./commands/resume.js")),
   budget: lazy(() => import("./commands/budget.js")),
   jobs: lazy(() => import("./commands/jobs.js")),
+  todo: lazy(() => import("./commands/todo.js")),
 };
 
 export const VERSION = cliVersion();
@@ -175,7 +176,8 @@ async function autopilotChoice(name: string, args: string[], e: AihubError, ctx:
 
 /** After a finished step: one suggestion to go on in a new chat when this one is big (never a failure, never a stop). */
 async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<void> {
-  if (name === "budget" || args.includes("--help")) return;
+  // the to-do list is local only (no reading of the chat's budget, no suggestion): it is called often
+  if (name === "budget" || name === "todo" || args.includes("--help")) return;
   // after every finished step (a natural point, or any command that changes something): the budget of the chat; after a
   // natural point also the new-chat suggestion. A read only takes a chat budget's first reading (nothing when no budget is set).
   // Never extra lines after --json: a program reads that output.
