@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -14,7 +14,7 @@ const run = async () =>
   (await import(pathToFileURL(join(plugins, "aihub-run-state.js")).href)) as {
     newTodoMem: () => TodoMem;
     todoEvent: (m: TodoMem, type: string, data: Record<string, unknown>) => void;
-    todoFollowUp: (m: TodoMem, session: string, todo: Todo | undefined, handed?: boolean, unseen?: string[]) => string | undefined;
+    todoFollowUp: (m: TodoMem, session: string, todo: Todo | undefined, handed?: boolean) => string | undefined;
     onEvent: (dir: string, sessions: Set<string>, e: unknown, act: Act) => void;
   };
 const size = async () =>
@@ -23,7 +23,7 @@ const size = async () =>
     tracker: (dir: string, env: NodeJS.ProcessEnv, now: () => number, notify: (s: string, t: string) => void, o?: object) => { onEvent: (e: unknown) => void };
   };
 
-const TODO: Todo = { key: "story-4711", total: 4, done: 1, open: 2, waiting: 1, lines: ["[>] 2 werk de PR-tekst bij", "[ ] 3 draai de tests", "[?] 4 versie - waits: run 812"] };
+const TODO: Todo = { key: "chat-ses_1", total: 4, done: 1, open: 2, waiting: 1, lines: ["[>] 2 werk de PR-tekst bij", "[ ] 3 draai de tests", "[?] 4 versie - waits: run 812"] };
 
 describe("a turn that ends with open to-do points (opencode plugin)", () => {
   it("gets one follow-up with the open points; a second one while nothing was closed, then none; a closed point counts as progress", async () => {
@@ -31,7 +31,7 @@ describe("a turn that ends with open to-do points (opencode plugin)", () => {
     const mem = m.newTodoMem();
     const first = m.todoFollowUp(mem, "ses_1", TODO);
     expect(first).toBe(
-      'aihub: the to-do list still has 2 open point(s) (1/4 done):\n[>] 2 werk de PR-tekst bij\n[ ] 3 draai de tests\nGo on with the first one now (aihub todo next). A point that waits for a run or for the user\'s answer: aihub todo wait <n> --why "<what it waits for>", then end your turn and name it.',
+      'aihub: the to-do list still has 2 open point(s) (1/4 done):\n[>] 2 werk de PR-tekst bij\n[ ] 3 draai de tests\nGo on with the first one now and close it in one call (aihub todo done <n> --note "<result>"). A point that waits for a run or for the user\'s answer: aihub todo wait <n> --why "<what it waits for>", then end your turn and name it. The user said to leave them: aihub todo drop --all.',
     );
     expect(m.todoFollowUp(mem, "ses_1", TODO)).toMatch(/^aihub: still 2 open point\(s\) and nothing was closed since the last follow-up:/);
     expect(m.todoFollowUp(mem, "ses_1", TODO)).toBeUndefined();
@@ -107,7 +107,7 @@ describe("the to-do list after a summary (compaction)", () => {
     ev("session.execution.started", { sessionID: "ses_1" });
     ev("session.compaction.ended", { sessionID: "ses_1" });
     expect(said).toEqual([
-      "aihub: the to-do list of this chat (1/4 done; it still holds after the summary):\n[>] 2 werk de PR-tekst bij\n[ ] 3 draai de tests\n[?] 4 versie - waits: run 812\nGo on with it (aihub todo next); a new wish of the user is added (aihub todo add), never replaces a point.",
+      "aihub: the to-do list of this chat (1/4 done; it still holds after the summary):\n[>] 2 werk de PR-tekst bij\n[ ] 3 draai de tests\n[?] 4 versie - waits: run 812\nGo on with it; close a point in one call: aihub todo done <n> --note \"<result>\".",
     ]);
     ev("session.execution.succeeded", { sessionID: "ses_1" });
     ev("session.compaction.ended", { sessionID: "ses_1" });
@@ -174,9 +174,32 @@ describe("the user's messages of a chat (opencode plugin)", () => {
     expect(asks.map((a) => [a.turn, a.text])).toEqual([[1, "taak A"], [1, "taak B"], [2, "taak D"]]);
   });
 
-  it("a message the list has not seen at a turn end gets the follow-up, also when no point is open", async () => {
+  it("a chat without a list: three messages while the agent works and a turn end give no follow-up and no list", async () => {
     const m = await run();
-    const text = m.todoFollowUp(m.newTodoMem(), "ses_1", { ...TODO, open: 0, lines: [] }, false, ["Voeg aan CHANGELOG.md een regel toe."]);
-    expect(text).toBe('aihub: the user also asked this, and it is not on the to-do list yet:\n- "Voeg aan CHANGELOG.md een regel toe."\nRun aihub todo list now (it adds them), then close each point with what was done (aihub todo done <n> --note "<result>") or do it.');
+    const s = (await import(pathToFileURL(join(plugins, "aihub-session-size.js")).href)) as unknown as { tracker: (dir: string, env: NodeJS.ProcessEnv) => { onEvent: (e: unknown) => void } };
+    const env = { AIHUB_CONFIG_HOME: tmp("aihub-cfg-") };
+    const dir = tmp("aihub-work-");
+    const t = s.tracker(dir, env);
+    const sent: string[] = [];
+    const act: Act = { send: (_s, text) => void sent.push(text), later: () => {}, interrupt: () => {}, env, todo: m.newTodoMem() };
+    const sessions = new Set<string>();
+    let n = 0;
+    const ev = (type: string, data: Record<string, unknown>) => {
+      const e = { type, id: `evt_${++n}`, location: { directory: dir }, data };
+      t.onEvent(e);
+      m.onEvent(dir, sessions, e, act);
+    };
+    const user = (text: string) => ev("session.inbox.enqueued", { sessionID: "ses_1", item: { type: "user", payload: { text } } });
+    user("Voeg in calc.py een functie sub toe.");
+    ev("session.execution.started", { sessionID: "ses_1" });
+    user("Zet in README.md de licentie.");
+    user("Zet de versie op 1.1.0.");
+    ev("session.execution.succeeded", { sessionID: "ses_1" });
+    user("Voeg een regel toe aan CHANGELOG.md.");
+    ev("session.execution.started", { sessionID: "ses_1" });
+    ev("session.execution.succeeded", { sessionID: "ses_1" });
+    expect(sent).toEqual([]);
+    expect(existsSync(join(env.AIHUB_CONFIG_HOME, "todo"))).toBe(false);
+    expect(existsSync(pointerFile(env, "ses_1"))).toBe(false);
   });
 });

@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, type Route } from "./helpers.js";
 
-/** SonarCloud comments in a PR become to-do points; a false positive is never closed silently; frequent rules reach the guidelines. */
+/** SonarCloud comments in a PR are named with what to do (no to-do list unless the user asked for one); a false positive is never closed silently; frequent rules reach the guidelines. */
 describe("Sonar comments in a pull request", () => {
-  it("recognises the bot, makes points, names the gate, keeps a false positive open, remembers a declined rule and learns the rules", async () => {
+  it("recognises the bot, names the findings and the gate, keeps a false positive open, remembers a declined rule and learns the rules", async () => {
     const { dir } = makeRepo();
     sh(dir, ["checkout", "-b", "feature/7-csv"]);
     const link = (key: string, pr = 5) => `https://sonarcloud.io/project/issues?id=ferron-test_test-project&pullRequest=${pr}&issues=${key}&open=${key}`;
@@ -39,30 +39,24 @@ describe("Sonar comments in a pull request", () => {
       return lines.join("\n");
     };
 
-    // aihub status: two Sonar points with rule, severity and link; the gate named, not a point; the person's thread as before
+    // aihub status: the two Sonar findings by their thread, the gate named; the person's thread is the status's own next step
     const status = await run(["status"]);
-    expect(status).toMatch(/sonar: 2 Sonar finding\(s\) of PR !5 are to-do point\(s\) 1, 2\. Without asking: a small fix .*--push.*fixed in <sha>.*A false positive: do not close it; tell the user in one line why/);
+    expect(status).toMatch(/sonar: 2 Sonar finding\(s\) on PR !5 \(thread 21, 22\)\. Without asking: a small fix, aihub commit .*--push.*fixed in <sha>.*A false positive stays open: one line to the user/);
     expect(status).toContain("sonar: Quality Gate failed on PR !5");
-    expect(status).toMatch(/review: 1 open thread\(s\) of PR !5 are to-do point\(s\) 3 /);
-    const list = await run(["todo", "list"]);
-    expect(list).toContain('[ ] 1 sonar PR !5 thread 21 /src/export.py:12: python:S1192 MAJOR: Define a constant instead of duplicating this literal "orders.csv" 3 times.');
-    expect(list).toContain("[ ] 2 sonar PR !5 thread 22 /src/load.py:4: python:S1135 INFO:");
-    expect(list).not.toContain("Quality Gate");
+    expect(status).not.toContain("to-do");
+    expect(await run(["todo", "list"])).toMatch(/^to-do: off/);
 
     // the agent fixes the duplicate and resolves it; the TODO finding it judges a false positive: answered, left open
     await run(["comments", "reply", "--pr", "5", "--reply", "21:fixed:fixed in abc1234: EXPORT_FILE constant", "--reply", "22::False positive: the TODO names work item 12. Close it as won't fix?"]);
     expect(writes).toEqual(["reply 21", "status 21 fixed", "reply 22"]);
-    const after = await run(["todo", "list"]);
-    expect(after).toContain("[x] 1 sonar PR !5 thread 21");
-    expect(after).toMatch(/\[\?\] 2 sonar PR !5 thread 22 .*waits: answered/);
 
     // the user says: won't fix; aihub remembers the reason for that rule
     await run(["comments", "reply", "--pr", "5", "--reply", "22:wontFix:the TODO names its work item"]);
     // a new finding of that rule later: the agent is told the earlier decision instead of a fix
     threads = [{ ...dup, status: "fixed" }, { ...todoRule, status: "wontFix" }, gate, person, { ...todoRule, id: 25, threadContext: { filePath: "/src/other.py", rightFileStart: { line: 9 } } }];
     const again = await run(["status"]);
-    expect(again).toContain('sonar: point 4 (python:S1135): the user declined this rule before (the TODO names its work item): aihub comments reply --pr 5 --reply "25:wontFix:the TODO names its work item"');
-    expect(again).not.toMatch(/Sonar finding\(s\) of PR !5 are to-do point\(s\) 4/);
+    expect(again).toContain('sonar: thread 25 (python:S1135): the user declined this rule before (the TODO names its work item): aihub comments reply --pr 5 --reply "25:wontFix:the TODO names its work item"');
+    expect(again).not.toMatch(/Sonar finding\(s\) on PR !5/);
 
     // learning: the duplicate-literal rule came back in PR 3 too, so it reaches the guidelines of Python files
     expect(await run(["sonar", "learn", "--prs", "10"])).toMatch(/2x python:S1192: A string literal used 3 or more times becomes one named constant/);

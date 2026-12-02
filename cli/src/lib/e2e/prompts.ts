@@ -15,7 +15,7 @@ import { defaultTargetFor } from "../team.js";
 import { howKind, renderCriteria } from "./criteria.js";
 import { langOf, readCriteria } from "./workitem.js";
 import { setFolderOf, storySetFolder } from "./state.js";
-import { addTodos, listText, namedList, nextLine } from "../todo.js";
+import { addTodos, listText, listWhenOn, nextLine } from "../todo.js";
 
 /**
  * Team prompts: one goal prompt per agent action, the same for every story, filled in with the story, its set and
@@ -327,18 +327,20 @@ export function resetPrompt(s: Stories, id: number, action: Action): { reset: bo
 const STEP = /^- \[ \] (.+?)(?:\s+\|\s+(.+))?$/;
 
 /**
- * The steps of a run are points on the story's to-do list: the `- [ ]` lines of the rendered prompt go onto that list (each
- * once, however often the prompt is rendered) and the agent reads the list with its next step in their place. So the user sees
- * where the run is, a message halfway is one more point, and a new chat goes on where the list is. A subagent only reads the
- * prompt: the list is the main agent's, its step lines stay as they are.
+ * The steps of a run go onto the chat's to-do list only when the user asked for a list in this chat (the list is on): the
+ * `- [ ]` lines of the rendered prompt become points (each once, however often the prompt is rendered) and the agent reads the
+ * list with its next step in their place. Without a list the prompt keeps its step lines: the agent does them in order and
+ * reports them at the end. A subagent only reads the prompt.
  */
-export function withStepsOnTodo(ctx: Ctx, id: number, text: string): string {
+export function withStepsOnTodo(ctx: Ctx, text: string): string {
   const lines = text.split("\n");
   const steps = lines.map((l, i) => ({ i, m: STEP.exec(l) })).filter((x) => x.m);
   if (!steps.length) return text;
   let shown: string;
   try {
-    const c = addTodos(ctx, namedList(ctx.env, { id: String(id) })!, { texts: steps.map((x) => x.m![1]), checks: steps.map((x) => x.m![2] ?? ""), steps: true });
+    const ref = ctx.env.AIHUB_JOB?.trim() ? undefined : listWhenOn(ctx);
+    if (!ref) return text;
+    const c = addTodos(ctx, ref, { texts: steps.map((x) => x.m![1]), checks: steps.map((x) => x.m![2] ?? ""), steps: true });
     shown = `${listText(c.list)}\n${nextLine(c.list)}`;
   } catch {
     return text;

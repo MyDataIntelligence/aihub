@@ -22,11 +22,10 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 - The story touches several repositories with 3+ minutes of work each (or long tests or Fabric runs): follow the skill `orchestrate` (one `aihub-repo` per repository, you read no code or logs yourself). Small changes, also over several repositories: do it yourself, tool calls side by side.
 
 ## Steps
-The to-do list of the story: every step is a point, there I see where you are. Work it down in order, without asking: `aihub todo done <n> --note "<result>"` closes a point and names the next (outside the story branch add `--id {{story.id}}`). I ask something on the way: `aihub todo add "<my words>"` (must it be now: `--first`), one line to me, and go on. A step that asks nothing here is closed with the reason.
+Do the steps in order, without asking; the final report has the outcome per step. A step that asks nothing here is skipped with the reason. What I ask on the way steers the running work. Only when I asked for a to-do list in this chat are the steps on it (`aihub todo done <n> --note "<result>"`).
 - [ ] Read the story and its criteria | every criterion is testable, with How tested and Proof
 - [ ] Branch and worktree | `aihub story start --id {{story.id}}`: branch linked to the story
-- [ ] Plan: this list is the plan; add a work step that is missing | `aihub todo add "<step>" --check "<check>" --first`
-- [ ] Build | `aihub todo start <n> --paths <files you change>`: the rules first, code by them from the start
+- [ ] Build | `aihub guidelines show --paths <files you change>`: the rules first, code by them from the start
 - [ ] Run the existing targeted tests | `aihub test changed --run` green; no new unit tests
 {{criteria.steps}}
 - [ ] Commit and push | `aihub commit --type <type> --subject "<what>" --push`
@@ -45,7 +44,7 @@ Done is done only when everything below is true. If something is not true, say s
    or a Robot test where the story asks for one; an end-to-end or integration story gets only its scenario in the existing integration test. A unit test only when the story asks for it: no extra unit tests unless I ask; never more test than code. No criterion without proof.{{#if fabric}} Test on Fabric only in {{workspace}}.{{/if}}{{#if noFabric}} Run nothing on Fabric.{{/if}}
    An error in a run: a line `known fix:` with it comes first; else `aihub errors search "<error line>"`.
 3. Only the targeted tests (the files and models you touch), never the whole suite.
-4. Guidelines: once, before writing, with the Build step (`--paths`) or `aihub guidelines show --paths <files>`; no `guidelines check` after each step: `aihub commit` checks them on its own lines. It stops on a violation: fix it and commit again. A violation that stays goes in the PR as an open point, in one plain sentence.
+4. Guidelines: once, before writing, with `aihub guidelines show --paths <files>`; no `guidelines check` after each step: `aihub commit` checks them on its own lines. It stops on a violation: fix it and commit again. A violation that stays goes in the PR as an open point, in one plain sentence.
    Commit with aihub, small, with the story number in the message; a push is a push, without a question.
 5. Record the outcome per criterion: `aihub criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<why>"`.
    A criterion that did not run stays "not run yet". Never invent an outcome.
@@ -54,7 +53,7 @@ Done is done only when everything below is true. If something is not true, say s
    draft (`--draft`) and say what is missing.
 7. The PR's pipeline is green. One `aihub wait` at a time, no loop of your own (several repositories: `aihub wait --id {{story.id}}`; exit 6: still running, do the review threads meanwhile and wait again); red: read the log, fix, push, again.
 8. Report: PR link, pipeline, criteria (x of {{criteria.count}} proven), what did not run and why. What you added or changed (tests too) comes from `git diff {{target}}...HEAD --stat` per repo, never from memory. Goal reached: `aihub goal done --id {{story.id}}`.
-9. aihub says the chat is big: `aihub handoff --new-chat --id {{story.id}}` and give me its line; the list comes along to the new chat.
+9. aihub says the chat is big: `aihub handoff --new-chat --id {{story.id}}` and give me its line.
 
 {{#if planFirst}}
 ## Plan first

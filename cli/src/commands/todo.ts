@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
-import { addTodos, clearTodos, fullText, listFor, listText, nextLine, nextTodo, readList, setTodo, showTodos, summaryOf, type TodoChange, type TodoList } from "../lib/todo.js";
+import { addTodos, changeText, chatListOf, clearTodos, dropAll, fullText, LIST_EMPTY, listFor, listText, nextLine, nextTodo, readList, setTodo, summaryOf, takeTodos, type TodoChange, type TodoList } from "../lib/todo.js";
 
 export const TODO_USAGE =
-  'aihub todo add "<the user\'s own words for one thing>" ["<the next thing>" ...] [--check "<how you test it>"]... [--file <list.md>] [--first] [--instead <n>] [--job T1] [--paths <files it changes>] | list [--all] [--json] | next | start <n> [--paths <files it changes>] | done <n> [<n> ...] [--note "<result>"] | wait <n> --why "<what it waits for>" | drop <n> --why "<why>" | clear   [--id <story>|task-<slug> | --list <name>] [--json]\n' +
-  "    The to-do list of this chat: every thing the user asks is one point, in the user's own words and in the order asked. More than one thing in a message, or a big one: add them all first, show the list once, then work it down without asking. A message of the user while you work is added (never replaces a point; --instead <n> only when the user says \"instead of\"; --first when the user says \"first this\"). Every answer is the whole list and the next step. End a turn only when no point is open: done (with the result), wait (a run, the user's answer) or drop (the user said so). --paths on add or start: the guidelines for those files come with the answer (once per task; aihub commit checks them after).\n" +
-  "    The list belongs to the story (or free task) of this folder, else to the folder; it survives a summary and a new chat (aihub resume shows it) and is kept in the aihub config folder, never in a work folder. No git process, no network. A subagent's part: add the point with --job <its job>; the subagent itself writes its job (aihub jobs), not this list.";
+  'aihub todo add "<the user\'s own words for one order>" ["<the next order>" ...] [--check "<how you test it>"]... [--file <list.md>] [--first] [--instead <n>] [--job T1] [--paths <files it changes>] | list [--all] [--json] | done <n> [<n> ...] [--note "<result>"] | wait <n> --why "<what it waits for>" | drop <n> --why "<why>" | drop --all | take [--from <session>] | next | start <n> [--paths <files>] | clear   [--json]\n' +
+  '    The to-do list of this chat. It is off until the user asks for one ("maak een takenlijst", "zet dit op een lijst", "plan dit eerst"); without a list one request is one task and a later message steers it. On: one point per order (a question, a confirmation, a correction or an image is no point; a correction changes the work on its point), every text is one point (no description as a second text). Close a point in one call: done <n> --note "<result>" (no start first; several: done 2 3). An answer is the head, the points it touched and the next step; the whole list: list. "Negeer de taken": drop --all (the list is off again). --paths on add or start: the guidelines for those files come with the answer.\n' +
+  "    The list is of this chat only (its session id; without one there is no list): a new chat starts empty. The open points of an earlier chat come along only when the user asks: take (or aihub resume). Kept in the aihub config folder, never in a work folder. No git process, no network. A subagent has no list (it writes its job: aihub jobs).";
 
 /** `--file`: the list lines of a file ("- …", "1. …", "- [ ] …"), else its non-empty lines: one point each. */
 function pointsOf(file: string): string[] {
@@ -32,27 +32,32 @@ function numbers(args: string[], sub: string): number[] {
 }
 
 /**
- * aihub todo add|list|next|start|done|wait|drop|clear: the to-do list of the main agent (lib/todo.ts). Every answer is the whole
- * list and one line with the next step, so the model sees the list at every change without a second call.
+ * aihub todo add|list|done|wait|drop|take|next|start|clear: the to-do list of this chat (lib/todo.ts), only when the user asked
+ * for one. `add` and `list` answer with the whole list, a change with the head and the points it touched; every answer ends
+ * with one line with the next step.
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   // "show" is what an agent tries first: the same as list
   if (sub === "show") return run(["list", ...rest], ctx);
-  if (!sub || !["add", "list", "next", "start", "done", "wait", "drop", "clear"].includes(sub)) throw new AihubError(`usage: ${TODO_USAGE}`);
+  if (!sub || !["add", "list", "next", "start", "done", "wait", "drop", "clear", "take"].includes(sub)) throw new AihubError(`usage: ${TODO_USAGE}`);
   const p = parse(
     rest,
     {
-      id: { type: "string" }, list: { type: "string" }, check: { type: "string", multiple: true }, file: { type: "string" }, first: { type: "boolean" }, instead: { type: "string" },
+      from: { type: "string" }, check: { type: "string", multiple: true }, file: { type: "string" }, first: { type: "boolean" }, instead: { type: "string" },
       job: { type: "string" }, note: { type: "string" }, why: { type: "string" }, reason: { type: "string" }, all: { type: "boolean" }, json: { type: "boolean" }, paths: { type: "string", multiple: true },
     },
     true,
   );
   const v = p.values;
-  const ref = listFor(ctx, { id: v.id, list: v.list });
-  const answer = (l: TodoList, lines: string[] = [], extra: Record<string, unknown> = {}) => {
+  // a read without a chat (no session id) is a fact, not an error: there is no list
+  if (sub === "list" && !chatListOf(ctx)) return void ctx.out(v.json ? JSON.stringify({ list: null, total: 0, done: 0, open: 0, waiting: 0, items: [] }) : LIST_EMPTY);
+  const ref = listFor(ctx);
+  // `whole`: the list itself (add, list); else the head and the points the change touched
+  const answer = (l: TodoList, lines: string[] = [], extra: Record<string, unknown> = {}, whole = true) => {
     if (v.json) return void ctx.out(JSON.stringify({ list: l.key, label: l.label, rev: l.rev, ...summaryOf(l), items: l.items, ...extra }));
-    ctx.out([...lines, v.all ? fullText(l) : listText(l), nextLine(l)].join("\n"));
+    const body = v.all ? fullText(l) : whole ? listText(l) : changeText(l, (extra.touched as number[] | undefined) ?? []);
+    ctx.out([...lines, body, nextLine(l)].filter(Boolean).join("\n"));
   };
   // --paths: the files this point will change; their guidelines come with the answer, so no separate guidelines show
   // `start 4 --paths a.py b.py`: a file after --paths is a path, not a point number
@@ -66,12 +71,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       return [`guidelines: ${(e as Error).message}`];
     }
   };
-  const said = async (c: TodoChange, lines: string[] = []) => {
+  const said = async (c: TodoChange, lines: string[] = [], whole = false) => {
     const g = await rules();
-    return answer(c.list, [...c.notes.map((n) => `note: ${n}`), ...lines, ...g], { touched: c.touched, changed: c.changed, ...(g.length ? { guidelines: g.join("\n") } : {}) });
+    return answer(c.list, [...c.notes.map((n) => `note: ${n}`), ...lines, ...g], { touched: c.touched, changed: c.changed, ...(g.length ? { guidelines: g.join("\n") } : {}) }, whole);
   };
 
-  if (sub === "list") return said(showTodos(ctx, ref));
+  if (sub === "list") return answer(readList(ref));
+  if (sub === "take") {
+    const t = takeTodos(ctx, v.from);
+    if (!t) return void ctx.out(v.json ? JSON.stringify({ taken: 0 }) : `no earlier chat has open points${v.from ? ` (chat ${v.from})` : ""}: nothing was taken over\n${nextLine(readList(ref))}`);
+    return said(t.change, [`taken over ${t.change.touched.length} point(s) of the earlier chat ${t.from}; they are closed there`], true);
+  }
+  if (sub === "drop" && v.all) {
+    const n = dropAll(ctx, ref);
+    return void ctx.out(v.json ? JSON.stringify({ dropped: n, list: null }) : `the to-do list of this chat is gone (${n} point(s) that were not closed): off again. Go on with what the user asks now, without a list.`);
+  }
   if (sub === "add") {
     const texts = [...p.positionals, ...(v.file ? pointsOf(v.file) : [])];
     const instead = v.instead === undefined ? undefined : numbers([v.instead], "add --instead")[0];
@@ -79,8 +93,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const c = addTodos(ctx, ref, { texts, checks: v.check, job: v.job, first: v.first, instead });
     const n = c.touched.length;
     // the plan: shown once; a point added while the work runs is said in one line and replaces nothing
-    const line = !n ? [] : before ? [`added ${c.touched.join(", ")}${instead ? ` instead of ${instead}` : ", nothing replaced"}: tell the user in one line and go on`] : n > 1 ? ["plan: show this list to the user once, as it is, then work it down in this order without asking"] : [];
-    return said(c, line);
+    const line = !n ? [] : before ? [`added ${c.touched.join(", ")}${instead ? ` instead of ${instead}` : ", nothing replaced"}: tell the user in one line and go on`] : ["plan: show this list to the user once, as it is, then work it down; what the user says on the way goes first"];
+    return said(c, line, !before);
   }
   if (sub === "next") {
     const c = nextTodo(ctx, ref);
@@ -100,6 +114,6 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "done") return said(setTodo(ctx, ref, ns, "done", { note: v.note ?? v.why ?? v.reason }));
   // --reason is what an agent types for --why
   const why = (v.why ?? v.reason ?? v.note)?.trim();
-  if (!why) throw new AihubError(sub === "wait" ? `what does it wait for? aihub todo wait ${ns.join(" ")} --why "<the run, or the question to the user>"` : `why is it dropped? aihub todo drop ${ns.join(" ")} --why "<the user's words>" (only the user drops a point; a point you cannot finish waits: aihub todo wait)`);
+  if (!why) throw new AihubError(sub === "wait" ? `what does it wait for? aihub todo wait ${ns.join(" ")} --why "<the run, or the question to the user>"` : `why is it dropped? aihub todo drop ${ns.join(" ")} --why "<the user's words>" (only the user drops a point; "negeer de taken": aihub todo drop --all; a point you cannot finish waits: aihub todo wait)`);
   return said(setTodo(ctx, ref, ns, sub === "wait" ? "waiting" : "dropped", { note: why }));
 }

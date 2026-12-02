@@ -5,7 +5,7 @@ Before you change a file: once per task, the rules for the files you will change
 lines of the commit (the team's linters and the rules with a check); no separate check after each step.
 
 ## Example
-"add a CSV export" -> `aihub todo start 1 --paths src/orders/export.py` (the rules come with it), write the code by them,
+"add a CSV export" -> `aihub guidelines show --paths src/orders/export.py`, write the code by those rules,
 `aihub commit`. It stops on a violation: fix those lines, the same command again.
 
 ```sh

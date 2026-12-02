@@ -83,7 +83,7 @@ export async function runPrompt(argv: string[], ctx: Ctx): Promise<void> {
     const given = Object.fromEntries(String(v.option ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.includes("=") ? x.split("=", 2) : [x, "true"])));
     const r = await pr.renderPrompt(ctx, s, action, id, given);
     // the bar's preview (--json) changes nothing; the agent's own render puts the steps of the run on the story's to-do list
-    return { data: r, text: json ? r.text : pr.withStepsOnTodo(ctx, id, r.text) };
+    return { data: r, text: json ? r.text : pr.withStepsOnTodo(ctx, r.text) };
   });
 }
 

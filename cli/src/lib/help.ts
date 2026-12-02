@@ -320,7 +320,7 @@ export const SUB_EXAMPLES: Record<string, string> = {
   "jobs add": EXAMPLES_JOBS_ADD,
   "todo done": 'aihub todo done 2 --note "PR !42 updated"',
   "todo wait": 'aihub todo wait 3 --why "pipeline run 812 still runs"',
-  "todo drop": 'aihub todo drop 4 --why "the user: not needed any more"',
+  "todo drop": 'aihub todo drop 4 --why "the user: not needed any more"   (the user says "negeer de taken": aihub todo drop --all)',
   "jobs update": 'aihub jobs update --job T1 --note "tests 12/12 green"',
   "jobs done": 'aihub jobs done --job T1 --result "PR !42 created"',
   "policy list": "aihub policy list --branch main",
