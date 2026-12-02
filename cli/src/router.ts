@@ -111,6 +111,7 @@ export const commands: Record<string, CommandFn> = {
   budget: lazy(() => import("./commands/budget.js")),
   jobs: lazy(() => import("./commands/jobs.js")),
   chat: lazy(() => import("./commands/chat.js")),
+  chats: lazy(() => import("./commands/chats.js")),
   todo: lazy(() => import("./commands/todo.js")),
 };
 
@@ -178,7 +179,7 @@ async function autopilotChoice(name: string, args: string[], e: AihubError, ctx:
 /** After a finished step: one suggestion to go on in a new chat when this one is big (never a failure, never a stop). */
 async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<void> {
   // the to-do list is local only (no reading of the chat's budget, no suggestion): it is called often
-  if (name === "budget" || name === "todo" || args.includes("--help")) return;
+  if (name === "budget" || name === "todo" || name === "chats" || args.includes("--help")) return;
   // after every finished step (a natural point, or any command that changes something): the budget of the chat; after a
   // natural point also the new-chat suggestion. A read only takes a chat budget's first reading (nothing when no budget is set).
   // Never extra lines after --json: a program reads that output.
@@ -248,7 +249,8 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     return 1;
   }
   // global flags: --verbose logs the real git/REST calls; --dry-run prints the writes it would do and skips them
-  const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
+  // `chats close-idle --dry-run` ends no process itself: the global dry run only skips REST and git writes
+  const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || name === "chats" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
   const verbose = rest.includes("--verbose");
   const dryRun = rest.includes("--dry-run");
   const args = mergeDashValues(rest.filter((a) => a !== "--verbose" && (ownDryRun || a !== "--dry-run")));
@@ -275,7 +277,7 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     else await runWithAutopilot(name, args, run, fn);
     keep(true);
     if (!dryRun) await suggestNewChat(name, args, ctx);
-    if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "preflight") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
+    if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "preflight" && name !== "chats") ctx.out(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {
     if (dryRun && planned > 0) {
