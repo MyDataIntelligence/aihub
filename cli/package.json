@@ -1,6 +1,6 @@
 {
   "name": "@ferronhooi/aihub",
-  "version": "2.0.24",
+  "version": "2.0.25",
   "description": "One small CLI for Azure DevOps team workflows used by coding agents (stories, pull requests, reviews, cherry-picks).",
   "license": "MIT",
   "type": "module",

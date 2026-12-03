@@ -16,7 +16,7 @@ interface RawEvaluation {
     isBlocking?: boolean;
     isEnabled?: boolean;
     type?: { displayName?: string };
-    settings?: { displayName?: string; minimumApproverCount?: number };
+    settings?: { displayName?: string; minimumApproverCount?: number; manualQueueOnly?: boolean };
   };
 }
 
@@ -28,6 +28,8 @@ export interface PolicyView {
   blocking: boolean;
   /** true when this evaluation currently stops the completion. */
   blocks: boolean;
+  /** a build policy the team set to a manual trigger: aihub never queues it unless it is named (pr requeue --policy) */
+  manual?: boolean;
 }
 
 const OK = new Set(["approved", "notApplicable"]);
@@ -54,6 +56,7 @@ export function viewOf(e: RawEvaluation): PolicyView | undefined {
     status: e.status,
     blocking,
     blocks: blocking && !OK.has(e.status),
+    ...(c?.settings?.manualQueueOnly ? { manual: true } : {}),
   };
 }
 
@@ -119,9 +122,11 @@ export async function prRequeue(ctx: Ctx, o: { pr: string; policy?: string; json
   const id = parsePrRef(o.pr);
   const all = await evaluations(client, id);
   const needle = o.policy?.toLowerCase();
-  const pick = all.filter((p) => (needle ? p.name.toLowerCase().includes(needle) || p.kind === needle : p.status === "rejected" || p.status === "broken") && p.status !== "queued" && p.status !== "running");
+  // without --policy only the failed ones, and never a build the team set to a manual trigger (an integration test): that one runs when it is named
+  const pick = all.filter((p) => (needle ? p.name.toLowerCase().includes(needle) || p.kind === needle : (p.status === "rejected" || p.status === "broken") && !p.manual) && p.status !== "queued" && p.status !== "running");
   if (!pick.length) {
-    throw new AihubError(needle ? `PR !${id}: no idle policy matches '${o.policy}' (see aihub pr checks --pr ${id})` : `PR !${id}: no failed policy to requeue`);
+    const manual = all.filter((p) => p.manual && (p.status === "rejected" || p.status === "broken"));
+    throw new AihubError(needle ? `PR !${id}: no idle policy matches '${o.policy}' (see aihub pr checks --pr ${id})` : `PR !${id}: no failed policy to requeue${manual.length ? ` (${manual.map((p) => p.name).join(", ")}: a manual trigger, only on request: aihub pr requeue --pr ${id} --policy "<name>")` : ""}`);
   }
   for (const p of pick) await client.patch(`policy/evaluations/${p.evaluationId}`, {}, PREVIEW);
   return o.json ? JSON.stringify({ pr: id, requeued: pick.map((p) => p.name) }) : `PR !${id}: requeued ${pick.map((p) => p.name).join(", ")}; follow with aihub pipeline follow --pr ${id}`;
