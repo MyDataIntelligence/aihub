@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
+import { readUserSettings } from "./configHome.js";
+import { pathKey, readRecentUse, type RecentUse } from "./recentUse.js";
+import { readSetFile, repoBranch, setLabel } from "./setFile.js";
 import { findPullRequests } from "./worktreeCleanupAdo.js";
 import { originDefaultBranch, repoRoot } from "./git.js";
 import { listWorktrees, pruneIfSafe, samePath } from "./gitx.js";
@@ -16,7 +19,19 @@ import { gitRawAsync, parallelRepos, pool } from "./parallel.js";
  * what decides whether it can go: local work (uncommitted, unpushed), merged into the target, the pull request and the
  * story of its branch. A worktree is preselected only when its work is done (PR completed or abandoned, story done, or
  * merged) AND it has no local work; one with local work is never preselected. Removal goes through safeWorktree.ts.
+ * A worktree not used for STALE_AFTER_DAYS (no checkout, commit or status, and not opened as a repository or in its set)
+ * can go too: preselected only without local work and without an open pull request. A set whose worktrees are all unused
+ * is named once (`sets`), and is removed with `aihub worktree remove --folder` (which keeps worktrees with local work).
  */
+
+/** After how many days without use a worktree or set is offered for clean-up; personal: `staleAfterDays` in settings.json. */
+export const STALE_AFTER_DAYS = 7;
+const DAY = 86_400_000;
+
+export function staleAfterDays(env: NodeJS.ProcessEnv): number {
+  const v = Number(readUserSettings(env).staleAfterDays);
+  return Number.isFinite(v) && v >= 1 ? Math.floor(v) : STALE_AFTER_DAYS;
+}
 
 export interface CleanupRow {
   repo: string;
@@ -27,6 +42,14 @@ export interface CleanupRow {
   sizeBytes?: number;
   /** epoch ms of the last checkout, commit or status in the worktree */
   lastActive?: number;
+  /** epoch ms of the last use: lastActive, or later when the worktree (or its set) was opened in a window */
+  lastUsed?: number;
+  /** whole days since lastUsed */
+  unusedDays?: number;
+  /** not used for the stale threshold (staleAfterDays) or longer */
+  stale?: boolean;
+  /** the worktree set that holds this worktree */
+  set?: { folder: string; branch: string; label: string; total: number };
   uncommitted: number;
   unpushed: number;
   target?: string;
@@ -37,7 +60,7 @@ export interface CleanupRow {
   remote: boolean;
   /** why it can go (empty: keep) */
   reasons: string[];
-  /** a warning when there is local work */
+  /** a warning when there is local work (or, for an unused worktree, an open pull request) */
   warning?: string;
   preselected: boolean;
 }
@@ -45,13 +68,73 @@ export interface CleanupRow {
 export const DONE_STATES = /^(closed|done|resolved|removed|completed)$/i;
 
 /** The decision, separate so it is tested on its own. */
-export function decideRow(r: Pick<CleanupRow, "uncommitted" | "unpushed" | "merged" | "pr" | "story">): { reasons: string[]; warning?: string; preselected: boolean } {
+export function decideRow(
+  r: Pick<CleanupRow, "uncommitted" | "unpushed" | "merged" | "pr" | "story" | "unusedDays">,
+  staleAfter = STALE_AFTER_DAYS,
+): { reasons: string[]; warning?: string; preselected: boolean; stale?: boolean } {
   const reasons: string[] = [];
   if (r.pr && /^(completed|abandoned)$/i.test(r.pr.status)) reasons.push(`PR !${r.pr.id} ${r.pr.status}`);
   if (r.story?.done) reasons.push(`story ${r.story.id} ${r.story.state}`);
   if (r.merged) reasons.push("merged");
+  const done = reasons.length > 0;
+  const stale = r.unusedDays !== undefined && r.unusedDays >= staleAfter;
+  if (stale) reasons.push(`not used for ${r.unusedDays} days`);
   const local = [r.uncommitted ? `${r.uncommitted} uncommitted` : "", r.unpushed ? `${r.unpushed} unpushed` : ""].filter(Boolean).join(", ");
-  return { reasons, warning: local ? `local work: ${local}` : undefined, preselected: reasons.length > 0 && !local };
+  // unused alone is no reason to drop work under review: an open pull request is shown, never ticked
+  const openPr = !done && stale && r.pr && !/^(completed|abandoned)$/i.test(r.pr.status) ? `PR !${r.pr.id} ${r.pr.status}` : "";
+  const warning = [local ? `local work: ${local}` : "", openPr].filter(Boolean).join("; ") || undefined;
+  const preselected = done ? !local : stale && !local && !openPr;
+  return stale ? { reasons, warning, preselected, stale } : { reasons, warning, preselected };
+}
+
+/** The last use of a worktree: its own git activity, or a window that opened it (as a repository, or its set). */
+export function lastUsedOf(path: string, lastActive: number | undefined, recent: RecentUse[], set?: { folder: string; workspace?: string }): number | undefined {
+  const keys = new Set([pathKey(path)]);
+  if (set) {
+    keys.add(pathKey(set.folder));
+    if (set.workspace) keys.add(pathKey(set.workspace));
+  }
+  const opened = recent.filter((i) => keys.has(pathKey(i.id))).map((i) => Date.parse(i.lastUsed)).filter(Number.isFinite);
+  const all = [lastActive, ...opened].filter((t): t is number => t !== undefined);
+  return all.length ? Math.max(...all) : undefined;
+}
+
+export interface StaleSet {
+  folder: string;
+  branch: string;
+  label: string;
+  /** the worktrees of the set (all unused) */
+  paths: string[];
+  unusedDays: number;
+  /** no worktree of the set has local work or an open pull request */
+  preselected: boolean;
+  warning?: string;
+}
+
+/** Sets whose every worktree is in the list and unused: named once instead of per worktree. Pure. */
+export function staleSets(rows: CleanupRow[]): StaleSet[] {
+  const by = new Map<string, CleanupRow[]>();
+  for (const r of rows) if (r.set) by.set(`${pathKey(r.set.folder)}|${r.set.branch}`, [...(by.get(`${pathKey(r.set.folder)}|${r.set.branch}`) ?? []), r]);
+  const out: StaleSet[] = [];
+  for (const members of by.values()) {
+    const s = members[0].set!;
+    // every worktree of the set is listed here and unused (a set with one worktree in use stays)
+    if (members.length < s.total || !members.every((m) => m.stale)) continue;
+    const warn = members.filter((m) => m.warning).map((m) => `${m.repo}: ${m.warning}`);
+    out.push({ folder: s.folder, branch: s.branch, label: s.label, paths: members.map((m) => m.path), unusedDays: Math.min(...members.map((m) => m.unusedDays ?? 0)), preselected: !warn.length, ...(warn.length ? { warning: warn.join("; ") } : {}) });
+  }
+  return out.sort((a, b) => b.unusedDays - a.unusedDays);
+}
+
+/** The set (folder, branch, name) that holds a worktree: its set file sits in the folder above it. Cached per folder. */
+function setOf(path: string, cache: Map<string, ReturnType<typeof readSetFile>>): { folder: string; branch: string; label: string; total: number; workspace?: string } | undefined {
+  const folder = dirname(path);
+  if (!cache.has(folder)) cache.set(folder, readSetFile(folder));
+  const file = cache.get(folder);
+  if (!file) return undefined;
+  const meta = [file.top, ...(file.top.others ?? [])].find((m) => m.repos.some((r) => pathKey(r.path) === pathKey(path)));
+  if (!meta) return undefined;
+  return { folder, branch: meta.branch, label: setLabel(meta, meta.repos.map((r) => repoBranch(meta, r))).label, total: meta.repos.filter((r) => existsSync(r.path)).length, workspace: meta.workspace };
 }
 
 /** The repositories to look in: --repos, else this repository and every repository of the user's groups. */
@@ -110,7 +193,11 @@ async function storyStates(client: { get: <T>(path: string, q?: Record<string, s
   return out;
 }
 
-export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boolean; offline?: boolean }): Promise<CleanupRow[]> {
+export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boolean; offline?: boolean; now?: number }): Promise<CleanupRow[]> {
+  const now = o.now ?? Date.now();
+  const staleAfter = staleAfterDays(ctx.env);
+  const recent = readRecentUse(ctx.env);
+  const sets = new Map<string, ReturnType<typeof readSetFile>>();
   // every repository at the same time (git and REST); within one repository its git calls take turns (withRepoLock)
   const perRepo = await pool(cleanupRepos(ctx, o.repos ?? []), parallelRepos(ctx.env), async (repo) => {
     const team = (() => {
@@ -125,6 +212,8 @@ export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boole
     const links = file && existsSync(file) ? readStoryWorktrees(file).branches : {};
     const pattern = (team.worktrees as { storyPattern?: string } | undefined)?.storyPattern;
     const worktrees = listWorktrees(repo.dir).filter((w) => !w.main && w.branch && existsSync(w.path));
+    // the last activity before this command's own `git status` (which may rewrite the index)
+    const active = worktrees.map((w) => lastActive(w.path));
     const client = o.offline ? undefined : (() => {
       try {
         return clientForDir(ctx, repo.dir);
@@ -141,7 +230,8 @@ export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boole
       signedIn && client && ids.length ? storyStates(client, ids) : Promise.resolve(new Map<number, { state?: string; title?: string }>()),
       pool(worktrees, worktrees.length || 1, async (w) => {
         const linkFiles = new Set(findDirLinks(w.path).map((l) => l.rel.replace(/\\/g, "/")));
-        const st = await gitRawAsync(w.path, ["status", "--porcelain"]);
+        // --no-optional-locks: this read must not rewrite the index (that would count as use, see lastActive)
+        const st = await gitRawAsync(w.path, ["--no-optional-locks", "status", "--porcelain"]);
         const uncommitted = st.stdout.split("\n").filter(Boolean).filter((l) => !linkFiles.has(l.slice(3).replace(/\/$/, ""))).length;
         const up = await gitRawAsync(w.path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]);
         const unpushed = up.status === 0 ? Number(up.stdout.trim()) || 0 : 0;
@@ -153,19 +243,23 @@ export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boole
       const branch = w.branch!;
       const storyId = storyOf(branch);
       const s = storyId ? stories.get(storyId) : undefined;
+      const set = setOf(w.path, sets);
+      const lastUsed = lastUsedOf(w.path, active[i], recent, set);
       const row: Omit<CleanupRow, "reasons" | "warning" | "preselected"> = {
         repo: repo.name,
         source: repo.dir,
         path: w.path,
         branch,
-        lastActive: lastActive(w.path),
+        lastActive: active[i],
+        ...(lastUsed !== undefined ? { lastUsed, unusedDays: Math.max(0, Math.floor((now - lastUsed) / DAY)) } : {}),
+        ...(set ? { set: { folder: set.folder, branch: set.branch, label: set.label, total: set.total } } : {}),
         ...local[i],
         target,
         pr: prs.get(branch),
         story: storyId ? { id: storyId, state: s?.state, title: s?.title, done: !!s?.state && DONE_STATES.test(s.state) } : undefined,
         remote: signedIn,
       };
-      return { ...row, ...decideRow(row) };
+      return { ...row, ...decideRow(row, staleAfter) };
     });
   });
   const rows = perRepo.flat();
@@ -232,10 +326,12 @@ const age = (t: number | undefined, now: number) => (t === undefined ? "?" : `${
 
 export function formatCleanup(rows: CleanupRow[], now = Date.now()): string {
   if (!rows.length) return "no linked worktrees found (this repository and the repositories of your groups)";
+  const sets = staleSets(rows);
   const lines = rows.map((r) => `${r.preselected ? "[x]" : "[ ]"} ${r.repo} ${r.branch}  ${r.sizeBytes !== undefined ? mb(r.sizeBytes) : ""}  ${age(r.lastActive, now)} ago  ${r.reasons.join(", ") || "in progress"}${r.warning ? `  !! ${r.warning}` : ""}\n    ${r.path}`);
   const pre = rows.filter((r) => r.preselected);
   const bytes = pre.reduce((n, r) => n + (r.sizeBytes ?? 0), 0);
-  return [...lines, "", `${pre.length} of ${rows.length} can go${bytes ? ` (${mb(bytes)})` : ""}; remove with: aihub worktree cleanup --remove <path,path> [--delete-branch]`].join("\n");
+  const setLines = sets.map((s) => `${s.preselected ? "[x]" : "[ ]"} set ${s.label}: not used for ${s.unusedDays} days (${s.paths.length} worktree(s))${s.warning ? `  !! ${s.warning}` : ""}\n    remove with: aihub worktree remove --folder ${s.folder} --branch ${s.branch}`);
+  return [...lines, ...(setLines.length ? ["", "unused worktree sets:", ...setLines] : []), "", `${pre.length} of ${rows.length} can go${bytes ? ` (${mb(bytes)})` : ""}; remove with: aihub worktree cleanup --remove <path,path> [--delete-branch]`].join("\n");
 }
 
 export const formatRemoved = (rows: RemovedRow[]) => {

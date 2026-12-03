@@ -29,7 +29,7 @@ Every workflow of the legacy Hub and where it lives now. A workflow is a skill (
 | review someone else's PR, post review comments | `pr-review` | `aihub review show --pr N`, `aihub review post --pr N --comments-file F` | done |
 | explain a PR | `pr-explain` | `aihub pr explain --pr N` | done |
 | work item state | `story-finish` | `aihub workitem state --id N --to S` | done |
-| PR auto-complete | `story-finish` | `aihub pr complete --pr N [--auto] [--delete-source] [--squash]` | done |
+| PR auto-complete | `story-finish` | `aihub pr complete --pr N [--auto] [--squash] [--keep-branch]` (the source branch goes with it) | done |
 | refine and create stories | `story-create`, `story-refine` | `aihub story create\|refine\|show` | done (separate change) |
 | background watch with notification ("laat het me weten") | `pr-watch` | `aihub watch --pr N\|--branch B [--until done\|comment\|vote] [--notify]`, `watch list\|stop` | done |
 | back to the session from a watch notification (even when the session was closed) | `pr-watch` | `aihub open --event ID\|--last\|--url aihub://open?event=ID [--print]`; `aihub watch --client C --session S`; the toast's Open button uses a per-user `aihub://` link (HKCU, no admin) | done (Windows button; macOS and Linux print the command) |

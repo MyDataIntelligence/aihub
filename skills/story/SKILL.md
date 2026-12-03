@@ -20,7 +20,7 @@ Create, refine, start, finish or run a story; notes into stories.
 Only branch, link and state, never implement: `aihub story start --id 123` (`--repos a,b` for several repositories; `--base <b>` only when named). One line: branch, base, state; then "Bouwen: zeg 'pak story 123 op'." STOP: no reading, coding, commit, push or PR in this turn. A branch made already: `aihub story link --id 123`.
 
 ### Finish ("rond 123 af", /finish)
-Not merged: `aihub pr checks --pr 42`; merge on request: `aihub pr complete --pr 42 --auto --squash` (`--delete-source` on request). Then `aihub story finish --id 123 --dry-run`, then without it (`--repos a,b`). Report per repository what was removed and kept, and the state. A kept branch keeps its reason: never force or delete by hand, never discard local changes.
+Not merged: `aihub pr checks --pr 42`; merge on request: `aihub pr complete --pr 42 --auto --squash` (`--keep-branch` on request). Then `aihub story finish --id 123 --dry-run`, then without it (`--repos a,b`). Report per repository what was removed and kept, and the state. A kept branch keeps its reason: never force or delete by hand, never discard local changes.
 
 ### Run end to end ("pak story 123 op")
 Resuming: `aihub status` once; only the id: `aihub story recall --id N`. Then `aihub prompt render story-run --id 123`: its steps are the story's to-do list; work it down: [run](references/run.md). Ask only a genuinely ambiguous choice; no destructive git, merges or pipeline changes; never complete the PR.

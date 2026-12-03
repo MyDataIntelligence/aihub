@@ -45,7 +45,7 @@ Column **Old Hub** names the legacy tool (`-` = the old Hub did not have it). Co
 | Explain a PR | pr_review_someones_pr | `iterations`, `threads` | `aihub pr explain` | exists |
 | Comment threads: read, reply, set status | pr_get_threads, pr_reply_threads, pr_post_comments, pr_post_summary | `threads` | `aihub comments get|reply`, `aihub review show|post` | exists |
 | Policy evaluations (what blocks completion) and requeue a build policy | pr_list_policies, pr_requeue_policy | `policy/evaluations` | `aihub pr checks|requeue` | exists |
-| Complete (squash/merge strategy, delete source) and set auto-complete | pr_complete | `pullrequests/{id}` (PATCH) | `aihub pr complete [--auto]` | exists |
+| Complete (squash/merge strategy, delete source) and set auto-complete | pr_complete | `pullrequests/{id}` (PATCH) | `aihub pr complete [--auto] [--keep-branch]` | exists |
 | Abandon / reactivate | pr_abandon, pr_reactivate | PATCH status | `aihub pr abandon|reactivate` | built |
 | Publish a draft / turn a PR into a draft | pr_publish | PATCH isDraft | `aihub pr publish|draft` | built |
 | Reviewers: list, add (required or optional), remove | pr_set_reviewers, pr_remove_reviewer | `reviewers` | `aihub pr reviewers list|add|remove` | built |
