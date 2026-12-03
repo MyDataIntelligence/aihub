@@ -1,3 +1,4 @@
+import { trace } from "./trace.js";
 import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
@@ -92,7 +93,7 @@ export async function outcome(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
   const to = OUTCOMES[String(requireFlag(v, "to", Object.keys(OUTCOMES).join("|")).toLowerCase())];
   if (!to) throw new AihubError(`--to must be one of ${Object.keys(OUTCOMES).join(", ")}`);
   await c.patch(`test/Plans/${plan}/Suites/${suite}/points/${point}`, { outcome: to });
-  emit(ctx, v, { plan, suite, point, outcome: to }, `test point ${point} (suite ${suite}) set to ${to}`);
+  emit(ctx, v, { plan, suite, point, outcome: to }, `${trace.dryRun ? "dry-run: would set" : "set"} test point ${point} (suite ${suite}) to ${to}`);
 }
 
 interface Run {
@@ -117,7 +118,13 @@ export async function runs(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
 
 export async function results(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
   const run = need(v, "run", "test run id");
-  const list = (await c.get<{ value?: { id: number; outcome?: string; testCaseTitle?: string; automatedTestName?: string; errorMessage?: string; durationInMs?: number }[] }>(`test/runs/${run}/results`, { $top: 1000 })).value ?? [];
+  // at most 1000 per page ($top/$skip, no continuation token): a big run's failures and counts are past the first page too
+  const list: { id: number; outcome?: string; testCaseTitle?: string; automatedTestName?: string; errorMessage?: string; durationInMs?: number }[] = [];
+  for (let page = 0; page < 50; page++) {
+    const got = (await c.get<{ value?: typeof list }>(`test/runs/${run}/results`, { $top: 1000, $skip: list.length })).value ?? [];
+    list.push(...got);
+    if (got.length < 1000) break;
+  }
   const rank = (o?: string) => (o === "Failed" ? 0 : o === "Aborted" ? 1 : o === "NotExecuted" ? 2 : 3);
   const sorted = [...list].sort((a, b) => rank(a.outcome) - rank(b.outcome));
   const shown = (v.all ? sorted : sorted.filter((r) => r.outcome !== "Passed")).slice(0, top(v, 50));
@@ -150,6 +157,10 @@ export async function createCase(c: AdoClient, ctx: Ctx, v: Flags): Promise<void
   const ops: unknown[] = [{ op: "add", path: "/fields/System.Title", value: title }];
   const wi = await c.jsonPatch<{ id?: number }>("POST", `wit/workitems/$${encode("Test Case")}`, ops);
   const id = wi.id;
-  if (id) await c.post(`testplan/Plans/${plan}/Suites/${suite}/TestCase`, [{ workItem: { id } }]);
+  if (id)
+    await c.post(`testplan/Plans/${plan}/Suites/${suite}/TestCase`, [{ workItem: { id } }]).catch((e: Error) => {
+      // the work item exists already: say so, or the next try makes a second one
+      throw new AihubError(`test case ${id} '${title}' was created but not added to suite ${suite}: ${e.message}`);
+    });
   emit(ctx, v, { id, plan, suite, title }, `test case ${id ?? "(dry-run)"} '${title}' created and added to suite ${suite}`);
 }
