@@ -120,7 +120,7 @@ table, a guideline over about 600 words.
 
 ### Guidelines that ship with aihub (`guidelines.builtin`)
 
-aihub carries a generic guidelines set: python, logging, testing, azure-pipelines-yaml, yaml-configs, config-schemas,
+aihub carries a generic guidelines set: python, structure (a small change, a script per task, generic shared functions; it applies also next to a repository's own Python guideline), logging, testing, azure-pipelines-yaml, yaml-configs, config-schemas,
 integration-tests and pull-requests. It names no files, modules or teams. It is on in the team.yaml that `aihub init` writes and in a repository without
 team.yaml; a team.yaml from before the set existed (no `guidelines.builtin`) keeps it off, and `aihub doctor` says once how
 to switch it on:

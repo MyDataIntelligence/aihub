@@ -27,7 +27,7 @@ export interface BuiltinSettings {
   names: Record<string, string>;
 }
 
-export const BUILTIN_TOPICS = ["python", "logging", "testing", "azure-pipelines-yaml", "yaml-configs", "config-schemas", "integration-tests", "pull-requests"];
+export const BUILTIN_TOPICS = ["python", "structure", "logging", "testing", "azure-pipelines-yaml", "yaml-configs", "config-schemas", "integration-tests", "pull-requests"];
 /** other names the team may use for a topic */
 const ALIASES: Record<string, string> = { "robot-integration-tests": "integration-tests", robot: "integration-tests", pipelines: "azure-pipelines-yaml" };
 

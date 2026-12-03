@@ -7,12 +7,8 @@ Python code. Logging and error messages: the logging topic; tests: the testing t
 
 ## Rules
 
-- Smallest change: no wrapper, class, factory or config object for one use; no unused parameter, flag or branch; no `try/except` that only logs or re-raises; no log line per step.
-- A script ({{scriptFiles|an entrypoint}}) does one task: `main(argv)` calls functions in {{sharedCodeFolders|the shared modules}}; a new function or class goes there, not into the script. <!-- check: forbid "^(async def |def |class )(?!main\b)" in {{scriptFiles}} -->
-- A script's file name starts with a verb: `create_workspace.py`, `check_connections.py`. <!-- check: name "^(add|apply|build|calculate|check|clean|compare|connect|convert|copy|create|delete|deploy|download|export|fetch|generate|get|import|ingest|list|load|merge|migrate|move|parse|publish|read|refresh|remove|rename|restore|run|send|set|start|stop|sync|transform|trigger|update|upload|validate|verify|write)_" in {{scriptFiles}} -->
-- A function in {{sharedCodeFolders|the shared modules}} is generic: what varies is a parameter; it knows no script, story, environment or organisation (no GUID or URL), reads no environment variable, never prints or exits. <!-- check: forbid "os\.environ|os\.getenv\(|print\(|sys\.exit\(" in {{sharedCodeFiles}} -->
 - Reuse first: search {{sharedCodeFolders|the shared modules of the repository}} before writing a helper; extend an existing function (add a parameter) instead of a second version or a same-named copy. A new file only when nothing fits.
-- Public functions have a docstring: what it does, in, out, errors and one short example, updated in the same change. <!-- check: require "Example|>>>" in {{sharedCodeFiles}} -->
+- Public functions have a docstring: what it does, in, out, errors and one short example, updated in the same change.
 - Parse JSON text with {{jsonHelper|the repository's shared JSON helper}}, never with `json.loads` in your own code. <!-- check: forbid "json\.loads\(" in **/*.py except {{jsonHelperModule}},**/tests/**,**/test_*.py -->
 - Raise {{userErrorClass|the project's own error class}} for a failure the user can fix; only `main()` turns it into one error message and a non-zero exit code. Unexpected errors keep their traceback. <!-- check: forbid "raise (ValueError|Exception)\(" in **/*.py except {{valueErrorAllowedIn}},**/tests/**,**/test_*.py -->
 - HTTP calls go through {{httpClient|the repository's shared HTTP client}}; every call has a timeout and follows pagination.
