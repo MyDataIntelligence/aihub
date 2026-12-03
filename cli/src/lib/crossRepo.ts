@@ -7,6 +7,7 @@ import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { git, gitRaw, remoteUrl, repoRoot } from "./git.js";
 import { newCloneOptions, type TeamConfig } from "./team.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 export interface PathMapping {
   from: string;
@@ -162,22 +163,25 @@ export const cannotRead = (e: unknown): boolean => /\((403|404)\)/.test((e as Er
  * PRs linked to a story through artifact links; project-wide so every repository counts. With `unreachable`: a linked PR
  * this account cannot read (another project, no access: 403/404) is listed there and skipped instead of failing the call.
  */
-export async function storyPrs(base: AdoClient, story: number, o: { unreachable?: number[] } = {}): Promise<StoryPr[]> {
-  const wi = await base.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${story}`, { $expand: "relations" });
+/**
+ * The pull requests linked to a story, read side by side (in id order). `relations`: the story's links when the caller read
+ * the work item already (with $expand=relations), which saves that read.
+ */
+export async function storyPrs(base: AdoClient, story: number, o: { unreachable?: number[]; relations?: { rel: string; url: string }[] } = {}): Promise<StoryPr[]> {
+  const relations = o.relations ?? (await base.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${story}`, { $expand: "relations" })).relations;
   const ids = new Set<number>();
-  for (const rel of wi.relations ?? []) {
+  for (const rel of relations ?? []) {
     if (rel.rel !== "ArtifactLink") continue;
     const m = /PullRequestId\/.*?(\d+)$/i.exec(decodeURIComponent(rel.url));
     if (m) ids.add(Number(m[1]));
   }
+  const sorted = [...ids].sort((a, b) => a - b);
+  const read = await pool(sorted, ADO_PARALLEL, (id) => base.get<StoryPr>(`git/pullrequests/${id}`).then((pr) => ({ pr }), (e: unknown) => ({ e })));
   const out: StoryPr[] = [];
-  for (const id of [...ids].sort((a, b) => a - b)) {
-    try {
-      out.push(await base.get<StoryPr>(`git/pullrequests/${id}`));
-    } catch (e) {
-      if (!o.unreachable || !cannotRead(e)) throw e;
-      o.unreachable.push(id);
-    }
+  for (const [i, r] of read.entries()) {
+    if ("pr" in r) out.push(r.pr);
+    else if (!o.unreachable || !cannotRead(r.e)) throw r.e;
+    else o.unreachable.push(sorted[i]);
   }
   return out;
 }

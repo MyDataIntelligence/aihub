@@ -29,9 +29,9 @@ export interface RepoStatus {
 
 const prStatusOf = (p: StoryPr) => (p.isDraft ? "draft" : p.status);
 
-export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean }): Promise<RepoStatus[]> {
+export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean; relations?: { rel: string; url: string }[] }): Promise<RepoStatus[]> {
   const { client } = repoClient(ctx);
-  const prs = await storyPrs(client, o.story);
+  const prs = await storyPrs(client, o.story, { relations: o.relations });
   if (!prs.length) throw new AihubError(`story ${o.story} has no linked pull requests`);
   // two pull requests at a time, each with its branch stats and its builds side by side: at most ADO_PARALLEL requests in flight
   return pool(prs, Math.max(1, Math.floor(ADO_PARALLEL / 2)), async (p): Promise<RepoStatus> => {

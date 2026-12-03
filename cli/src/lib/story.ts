@@ -178,7 +178,11 @@ export interface Story {
 }
 
 export async function getStory(client: AdoClient, id: number): Promise<Story> {
-  const r = await client.get<{ id: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }>(`wit/workitems/${id}`, { $expand: "relations" });
+  return storyOf(client, id, await client.get<{ id: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }>(`wit/workitems/${id}`, { $expand: "relations" }));
+}
+
+/** The story from a work item read with its relations (`wit/workitems/<id>?$expand=relations`). */
+export function storyOf(client: AdoClient, id: number, r: { id?: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }): Story {
   const parentRel = (r.relations ?? []).find((x) => x.rel === "System.LinkTypes.Hierarchy-Reverse");
   const parent = parentRel ? Number(/(\d+)$/.exec(parentRel.url)?.[1]) : undefined;
   return {
