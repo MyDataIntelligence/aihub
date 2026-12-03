@@ -26,9 +26,10 @@ Do the steps in order, without asking; the final report has the outcome per step
 - [ ] Branch and worktree | `aihub story start --id {{story.id}}`: branch linked to the story
 - [ ] Build | `aihub guidelines show --paths <files you change>`: the rules first, code by them from the start
 - [ ] Run the existing targeted tests | `aihub test changed --run` green; no new unit tests
-{{criteria.steps}}
 - [ ] Commit and push | `aihub commit --type <type> --subject "<what>" --push`
-- [ ] Pull request with the team template filled in | `aihub pr create`: the link
+- [ ] Draft pull request at once, team template filled in | `aihub pr create --draft`: the link; its pipeline runs while you prove the criteria
+{{criteria.steps}}
+- [ ] Pull request ready | every criterion proven in the PR (`aihub pr tests add`), then `aihub pr update --draft false`
 - [ ] Pipeline of the PR | `aihub wait --pr <n>` green
 - [ ] Review threads | `aihub comments get`: every thread answered and resolved
 - [ ] Final report | what was done and what is proven

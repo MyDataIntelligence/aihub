@@ -26,9 +26,10 @@ Doe de stappen in volgorde, zonder te vragen; in het eindrapport staat per stap 
 - [ ] Branch en worktree | `aihub story start --id {{story.id}}`: branch gekoppeld aan de story
 - [ ] Bouwen | `aihub guidelines show --paths <bestanden die je raakt>`: de regels vooraf, code meteen volgens die regels
 - [ ] Bestaande gerichte tests draaien | `aihub test changed --run` groen; geen nieuwe unit tests
-{{criteria.steps}}
 - [ ] Commit en push | `aihub commit --type <type> --subject "<wat>" --push`
-- [ ] Pull request met het teamtemplate ingevuld | `aihub pr create`: de link
+- [ ] Meteen een draft-pull request, teamtemplate ingevuld | `aihub pr create --draft`: de link; de pipeline ervan loopt terwijl je de criteria bewijst
+{{criteria.steps}}
+- [ ] Pull request klaar | elk criterium bewezen in de PR (`aihub pr tests add`), daarna `aihub pr update --draft false`
 - [ ] Pipeline van de PR | `aihub wait --pr <n>` groen
 - [ ] Reviewthreads | `aihub comments get`: elke thread beantwoord en op opgelost
 - [ ] Eindrapport | wat gedaan en wat bewezen is

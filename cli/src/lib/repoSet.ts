@@ -113,6 +113,8 @@ export function openRepo(
     worktrees?: Worktree[];
     /** origin was fetched already (fetchOriginsSync for all repositories of the set at once) */
     fetched?: boolean;
+    /** a new story branch goes to origin at once (as `story start` does): what the CD builds per branch (a feature workspace) is ready while the work is done */
+    push?: boolean;
   },
 ): RepoResult {
   const out = (state: RepoState, ok: boolean, note: string, extra: Partial<RepoResult> = {}): RepoResult => ({ repo: r.name, ok, state, branch: o.branch, note, ...extra });
@@ -128,8 +130,10 @@ export function openRepo(
       created = e.created;
       from = e.from;
     }
+    // a failed push (no sign-in, no network) never stops the set: the first commit pushes it
+    const pushed = created && !!o.push && tryGit(r.dir, ["push", "--set-upstream", "origin", `refs/heads/${o.branch}:refs/heads/${o.branch}`]).ok;
     const where = (o.worktrees ?? listWorktrees(r.dir)).find((w) => w.branch === o.branch);
-    const made = created ? `created from ${from} (local; pushed with your first push)` : "existing branch";
+    const made = created ? `created from ${from} (${pushed ? "pushed" : "local; pushed with your first push"})` : "existing branch";
     if (o.mode === "switch") {
       if (where && samePath(where.path, r.dir)) return out("already-on", true, "already on the branch", { path: r.dir });
       if (where) return out("failed", false, `branch is checked out in ${where.path}; use mode worktree or switch that one first`, { checkedOutIn: where.path });
@@ -295,7 +299,7 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
   const lists = mode === "worktree" ? checkExisting(dirs.map((d) => ({ repo: d.name, source: d.dir, branch: branchOf(d.name), target: pathFor ? pathFor(d) : join(folder, d.name) })), { folder, policy, again }) : new Map<string, Worktree[]>();
   const how = policy === "ask" ? undefined : policy;
   fetchOriginsSync(dirs.map((d) => d.dir), setCtx.env);
-  const repos = dirs.map((d) => openRepo(d, { branch: branchOf(d.name), from: o.froms?.[d.name] ?? o.from, mode, folder, team, path: pathFor, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(d.dir), fetched: true }));
+  const repos = dirs.map((d) => openRepo(d, { branch: branchOf(d.name), from: o.froms?.[d.name] ?? o.from, mode, folder, team, path: pathFor, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(d.dir), fetched: true, push: !!storyId }));
   for (const m of missing) repos.push({ repo: m, ok: false, state: "failed", branch, note: "folder not found on this PC" });
   let workspace: string | undefined;
   const okRepos = repos.filter((r) => r.ok && r.path);
@@ -599,7 +603,7 @@ export function addToSet(ctx: Ctx, o: { repos: string[]; branch?: string; from?:
       else if (had) repos.push({ repo: had.name, ok: true, state: "already-on", branch, path: had.path, note: "already in this set" });
       continue;
     }
-    const r = openRepo(dir, { branch, from: o.from, mode: "worktree", folder, team, path: () => target, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(dir.dir) });
+    const r = openRepo(dir, { branch, from: o.from, mode: "worktree", folder, team, path: () => target, existing: how, discardLocalWork: o.discardLocalWork, again, worktrees: lists.get(dir.dir), push: !!(meta.story || storyIdFromBranch(branch, storyPatternOf(team))) });
     const label = had ? had.name : basename(target);
     repos.push({ ...r, repo: label, ...(had && r.ok ? { note: `${r.note} (it was in the set file without a worktree)` } : {}) });
     if (!r.ok || !r.path) continue;

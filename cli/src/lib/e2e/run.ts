@@ -76,6 +76,15 @@ function progressLocked(ctx: Ctx, o: Parameters<typeof progress>[1], file: strin
     next.running = true;
   }
   if (o.label !== undefined) next.label = o.label;
+  // the time per step: a new run starts a new list; time the run waited for the user (set by the agent or the plugin) counts apart
+  if (o.action !== undefined && next.step === 0) (next.times = []), delete next.endedAt;
+  const times = [...(next.times ?? [])];
+  const last = times[times.length - 1];
+  if (cur.waiting && last) times[times.length - 1] = { ...last, waitedMs: (last.waitedMs ?? 0) + Math.max(0, Date.parse(now) - Date.parse(cur.updatedAt || now)) };
+  if (o.step !== undefined && (!last || last.step !== next.step)) times.push({ step: next.step, label: next.label, startedAt: now });
+  else if (o.label !== undefined && times.length) times[times.length - 1] = { ...times[times.length - 1], label: next.label };
+  if (times.length) next.times = times;
+  if (o.done && !next.endedAt) next.endedAt = now;
   if (!next.total) next.total = Math.max(next.steps.length, next.step);
   if (next.step && next.label && next.steps.length < next.step) {
     // a step that was not announced in --steps joins the list
@@ -94,6 +103,21 @@ function progressLocked(ctx: Ctx, o: Parameters<typeof progress>[1], file: strin
   }
   next.rev = writeState(file, next);
   return { ...next, stateFile: file };
+}
+
+const mins = (ms: number) => (ms < 90_000 ? `${Math.max(0, Math.round(ms / 1000))}s` : `${Math.round(ms / 60_000)}m`);
+
+/**
+ * How long each step took, and how much of it was waiting for the user: `1 Read 40s; 3 Build 18m (6m waiting for you)`.
+ * A step ends when the next one starts; the last one at the end of the run, else now.
+ */
+export function timesView(r: RunState, nowMs: number): { rows: { step: number; label: string; ms: number; waitedMs: number }[]; text: string } {
+  const t = r.times ?? [];
+  const rows = t.map((x, i) => {
+    const end = t[i + 1] ? Date.parse(t[i + 1].startedAt) : r.endedAt ? Date.parse(r.endedAt) : nowMs;
+    return { step: x.step, label: x.label, ms: Math.max(0, end - Date.parse(x.startedAt)), waitedMs: x.waitedMs ?? 0 };
+  });
+  return { rows, text: rows.map((x) => `${x.step} ${x.label} ${mins(x.ms)}${x.waitedMs >= 30_000 ? ` (${mins(x.waitedMs)} waiting for you)` : ""}`).join("; ") };
 }
 
 /** The steps with their state for the bar's menu: done, running (the current one) and queued. */

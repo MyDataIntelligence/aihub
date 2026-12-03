@@ -197,6 +197,10 @@ export interface RunState {
   error?: string;
   /** the opencode session of the run, so the bar can answer in it (`aihub story answer`) */
   session?: string;
+  /** when each step started, and how long the run waited for the user inside it: where the time of a story goes */
+  times?: { step: number; label: string; startedAt: string; waitedMs?: number }[];
+  /** when the run ended (--done) */
+  endedAt?: string;
   /** what the agent asks while it waits for input: the bar shows it and answers with `aihub story answer` */
   question?: { text: string; choices?: { label: string; description?: string }[]; kind: "question" | "permission" | "chat" };
 }
