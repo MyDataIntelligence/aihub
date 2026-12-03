@@ -155,8 +155,18 @@ export async function commentAdd(c: AdoClient, ctx: Ctx, v: Flags, id: number): 
 }
 
 export async function commentsList(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
-  const r = await c.get<{ comments?: { id: number; text: string; createdBy?: { displayName?: string }; createdDate?: string }[] }>(`wit/workItems/${id}/comments`, { ...COMMENTS, $top: top(v, 50) });
-  const rows = (r.comments ?? []).map((x) => ({ id: x.id, by: x.createdBy?.displayName, date: day(x.createdDate), text: plain(x.text) }));
+  type Raw = { id: number; text: string; createdBy?: { displayName?: string }; createdDate?: string };
+  // the API gives at most 200 per page and a continuationToken for the next: --top above 200 reads on
+  const want = top(v, 50);
+  const got: Raw[] = [];
+  let token: string | undefined;
+  for (let page = 0; page < 50 && got.length < want; page++) {
+    const r = await c.get<{ comments?: Raw[]; continuationToken?: string }>(`wit/workItems/${id}/comments`, { ...COMMENTS, $top: Math.min(200, want - got.length), ...(token ? { continuationToken: token } : {}) });
+    got.push(...(r.comments ?? []));
+    token = r.continuationToken;
+    if (!token || !(r.comments ?? []).length) break;
+  }
+  const rows = got.slice(0, want).map((x) => ({ id: x.id, by: x.createdBy?.displayName, date: day(x.createdDate), text: plain(x.text) }));
   emit(ctx, v, rows, rows.length ? rows.map((x) => `#${x.id} ${x.date} ${x.by}: ${cut(x.text, 300)}`).join("\n") : `AB#${id} has no comments`);
 }
 

@@ -65,6 +65,26 @@ describe("aihub workitem (administration)", () => {
     expect(h.lines.join(NL)).toBe("r2 2026-11-11 Bob | State: New -> Active");
   });
 
+  it("comments --top above 200 reads the next pages with the continuation token", async () => {
+    const { dir } = makeRepo();
+    const one = (id: number) => ({ id, text: `c${id}`, createdBy: { displayName: "Ann" }, createdDate: "2026-11-10T10:00:00Z" });
+    const r: Route[] = [
+      {
+        match: /wit\/workItems\/12\/comments\?/,
+        respond: (c) => {
+          const next = /continuationToken=p2/.test(c.url);
+          const page = Array.from({ length: next ? 100 : 200 }, (_, i) => one((next ? 200 : 0) + i + 1));
+          return { body: { comments: page, ...(next ? {} : { continuationToken: "p2" }) } };
+        },
+      },
+    ];
+    const l = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["workitem", "comments", "--id", "12", "--top", "250", "--json"], l.ctx)).toBe(0);
+    const rows = JSON.parse(l.lines.join(""));
+    expect(rows).toHaveLength(250);
+    expect(rows[249].id).toBe(250);
+  });
+
   it("links and unlinks by type, and adds and removes tags without duplicates", async () => {
     const { dir } = makeRepo();
     const patches: any[] = [];

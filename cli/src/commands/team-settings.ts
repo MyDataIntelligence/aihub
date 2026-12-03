@@ -12,6 +12,7 @@ import { SCHEMA_FILE } from "../lib/teamSchema.js";
 import { packRoot } from "../lib/pack.js";
 import { parseTeamRepo, readCopy, setTeamRepo, teamRepoFor, writeCopy } from "../lib/teamSource.js";
 import { formatProblems, validateTeamText } from "../lib/teamValidate.js";
+import { trace } from "../lib/trace.js";
 
 /** aihub team validate [--file f] [--json]: the file given, else the team.yaml that applies here. Exit 1 on errors. */
 export async function validateCmd(argv: string[], ctx: Ctx): Promise<void> {
@@ -95,9 +96,11 @@ export async function initCmd(argv: string[], ctx: Ctx): Promise<void> {
     // read it first: a pointer to a repository without a team.yaml is refused, nothing is stored
     const copy = await readTeamRepo(ctx, r, templatePaths);
     const folder = p.values.everywhere ? undefined : set?.folder;
+    const out = { teamRepo: r, scope: folder ? `set ${folder}` : "every repository on this PC", commit: copy.commit, branch: copy.branch };
+    // --dry-run: checked (the repository was read), nothing stored
+    if (trace.dryRun) return void ctx.out(p.values.json ? JSON.stringify({ ...out, dryRun: true }) : `dry-run: would set the team repository for ${out.scope}: ${r.localPath ?? `${r.project}/${r.repo}`} (${copy.branch} ${copy.commit.slice(0, 7)}); nothing was written`);
     setTeamRepo(ctx.env, r, folder);
     writeCopy(ctx.env, r, copy);
-    const out = { teamRepo: r, scope: folder ? `set ${folder}` : "every repository on this PC", commit: copy.commit, branch: copy.branch };
     return void ctx.out(p.values.json ? JSON.stringify(out) : `team repository set for ${out.scope}: ${r.localPath ?? `${r.project}/${r.repo}`} (${copy.branch} ${copy.commit.slice(0, 7)}); repositories without their own team.yaml use it`);
   }
   if (p.values["from-pack"]) {
