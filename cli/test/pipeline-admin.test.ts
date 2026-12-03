@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
@@ -103,6 +103,30 @@ describe("aihub pipeline validate, cancel, artifacts", () => {
     const e = ctxFor(dir, fakeFetch(r).fn);
     expect(await main(["pipeline", "validate", "--pipeline", "ci"], e.ctx)).toBe(1);
     expect(e.errs.join(NL)).toContain("NOT valid: /ci/x.yml (Line: 3, Col: 1): Unexpected value 'stepz'");
+  });
+
+  it("without --pipeline it finds the pipeline of this repository across pages (every page asks with a sort order)", async () => {
+    const { dir } = makeRepo();
+    const r: Route[] = [
+      { match: /_apis\/git\/repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-guid", name: "test-repo" } }) },
+      {
+        match: /_apis\/build\/definitions\?.*repositoryId=repo-guid/,
+        respond: (c) =>
+          !c.url.includes("continuationToken=")
+            ? { body: { value: [defn(4, "lint", { process: { type: 2, yamlFilename: "ci/lint.yml" } })] }, headers: { "x-ms-continuationtoken": "next" } }
+            : c.url.includes("queryOrder=")
+              ? { body: { value: [defn(5, "ci", { process: { type: 2, yamlFilename: "ci/x.yml" } })] } }
+              : { status: 400, body: { message: "The continuation token is ambiguous without a query order." } },
+      },
+      { match: /_apis\/build\/definitions\/5\?/, respond: () => ({ body: defn(5, "ci") }) },
+      { method: "POST", match: /_apis\/pipelines\/5\/runs\?/, respond: () => ({ body: { finalYaml: "steps: []" } }) },
+    ];
+    const f = join(dir, "ci", "x.yml");
+    mkdirSync(join(dir, "ci"), { recursive: true });
+    writeFileSync(f, "steps: []" + NL);
+    const v = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["pipeline", "validate", "--file", f], v.ctx)).toBe(0);
+    expect(v.lines.join(NL)).toContain("pipeline 'ci': the YAML is valid");
   });
 
   it("a template file, or a full pipeline pulled in as a template, is said in one sentence instead of NOT valid", async () => {
