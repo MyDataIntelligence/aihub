@@ -132,6 +132,19 @@ describe("change with agent: the workspace", () => {
     await expect(changePush(w.b(), s.id, {})).rejects.toMatchObject({ kind: "tooManyFiles" });
     expect(w.pushes).toEqual([]);
   });
+
+  it("never reads, writes or removes outside the change: a path with .. is refused", async () => {
+    const w = world();
+    const s = await changeStart(w.b(), { project: "test-project", repo: "repo-a", prompt: "x" });
+    const outside = join(s.dir, "..", "escaped.py");
+    await expect(changeWrite(w.b(), s.id, "/../../escaped.py", { content: "x = 1\n" })).rejects.toMatchObject({ kind: "badInput" });
+    await expect(changeWrite(w.b(), s.id, "..\\..\\escaped.py", { content: "x = 1\n" })).rejects.toMatchObject({ kind: "badInput" });
+    expect(existsSync(outside)).toBe(false);
+    writeFileSync(outside, "mine\n");
+    await expect(changeWrite(w.b(), s.id, "/../../escaped.py", { delete: true })).rejects.toMatchObject({ kind: "badInput" });
+    await expect(changeRead(w.b(), s.id, "/src/../../../escaped.py")).rejects.toMatchObject({ kind: "badInput" });
+    expect(readFileSync(outside, "utf8")).toBe("mine\n");
+  });
 });
 
 describe("change with agent: push", () => {

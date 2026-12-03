@@ -456,20 +456,31 @@ export async function storyShow(s: Stories, id: number): Promise<Item> {
 
 type ItemCore = Omit<Item, "readAt" | "cached">;
 
-export async function readItem(s: Stories, id: number, m: MeInfo): Promise<ItemCore> {
+/** `me`: the signed-in user, or the read of it (it runs side by side with the work item). */
+export async function readItem(s: Stories, id: number, me: MeInfo | Promise<MeInfo>): Promise<ItemCore> {
+  if (me instanceof Promise) me.catch(() => undefined); // awaited below; a failed read of the work item is said first
   const w = await s.c.get<{ id: number; rev: number; fields: Record<string, any>; relations?: Relation[] }>(`wit/workitems/${id}`, { $expand: "relations" });
   const fields: Record<string, any> = { ...w.fields, [F.id]: w.id ?? id, [F.rev]: w.rev ?? w.fields[F.rev] };
   const type = String(fields[F.type] ?? "");
-  const states = await statesOf(s, type).catch(() => [] as TypeState[]);
+  // what only needs the type, side by side: its states, the board columns and its fields
+  const [states, columns, tf, m] = await Promise.all([
+    statesOf(s, type).catch(() => [] as TypeState[]),
+    columnFields(s),
+    typeFieldsOf(s, type).catch(() => ({ fields: undefined as string[] | undefined, allowed: {} as Record<string, string[]> })),
+    me,
+  ]);
   const cat = (_t: string, st: string): StateCategory => states.find((x) => x.name.toLowerCase() === st.toLowerCase())?.category ?? "";
-  const row = rowOf(s, fields, m, cat, undefined, await columnFields(s));
-  const tf = await typeFieldsOf(s, type).catch(() => ({ fields: undefined as string[] | undefined, allowed: {} as Record<string, string[]> }));
+  const row = rowOf(s, fields, m, cat, undefined, columns);
   const sec = await sectionsOf(s, type, fields, tf.fields);
   const rels = w.relations ?? [];
   const parentId = rels.filter((x) => x.rel === "System.LinkTypes.Hierarchy-Reverse").map((x) => idOfUrl(x.url))[0];
   const childIds = rels.filter((x) => x.rel === "System.LinkTypes.Hierarchy-Forward").map((x) => idOfUrl(x.url));
   const relatedIds = rels.filter((x) => x.rel === "System.LinkTypes.Related").map((x) => idOfUrl(x.url));
   const linkedIds = [...new Set([...(parentId ? [parentId] : []), ...childIds, ...relatedIds])].filter(Boolean);
+  // the linked items, the development links and the comments side by side
+  const developmentP = developmentOf(s, rels);
+  const commentsP = commentsOf(s, id, m).catch(() => [] as Item["comments"]);
+  developmentP.catch(() => undefined); // awaited below, as before
   const linked = linkedIds.length ? await fetchFields(s, linkedIds, [F.id, F.rev, F.type, F.title, F.state, F.assignedTo]) : [];
   const byId = new Map(linked.map((f) => [Number(f[F.id]), f]));
   const asLinked = (i: number): LinkedItem | undefined => {
@@ -487,8 +498,8 @@ export async function readItem(s: Stories, id: number, m: MeInfo): Promise<ItemC
       return { id: Number(f[F.id]), rev: Number(f[F.rev] ?? 0), title: String(f[F.title] ?? ""), state: st, done: c === "Completed" || c === "Removed", assignedTo: personOrNullOf(f[F.assignedTo], m) };
     });
   const children = childIds.filter((c) => !taskType.test(String(byId.get(c)?.[F.type] ?? ""))).map(asLinked).filter((x): x is LinkedItem => !!x);
-  const development = await developmentOf(s, rels);
-  const comments = await commentsOf(s, id, m).catch(() => [] as Item["comments"]);
+  const development = await developmentP;
+  const comments = await commentsP;
   const sysInfo = tf.fields?.some((f) => f.toLowerCase() === F.systemInfo.toLowerCase()) || fields[F.systemInfo] !== undefined;
   return {
     ...row,

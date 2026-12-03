@@ -2,6 +2,7 @@ import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { cut, day, emit, encode, table, top, type Flags } from "./devops.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 /** Organisation-level reads: projects, teams, dashboards, notification subscriptions, agent pools, permissions. Nothing here writes. */
 async function orgList<T = any>(c: AdoClient, path: string, query: Record<string, string | number> = {}): Promise<T[]> {
@@ -16,6 +17,18 @@ async function orgList<T = any>(c: AdoClient, path: string, query: Record<string
   return out;
 }
 
+/** Teams and team members page with $top/$skip and send no continuation token: read until a page comes back short. */
+async function skipList<T = any>(c: AdoClient, path: string, size = 100): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < 50; i++) {
+    const r: { data: { value?: T[] } } = await c.request("GET", path, { orgLevel: true, query: { "api-version": "7.1", $top: size, $skip: out.length } });
+    const page = r.data.value ?? [];
+    out.push(...page);
+    if (page.length < size) break;
+  }
+  return out;
+}
+
 export async function projects(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
   const all = await orgList<{ id: string; name: string; state?: string; description?: string }>(c, "projects", { $top: top(v, 100) });
   const f = typeof v.filter === "string" ? v.filter.toLowerCase() : "";
@@ -24,15 +37,16 @@ export async function projects(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> 
 }
 
 export async function teams(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
-  const all = await orgList<{ id: string; name: string; description?: string }>(c, `projects/${encode(c.remote.project)}/teams`, { $top: top(v, 100) });
+  const all = await skipList<{ id: string; name: string; description?: string }>(c, `projects/${encode(c.remote.project)}/teams`);
   if (typeof v.members === "string") {
     const t = all.find((x) => x.name.toLowerCase() === String(v.members).toLowerCase() || x.id === v.members);
     if (!t) throw new AihubError(`team '${v.members}' not found; teams: ${all.map((x) => x.name).join(", ")}`);
-    const m = await orgList<{ identity?: { displayName?: string; uniqueName?: string }; isTeamAdmin?: boolean }>(c, `projects/${encode(c.remote.project)}/teams/${t.id}/members`);
+    const m = await skipList<{ identity?: { displayName?: string; uniqueName?: string }; isTeamAdmin?: boolean }>(c, `projects/${encode(c.remote.project)}/teams/${t.id}/members`);
     const rows = m.map((x) => ({ name: x.identity?.displayName, user: x.identity?.uniqueName, admin: !!x.isTeamAdmin }));
     return emit(ctx, v, rows, rows.length ? rows.map((x) => `${x.name} <${x.user}>${x.admin ? " (admin)" : ""}`).join("\n") : `team '${t.name}' has no members`);
   }
-  emit(ctx, v, all, all.length ? table([["team", "description"], ...all.map((t) => [t.name, cut(t.description, 70)])]) : "no teams");
+  const shown = all.slice(0, top(v, 100));
+  emit(ctx, v, shown, shown.length ? table([["team", "description"], ...shown.map((t) => [t.name, cut(t.description, 70)])]) : "no teams");
 }
 
 export async function dashboards(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
@@ -92,11 +106,11 @@ export async function permissions(c: AdoClient, ctx: Ctx, v: Flags, action: stri
     if (!a) throw new AihubError(`namespace ${ns.name} has no action '${w}'; see: aihub devops permissions actions --namespace ${ns.name}`);
     return a;
   });
-  const out: { action: string; allowed: boolean }[] = [];
-  for (const a of bits) {
+  // one bit per request (several bits in one answer only say whether all are allowed): the requests side by side
+  const out = await pool(bits, ADO_PARALLEL, async (a) => {
     const r = await c.request<{ value?: boolean[] }>("GET", `permissions/${ns.namespaceId}/${a.bit}`, { orgLevel: true, query: { "api-version": "7.1", tokens: token } });
-    out.push({ action: a.name, allowed: !!r.data.value?.[0] });
-  }
+    return { action: a.name, allowed: !!r.data.value?.[0] };
+  });
   emit(ctx, v, { namespace: ns.name, token, results: out }, out.map((x) => `${x.allowed ? "allowed" : "DENIED "} ${x.action}`).join("\n"));
 }
 

@@ -22,7 +22,14 @@ const pr = (id: number, branch: string, status: string): Route => ({
   match: new RegExp(`pullrequests\\?.*searchCriteria\\.sourceRefName=refs%2Fheads%2F${encodeURIComponent(branch).replace(/%/g, "%25").replace(/%25/g, "%")}`),
   respond: () => ({ body: { value: [{ pullRequestId: id, status, sourceRefName: `refs/heads/${branch}`, creationDate: "2026-11-20T10:00:00Z" }] } }),
 });
-const story = (id: number, state: string): Route => ({ match: new RegExp(`_apis/wit/workitems/${id}\\?`), respond: () => ({ body: { id, fields: { "System.Title": `Story ${id}`, "System.State": state, "System.WorkItemType": "User Story" } } }) });
+/** The stories: one batch request (wit/workitems?ids=...) answers every id that is asked for and known here. */
+const stories = (known: Record<number, string>): Route => ({
+  match: /_apis\/wit\/workitems\?/,
+  respond: (call) => {
+    const ids = decodeURIComponent(/[?&]ids=([^&]+)/.exec(call.url)?.[1] ?? "").split(",").map(Number);
+    return { body: { value: ids.filter((id) => known[id]).map((id) => ({ id, fields: { "System.Title": `Story ${id}`, "System.State": known[id] } })) } };
+  },
+});
 
 describe("worktree cleanup decisions", () => {
   it("preselects done work without local work, never local work", () => {
@@ -46,7 +53,7 @@ describe("aihub worktree cleanup", () => {
     sh(dir, ["merge", "--ff-only", "feature/10-merged"]);
     sh(dir, ["push", "origin", "main"]);
     const unpushed = worktree(dir, "feature/11-local");
-    const f = fakeFetch([pr(41, "feature/7-done", "completed"), pr(42, "feature/8-wip", "completed"), pr(43, "feature/9-active", "active"), story(7, "Closed"), story(8, "Closed"), story(9, "Active"), story(10, "Active"), story(11, "New")]);
+    const f = fakeFetch([pr(41, "feature/7-done", "completed"), pr(42, "feature/8-wip", "completed"), pr(43, "feature/9-active", "active"), stories({ 7: "Closed", 8: "Closed", 9: "Active", 10: "Active", 11: "New" })]);
     const { ctx, lines } = ctxFor(dir, f.fn);
     expect(await main(["worktree", "cleanup", "--json"], ctx)).toBe(0);
     const j = JSON.parse(lines.join(""));

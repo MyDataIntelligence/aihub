@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "./proc.js";
@@ -95,13 +95,19 @@ function gitFacts(root: string): Pick<RepoFacts, "git" | "trackedFiles" | "longe
 const oneDriveRoots = (env: NodeJS.ProcessEnv) => [env.OneDrive, env.OneDriveCommercial, env.OneDriveConsumer].filter((x): x is string => !!x).map((x) => resolve(x).toLowerCase());
 
 /** Median start-up of an aihub run and median git process of the last 24 h, from AIHUB_PERF_LOG. */
-function fromPerfLog(env: NodeJS.ProcessEnv, now: number): { logCliStartMs?: number; logGitMs?: number } {
+export function fromPerfLog(env: NodeJS.ProcessEnv, now: number): { logCliStartMs?: number; logGitMs?: number } {
   const dir = env.AIHUB_PERF_LOG;
   if (!dir) return {};
   const start: number[] = [];
   const git: number[] = [];
   try {
     for (const f of readdirSync(dir).filter((n) => /^aihub-cli-perf-\d{4}-\d{2}-\d{2}\.jsonl$/.test(n))) {
+      // a day file last written before the window holds nothing of it: not read (up to 10 MB a day, a week of them)
+      try {
+        if (now - statSync(join(dir, f)).mtimeMs > 86_400_000) continue;
+      } catch {
+        continue;
+      }
       for (const line of readFileSync(join(dir, f), "utf8").split("\n")) {
         if (!line) continue;
         try {

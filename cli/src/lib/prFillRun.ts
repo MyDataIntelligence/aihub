@@ -4,7 +4,7 @@ import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, showFile, workItemFromBranch } from "./git.js";
 import { teamLanguage } from "./language.js";
-import { resolvePr } from "./pr.js";
+import { projectIdOf, resolvePr } from "./pr.js";
 import { refTemplateSource, resolvePrTemplate, type PrTemplate } from "./prTemplate.js";
 import { classOfValue, fillDescription, kindOfField, summarySentence, resultLines, sectionsToFill, suggest, templateSpecs, withRules, currentValue, type Facts, type SectionSpec } from "./prFill.js";
 import { appliesTo, LEVEL_FIELD, levelInTitle, levelMarker, suggestLevel, titleLevelConfig, titleLine, titleWithLevel, withLevelRules, type TitleLevelConfig, type TitleResult } from "./prTitleLevel.js";
@@ -177,6 +177,9 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   const levelKey = Object.keys(set).find((k) => k.toLowerCase() === LEVEL_FIELD.toLowerCase());
   const levelSet = levelKey ? set[levelKey] : undefined;
   if (levelKey) delete set[levelKey];
+  // the stored title is read side by side with the facts (the story's title) when the title will be planned below
+  const wantsTitle = !o.section || levelSet !== undefined;
+  const stored = wantsTitle ? aihubTitleOf(client, pr.pullRequestId) : undefined;
   const facts = await prFacts(ctx, pr, root, before, tpl.content);
   const rule = titleRule(root, target, specs);
   if (levelSet !== undefined && !rule) throw new AihubError(`${LEVEL_FIELD} is not used for '${target}': it is switched off in team.yaml (pullRequest.titleReleaseLevel.enabled false), or this target has no required template section`);
@@ -189,7 +192,7 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   try {
     if (todo.length) filled = fillDescription(before, todo, facts, { set, overwrite: o.overwrite });
     // the title follows the PR (aihub's own title) with the release level from the change type after the fill
-    if (!o.section || levelSet !== undefined) title = await titleForPr(client, root, { pr, tpl, target, oldDescription: before, facts: { ...facts, description: filled.description }, set: levelSet });
+    if (wantsTitle) title = await titleForPr(client, root, { pr, tpl, target, oldDescription: before, facts: { ...facts, description: filled.description }, set: levelSet, stored });
   } catch (e) {
     throw new AihubError((e as Error).message);
   }
@@ -209,13 +212,19 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   const fit = writeDescription ? splitOverflow(description, lang) : { description, overflow: undefined };
   description = fit.description;
   await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, { ...(writeDescription ? { description } : {}), ...(title?.changed ? { title: title.title } : {}) });
-  if (title?.owned) await rememberTitle(client, pr.pullRequestId, title.title);
+  // after the write, side by side: the stored title, the overflow comment and the checks
+  const rememberP = title?.owned ? rememberTitle(client, pr.pullRequestId, title.title) : undefined;
+  const overflowP = fit.overflow ? (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang) : undefined;
+  overflowP?.catch(() => undefined); // awaited below: a failure still fails the command there
+  const { evaluations, prRequeue } = await import("./policy.js");
+  const failedP = evaluations(client, pr.pullRequestId, projectIdOf(pr)).then((all) => all.filter((p) => p.status === "rejected" || p.status === "broken"));
+  failedP.catch(() => undefined);
+  await rememberP;
   const after: string[] = [];
-  if (fit.overflow) after.push(`description over 4000 characters, the rest is in a PR comment: ${await (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang)}`);
+  if (overflowP) after.push(`description over 4000 characters, the rest is in a PR comment: ${await overflowP}`);
   // a PR validation that failed on the old text does not run again by itself: requeued (or the command, with --no-requeue)
   try {
-    const { evaluations, prRequeue } = await import("./policy.js");
-    const failed = (await evaluations(client, pr.pullRequestId)).filter((p) => p.status === "rejected" || p.status === "broken");
+    const failed = await failedP;
     if (failed.length) after.push(o.noRequeue ? `${failed.map((p) => p.name).join(", ")} failed on the old description: run it again with 'aihub pr requeue --pr ${pr.pullRequestId}'` : (await prRequeue(ctx, { pr: String(pr.pullRequestId) })).replace(/^PR !\d+: /, ""));
   } catch {
     /* the checks are a convenience */
@@ -230,7 +239,8 @@ const CONVENTIONAL: Record<string, string> = { feature: "feat", fix: "fix", docs
  * The PR title after this run (pr update, pr fill): aihub's own title follows what the PR does now (team pattern, story,
  * summary) with the right release level; a title written by hand keeps its words (only the level, and a proposal).
  */
-export async function titleForPr(client: import("./ado.js").AdoClient, root: string, o: { pr: PullRequest; tpl?: PrTemplate; target: string; oldDescription: string; facts: Facts; set?: string }): Promise<TitlePlan> {
+/** `stored`: the title aihub stored on the PR when the caller read it already (side by side with its other reads). */
+export async function titleForPr(client: import("./ado.js").AdoClient, root: string, o: { pr: PullRequest; tpl?: PrTemplate; target: string; oldDescription: string; facts: Facts; set?: string; stored?: { value: string | undefined } | Promise<string | undefined> }): Promise<TitlePlan> {
   const team = loadTeam(root);
   const specs = o.tpl ? templateSpecs(o.tpl.content, o.tpl.blockHeadings ?? []) : [];
   const rule = titleRule(root, o.target, specs);
@@ -241,7 +251,7 @@ export async function titleForPr(client: import("./ado.js").AdoClient, root: str
   const functional = prTitle({ ...base, summary: summarySentence(o.facts.description, skip) });
   // the titles aihub gave this PR before: from the old summary, and by the rule without a summary (story, first commit, branch)
   const candidates = [prTitle({ ...base, summary: summarySentence(o.oldDescription, skip) }), prTitle(base), o.facts.branch, o.facts.commits[0] ?? ""];
-  const stored = await aihubTitleOf(client, o.pr.pullRequestId);
+  const stored = o.stored === undefined ? await aihubTitleOf(client, o.pr.pullRequestId) : o.stored instanceof Promise ? await o.stored : o.stored.value;
   return planTitle({ current: o.pr.title ?? "", stored, candidates, functional, rule, facts: o.facts, changeType, labels: labelsOf(o.pr), set: o.set, prRef: o.pr.pullRequestId });
 }
 

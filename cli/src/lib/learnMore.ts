@@ -4,6 +4,7 @@ import { parse as yaml } from "yaml";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { git, repoRoot } from "./git.js";
+import { isInside } from "./gitx.js";
 import { changeFacts, languageOf, repoFacts, type ChangeFacts, type RepoFacts, type RangeInput } from "./learn.js";
 import { loadTeam } from "./team.js";
 
@@ -204,7 +205,8 @@ export function itemFacts(ctx: Ctx, rel: string): ItemFacts {
   const root = repoRoot(ctx.cwd);
   const norm = rel.replace(/\\/g, "/").replace(/^\.?\//, "");
   const abs = join(root, norm);
-  if (!existsSync(abs)) throw new AihubError(`${norm} is not in this checkout`);
+  // `../x` or an absolute path would read a file outside the repository
+  if (!isInside(abs, root) || !existsSync(abs)) throw new AihubError(`${norm} is not in this checkout`);
   const isDir = !extname(abs) && readdirSafe(abs).length > 0;
   const notes: string[] = [];
   // a Fabric item is a folder named <name>.<Type> (git integration format)

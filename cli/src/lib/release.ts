@@ -13,6 +13,7 @@ import { baseFor } from "./story-flow.js";
 import { compose, DEFAULT_EMPTY, emptyFor, resolveTemplate } from "./templates.js";
 import { loadTeam, readUtf8 } from "./team.js";
 import { slugify } from "./workitems.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 export interface PlanItem {
   pr?: number;
@@ -62,8 +63,10 @@ export async function releasePlan(ctx: Ctx, o: PlanOpts): Promise<string> {
   const notes: string[] = [];
   const prIds = new Set<number>(o.prs ?? []);
   const storyOf = new Map<number, number>();
-  for (const s of o.stories ?? []) {
-    const ids = await getWorkItemPrIds(client, s);
+  // the stories' pull requests at the same time; handled in the order of --stories
+  const linked = await pool(o.stories ?? [], ADO_PARALLEL, (s) => getWorkItemPrIds(client, s));
+  for (const [i, s] of (o.stories ?? []).entries()) {
+    const ids = linked[i];
     if (!ids.length) notes.push(`story ${s}: no linked pull request found`);
     for (const id of ids) {
       prIds.add(id);

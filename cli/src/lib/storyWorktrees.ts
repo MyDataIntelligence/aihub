@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 
 /**
@@ -84,14 +84,75 @@ export function readStoryWorktrees(file: string): StoryWorktrees {
   return { version: STORY_WORKTREES_VERSION, branches: j.branches ?? {}, stories: j.stories ?? {} };
 }
 
-/** Read, change, write: the write goes to a temporary file that replaces the old one, so a reader never sees half a file. */
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * One writer of the file at a time, across processes (the CLI, and the extensions that bundle this file): `<file>.lock`
+ * created exclusively; one older than 10 seconds is a crashed writer and is taken over. After 3 seconds the change runs
+ * without it (the file is a convenience; a lost activity count is better than a failed command).
+ */
+function withLock<T>(file: string, fn: () => T): T {
+  const lock = `${file}.lock`;
+  const deadline = Date.now() + 3_000;
+  let mine = false;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      mine = true;
+      break;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES") break;
+      try {
+        if (code === "EEXIST" && Date.now() - statSync(lock).mtimeMs > 10_000) {
+          rmSync(lock, { force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() > deadline) break;
+      pause(10);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (mine) rmSync(lock, { force: true });
+  }
+}
+
+/** rename that waits a moment while another program has the file open (Windows: EPERM, EACCES, EBUSY), then gives up cleanly. */
+function renameOver(tmp: string, file: string): void {
+  const deadline = Date.now() + 1_000;
+  for (;;) {
+    try {
+      return renameSync(tmp, file);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if ((code === "EPERM" || code === "EACCES" || code === "EBUSY") && Date.now() < deadline) {
+        pause(5 + Math.floor(Math.random() * 10));
+        continue;
+      }
+      rmSync(tmp, { force: true });
+      throw e;
+    }
+  }
+}
+
+/**
+ * Read, change, write, under the file's lock: the read happens inside it, so a change another writer made a moment ago is
+ * kept. The write goes to a temporary file that replaces the old one, so a reader never sees half a file.
+ */
 export function updateStoryWorktrees(file: string, change: (d: StoryWorktrees) => StoryWorktrees): StoryWorktrees {
-  const next = change(readStoryWorktrees(file));
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
-  renameSync(tmp, file);
-  return next;
+  return withLock(file, () => {
+    const next = change(readStoryWorktrees(file));
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
+    renameOver(tmp, file);
+    return next;
+  });
 }
 
 // ---- star, status, label -----------------------------------------------------------------------------------

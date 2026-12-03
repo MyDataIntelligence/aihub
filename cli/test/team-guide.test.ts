@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { main, type CommandFn } from "../src/router.js";
-import { featurePattern } from "../src/lib/team-detect.js";
+import { detectPolicies, featurePattern } from "../src/lib/team-detect.js";
 import { MISSING_SETTING_EXIT, missingSetting, teamSetting } from "../src/lib/team-guide.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write, type Route } from "./helpers.js";
 
@@ -130,6 +130,17 @@ describe("aihub team set / show", () => {
     expect(r.errs.at(-1)).toContain("not set: missing azureDevOps.organization");
   });
 
+  it("--dry-run checks the change and leaves team.yaml as it is", async () => {
+    const { dir } = repo();
+    const { ctx } = cx(dir, fakeFetch([]).fn);
+    await main(["init", "--no-pr", "--language", "en"], ctx);
+    const before = readFileSync(join(dir, TEAM), "utf8");
+    const r = cx(dir, fakeFetch([]).fn);
+    expect(await main(["team", "set", "workItems.states.active", "Doing", "--dry-run"], r.ctx)).toBe(0);
+    expect(r.lines.join(String.fromCharCode(10))).toContain("would write");
+    expect(readFileSync(join(dir, TEAM), "utf8")).toBe(before);
+  });
+
   it("show --missing lists only what is open, with its source", async () => {
     const { dir } = repo();
     write(dir, TEAM, "version: 1\n");
@@ -220,5 +231,18 @@ describe("Fabric workspace detection", () => {
     await main(["team", "show"], t.ctx);
     expect(withToken.calls.filter((c) => c.url.includes("fabric")).length).toBe(1);
     expect(t.lines).toContain("fabric.workspaces = DEV-test-repo,ACC test-repo  (detected, guess: Fabric workspaces named after the repository)");
+  });
+});
+
+describe("team setup: branch policies", () => {
+  it("reads every page of the policies (a big project answers in several)", async () => {
+    const { dir } = repo();
+    const pol = (branch: string) => ({ isEnabled: true, isBlocking: true, type: { displayName: "Minimum number of reviewers" }, settings: { scope: [{ refName: `refs/heads/${branch}`, matchKind: "Exact", repositoryId: "repo-1" }] } });
+    const f = fakeFetch([
+      { match: /\/_apis\/git\/repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1" } }) },
+      { match: /\/_apis\/policy\/configurations\?/, respond: (c) => (/continuationToken=p2/.test(c.url) ? { body: { value: [pol("release")] } } : { body: { value: [pol("main")] }, headers: { "x-ms-continuationtoken": "p2" } }) },
+    ]);
+    const found = await detectPolicies(cx(dir, f.fn).ctx, dir);
+    expect(found.find((d) => d.key === "branches.protected")?.value).toEqual(["main", "release"]);
   });
 });

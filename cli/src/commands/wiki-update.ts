@@ -4,6 +4,7 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { browseOf, BrowseError, errorJson, type Browse } from "../lib/browse/core.js";
 import { readText } from "../lib/browse/push.js";
+import { ADO_PARALLEL, pool } from "../lib/pool.js";
 
 export const WIKI_UPDATE_USAGE = `usage: aihub wiki update <sub> [--org O]   (always JSON; a failure is {"error":{"kind","message"}} and exit 1)
   start   --project P --wiki W [--path /Page]... [--sources-file F] [--prompt-file F]   a workspace with the pages and TASK.md for the agent
@@ -95,19 +96,17 @@ async function linkPaths(b: Browse, paths: string[], project?: string, wiki?: st
   const { parseWikiLink, pagePathOfId } = await import("../lib/wiki.js");
   let p = project;
   let w = wiki;
-  const out: string[] = [];
-  for (const x of paths) {
+  // what each link names first (no call), then the page ids ADO_PARALLEL at a time, in the order given
+  const named = paths.map((x) => {
     const link = parseWikiLink(x);
-    if (!link) {
-      out.push(x);
-      continue;
-    }
+    if (!link) return { x };
     p ??= link.project;
     w ??= link.wiki;
     const name = link.wiki ?? w;
-    if (link.pageId !== undefined && name) out.push(await pagePathOfId(b.client.forProject(link.project), name, link.pageId));
-    else if (link.path) out.push(link.path);
-    else throw new BrowseError("badInput", "the link names no page: pass the page's own link, or --path /Parent/Page");
-  }
+    if (link.pageId !== undefined && name) return { x, link, name, id: link.pageId };
+    if (link.path) return { x: link.path };
+    throw new BrowseError("badInput", "the link names no page: pass the page's own link, or --path /Parent/Page");
+  });
+  const out = await pool(named, ADO_PARALLEL, async (n) => (n.link ? pagePathOfId(b.client.forProject(n.link.project), n.name, n.id) : n.x));
   return { project: p, wiki: w, paths: out };
 }

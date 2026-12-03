@@ -349,9 +349,14 @@ function topLevel(f: GitFolders): string {
 }
 
 /** Where `rev-parse --git-path <p>` points for the paths aihub asks; undefined for others (hooks follow core.hooksPath). */
-function gitPathOf(f: GitFolders, p: string): string | undefined {
+function gitPathOf(f: GitFolders, p: string, env: NodeJS.ProcessEnv): string | undefined {
   if (p === "index" || p === "FETCH_HEAD" || p === "HEAD") return join(f.gitDir, p);
   if (p === "info/exclude" || p === "packed-refs" || p === "config") return join(f.commonDir, ...p.split("/"));
+  // the hooks folder of the clone, only when core.hooksPath is set nowhere git looks (a set one: git answers)
+  if (p === "hooks") {
+    const v = configValue(f, "core.hooksPath", env);
+    return v && v.value === undefined ? join(f.commonDir, "hooks") : undefined;
+  }
   return undefined;
 }
 
@@ -360,6 +365,7 @@ function gitPathOf(f: GitFolders, p: string): string | undefined {
  * is unusual (then the caller starts git).
  *
  * - `rev-parse` with only `--show-toplevel`, `--git-common-dir`, `--absolute-git-dir`, `--path-format=absolute`, `--git-path <p>`
+ *   (`hooks` only while core.hooksPath is set in no config file)
  * - `rev-parse --abbrev-ref HEAD`, `branch --show-current`, `rev-parse HEAD`, `rev-parse --verify [--quiet] <name>`
  * - `symbolic-ref --short <ref>`, `config --get <key>`, `log -g --format=%gs [-n <n>] <ref>`
  */
@@ -373,7 +379,7 @@ export function answerFromFiles(cwd: string, args: string[], env: NodeJS.Process
     const here = resolve(cwd);
     if (here === f.gitDir || here.startsWith(f.gitDir + (process.platform === "win32" ? "\\" : "/"))) return undefined;
     const joined = rest.join(" ");
-    if (sub === "rev-parse") return revParse(f, rest);
+    if (sub === "rev-parse") return revParse(f, rest, env);
     if (sub === "branch") {
       if (joined !== "--show-current") return undefined;
       const t = symbolicTarget(f, "HEAD");
@@ -412,7 +418,7 @@ export function answerFromFiles(cwd: string, args: string[], env: NodeJS.Process
   }
 }
 
-function revParse(f: GitFolders, rest: string[]): FileAnswer | undefined {
+function revParse(f: GitFolders, rest: string[], env: NodeJS.ProcessEnv): FileAnswer | undefined {
   const joined = rest.join(" ");
   if (joined === "--abbrev-ref HEAD") {
     const t = symbolicTarget(f, "HEAD");
@@ -443,7 +449,7 @@ function revParse(f: GitFolders, rest: string[]): FileAnswer | undefined {
     else if (a === "--git-common-dir") lines.push(gitPath(f.commonDir));
     else if (a === "--absolute-git-dir") lines.push(gitPath(f.gitDir));
     else if (a === "--git-path" && i + 1 < rest.length) {
-      const p = gitPathOf(f, rest[++i]);
+      const p = gitPathOf(f, rest[++i], env);
       if (!p) return undefined;
       lines.push(gitPath(p));
     } else return undefined;

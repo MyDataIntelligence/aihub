@@ -306,7 +306,8 @@ export function walk(folders: string[], o: { allowRemote?: boolean; env?: NodeJS
       if (!g.linked) {
         const name = basename(dir);
         const branch = headBranchOf(dir);
-        repos.set(pathKey(dir), { name, path: dir, branch, ...(remoteOf(g.gitDir) ? { remote: remoteOf(g.gitDir) } : {}) });
+        const remote = remoteOf(g.gitDir);
+        repos.set(pathKey(dir), { name, path: dir, branch, ...(remote ? { remote } : {}) });
         // where its branches are checked out, and which branches it knows: files only
         if (branch) checkouts.set(pathKey(dir), { repo: name, branch, path: dir, main: true });
         for (const w of worktreesFromFiles(g.gitDir)) if (!checkouts.has(pathKey(w.path))) checkouts.set(pathKey(w.path), { repo: name, branch: w.branch, path: w.path, main: false, clone: dir });
@@ -325,8 +326,14 @@ export function walk(folders: string[], o: { allowRemote?: boolean; env?: NodeJS
   };
   // the folder itself may be a clone or a set; else its children are the usual case
   for (const f of folders) visit(f, 0);
+  return finish({ at: Date.now(), folders, repos: [...repos.values()], sets: [...sets.values()], checkouts: [...checkouts.values()], refs, ...(truncated ? { truncated } : {}), ...(skippedRemote.length ? { skippedRemote } : {}) });
+}
+
+/** Sorted, with the worktrees of sets named and found: the last step of a walk, and of a merge of walks. */
+function finish(scan: Scan): Scan {
+  const checkouts = new Map((scan.checkouts ?? []).map((c) => [pathKey(c.path), c]));
   // a worktree of a set whose clone is outside the folders to look in: its branch from its own HEAD; the set's name for it
-  for (const s of sets.values())
+  for (const s of scan.sets)
     for (const r of s.repos) {
       const known = checkouts.get(pathKey(r.path));
       if (known) known.repo = r.name;
@@ -337,47 +344,101 @@ export function walk(folders: string[], o: { allowRemote?: boolean; env?: NodeJS
     }
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
   const byRepo = (a: { repo: string; path: string }, b: { repo: string; path: string }) => a.repo.localeCompare(b.repo) || a.path.localeCompare(b.path);
-  return { at: Date.now(), folders, repos: [...repos.values()].sort(byName), sets: [...sets.values()].sort((a, b) => a.folder.localeCompare(b.folder) || a.branch.localeCompare(b.branch)), checkouts: [...checkouts.values()].sort(byRepo), refs: refs.sort(byRepo), ...(truncated ? { truncated } : {}), ...(skippedRemote.length ? { skippedRemote } : {}) };
+  return { ...scan, repos: [...scan.repos].sort(byName), sets: [...scan.sets].sort((a, b) => a.folder.localeCompare(b.folder) || a.branch.localeCompare(b.branch)), checkouts: [...checkouts.values()].sort(byRepo), refs: [...(scan.refs ?? [])].sort(byRepo) };
+}
+
+/** The walks of several folders as one scan; the oldest walk's time. */
+function merge(folders: string[], parts: Scan[]): Scan {
+  const repos = new Map<string, ScanRepo>();
+  const sets = new Map<string, ScanSet>();
+  const checkouts = new Map<string, ScanCheckout>();
+  const refs = new Map<string, ScanRefs>();
+  const skippedRemote: string[] = [];
+  let truncated = false;
+  for (const p of parts) {
+    for (const r of p.repos) repos.set(pathKey(r.path), r);
+    for (const s of p.sets) sets.set(pathKey(s.id), s);
+    // a checkout seen from its clone (main, or with the clone) wins over one only seen from a set
+    for (const c of p.checkouts ?? []) {
+      const had = checkouts.get(pathKey(c.path));
+      if (!had || c.main || (c.clone && !had.main && !had.clone)) checkouts.set(pathKey(c.path), { ...c });
+    }
+    for (const r of p.refs ?? []) refs.set(pathKey(r.path), r);
+    skippedRemote.push(...(p.skippedRemote ?? []));
+    truncated ||= !!p.truncated;
+  }
+  const at = parts.length ? Math.min(...parts.map((p) => p.at)) : Date.now();
+  return finish({ at, folders, repos: [...repos.values()], sets: [...sets.values()], checkouts: [...checkouts.values()], refs: [...refs.values()], ...(truncated ? { truncated } : {}), ...(skippedRemote.length ? { skippedRemote } : {}) });
 }
 
 // ---- the cache ---------------------------------------------------------------------------------------------
 
-function readCache(env: NodeJS.ProcessEnv): Scan | undefined {
+/** One walk per folder to look in, each with its own time: windows and agents that look in different folders share it. */
+interface ScanCache {
+  schema: 2;
+  roots: Record<string, Scan>;
+}
+
+function readCache(env: NodeJS.ProcessEnv): ScanCache {
   try {
     const f = join(configHome(env), CACHE);
-    return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Scan) : undefined;
+    if (!existsSync(f)) return { schema: 2, roots: {} };
+    const j = JSON.parse(readFileSync(f, "utf8")) as Partial<ScanCache>;
+    // a cache from before per-folder walks (one slot for one list of folders) is read as empty
+    return j.schema === 2 && j.roots && typeof j.roots === "object" ? { schema: 2, roots: j.roots } : { schema: 2, roots: {} };
   } catch {
-    return undefined;
+    return { schema: 2, roots: {} };
+  }
+}
+
+function writeCache(env: NodeJS.ProcessEnv, cache: ScanCache): void {
+  try {
+    const dir = configHome(env);
+    mkdirSync(dir, { recursive: true });
+    const tmp = join(dir, `${CACHE}.${process.pid}.tmp`);
+    writeFileSync(tmp, JSON.stringify(cache), "utf8");
+    renameSync(tmp, join(dir, CACHE));
+  } catch {
+    /* an unwritable cache only costs the next walk */
   }
 }
 
 /** The next scan walks again (after a branch switch, a new set, a removed set, a changed list of folders). */
 export function forgetScan(env: NodeJS.ProcessEnv): void {
   try {
+    if (!existsSync(join(configHome(env), CACHE))) return;
     const old = readCache(env);
-    if (old) writeFileSync(join(configHome(env), CACHE), JSON.stringify({ ...old, at: 0 }), "utf8");
+    for (const k of Object.keys(old.roots)) old.roots[k] = { ...old.roots[k], at: 0 };
+    writeFileSync(join(configHome(env), CACHE), JSON.stringify(old), "utf8");
   } catch {
     /* nothing cached */
   }
 }
 
-/** The scan of `folders`: the cache while it is younger than the TTL and was made for the same folders, else a new walk. */
+/**
+ * The scan of `folders`: per folder the cached walk while it is younger than the TTL, else a new walk of that folder only;
+ * the walks merged. The order of `folders` does not matter.
+ */
 export function scanMachine(env: NodeJS.ProcessEnv, folders: string[], o: { refresh?: boolean; now?: number; ttlMs?: number } = {}): Scan {
   const now = o.now ?? Date.now();
-  const cached = o.refresh ? undefined : readCache(env);
-  const same = !!cached && cached.folders.length === folders.length && cached.folders.every((f, i) => pathKey(f) === pathKey(folders[i]));
-  if (cached && same && cached.at > 0 && now - cached.at < (o.ttlMs ?? SCAN_TTL_MS)) return cached;
-  const fresh = { ...walk(folders, { allowRemote: readLookIn(env) !== undefined, env }), at: now };
-  try {
-    const dir = configHome(env);
-    mkdirSync(dir, { recursive: true });
-    const tmp = join(dir, `${CACHE}.${process.pid}.tmp`);
-    writeFileSync(tmp, JSON.stringify(fresh), "utf8");
-    renameSync(tmp, join(dir, CACHE));
-  } catch {
-    /* an unwritable cache only costs the next walk */
+  const cache = readCache(env);
+  const ttl = o.ttlMs ?? SCAN_TTL_MS;
+  const allowRemote = readLookIn(env) !== undefined;
+  let walked = false;
+  const parts = folders.map((f) => {
+    const hit = o.refresh ? undefined : cache.roots[pathKey(f)];
+    if (hit && hit.at > 0 && now - hit.at < ttl) return hit;
+    walked = true;
+    const fresh = { ...walk([f], { allowRemote, env }), at: now };
+    cache.roots[pathKey(f)] = fresh;
+    return fresh;
+  });
+  if (walked) {
+    // folders nobody asked for in a day (a test world, a folder taken off the list) leave the cache
+    for (const [k, v] of Object.entries(cache.roots)) if (now - v.at > 24 * 3_600_000 && !folders.some((f) => pathKey(f) === k)) delete cache.roots[k];
+    writeCache(env, cache);
   }
-  return fresh;
+  return merge(folders, parts);
 }
 
 /** The set whose workspace file or folder is `id` (as ScanSet.id says). */

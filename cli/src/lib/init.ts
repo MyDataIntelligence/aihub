@@ -1,5 +1,5 @@
 import { refTemplateSource } from "./prTemplate.js";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
@@ -222,9 +222,7 @@ async function writeOrPr(ctx: Ctx, root: string, o: InitOpts, base: { target: st
     git(root, ["add", "--", ...touched]);
     git(root, ["commit", "-m", "chore: aihub team pack", "--", ...touched]);
     pushIfNeeded(root, PACK_BRANCH);
-    const bodyFile = join(mkdtempSync(join(tmpdir(), "aihub-init-")), "body.md");
-    writeFileSync(bodyFile, prBody(language, result), "utf8");
-    result.pr = await createPr({ ...ctx, cwd: root }, { title: "chore: aihub team pack", bodyFile, target });
+    result.pr = await withBodyFile("aihub-init-", prBody(language, result), (bodyFile) => createPr({ ...ctx, cwd: root }, { title: "chore: aihub team pack", bodyFile, target }));
     back();
     return result;
   } catch (e) {
@@ -294,9 +292,7 @@ export async function runGuidelinesInit(ctx: Ctx, o: { repo?: string; noPr?: boo
       "",
       ...(result.skipped.length ? [nl ? "Overgeslagen (bestond al):" : "Skipped (already existed):", ...result.skipped.map((s) => `- \`${s.path}\``), ""] : []),
     ].join("\n");
-    const bodyFile = join(mkdtempSync(join(tmpdir(), "aihub-guidelines-")), "body.md");
-    writeFileSync(bodyFile, body, "utf8");
-    result.pr = await createPr({ ...ctx, cwd: root }, { title: "chore: aihub starter guidelines", bodyFile, target });
+    result.pr = await withBodyFile("aihub-guidelines-", body, (bodyFile) => createPr({ ...ctx, cwd: root }, { title: "chore: aihub starter guidelines", bodyFile, target }));
     back();
     return result;
   } catch (e) {
@@ -317,4 +313,16 @@ export function reportInit(r: InitResult): string[] {
   if (r.pr) lines.push(r.pr);
   else if ((r.created.length || r.updated.length) && !r.branch) lines.push("files written, no pull request (--no-pr): review, commit and push them yourself");
   return lines;
+}
+
+/** The pull request body goes to createPr as a file; its temp folder is removed afterwards, also when the PR fails. */
+async function withBodyFile<T>(prefix: string, text: string, fn: (bodyFile: string) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    const bodyFile = join(dir, "body.md");
+    writeFileSync(bodyFile, text, "utf8");
+    return await fn(bodyFile);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

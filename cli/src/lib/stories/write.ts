@@ -30,7 +30,7 @@ export interface Saved {
 const revOf = async (s: Stories, id: number) => Number((await s.c.get<{ rev?: number }>(`wit/workitems/${id}`, { fields: F.rev })).rev ?? 0);
 
 export async function conflictOf(s: Stories, id: number, yourRev: number): Promise<Conflict> {
-  const current = await readItem(s, id, await me(s));
+  const current = await readItem(s, id, me(s));
   let theirChanges: Conflict["theirChanges"] = [];
   try {
     const u = await s.c.get<{ value?: { rev: number; revisedBy?: { displayName?: string; name?: string }; revisedDate?: string; fields?: Record<string, unknown> }[] }>(`wit/workitems/${id}/updates`, { $top: 200 });

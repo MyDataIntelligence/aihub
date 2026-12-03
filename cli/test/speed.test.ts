@@ -167,6 +167,22 @@ describe("aihub speed: git's own settings for large repositories", () => {
     await speed(["fix", "--undo", "--yes"], { facts: () => f, run }, env);
     expect(ran).toEqual([`git -C ${q} config --unset core.fsmonitor`, `git -C ${q} fsmonitor--daemon stop`, `git -C ${q} config --unset feature.manyFiles`, `git -C ${q} config --unset fetch.writeCommitGraph`, `git -C ${q} maintenance unregister`, `git -C ${q} config --unset maintenance.auto`, `git -C ${q} config --unset maintenance.strategy`]);
   });
+
+  it("two repositories with the same folder name each keep their undo record, and an old-form record is still undone", async () => {
+    const env = envOf();
+    // written by an older aihub: the id was the folder name only
+    const old = { id: "speed:git:test-project-old", title: "old", scope: "user", at: "2026-11-01T00:00:00.000Z", apply: [], revert: ["git -C old config --unset core.untrackedCache"] };
+    writeFileSync(join(env.AIHUB_HOME, "perf-advisor.json"), JSON.stringify({ applied: [old] }), "utf8");
+    const ran: string[] = [];
+    const run: Runner = (c) => (ran.push(c), { ok: true, output: "" });
+    const f = facts({ gitRepos: [{ ...big, path: "C:\\a\\test-project-large" }, { ...big, path: "C:\\b\\test-project-large" }], signIn: ok });
+    await speed(["fix", "--yes"], { facts: () => f, run, statusMs: () => 120 }, env);
+    ran.length = 0;
+    await speed(["fix", "--undo", "--yes"], { facts: () => f, run }, env);
+    expect(ran).toContain("git -C old config --unset core.untrackedCache");
+    expect(ran).toContain('git -C "C:\\a\\test-project-large" maintenance unregister');
+    expect(ran).toContain('git -C "C:\\b\\test-project-large" maintenance unregister');
+  });
 });
 
 describe("counting the processes of a fetch from git's trace files", () => {
@@ -180,5 +196,29 @@ describe("counting the processes of a fetch from git's trace files", () => {
     writeFileSync(join(d, "4"), ev("a/b/c/d", ["git.exe", "credential-manager", "get"], [["git-credential-manager", "get"]]));
     for (let i = 0; i < 5; i++) writeFileSync(join(d, `g${i}`), ev(`a/b/c/d/e/${i}`, ["git.exe", "config", "--null", "--list"]));
     expect(countTrace(d)).toEqual({ processes: 10, helperProcesses: 7 });
+  });
+});
+
+describe("aihub speed fix: one change that fails does not stop the others (audit 2026-12-03)", () => {
+  const big = { path: "C:\\git\\test-project-large", files: 12000, statusMs: 850, settings: {}, commitGraph: true, maintenance: true };
+  const ok = { on: true, tokenAtHand: true, azureDevOpsOrigin: true };
+
+  it("a cache that cannot move still lets the git settings run; a half-applied change is recorded and can be undone", async () => {
+    const env = envOf();
+    const ran: string[] = [];
+    // npm is not on the PATH here; the second git setting fails after the first one ran
+    const run: Runner = (c) => (ran.push(c), /^npm /.test(c) || /feature\.manyFiles true/.test(c) ? { ok: false, output: "failed" } : { ok: true, output: "" });
+    const f = facts({ devDrives: ["D:\\"], gitRepos: [big], signIn: ok });
+    const r = await speed(["fix", "--yes"], { facts: () => f, run, statusMs: () => 120 }, env);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toMatch(/npm cache -> .*: stopped \(npm config set cache .* failed: failed\)/);
+    expect(ran.some((c) => /^setx PIP_CACHE_DIR/.test(c))).toBe(true);
+    expect(ran.some((c) => /config core\.fsmonitor true/.test(c))).toBe(true);
+    expect(r.text).toMatch(/git settings in .*test-project-large: stopped \(.*2 command\(s\) before it ran and stay, undo/);
+    ran.length = 0;
+    const u = await speed(["fix", "--undo", "--yes"], { facts: () => f, run: (c) => (ran.push(c), /PIP_CACHE_DIR/.test(c) ? { ok: false, output: "denied" } : { ok: true, output: "" }) }, env);
+    expect(u.code, u.text).toBe(0);
+    expect(u.text).toMatch(/pip cache -> .*: not put back \(.*denied\); it stays recorded/);
+    expect(ran.some((c) => /config --unset core\.fsmonitor/.test(c))).toBe(true);
   });
 });

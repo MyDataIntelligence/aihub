@@ -5,7 +5,7 @@ import { main } from "../src/router.js";
 import { observeSpawns } from "../src/lib/proc.js";
 import { beginGitMemo } from "../src/lib/gitMemo.js";
 import { currentBranch, git, repoRoot } from "../src/lib/git.js";
-import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 
 /**
  * The process budget per command: starting git costs about three processes on the target laptop, so each command has a
@@ -75,16 +75,17 @@ describe("process budget per command (git processes started)", () => {
     expect(journalLines(dir)).toBe(journaled); // reads write no journal line
   });
 
-  it("commit: at most 4 git processes (add, one diff, hooks folder, commit), no fixed answer asked twice", async () => {
+  it("commit: at most 3 git processes (add, one diff, commit; the hooks folder from the .git files), no fixed answer asked twice", async () => {
     const dir = storyRepo();
     write(dir, "src/orders/export.py", "def export(): return 1\n");
     const r = await counted(dir, ["commit", "--type", "feat", "--subject", "export orders"], (d) => ctxFor(d, fakeFetch([]).fn));
     expect(r.code, r.err).toBe(0);
     expect(duplicates(r.gits)).toEqual([]);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(4);
+    expect(r.gits.filter((a) => a.startsWith("rev-parse"))).toEqual([]); // the hooks folder: core.hooksPath is set nowhere
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(3);
   });
 
-  it("test changed --run: at most 8 git processes, no fixed answer asked twice", async () => {
+  it("test changed --run: at most 7 git processes, no fixed answer asked twice", async () => {
     const dir = storyRepo();
     write(dir, "src/orders/export.py", "def export(): return 1\n");
     write(dir, "tests/unit/test_export.py", "def test_e(): assert True\n");
@@ -93,7 +94,7 @@ describe("process budget per command (git processes started)", () => {
     const r = await counted(dir, ["test", "changed", "--run"], (d) => ctxFor(d, fakeFetch([]).fn));
     expect(r.code, r.err).toBe(0);
     expect(duplicates(r.gits)).toEqual([]);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(8);
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(7);
     // `node ok.js <tests>` needs no shell: node itself is the one process (no cmd.exe or sh in between)
     expect(r.others, r.others.join("\n")).toHaveLength(1);
     expect(r.others[0]).toMatch(/[\\/]node(\.exe)?$/i);
@@ -280,7 +281,7 @@ describe("network git (A2)", () => {
     expect(r.code, r.err).toBe(0);
     expect(r.out).toMatch(/pushed/);
     expect(r.gits.filter((a) => a.startsWith("ls-remote"))).toEqual([]);
-    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(5); // add, diff, hooks folder, commit, push
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(4); // add, diff, commit, push
     expect(sh(dir, ["rev-parse", "--abbrev-ref", "@{u}"])).toBe("origin/feature/77-export");
     // nothing new: no second push
     const again = await counted(dir, ["commit", "--type", "feat", "--subject", "nothing", "--push"], (d) => ctxFor(d, fakeFetch([]).fn));
@@ -298,6 +299,11 @@ describe("network git (A2)", () => {
     proc.observeSpawns(undefined);
     expect(calls.filter((a) => a.startsWith("ls-remote"))).toEqual([]);
     expect(calls.filter((a) => a.startsWith("push"))).toHaveLength(1);
+    // HEAD and the upstream come from the .git files: the push is the only git process
+    expect(calls, calls.join("\n")).toHaveLength(1);
+    sh(dir, ["branch", "--unset-upstream"]); // on origin already, without its upstream: pushed again only to set it
+    expect(await pushIfNeededAsync(dir, "feature/77-export")).toBe(false);
+    expect(sh(dir, ["rev-parse", "--abbrev-ref", "@{u}"])).toBe("origin/feature/77-export");
   });
 
   it("with gitSignInWithAihubToken git gets aihub's token in its environment only, for origin's Azure DevOps host", async () => {
@@ -346,5 +352,132 @@ describe("process budget: a set of repositories", () => {
     expect(r.code, r.err).toBe(0);
     expect(JSON.parse(r.out).repos.map((x: { ok: boolean }) => x.ok)).toEqual([true, true]);
     expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(6);
+  });
+});
+
+/**
+ * REST round trips one after the other per command: every request waits a fixed latency, and a request's round is one more
+ * than the latest round that finished before it started. Reads that do not depend on each other go side by side.
+ */
+describe("round trips per command (Azure DevOps requests one after the other)", () => {
+  const LATENCY = 25;
+  function timedFetch(routes: Route[]) {
+    const f = fakeFetch(routes);
+    const log: { method: string; url: string; s: number; e: number }[] = [];
+    const fn = (async (input: any, init: any = {}) => {
+      const s = performance.now();
+      await new Promise((r) => setTimeout(r, LATENCY));
+      const res = await f.fn(input, init);
+      log.push({ method: init.method ?? "GET", url: String(input), s, e: performance.now() });
+      return res;
+    }) as unknown as typeof fetch;
+    const rounds = () => {
+      const sorted = [...log].sort((a, b) => a.s - b.s);
+      const d: number[] = [];
+      sorted.forEach((c, i) => (d[i] = 1 + Math.max(0, ...sorted.map((o, j) => (j < i && o.e <= c.s ? d[j] : 0)))));
+      return Math.max(0, ...d);
+    };
+    return { fn, log, rounds };
+  }
+  const wi = (id: number) => ({
+    id,
+    rev: 3,
+    fields: { "System.Title": "Export orders", "System.State": "New", "System.WorkItemType": "User Story", "System.TeamProject": "test-project", "Microsoft.VSTS.Common.AcceptanceCriteria": "<ul><li>CSV has a header</li></ul>" },
+    relations: [42, 43].map((n) => ({ rel: "ArtifactLink", url: `vstfs:///Git/PullRequestId/proj-1%2Frepo-1%2F${n}` })),
+  });
+  const PRS = "/_apis/git/repositories/[^/]+/pull[rR]equests";
+  const pr = { pullRequestId: 42, title: "77 Export orders", status: "active", sourceRefName: "refs/heads/feature/77-export", targetRefName: "refs/heads/main", description: "## Beschrijving\n\nx\n\n## Tests\n\nnog niet\n", repository: { id: "repo-1", name: "test-repo", project: { id: "proj-1", name: "test-project" } } };
+  const routes = (): Route[] => [
+    { match: /_apis\/wit\/workitems\/(\d+)\?/, respond: (c) => ({ body: wi(Number(/workitems\/(\d+)/.exec(c.url)![1])) }) },
+    { method: "PATCH", match: /_apis\/wit\/workitems\/\d+\?/, respond: () => ({ body: wi(77) }) },
+    { match: /_apis\/wit\/workitemtypes\/[^/]+\/states/i, respond: () => ({ body: { value: [{ name: "New", category: "Proposed" }, { name: "Active", category: "InProgress" }, { name: "Closed", category: "Completed" }] } }) },
+    { match: /_apis\/wit\/workitemtypes\/[^/]+\/fields/i, respond: () => ({ body: { value: [{ referenceName: "System.Title" }, { referenceName: "Microsoft.VSTS.Common.AcceptanceCriteria" }] } }) },
+    { match: /_apis\/wit\/workitemtypes\?/i, respond: () => ({ body: { value: [{ name: "User Story" }, { name: "Task" }, { name: "Bug" }] } }) },
+    { match: /_apis\/wit\/workItems\/\d+\/comments/i, respond: () => ({ body: { comments: [] } }) },
+    { match: /_apis\/work\/boards/, respond: () => ({ body: { value: [] } }) },
+    { match: /_apis\/wit\/templates/, respond: () => ({ body: { value: [] } }) },
+    { match: /_apis\/connectionData/, respond: () => ({ body: { authenticatedUser: { id: "me", providerDisplayName: "Me" } } }) },
+    { match: /_apis\/git\/repositories\/([^/?]+)\?/, respond: () => ({ body: { id: "repo-1", name: "test-repo", project: { id: "proj-1" }, defaultBranch: "refs/heads/main" } }) },
+    { match: /_apis\/git\/pullrequests\/4[23]\?/, respond: () => ({ body: pr }) },
+    { match: new RegExp(PRS + "\\?"), respond: () => ({ body: { value: [] } }) },
+    { method: "POST", match: new RegExp(PRS + "\\?"), respond: () => ({ body: pr }) },
+    { match: new RegExp(PRS + "/42\\?"), respond: () => ({ body: pr }) },
+    { method: "PATCH", match: new RegExp(PRS + "/42\\?"), respond: () => ({ body: pr }) },
+    { match: new RegExp(PRS + "/42/workitems"), respond: () => ({ body: { value: [{ id: "77" }] } }) },
+    { match: new RegExp(PRS + "/42/properties"), respond: () => ({ body: { value: {} } }) },
+    { method: "PATCH", match: new RegExp(PRS + "/42/properties"), respond: () => ({ body: {} }) },
+    { match: new RegExp(PRS + "/42/(commits|threads|iterations)"), respond: () => ({ body: { value: [] } }) },
+    { match: /_apis\/policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+    { match: /_apis\/build\/builds/, respond: () => ({ body: { value: [] } }) },
+  ];
+  async function rest(dir: string, argv: string[]) {
+    const t = timedFetch(routes());
+    const c = ctxFor(dir, t.fn);
+    const gits: string[] = [];
+    observeSpawns((cmd, args) => void (/(^|[\\/])git(\.exe)?$/i.test(cmd) && gits.push(args.join(" "))));
+    try {
+      const code = await main(argv, c.ctx);
+      return { code, err: c.errs.join("\n"), calls: t.log.map((l) => `${l.method} ${l.url}`), rounds: t.rounds(), gits };
+    } finally {
+      observeSpawns(undefined);
+    }
+  }
+  function prRepo() {
+    const dir = storyRepo();
+    write(dir, ".azuredevops/pull_request_template.md", "## Beschrijving\n\n## Tests\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "chore: template"]);
+    sh(dir, ["push", "origin", "HEAD:main"]);
+    sh(dir, ["checkout", "-B", "feature/77-export", "HEAD"]);
+    write(dir, "src/orders/export.py", "def export(): return 1\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: export"]);
+    sh(dir, ["push", "-u", "origin", "feature/77-export"]);
+    return dir;
+  }
+  const one = (calls: string[], re: RegExp) => calls.filter((c) => re.test(c));
+
+  it("pr update: the reads before and after the write side by side; the project id from the PR (was 9 one after the other)", async () => {
+    const dir = prRepo();
+    write(dir, "add.md", "Exported by hand.\n");
+    const r = await rest(dir, ["pr", "update", "--pr", "42", "--section", "Tests", "--append-file", join(dir, "add.md")]);
+    expect(r.code, r.err).toBe(0);
+    expect(one(r.calls, /git\/repositories\/test-repo\?/)).toEqual([]);
+    expect(r.calls.length, r.calls.join("\n")).toBeLessThanOrEqual(8);
+    expect(r.rounds, r.calls.join("\n")).toBeLessThanOrEqual(4); // the PR; commits, story, stored title; the write; the rest
+  });
+
+  it("pr create: the story and the open PR side by side, the link check and the stored title side by side; no git for HEAD or the upstream", async () => {
+    const dir = prRepo();
+    const r = await rest(dir, ["pr", "create", "--summary-text", "Exports the orders.", "--anyway"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.rounds, r.calls.join("\n")).toBeLessThanOrEqual(3); // was 5
+    expect(r.gits.filter((a) => a.startsWith("rev-parse")), r.gits.join("\n")).toEqual([]); // was rev-parse HEAD and @{u}
+    expect(r.gits.length, r.gits.join("\n")).toBeLessThanOrEqual(5);
+  });
+
+  it("pr fill: the stored title next to the story; story start: the repository next to the work item", async () => {
+    const dir = prRepo();
+    const fill = await rest(dir, ["pr", "fill", "--pr", "42"]);
+    expect(fill.code, fill.err).toBe(0);
+    expect(fill.rounds, fill.calls.join("\n")).toBeLessThanOrEqual(2); // was 3
+    sh(dir, ["checkout", "main"]);
+    const start = await rest(dir, ["story", "start", "--id", "78"]);
+    expect(start.code, start.err).toBe(0);
+    expect(start.rounds, start.calls.join("\n")).toBeLessThanOrEqual(4); // was 5: the repository's id is read with the work item
+  });
+
+  it("story context and story recall read the work item once; the prompt of a story run reads side by side", async () => {
+    const dir = prRepo();
+    for (const argv of [["story", "context", "--id", "77"], ["story", "recall", "--id", "77"]]) {
+      const r = await rest(dir, argv);
+      expect(r.code, r.err).toBe(0);
+      expect(one(r.calls, /wit\/workitems\/77\?/), argv.join(" ")).toHaveLength(1); // was 2
+      expect(r.rounds, `${argv.join(" ")}\n${r.calls.join("\n")}`).toBeLessThanOrEqual(argv[1] === "context" ? 3 : 4); // was 5 and 6
+    }
+    const p = await rest(dir, ["prompt", "render", "story-run", "--id", "77"]);
+    expect(p.code, p.err).toBe(0);
+    expect(p.rounds, p.calls.join("\n")).toBeLessThanOrEqual(6); // was 12
+    expect(one(p.calls, /workitemtypes\/User%20Story\/fields/), p.calls.join("\n")).toHaveLength(1); // read once, also side by side
   });
 });

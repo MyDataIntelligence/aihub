@@ -226,6 +226,18 @@ describe("team source", () => {
   });
 });
 
+describe("team source: one writer at a time", () => {
+  it("waits for the lock of team-source.json and changes nothing while another process holds it", () => {
+    const home = mkdtempSync(join(tmpdir(), "aihub-src-"));
+    const env = { AIHUB_CONFIG_HOME: home } as NodeJS.ProcessEnv;
+    setTeamRepo(env, { project: "p", repo: "everywhere" });
+    // a live writer (this process' pid, from outside withFileLock) holds the lock
+    writeFileSync(join(home, "team-source.json.lock"), `${process.pid} ${Date.now()} other`);
+    expect(() => setTeamRepo(env, { project: "p", repo: "only-a" }, "/a")).toThrow(/being written by another process/);
+    expect(teamRepoFor(env, "/a")?.repo).toBe("everywhere");
+  }, 15_000);
+});
+
 describe("team preview", () => {
   it("fills the title pattern", () => {
     expect(fillTitle("{storyId}: {storyTitle}", { storyId: 4711, storyTitle: "Orderexport", branch: "b" })).toBe("4711: Orderexport");

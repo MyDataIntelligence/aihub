@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { AdoClient, parseRemote, type AdoRemote, type PullRequest } from "./ado.js";
@@ -7,6 +7,7 @@ import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { git, gitRaw, remoteUrl, repoRoot } from "./git.js";
 import { newCloneOptions, type TeamConfig } from "./team.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 export interface PathMapping {
   from: string;
@@ -137,18 +138,33 @@ function tempClone(here: string, name: string, mk: (root: string, release: () =>
     });
   const base = mkdtempSync(join(tmpdir(), "aihub-clone-"));
   const dir = join(base, name);
-  const r = gitRaw(base, [...rewrites.flatMap(([k, v]) => ["-c", `${k}=${v}`]), "clone", "--quiet", ...newCloneOptions(here), url, dir]);
+  // an insteadOf URL may hold a token: in the environment of the clone (GIT_CONFIG_*), never on its command line (-c), which
+  // every process list shows
+  const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  const env = rewrites.length ? Object.fromEntries([["GIT_CONFIG_COUNT", String(n + rewrites.length)], ...rewrites.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${n + i}`, k], [`GIT_CONFIG_VALUE_${n + i}`, v]])]) : undefined;
+  const r = gitRaw(base, ["clone", "--quiet", ...newCloneOptions(here), url, dir], env);
   if (r.status !== 0) {
     rmSync(base, { recursive: true, force: true });
     throw new AihubError(`repository '${name}' is not cloned next to this one and cloning failed: ${r.stderr.split("\n")[0]}`);
   }
-  for (const [k, v] of rewrites) gitRaw(dir, ["config", k, v]);
-  // the clone commits as the same person as the checkout it was derived from
-  for (const k of ["user.name", "user.email", "commit.gpgsign"]) {
-    const v = git(here, ["config", "--get", k], { allowFail: true }).trim();
-    if (v) gitRaw(dir, ["config", k, v]);
-  }
+  // the rewrites, and the person the clone commits as (the same as the checkout it was derived from), written into the clone's
+  // config file: one append instead of a `git config` process per value, and no value on a command line
+  const who = ["user.name", "user.email", "commit.gpgsign"].map((k) => [k, git(here, ["config", "--get", k], { allowFail: true }).trim()] as const).filter(([, v]) => v);
+  appendFileSync(join(dir, ".git", "config"), configText([...rewrites, ...who]), "utf8");
   return mk(dir, () => rmSync(base, { recursive: true, force: true }));
+}
+
+/** `section[.subsection].key value` pairs as git config file text, every subsection and value quoted and escaped. */
+export function configText(pairs: readonly (readonly [string, string])[]): string {
+  const q = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  return pairs
+    .map(([k, v]) => {
+      const first = k.indexOf(".");
+      const last = k.lastIndexOf(".");
+      const head = first === last ? `[${k.slice(0, first)}]` : `[${k.slice(0, first)} ${q(k.slice(first + 1, last))}]`;
+      return `${head}\n\t${k.slice(last + 1)} = ${q(v)}\n`;
+    })
+    .join("");
 }
 
 export interface StoryPr extends PullRequest {
@@ -161,23 +177,29 @@ export const cannotRead = (e: unknown): boolean => /\((403|404)\)/.test((e as Er
 /**
  * PRs linked to a story through artifact links; project-wide so every repository counts. With `unreachable`: a linked PR
  * this account cannot read (another project, no access: 403/404) is listed there and skipped instead of failing the call.
+ * Read side by side (in id order). `relations`: the story's links when the caller read
+ * the work item already (with $expand=relations), which saves that read.
  */
-export async function storyPrs(base: AdoClient, story: number, o: { unreachable?: number[] } = {}): Promise<StoryPr[]> {
-  const wi = await base.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${story}`, { $expand: "relations" });
+export async function storyPrs(base: AdoClient, story: number, o: { unreachable?: number[]; relations?: { rel: string; url: string }[] } = {}): Promise<StoryPr[]> {
+  const relations = o.relations ?? (await base.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${story}`, { $expand: "relations" })).relations;
   const ids = new Set<number>();
-  for (const rel of wi.relations ?? []) {
+  for (const rel of relations ?? []) {
     if (rel.rel !== "ArtifactLink") continue;
     const m = /PullRequestId\/.*?(\d+)$/i.exec(decodeURIComponent(rel.url));
     if (m) ids.add(Number(m[1]));
   }
-  const out: StoryPr[] = [];
-  for (const id of [...ids].sort((a, b) => a - b)) {
+  // ADO_PARALLEL at a time; the list keeps the order of the ids
+  const sorted = [...ids].sort((a, b) => a - b);
+  const got = await pool(sorted, ADO_PARALLEL, async (id) => {
     try {
-      out.push(await base.get<StoryPr>(`git/pullrequests/${id}`));
+      return await base.get<StoryPr>(`git/pullrequests/${id}`);
     } catch (e) {
       if (!o.unreachable || !cannotRead(e)) throw e;
-      o.unreachable.push(id);
+      return undefined;
     }
-  }
-  return out;
+  });
+  sorted.forEach((id, i) => {
+    if (!got[i]) o.unreachable!.push(id);
+  });
+  return got.filter((p): p is StoryPr => !!p);
 }

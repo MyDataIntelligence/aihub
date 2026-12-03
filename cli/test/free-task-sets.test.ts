@@ -64,6 +64,10 @@ describe("a set without a story (a free task), rename and link to a story", { ti
     expect(JSON.parse(r.out)).toMatchObject({ story: 4321, label: "#4321", labelSource: "story" });
     const shared = JSON.parse(readFileSync(join(a, ".git", "aihub", "story-worktrees.json"), "utf8"));
     expect(shared.branches["fix/login"]).toMatchObject({ storyId: 4321 });
+    // the story changes in place: no ghost of the free task's set (story 0) is left in the set file
+    const file = JSON.parse(readFileSync(join(o.folder, ".aihub-set.json"), "utf8"));
+    expect(file.story).toBe(4321);
+    expect(file.others ?? []).toEqual([]);
     r = await run(a, ["worktree", "rename", "--folder", o.folder, "--name", "Login (story)", "--json"]);
     expect(JSON.parse(readFileSync(join(a, ".git", "aihub", "story-worktrees.json"), "utf8")).branches["fix/login"].label).toBe("Login (story)");
   });

@@ -7,6 +7,7 @@ import { configHome } from "../configHome.js";
 import type { Ctx } from "../context.js";
 import { AihubError } from "../errors.js";
 import { remoteOf } from "../pipelineView.js";
+import { withFileLock } from "../fileLock.js";
 
 /**
  * The repository browser: everything an Azure DevOps project or repository shows without a clone. Every read is
@@ -57,6 +58,12 @@ export const TTL = { lists: 4 * HOUR, project: HOUR, branchRef: 2 * MIN, short: 
 const cacheDir = (env: NodeJS.ProcessEnv) => join(configHome(env), "cache", "browse");
 const fileOf = (env: NodeJS.ProcessEnv, key: string) => join(cacheDir(env), `${createHash("sha1").update(key.toLowerCase()).digest("hex")}.json`);
 
+/**
+ * A repository path in a cache key: keys are matched without case (an organisation or project typed in another case is the same),
+ * but paths in a repository are not (README.md and readme.md at one commit are two files), so the exact path's hash goes with it.
+ */
+export const exactPath = (p: string) => `${p}#${createHash("sha1").update(p).digest("hex").slice(0, 12)}`;
+
 export interface Cached<T> {
   at: number;
   data: T;
@@ -84,6 +91,17 @@ export function cacheWrite<T>(env: NodeJS.ProcessEnv, key: string, data: T, now:
   }
 }
 
+/** Read, change and write one entry under its lock (`<file>.lock`), so two processes that add to the same list both keep their item. */
+export function cacheUpdate<T>(env: NodeJS.ProcessEnv, key: string, now: number, change: (old: T | undefined) => T): void {
+  try {
+    const f = fileOf(env, key);
+    mkdirSync(dirname(f), { recursive: true });
+    withFileLock(`${f}.lock`, "the browse cache", () => cacheWrite(env, key, change(cacheRead<T>(env, key, Number.POSITIVE_INFINITY, now)?.data), now));
+  } catch {
+    /* a busy or read-only cache only loses this entry */
+  }
+}
+
 export interface ReadMeta {
   readAt: string;
   cached: boolean;
@@ -96,10 +114,24 @@ export async function cached<T>(b: Browse, key: string, ttl: number, work: () =>
     const hit = cacheRead<T>(b.env, key, ttl, now);
     if (hit) return { data: hit.data, meta: { readAt: new Date(hit.at).toISOString(), cached: true } };
   }
-  const data = await work();
-  if (keep(data)) cacheWrite(b.env, key, data, now);
-  return { data, meta: { readAt: new Date(now).toISOString(), cached: false } };
+  // the same read already on its way (two parts of one command that run side by side): its answer, not a second request
+  let running = inFlight.get(b.env);
+  if (!running) inFlight.set(b.env, (running = new Map()));
+  const same = running.get(key) as Promise<T> | undefined;
+  if (same) return { data: await same, meta: { readAt: new Date(now).toISOString(), cached: false } };
+  const p = work();
+  running.set(key, p);
+  try {
+    const data = await p;
+    if (keep(data)) cacheWrite(b.env, key, data, now);
+    return { data, meta: { readAt: new Date(now).toISOString(), cached: false } };
+  } finally {
+    running.delete(key);
+  }
 }
+
+/** Reads of `cached` that have not answered yet, per cache (environment) and key. */
+const inFlight = new WeakMap<NodeJS.ProcessEnv, Map<string, Promise<unknown>>>();
 
 /** Failures that stay true for a while are remembered per organisation (and project), so a click does not wait on a call that cannot work. */
 const REMEMBERED: BrowseErrorKind[] = ["signedOut", "noAccess", "searchUnavailable"];
@@ -240,6 +272,13 @@ export const normPath = (p: string | undefined): string => {
   const withSlash = s.startsWith("/") ? s : `/${s}`;
   return withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : "/";
 };
+
+/** A path of a repository to join to a local folder (a change or question workspace): a `..` part would leave that folder. */
+export function repoRelPath(p: string | undefined): string {
+  const n = normPath(p);
+  if (n.split("/").includes("..")) throw new BrowseError("badInput", `'${p}' is not a path in the repository (it holds ..)`);
+  return n;
+}
 
 export const shortSha = (s: string | undefined | null) => (s ? s.slice(0, 7) : "");
 

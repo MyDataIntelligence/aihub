@@ -90,6 +90,23 @@ describe("scan of the PC", () => {
     expect(scanMachine(env, [join(root, "other")], { now: t0 + 63_000 }).repos).toHaveLength(0);
   });
 
+  it("caches each folder on its own: another list of folders, or another order, walks only what is missing", () => {
+    clone(join(root, "a", "repo-a"));
+    clone(join(root, "b", "repo-b"));
+    const t0 = 1_000_000;
+    const A = join(root, "a");
+    const B = join(root, "b");
+    expect(scanMachine(env, [A], { now: t0 }).repos.map((r) => r.name)).toEqual(["repo-a"]);
+    expect(scanMachine(env, [B], { now: t0 + 1000 }).repos.map((r) => r.name)).toEqual(["repo-b"]);
+    clone(join(root, "a", "repo-a2"));
+    clone(join(root, "b", "repo-b2"));
+    // both folders still cached (within the TTL), in either order: no walk, so the new clones are not seen yet
+    expect(scanMachine(env, [A, B], { now: t0 + 2000 }).repos.map((r) => r.name)).toEqual(["repo-a", "repo-b"]);
+    expect(scanMachine(env, [B, A], { now: t0 + 2000 }).repos.map((r) => r.name)).toEqual(["repo-a", "repo-b"]);
+    // a short TTL walks again
+    expect(scanMachine(env, [A, B], { now: t0 + 2000, ttlMs: 500 }).repos).toHaveLength(4);
+  });
+
   it("folders to look in: the personal list wins, else the parents of what is known (never a root)", () => {
     expect(lookInFolders(env, [join(root, "code", "repo-a"), join(root, "code", "repo-b")])).toEqual([join(root, "code")]);
     expect(lookInFolders(env, [join(root, "x").slice(0, 3) + "solo"])).toEqual([]);

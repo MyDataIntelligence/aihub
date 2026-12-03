@@ -86,6 +86,9 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   if (target === branch) throw new AihubError(`you are on the target branch '${branch}'; check out a feature branch first`);
 
   const wi = o.workItem ?? workItemFromBranch(branch);
+  // the story and the branch's open pull request side by side (two round trips became one)
+  const existingP = o.dryRun ? Promise.resolve(undefined) : findActivePr(client, branch);
+  existingP.catch(() => undefined); // awaited below, after the work item: its failure still stops the command there
   const wiTitle = wi ? await getWorkItemTitle(client, wi) : undefined;
   // the branch point once: the commits, the changed files and the impact warning all start from it
   const base = mergeBase(root, target);
@@ -94,7 +97,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const summaryLine = o.summaryText?.trim() ? (await import("./prFill.js")).summarySentence(`## s\n${o.summaryText}`, []) : undefined;
   let title = prTitle({ given: o.title, pattern: team?.pullRequest?.title, storyId: wi, storyTitle: wiTitle, branch, firstCommit: commits[0]?.subject, summary: summaryLine });
 
-  const existing = o.dryRun ? undefined : await findActivePr(client, branch);
+  const existing = await existingP;
   const linkedIds = wi ? (await getWorkItemPrIds(client, wi)).filter((id) => id !== existing?.pullRequestId) : [];
   const code: CodeValues = {
     story: wi ? `AB#${wi}` : undefined,
@@ -219,11 +222,11 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     isDraft: !!o.draft,
     ...(wi ? { workItemRefs: [{ id: String(wi) }] } : {}),
   });
-  // the story link: Azure DevOps can drop it when several PRs link the same story at once (--all-repos); checked, else added
-  const linkNote = wi ? await ensureStoryLink(client, created, wi, ctx.sleep) : undefined;
-  // aihub's own title (not --title): remembered, so pr update/fill keep it in line with the PR later
-  if (!o.title) await (await import("./prTitleCurrent.js")).rememberTitle(client, created.pullRequestId, title);
-  const rest = await postRest(created.pullRequestId);
+  // side by side on the new PR: the story link (Azure DevOps can drop it when several PRs link the same story at once,
+  // --all-repos; checked, else added), aihub's own title (not --title: remembered, so pr update/fill keep it in line with the
+  // PR later) and the overflow comment
+  const { rememberTitle } = await import("./prTitleCurrent.js");
+  const [linkNote, , rest] = await Promise.all([wi ? ensureStoryLink(client, created, wi, ctx.sleep) : undefined, o.title ? undefined : rememberTitle(client, created.pullRequestId, title), postRest(created.pullRequestId)]);
   const after = [...(linkNote ? [linkNote] : []), ...(rest ? [rest] : []), ...(await runAfterCreate(ctx, team, created.pullRequestId, wi, target))];
   return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after, requiredEmpty }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : ""));
 }
@@ -401,13 +404,19 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   if (!o.asIs && changed.length && !o.title) try {
     const { titleForPr } = await import("./prFillRun.js");
     const source = shortBranch(pr.sourceRefName);
-    // the PR's commits from Azure DevOps (one HTTP call, oldest first): no extra git process per update (pr-update-speed)
-    const commits = (await client.list<{ comment?: string }>(`${client.repoPath()}/pullRequests/${pr.pullRequestId}/commits`).catch(() => [])).map((c) => String(c.comment ?? "").split("\n")[0]).filter(Boolean).reverse();
+    const storyId = workItemFromBranch(source);
+    // three reads side by side: the PR's commits from Azure DevOps (one HTTP call, oldest first: no extra git process per
+    // update, pr-update-speed), the story's title and the title aihub stored on the PR
+    const { aihubTitleOf } = await import("./prTitleCurrent.js");
+    const [commitList, storyTitle, stored] = await Promise.all([
+      client.list<{ comment?: string }>(`${client.repoPath()}/pullRequests/${pr.pullRequestId}/commits`).catch(() => []),
+      storyId ? getWorkItemTitle(client, storyId).catch(() => undefined) : undefined,
+      aihubTitleOf(client, pr.pullRequestId),
+    ]);
+    const commits = commitList.map((c) => String(c.comment ?? "").split("\n")[0]).filter(Boolean).reverse();
     const local = { commits, files: [] as string[] };
     const team = loadTeam(root);
-    const storyId = workItemFromBranch(source);
-    const storyTitle = storyId ? await getWorkItemTitle(client, storyId).catch(() => undefined) : undefined;
-    const t = await titleForPr(client, root, { pr, tpl: tplOfTarget, target: shortBranch(pr.targetRefName), oldDescription: pr.description ?? "", facts: { branch: source, ...local, storyId, storyTitle, prTitle: pr.title, description: String(patch.description ?? description), nl: lang === "nl", emptyText: emptyFor(team) } });
+    const t = await titleForPr(client, root, { pr, tpl: tplOfTarget, target: shortBranch(pr.targetRefName), oldDescription: pr.description ?? "", stored: { value: stored }, facts: { branch: source, ...local, storyId, storyTitle, prTitle: pr.title, description: String(patch.description ?? description), nl: lang === "nl", emptyText: emptyFor(team) } });
     if (t.changed) patch.title = t.title;
     if (t.note) changed.push(t.note);
     if (t.owned) ownTitle = t.title;
@@ -421,19 +430,29 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   if (!changed.length) throw new AihubError("nothing to update: pass --body-file, --section, --title, --draft or --target");
 
   await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
-  if (ownTitle) await (await import("./prTitleCurrent.js")).rememberTitle(client, pr.pullRequestId, ownTitle);
-  if (fit.overflow) changed.push(`description over 4000 characters, the rest is in a PR comment: ${await (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang)}`);
+  // after the write, side by side: the stored title, the overflow comment, the checks and the review threads
+  const rememberP = ownTitle ? (await import("./prTitleCurrent.js")).rememberTitle(client, pr.pullRequestId, ownTitle) : undefined;
+  const overflowP = fit.overflow ? (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang) : undefined;
+  overflowP?.catch(() => undefined); // awaited below: a failure still fails the command there
   const url = client.prUrl(pr.pullRequestId);
   // a check that failed on the old description (a PR-validation pipeline reads it) does not run again by itself
-  let rerun: string[] = [];
-  if (patch.description !== undefined) {
+  const rerunP = (async (): Promise<string[]> => {
+    if (patch.description === undefined) return [];
     try {
       const { evaluations } = await import("./policy.js");
-      rerun = (await evaluations(client, pr.pullRequestId)).filter((p) => p.status === "rejected" || p.status === "broken").map((p) => p.name);
+      return (await evaluations(client, pr.pullRequestId, projectIdOf(pr))).filter((p) => p.status === "rejected" || p.status === "broken").map((p) => p.name);
     } catch {
-      /* the checks are a convenience */
+      return []; // the checks are a convenience
     }
-  }
+  })();
+  // new review threads become to-do points (one read of the threads), read once the overflow comment is there
+  const reviewP = (async () => {
+    await overflowP?.catch(() => undefined);
+    return (await import("./reviewTodos.js")).reviewTodosFor(ctx, client, pr.pullRequestId);
+  })();
+  await rememberP;
+  if (overflowP) changed.push(`description over 4000 characters, the rest is in a PR comment: ${await overflowP}`);
+  const [rerun, review] = await Promise.all([rerunP, reviewP]);
   // facts, no stop: noise that was already in the PR (an older text) and a test section that is still empty are said, once
   const final = String(patch.description ?? description);
   const noise = o.asIs ? [] : noisySections(final);
@@ -451,8 +470,6 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     if (testsNotRun(final)) pending = pendingFunctionalTest(root, team, { files, branch: shortBranch(pr.sourceRefName), storyId: workItemFromBranch(shortBranch(pr.sourceRefName)), nl: lang === "nl" });
     devOnly = devOnlyUserActions(final, files, emptyFor(team));
   }
-  // new review threads become to-do points (one read of the threads)
-  const review = await (await import("./reviewTodos.js")).reviewTodosFor(ctx, client, pr.pullRequestId);
   if (o.json) return JSON.stringify({ id: pr.pullRequestId, url, changed, ...(review ? { review } : {}), ...(rerun.length ? { failedBeforeUpdate: rerun } : {}), ...(noise.length ? { noise } : {}), ...(pending ? { testsPending: pending } : {}), ...(devOnly ? { userActions: devOnly } : {}) });
   const again = rerun.length ? `\n${rerun.join(", ")} failed on the old description: run it again with 'aihub pr requeue --pr ${pr.pullRequestId}'` : "";
   const noiseLine = noise.length ? `\n${noiseText(noise, pr.pullRequestId)}` : "";
@@ -476,6 +493,9 @@ export function withoutNoise(notes: Note[]): { notes: Note[]; dropped: string[] 
     .filter((n) => n.text);
   return { notes: kept, dropped };
 }
+
+/** The project id of the PR's repository, from the PR itself (Azure DevOps returns it): no read of the repository. */
+export const projectIdOf = (pr: PullRequest): string | undefined => (pr as { repository?: { project?: { id?: string } } }).repository?.project?.id || undefined;
 
 /** The files this branch changed since the merge base (one git process; none without a base). */
 export function changedSince(root: string, base: string): string[] {

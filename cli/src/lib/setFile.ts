@@ -225,6 +225,24 @@ export function setRepoSourceInPlace(folder: string, repoPath: string, source: s
   });
 }
 
+/**
+ * Gives the set `which` (story, branch, group as read) the story `story`, in place: the identity of a set in `.aihub-set.json`
+ * is story + branch + group, so writing it through writeSetMeta would keep the old one as a second set. True when it changed.
+ */
+export function setStoryInPlace(folder: string, which: Pick<SetMeta, "story" | "branch" | "group">, story: number): boolean {
+  return withSetLock(folder, () => {
+    const p = join(folder, AIHUB_SET);
+    if (!existsSync(p)) return false;
+    const top = JSON.parse(readJsonText(p)) as SetMeta;
+    const same = (a: SetMeta) => a.story === which.story && a.branch === which.branch && (a.group ?? "") === (which.group ?? "");
+    const m = [top, ...(top.others ?? [])].find(same);
+    if (!m || m.story === story) return false;
+    m.story = story;
+    writeAtomic(p, JSON.stringify(top, null, 2));
+    return true;
+  });
+}
+
 /** Writes `meta` back into the set file of its kind; `.aihub-set.json` keeps the other sets of the folder. */
 export function writeSetFile(folder: string, kind: SetKind, meta: SetMeta): void {
   return withSetLock(folder, () => writeSetFileLocked(folder, kind, meta));

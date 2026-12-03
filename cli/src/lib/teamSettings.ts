@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { parse } from "yaml";
 import type { Ctx } from "./context.js";
 import { git, repoRoot } from "./git.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 import { findSet } from "./setInfo.js";
 import { readSetFile } from "./setFile.js";
 import { defaultTargetFor, readUtf8, TEAM_FILE, type TeamConfig } from "./team.js";
@@ -235,15 +236,18 @@ export async function readTeamRepo(ctx: Ctx, r: TeamRepo, paths: (content: strin
   const b = browseOf(ctx, { org: r.org, refresh: true });
   const f = await browseFile(b, { project: r.project!, repo: r.repo!, path: `/${TEAM_FILE}`, ref: r.branch });
   if (f.content === null) throw new Error(`${TEAM_FILE} in ${repoLabel(r)} cannot be read (binary or too large)`);
+  // the template files side by side (one read each); an error other than "not found" leaves the path unknown
   const files: Record<string, boolean> = {};
-  for (const p of paths(f.content)) {
-    try {
-      await readFileAt(b, r.project!, r.repo!, `/${p.replace(/^\/+/, "")}`, { name: f.ref.name, kind: "branch" });
-      files[p] = true;
-    } catch (e) {
-      if (/notFound|404|not found|could not be found/i.test(String((e as { kind?: string }).kind ?? "") + String((e as Error).message))) files[p] = false;
-    }
-  }
+  const list = paths(f.content);
+  const seen = await pool(list, ADO_PARALLEL, (p) =>
+    readFileAt(b, r.project!, r.repo!, `/${p.replace(/^\/+/, "")}`, { name: f.ref.name, kind: "branch" }).then(
+      () => true,
+      (e) => (/notFound|404|not found|could not be found/i.test(String((e as { kind?: string }).kind ?? "") + String((e as Error).message)) ? false : undefined),
+    ),
+  );
+  list.forEach((p, i) => {
+    if (seen[i] !== undefined) files[p] = seen[i]!;
+  });
   return { content: f.content, commit: f.ref.commit, date: f.lastCommit?.at ?? undefined, branch: f.ref.name, path: TEAM_FILE, readAt: f.readAt, files };
 }
 

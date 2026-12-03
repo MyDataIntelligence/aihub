@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { getPr, shortBranch, type AdoClient } from "./ado.js";
 import { findStoryBranchNames } from "./branches.js";
 import { repoClient, type Ctx } from "./context.js";
-import { fieldsToSections, getStory, loadStoryTemplate } from "./story.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
+import { fieldsToSections, loadStoryTemplate, storyOf } from "./story.js";
 import { clientForDir, resolveRepoDirs, type RepoDir } from "./repos.js";
 import { tryGit } from "./gitx.js";
 import { headingsMatch, parseSections } from "./templates.js";
 import { loadTeam } from "./team.js";
-import { getWorkItem } from "./workitems.js";
 
 export const CONTEXT_FILES = 15;
 const MAX_FILES_SCANNED = 20_000;
@@ -125,16 +125,17 @@ export async function storyContext(ctx: Ctx, o: { id: number; repos?: string[]; 
   // the story may live in another project than the repository: --project, else team.yaml workItems.project
   const storyProject = o.project ?? team.workItems?.project?.trim();
   const storyClient = storyProject && storyProject.toLowerCase() !== client.remote.project.toLowerCase() ? client.forProject(storyProject) : client;
-  const story = await getStory(storyClient, o.id);
+  // one read of the work item with its links: the story and the linked pull requests and branches below
+  const raw = await storyClient.get<{ id: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }>(`wit/workitems/${o.id}`, { $expand: "relations" });
+  const story = storyOf(storyClient, o.id, raw);
   const sections = fieldsToSections(team, story.fields, parseSections(loadStoryTemplate(root, team)).sections.map((s) => s.heading));
   const ac = sections.find((s) => headingsMatch(s.heading, "Acceptance criteria"))?.body.trim() ?? "";
   const rest = sections.map((s) => `${s.heading}\n${s.body}`).join("\n");
   const keywords = keywordsOf(story.title, rest);
 
-  const wi = await getWorkItem(storyClient, o.id);
   const prIds: number[] = [];
   const linkedBranches = new Set<string>();
-  for (const rel of wi.relations) {
+  for (const rel of raw.relations ?? []) {
     if (rel.rel !== "ArtifactLink") continue;
     const u = decodeURIComponent(rel.url);
     const pm = /PullRequestId\/.*?(\d+)$/i.exec(u);
@@ -151,8 +152,10 @@ export async function storyContext(ctx: Ctx, o: { id: number; repos?: string[]; 
   for (const r of dirs) {
     const rc = r.dir === root ? client : clientForDir(ctx, r.dir);
     const touched = new Map<string, string[]>();
-    for (const id of prIds) {
-      const info = await prFiles(rc, id);
+    // the linked pull requests side by side (each its PR, iterations and changes one after the other); used in link order
+    const infos = await pool(prIds, ADO_PARALLEL, (id) => prFiles(rc, id));
+    for (const [i, id] of prIds.entries()) {
+      const info = infos[i];
       if (!info) continue;
       if (!seenPr.has(id)) (seenPr.add(id), prs.push({ id, title: info.title, status: info.status }));
       for (const f of info.files) touched.set(f, [...(touched.get(f) ?? []), `PR !${id}`]);

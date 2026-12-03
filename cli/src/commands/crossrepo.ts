@@ -29,9 +29,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const r = await linkPrs(ctx, { story, extra: v.pr });
     if (v.json) ctx.out(JSON.stringify(r));
     else {
-      for (const x of r.results) ctx.out(`${x.repo} !${x.pr}: ${x.updated ? "related PRs section updated" : "already up to date"}`);
+      for (const x of r.results) ctx.out(`${x.repo} !${x.pr}: ${x.error ? `not updated: ${x.error.split("\n")[0]}` : x.updated ? "related PRs section updated" : "already up to date"}`);
       if (r.linkedToStory.length) ctx.out(`linked to story ${story}: ${r.linkedToStory.map((i) => `!${i}`).join(", ")}`);
     }
+    const failed = r.results.filter((x) => x.error);
+    if (failed.length) throw new AihubError(`${failed.length} pull request(s) not updated: ${failed.map((x) => `${x.repo} !${x.pr}`).join(", ")}`);
     return;
   }
   if (sub === "test-resources") {

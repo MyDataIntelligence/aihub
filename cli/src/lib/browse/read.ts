@@ -10,6 +10,7 @@ import {
   BrowseError,
   cached,
   cacheWrite,
+  exactPath,
   guarded,
   meOf,
   normPath,
@@ -134,12 +135,19 @@ export function clonesOf(b: Browse): Map<string, Clone> {
     const i = folders.findIndex((f) => k === pathKey(f) || k.startsWith(`${pathKey(f)}/`));
     return i < 0 ? Number.MAX_SAFE_INTEGER : i;
   };
+  // once per clone, not once per comparison of the sort
+  const usedAt = new Map<string, number>();
   const used = (p: string) => {
-    try {
-      return statSync(join(p, ".git", "HEAD")).mtimeMs;
-    } catch {
-      return 0;
+    let t = usedAt.get(p);
+    if (t === undefined) {
+      try {
+        t = statSync(join(p, ".git", "HEAD")).mtimeMs;
+      } catch {
+        t = 0;
+      }
+      usedAt.set(p, t);
     }
+    return t;
   };
   const groups = new Map<string, typeof repos>();
   for (const r of repos) {
@@ -284,14 +292,17 @@ export async function browseProject(b: Browse, project: string, days = 30): Prom
     );
     const perRepo = await pool(open, 6, async (r) => {
       const rc = pc.forRepo(r.repo);
-      const commits = await rc
-        .get<{ value?: RawCommit[] }>(`${rc.repoPath()}/commits`, { "searchCriteria.$top": 100, "searchCriteria.itemVersion.version": r.defaultBranch })
-        .then((x) => x.value ?? [])
-        .catch((e) => (errors.push({ part: `commits:${r.repo}`, kind: "failed", message: (e as Error).message }), [] as RawCommit[]));
-      const readme = await rc
-        .get<RawItem>(`${rc.repoPath()}/items`, { path: "/README.md", includeContent: true, ...versionQuery({ name: r.defaultBranch, kind: "branch" }) })
-        .then((x) => readmeSummary(x.content ?? ""))
-        .catch(() => null);
+      // the commits and the README side by side
+      const [commits, readme] = await Promise.all([
+        rc
+          .get<{ value?: RawCommit[] }>(`${rc.repoPath()}/commits`, { "searchCriteria.$top": 100, "searchCriteria.itemVersion.version": r.defaultBranch })
+          .then((x) => x.value ?? [])
+          .catch((e) => (errors.push({ part: `commits:${r.repo}`, kind: "failed", message: (e as Error).message }), [] as RawCommit[])),
+        rc
+          .get<RawItem>(`${rc.repoPath()}/items`, { path: "/README.md", includeContent: true, ...versionQuery({ name: r.defaultBranch, kind: "branch" }) })
+          .then((x) => readmeSummary(x.content ?? ""))
+          .catch(() => null),
+      ]);
       return { repo: r.repo, commits, readme };
     });
     return { langs, perRepo };
@@ -419,7 +430,7 @@ export async function browseItems(b: Browse, o: { project: string; repo: string;
   const path = normPath(o.path);
   const rc = repoClientOf(b, row.project, row.repo);
   const { data, meta } = await guarded(b, `${row.project}|${row.repo}`, () =>
-    atRef(b, `items|${b.org}|${row.project}|${row.repo}|${path}|${o.lastCommit ? "lc" : ""}`, spec, async () => {
+    atRef(b, `items|${b.org}|${row.project}|${row.repo}|${exactPath(path)}|${o.lastCommit ? "lc" : ""}`, spec, async () => {
       const r = await rc.get<{ value?: RawItem[] }>(`${rc.repoPath()}/items`, {
         scopePath: path,
         recursionLevel: "OneLevel",
@@ -493,7 +504,7 @@ export async function browseFile(b: Browse, o: { project: string; repo: string; 
   const path = normPath(o.path);
   if (path === "/") throw new BrowseError("badInput", "aihub browse file needs --path <file>");
   const { data, meta } = await guarded(b, `${row.project}|${row.repo}`, () =>
-    atRef(b, `file|${b.org}|${row.project}|${row.repo}|${path}|${o.maxBytes ?? ""}`, spec, () => readFileAt(b, row.project, row.repo, path, spec, o.maxBytes)),
+    atRef(b, `file|${b.org}|${row.project}|${row.repo}|${exactPath(path)}|${o.maxBytes ?? ""}`, spec, () => readFileAt(b, row.project, row.repo, path, spec, o.maxBytes)),
   );
   return { ...meta, ...data, webUrl: webFileUrl(b, row.project, row.repo, path, spec) };
 }
@@ -586,7 +597,7 @@ export async function browseHistory(b: Browse, o: { project: string; repo: strin
   const me = await meOf(b);
   const rc = repoClientOf(b, row.project, row.repo);
   const { data, meta } = await guarded(b, `${row.project}|${row.repo}`, () =>
-    cached(b, `history|${b.org}|${row.project}|${row.repo}|${path}|${spec.kind}:${spec.name}|${top}|${skip}`, spec.kind === "commit" && spec.name.length === 40 ? TTL.forever : TTL.short, async () => {
+    cached(b, `history|${b.org}|${row.project}|${row.repo}|${exactPath(path)}|${spec.kind}:${spec.name}|${top}|${skip}`, spec.kind === "commit" && spec.name.length === 40 ? TTL.forever : TTL.short, async () => {
       const r = await rc.get<{ value?: RawCommit[] }>(`${rc.repoPath()}/commits`, {
         ...(path !== "/" ? { "searchCriteria.itemPath": path } : {}),
         "searchCriteria.itemVersion.version": spec.name,
@@ -639,7 +650,7 @@ export async function browseDiff(b: Browse, o: { project: string; repo: string; 
   const me = await meOf(b);
   const rc = repoClientOf(b, row.project, row.repo);
   const { data, meta } = await guarded(b, `${row.project}|${row.repo}`, () =>
-    cached(b, `diff|${b.org}|${row.project}|${row.repo}|${o.commit}|${path}`, o.commit.length === 40 ? TTL.forever : TTL.short, async () => {
+    cached(b, `diff|${b.org}|${row.project}|${row.repo}|${o.commit}|${exactPath(path)}`, o.commit.length === 40 ? TTL.forever : TTL.short, async () => {
       const c = await rc.get<RawCommit>(`${rc.repoPath()}/commits/${o.commit}`);
       const ch = await rc.get<{ changes?: { item?: { path?: string }; changeType?: string; sourceServerItem?: string; originalPath?: string }[] }>(`${rc.repoPath()}/commits/${c.commitId}/changes`, { $top: 2000 });
       const hit = (ch.changes ?? []).find((x) => normPath(x.item?.path) === path);
@@ -655,8 +666,8 @@ export async function browseDiff(b: Browse, o: { project: string; repo: string; 
           return null; // the file is not there in that version
         }
       };
-      const before = changeType === "add" ? null : await side(oldPath ?? path, parent);
-      const after = changeType === "delete" ? null : await side(path, c.commitId);
+      // both versions at the same time (each is up to three reads)
+      const [before, after] = await Promise.all([changeType === "add" ? null : side(oldPath ?? path, parent), changeType === "delete" ? null : side(path, c.commitId)]);
       const textual = (s: Side | null) => !s || s.content !== null;
       const h = textual(before) && textual(after) ? hunks(before?.content ?? "", after?.content ?? "") : [];
       return { commit: { ...commitOf(c, me), webUrl: webCommitUrl(b, row.project, row.repo, c.commitId) }, parent, path, oldPath, changeType, before, after, hunks: h };
