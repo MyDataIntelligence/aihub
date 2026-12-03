@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.21
+
+- `aihub worktree open` inside a story's set for another repository of the same story adds it to this set, on the set's branch, in this window (as `worktree add`), instead of a second set and window; the worktrees skill names 'pak dat ook mee in repo-d'. Run `aihub skills install` after the update (#790).
+
 ## 2.0.20
 
 - Faster from story to pull request: fewer sequential Azure DevOps calls (`story start/context/recall`, the story-run prompt, `pr create/update`) and fewer git processes (`commit`, `commit --push`, `pr create`); the story's set is found without walking the PC again; the scan cache per folder; clones, `worktree list/cleanup`, `release plan` and admin lists side by side; old local status, perf, wiki and insights files skipped and pruned (#787).
