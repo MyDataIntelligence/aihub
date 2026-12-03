@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { isTestPath, parseHunks, splitPatch } from "../src/lib/learn.js";
 import { observeSpawns } from "../src/lib/proc.js";
 import { mermaidProblem, validateExplanation } from "../src/lib/learnSchema.js";
+import { learnMark, learnScore, MAX_SCORES } from "../src/lib/learnStore.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
 
@@ -466,4 +467,28 @@ describe("the process budget of learn (audit 2026-12-03)", () => {
     expect(r.out).not.toContain("leaked");
     expect(r.errs).toContain("is not in this checkout");
   });
+});
+
+describe("learn progress.json (audit 2026-12-03)", () => {
+  const ctxAt = (home: string) => ({ cwd: home, env: { AIHUB_LEARN_HOME: home } }) as never;
+
+  it("keeps only the newest quiz scores", () => {
+    const home = tmp("aihub-learn-");
+    const old = Array.from({ length: MAX_SCORES + 4 }, (_, i) => ({ id: `l${i}`, at: "2026-11-01T00:00:00.000Z", correct: 1, of: 1 }));
+    writeFileSync(join(home, "progress.json"), JSON.stringify({ learned: {}, scores: old }));
+    learnScore(ctxAt(home), `l${MAX_SCORES + 4}`, 1, 1);
+    const p = JSON.parse(readFileSync(join(home, "progress.json"), "utf8"));
+    expect(p.scores).toHaveLength(MAX_SCORES);
+    expect(p.scores.at(-1).id).toBe(`l${MAX_SCORES + 4}`);
+    expect(p.scores[0].id).toBe("l5");
+  });
+
+  it("does not write while another process holds the lock", () => {
+    const home = tmp("aihub-learn-");
+    learnMark(ctxAt(home), "guard clause", true);
+    // a live writer (this test's own pid stands in for another process): the change waits, then gives up untouched
+    writeFileSync(join(home, "progress.json.lock"), `${process.pid} ${Date.now()}`);
+    expect(() => learnScore(ctxAt(home), "l1", 1, 1)).toThrow(/progress\.json is being written by another process/);
+    expect(JSON.parse(readFileSync(join(home, "progress.json"), "utf8")).scores).toEqual([]);
+  }, 15_000);
 });
