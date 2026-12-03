@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.22
+
+- A repository added to a set from the set folder shows in this VS Code window: the set's workspace file gives its terminals `AIHUB_WORKSPACE`, so the set of this window is used when a story folder holds several; every workspace file that shows the set is updated, also one with a BOM, comments or a trailing comma (#793).
+- opencode summarises a chat late by default (near the model's window; `/compact` any time) instead of at about 150K tokens; `opencodeCompaction` in settings.json: `late`, `manual` (only `/compact`) or `150k`. Run `aihub skills install` after the update (#794).
+
 ## 2.0.21
 
 - `aihub worktree open` inside a story's set for another repository of the same story adds it to this set, on the set's branch, in this window (as `worktree add`), instead of a second set and window; the worktrees skill names 'pak dat ook mee in repo-d'. Run `aihub skills install` after the update (#790).
