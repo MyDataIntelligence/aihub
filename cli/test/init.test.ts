@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -124,6 +125,21 @@ describe("aihub init (pull request)", () => {
     expect(sh(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("main");
     expect(readFileSync(join(dir, ".opencode/command/pr.md"), "utf8")).toBe("eigen\n");
   });
+
+  it("leaves no temp folder for the PR body, also when the pull request fails (audit 2026-12-03)", async () => {
+    const left = () => readdirSync(tmpdir()).filter((d) => d.startsWith("aihub-init-"));
+    const before = new Set(left());
+    for (const status of [200, 400]) {
+      const { dir } = repo();
+      const { fn } = fakeFetch([
+        { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [] } }) },
+        { method: "POST", match: /pullrequests\?/, respond: () => (status === 200 ? { body: { pullRequestId: 9 } } : { status, body: { message: "refused" } }) },
+      ]);
+      const { ctx } = ctxFor(dir, fn);
+      expect(await main(["init", "--language", "en", "--into-repo"], ctx)).toBe(status === 200 ? 0 : 1);
+    }
+    expect(left().filter((d) => !before.has(d))).toEqual([]);
+  }, 30_000);
 
   it("does nothing when everything exists", async () => {
     const { dir } = repo();
