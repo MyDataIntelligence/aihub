@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync
 import { trace } from "./trace.js";
 import { configHome } from "./configHome.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { configFile, ensureCompactionAt150K, ensureDefaultAgent, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeDefaultAgent, removeSkillsPermission } from "./opencodePermission.js";
+import { configFile, ensureCompaction, ensureDefaultAgent, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeDefaultAgent, removeSkillsPermission } from "./opencodePermission.js";
 import { neverTouchList } from "./never-touch.js";
 import { loadTeamNear } from "./team.js";
 import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, opencodeHasCopilotLogin, type AgentSource, type Client } from "./clients.js";
@@ -331,7 +331,7 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [ensureSkillsPermission(env), ...(neverTouch.length ? [ensureNeverTouchShellDeny(env, neverTouch)] : [])] });
     if (c === "opencode" && opts.global && opencodeAgentSource(env) === "opencode2") {
       const m = subagentModels(env);
-      out.push({ client: c, dir: "compaction", results: [ensureCompactionAt150K(env, [m.orchestrator, m.cheap, m.strong])] });
+      out.push({ client: c, dir: "compaction", results: [ensureCompaction(env, [m.orchestrator, m.cheap, m.strong])] });
     }
     if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: installEntries(opencodePluginDir(d.skills), pluginEntries(version, opencodeAgentSource(env)), version) });
   }
