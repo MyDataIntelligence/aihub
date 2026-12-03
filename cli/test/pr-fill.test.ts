@@ -193,6 +193,7 @@ describe("aihub pr create / template / fill", { timeout: 60_000 }, () => {
     { match: /repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },
     { match: /policy\/evaluations\?/, respond: () => ({ body: { value: evals } }) },
     { method: "PATCH", match: /policy\/evaluations\/ev-1/, respond: () => (requeued.push("ev-1"), { body: {} }) },
+    { method: "PATCH", match: /policy\/evaluations\/ev-robot/, respond: () => (requeued.push("ev-robot"), { body: {} }) },
   ];
 
   it("pr template: per field the allowed values (with the validation as source), the value now and a suggestion", async () => {
@@ -210,7 +211,11 @@ describe("aihub pr create / template / fill", { timeout: 60_000 }, () => {
     const dir = setup();
     const patched: any[] = [];
     const requeued: string[] = [];
-    const evals = [{ evaluationId: "ev-1", status: "rejected", configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "PR validation" } } }];
+    const evals = [
+      { evaluationId: "ev-1", status: "rejected", configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "PR validation" } } },
+      // the team's integration test, a build policy with a manual trigger: it failed before, and it only runs on request
+      { evaluationId: "ev-robot", status: "rejected", configuration: { isBlocking: false, type: { displayName: "Build" }, settings: { displayName: "Integration test", manualQueueOnly: true } } },
+    ];
     const { ctx, lines } = ctxFor(dir, fakeFetch(prRoutes(patched, requeued, evals)).fn);
     expect(await main(["pr", "fill", "--pr", "42"], ctx, commands)).toBe(0);
     const d: string = patched[0].description;
