@@ -243,6 +243,13 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
   if (!o.newSet && !o.group && !o.branches && o.repos?.length) {
     const here = setHere(setCtx.cwd);
     if (here && someOfSet(here, o.repos)) return switchInSet(here, { repos: o.repos, branch, from: o.from, mode: o.mode, existing: o.existing, discardLocalWork: o.discardLocalWork, again: o.again, env: setCtx.env });
+    // another repository for the same work ("kun je dat ook meepakken"): it joins this set, on this set's branch, in this
+    // window. A second set (and window) for one story is never what the user meant; --new-set asks for one on purpose
+    if (here && (o.mode ?? "worktree") === "worktree" && o.repos.some((n) => !entryOf(here, n)) && sameWork(here, branch)) {
+      const r = addToSet(setCtx, { repos: o.repos, from: o.from, existing: o.existing, discardLocalWork: o.discardLocalWork, again: o.again });
+      const other = branch !== here.meta.branch ? `; on this set's branch ${here.meta.branch}, not ${branch} (one story, one set: another branch in this set is aihub worktree add --repos ${o.repos.join(",")} --branch ${branch}; a set of its own is --new-set)` : "";
+      return { ...r, stays: `${r.stays ?? ""}${other}` };
+    }
   }
   // the sets root is still found from where this runs (next to the set, never inside it)
   const setsBase = setCtx.cwd;
@@ -370,6 +377,19 @@ const entryOf = (here: HereSet, name: string) => {
   const abs = isAbsolute(n) || /^[A-Za-z]:[\\/]/.test(n);
   return here.meta.repos.find((r) => (abs ? samePath(r.path, n) : r.name.toLowerCase() === n.toLowerCase()));
 };
+
+/** The branch belongs to the work of this set: its own branch, or a branch of the same story. */
+function sameWork(here: HereSet, branch: string): boolean {
+  if (branch === here.meta.branch || here.meta.repos.some((r) => repoBranch(here.meta, r) === branch)) return true;
+  if (!here.meta.story) return false;
+  let pattern: string | undefined;
+  try {
+    pattern = storyPatternOf(loadTeam(here.meta.repos[0]?.source ?? here.folder));
+  } catch {
+    pattern = undefined;
+  }
+  return storyIdFromBranch(branch, pattern) === here.meta.story;
+}
 
 /** Only some of the set's repositories, all of them in the set: a branch change inside the set, not a new set. */
 function someOfSet(here: HereSet, names: string[]): boolean {
