@@ -292,6 +292,7 @@ export async function updateStart(b: Browse, o: { project: string; wiki: string;
   const chosen = (o.pages ?? []).map((p) => pagePath(p)).filter((p, i, a) => p !== "/" && a.indexOf(p) === i);
   const sources = o.sources ?? [];
   const { team, template } = await teamFor(b, sources);
+  pruneUpdates(b.env, b.now());
   const id = newId(w.name, b.now());
   const dir = dirOf(b.env, id);
   mkdirSync(pagesDir(dir), { recursive: true });
@@ -500,6 +501,41 @@ export function updateDiscard(env: NodeJS.ProcessEnv, id: string, path?: string)
   if (base !== null) writeFileSync(join(pagesDir(dir), f), base, "utf8");
   else rmSync(join(pagesDir(dir), f), { force: true });
   return { id, discarded: true, path: known?.path ?? p };
+}
+
+const DAY_MS = 86_400_000;
+export const PRUNE_AFTER_DAYS = 30;
+
+/**
+ * Applied or discarded updates stayed forever. Removed PRUNE_AFTER_DAYS after their last apply, at most once a day (a stamp
+ * in the updates folder). Only folders with an update.json (aihub made them), never an open one. Removes what it can and
+ * never fails the command that called it.
+ */
+export function pruneUpdates(env: NodeJS.ProcessEnv, now: number): string[] {
+  const root = updatesRoot(env);
+  const stamp = join(root, ".pruned");
+  if (now - Number(readText(stamp) ?? 0) < DAY_MS) return [];
+  const removed: string[] = [];
+  try {
+    for (const e of readdirSync(root, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      let m: UpdateMeta;
+      try {
+        m = JSON.parse(readFileSync(metaFile(join(root, e.name)), "utf8")) as UpdateMeta;
+      } catch {
+        continue;
+      }
+      if (m.status === "open") continue;
+      const last = Math.max(Date.parse(m.createdAt) || 0, ...(m.applied ?? []).map((a) => Date.parse(a.at) || 0));
+      if (now - last <= PRUNE_AFTER_DAYS * DAY_MS) continue;
+      rmSync(join(root, e.name), { recursive: true, force: true });
+      removed.push(e.name);
+    }
+    writeFileSync(stamp, String(now), "utf8");
+  } catch {
+    /* no updates folder yet, or a folder in use: the next day tries again */
+  }
+  return removed;
 }
 
 export function updateList(env: NodeJS.ProcessEnv) {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { browseOf } from "../src/lib/browse/core.js";
-import { fileToPage, pageFile, parseSources, readUpdate, updateApply, updateDiff, updateDiscard, updateList, updateRead, updateStart, updateWrite } from "../src/lib/wiki/update.js";
+import { fileToPage, pageFile, parseSources, readUpdate, updateApply, updateDiff, updateDiscard, updateList, updateRead, updateStart, updatesRoot, updateWrite } from "../src/lib/wiki/update.js";
 import { ctxFor, fakeFetch, tmp, write, type Route } from "./helpers.js";
 
 // A synthetic organisation: test-project has a project wiki orders.wiki and a code wiki ingest.wiki.
@@ -203,6 +203,24 @@ describe("aihub wiki update", () => {
 });
 
 describe("wiki update: the workspace on disk (audit 2026-12-03)", () => {
+  it("removes applied or discarded updates after 30 days, at most once a day, never an open one or a folder it did not make", async () => {
+    const s = setup({ "/A": { content: "# A\n", etag: E1 } });
+    const root = updatesRoot(s.ctx.env);
+    const days = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
+    const put = (id: string, m: Record<string, unknown>) => write(root, `${id}/update.json`, JSON.stringify({ id, applied: [], ...m }));
+    put("old-applied", { status: "applied", createdAt: days(60), applied: [{ path: "/A", status: "published", at: days(40) }] });
+    put("old-discarded", { status: "discarded", createdAt: days(45) });
+    put("recently-applied", { status: "applied", createdAt: days(60), applied: [{ path: "/A", status: "published", at: days(5) }] });
+    put("old-open", { status: "open", createdAt: days(90) });
+    write(root, "not-ours/notes.md", "kept");
+    await updateStart(s.b(), { project: "test-project", wiki: "orders.wiki", pages: ["/A"] });
+    expect(["old-applied", "old-discarded", "recently-applied", "old-open", "not-ours"].filter((d) => existsSync(join(root, d)))).toEqual(["recently-applied", "old-open", "not-ours"]);
+    // the same day: not looked at again
+    put("old-applied", { status: "applied", createdAt: days(60) });
+    await updateStart(s.b(), { project: "test-project", wiki: "orders.wiki", pages: ["/A"] });
+    expect(existsSync(join(root, "old-applied"))).toBe(true);
+  });
+
   it("two pages read at the same time are both kept in update.json", async () => {
     const s = setup({ "/A": { content: "# A\n", etag: E1 }, "/B": { content: "# B\n", etag: E2 } });
     const r = await updateStart(s.b(), { project: "test-project", wiki: "orders.wiki" });
