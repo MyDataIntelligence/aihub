@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.23
+
+- The extension menus show every set and repository on this PC again: `scan-cache.json` is back in the shape every extension version reads (2.0.20 broke it: "Cannot read properties of undefined (reading 'length')"); the per-folder cache is in `scan-cache-roots.json` (#797).
+
 ## 2.0.22
 
 - A repository added to a set from the set folder shows in this VS Code window: the set's workspace file gives its terminals `AIHUB_WORKSPACE`, so the set of this window is used when a story folder holds several; every workspace file that shows the set is updated, also one with a BOM, comments or a trailing comma (#793).
