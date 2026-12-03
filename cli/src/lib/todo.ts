@@ -411,9 +411,13 @@ export function clearTodos(ctx: Ctx, ref: ListRef): { removed: number; list: Tod
 /** `aihub todo drop --all`: the user said "negeer de taken": the list of this chat is gone (off again); the count of points that were not closed. */
 export function dropAll(ctx: Ctx, ref: ListRef): number {
   if (ctx.env.AIHUB_JOB?.trim()) throw new AihubError(`the to-do list is the main agent's: you run as a subagent (AIHUB_JOB=${ctx.env.AIHUB_JOB}); nothing was changed`);
-  const l = readList(ref);
-  rmSync(ref.file, { force: true });
-  rmSync(`${ref.file}.lock`, { force: true });
+  // under the list's lock: a change running now finishes first (and is not written back after the drop); the lock file is
+  // the lock's own to remove, taking it away here let a second writer in beside the one that held it
+  const l = withFileLock(`${ref.file}.lock`, `the to-do list ${ref.label}`, () => {
+    const cur = readList(ref);
+    rmSync(ref.file, { force: true });
+    return cur;
+  });
   const session = l.sessionID ?? callerSession(ctx);
   if (session) rmSync(pointerFile(ctx.env, session), { force: true });
   return l.items.filter(notClosed).length;
