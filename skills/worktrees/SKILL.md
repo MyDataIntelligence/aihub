@@ -19,7 +19,7 @@ aihub worktree open --group pipeline --branch feature/4711-search
 `--repos a,b,c`; own branch for one: `--branch-for b=<branch>`; groups: `aihub worktree groups`.
 3. Inside the open set (the window stays; never `worktree open`, that makes a new set):
    - "zet repo-b op X": `aihub branch switch --repo repo-b --branch X`. Uncommitted work: nothing switches; offer commit, stash or `--mode worktree`.
-   - "voeg repo-d toe aan deze set": `aihub worktree add --repos repo-d [--branch X]`.
+   - "voeg repo-d toe aan deze set", "pak dat ook mee in repo-d": `aihub worktree add --repos repo-d` (the set's branch, this window).
    - "haal repo-d uit de set": `aihub worktree drop --repos repo-d` (work in it: kept and reported).
    - Set file edited by hand: `aihub worktree repair`.
 4. "Open dit in VS Code": `aihub open vscode --folder <worktree>` (the window continues this chat; this terminal stays). Never unasked.
