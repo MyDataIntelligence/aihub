@@ -33,6 +33,36 @@ async function twoRepoSet() {
   return { ...w, set, inside: join(set.folder, "repo-a") };
 }
 
+describe("two sets of one story in one folder: an add goes to the set of this window", { timeout: 60_000 }, () => {
+  it("AIHUB_WORKSPACE (from the set's workspace file) picks the set and its workspace file; without it the answer names the set used", async () => {
+    const w = clones();
+    const a = JSON.parse((await run(w.repos[0].dir, ["worktree", "open", "--repos", "repo-a", "--branch", "feature/1-x", "--from", "main", "--window", "none", "--json"])).out);
+    const b = JSON.parse((await run(w.repos[0].dir, ["worktree", "open", "--repos", "repo-a", "--branch", "feature/1-other", "--from", "main", "--new-set", "--window", "none", "--json"])).out);
+    expect(b.folder).toBe(a.folder);
+    // the window of the first set: its workspace file tells the terminals which set they are in
+    expect(json(a.workspace).settings["terminal.integrated.env.windows"].AIHUB_WORKSPACE.toLowerCase()).toBe(a.workspace.replace(/\\/g, "/").toLowerCase());
+    const { ctx, lines, errs } = ctxFor(a.folder, fakeFetch([]).fn);
+    expect(await main(["worktree", "add", "--repos", "repo-b"], { ...ctx, env: { ...ctx.env, AIHUB_WORKSPACE: a.workspace } }, commands)).toBe(0);
+    expect(errs.join(" ")).toBe("");
+    expect(lines.join(" ")).toContain("repo-b added on feature/1-x");
+    expect(lines.join(" ")).not.toContain("this folder holds");
+    expect(json(a.workspace).folders.map((f: { name: string }) => f.name)).toContain("repo-b (feature/1-x)");
+    expect(JSON.stringify(json(b.workspace).folders)).not.toContain("repo-b");
+    // no AIHUB_WORKSPACE (a window from before): the newest set, and the answer says so
+    const r = await run(a.folder, ["worktree", "add", "--repos", "repo-c"]);
+    expect(r.out).toContain("this folder holds 2 sets");
+  });
+
+  it("a workspace file with a BOM, comments and a trailing comma is still updated", async () => {
+    const { set, inside } = await twoRepoSet();
+    const text = readFileSync(set.workspace, "utf8");
+    writeFileSync(set.workspace, `﻿// saved by hand\n${text.replace(/\n}\s*$/, ",\n}\n")}`);
+    const r = await run(inside, ["worktree", "add", "--repos", "repo-c"]);
+    expect(r.code).toBe(0);
+    expect(readFileSync(set.workspace, "utf8")).toContain("repo-c (feature/1-x)");
+  });
+});
+
 describe("worktree open from inside a set, for the same story (\"kun je dat ook meepakken\")", { timeout: 30_000 }, () => {
   it("adds the other repository to this set on the set's branch: no second set, no new window", async () => {
     const { set, inside, parent } = await twoRepoSet();
