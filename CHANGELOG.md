@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.28
+
+- New builtin guideline topic `structure` (smallest change, a script per task with a verb name, generic shared functions, a docstring example, with their checks): it applies next to a repository's own python.md, which replaced them before (#814).
+
 ## 2.0.27
 
 - A repository with `scripts/functions/` gets the script and shared-function rules and checks without team.yaml names (its own layout is the default; a team name wins) (#811).

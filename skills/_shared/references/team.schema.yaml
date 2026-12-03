@@ -190,7 +190,7 @@ guidelines:                       # optional. A list of repo files the agent rea
     preferExistingFiles: true      # boolean, extend an existing file or function first; a new file only when nothing fits; check notes a new file next to a similar one (optional)
   builtin:                         #   the guidelines that ship with aihub (generic, no file names): on in a new team.yaml and without team.yaml (optional)
     enabled: true                  # boolean, true: guidelines show/check and every subagent contract use them; a repository guideline of the same topic wins; an existing team.yaml without this key keeps them off (optional)
-    topics: [python, logging]      # list, python, logging, testing, azure-pipelines-yaml, yaml-configs, config-schemas, integration-tests, pull-requests; empty: all (optional)
+    topics: [python, logging]      # list, python, structure, logging, testing, azure-pipelines-yaml, yaml-configs, config-schemas, integration-tests, pull-requests; empty: all (optional)
     names:                         #   what this team's repositories call things; a rule says it generically and a check that needs it is left out without a value (optional)
       sharedCodeFolders: "`src/shared/`"   # where shared helpers live, searched before writing a new one (optional)
       sharedCodeFiles: ["src/shared/**/*.py"]   # list, the files of sharedCodeFolders: generic functions (no environment variable, print or exit), a new file with a docstring example (optional)
