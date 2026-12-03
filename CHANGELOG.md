@@ -2,6 +2,12 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.20
+
+- Faster from story to pull request: fewer sequential Azure DevOps calls (`story start/context/recall`, the story-run prompt, `pr create/update`) and fewer git processes (`commit`, `commit --push`, `pr create`); the story's set is found without walking the PC again; the scan cache per folder; clones, `worktree list/cleanup`, `release plan` and admin lists side by side; old local status, perf, wiki and insights files skipped and pruned (#787).
+- Safety: paths with `..` never leave the workspace (`browse change`, ask, artifact zips, wiki updates, `learn item`); the clone and crossrepo token not on the git command line; `policy create --all-repos` needs `--yes`; `team set/init --dry-run` write nothing (#787).
+- Fixes: lists past their first page (teams, members, test results, PR changes, comments, policies, `pipeline validate`); work item unlink and tags only on the revision read; shared files under a lock; `worktree link-story`, `worktree list` with a leftover folder, folder links after a refused removal, `skills install` and the user's own empty folders, `api` vs `api-gateway`; one failing item no longer hides the others (#787).
+
 ## 2.0.19
 
 - `aihub refine context --id <story>`: one read-only context package for a refinement: the feature (and epic) with its criteria, the sister stories, the branches and pull requests of the story and its sisters, how completed pull requests under the feature were done and tested, the likely repositories with their pipelines, files an open sister PR is changing and wiki pages that name the feature; at most 7000 characters by default, `--expand` for the rest; no git process, nothing written (#783).
