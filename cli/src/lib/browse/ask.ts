@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { configHome } from "../configHome.js";
-import { BrowseError, normPath, type Browse } from "./core.js";
+import { BrowseError, normPath, repoRelPath, type Browse } from "./core.js";
 import { changeStart, changeWrite, forbiddenFile, secretIn, type StartResult } from "./change.js";
 import { hunks, type Hunk } from "./lineDiff.js";
 import { headOf } from "./push.js";
@@ -193,7 +193,7 @@ export function askAllow(env: NodeJS.ProcessEnv, id: string, more = READ_LIMIT) 
 export async function askPropose(b: Browse, id: string, o: { project: string; repo: string; path: string; content: string }) {
   const { dir, meta } = readAsk(b.env, id);
   if (!inScope(meta.scope, o.project, o.repo)) throw new BrowseError("badInput", `${o.project}/${o.repo} is not in the scope of this question`);
-  const p = normPath(o.path);
+  const p = repoRelPath(o.path); // the file goes under proposals/: a .. part would write outside the question
   const why = forbiddenFile(p);
   if (why) throw new BrowseError("forbiddenFile", `${p} is ${why}: never proposed`);
   const s = secretIn(o.content);
@@ -322,7 +322,9 @@ export function askList(env: NodeJS.ProcessEnv) {
     .map((id) => {
       try {
         const m = JSON.parse(readFileSync(metaFile(join(root, id)), "utf8")) as AskMeta;
-        return { id: m.id, prompt: m.prompt, scope: m.scope, createdAt: m.createdAt, reads: m.reads.length, answered: existsSync(join(root, id, "report.json")) };
+        // the reads are one file each (ask.json keeps none): counted in reads/
+        const reads = existsSync(readsDir(join(root, id))) ? readdirSync(readsDir(join(root, id))).length : 0;
+        return { id: m.id, prompt: m.prompt, scope: m.scope, createdAt: m.createdAt, reads, answered: existsSync(join(root, id, "report.json")) };
       } catch {
         return undefined;
       }

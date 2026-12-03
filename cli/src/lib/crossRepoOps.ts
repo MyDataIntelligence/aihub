@@ -24,6 +24,8 @@ export interface RepoStatus {
   ahead?: number;
   behind?: number;
   pipelines: { name: string; state: string }[];
+  /** the runs could not be read (no access to that project's pipelines, ...): this row says so, the others still come */
+  pipelinesError?: string;
   url: string;
 }
 
@@ -40,8 +42,11 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean }
     const branch = shortBranch(p.sourceRefName);
     const statsP = c.get<{ aheadCount?: number; behindCount?: number }>(`${c.repoPath()}/stats/branches`, { name: branch }).catch(() => undefined); // branch gone (merged and deleted)
     const q = async (branchName: string) => (await c.get<{ value?: Build[] }>("build/builds", { branchName, queryOrder: "queueTimeDescending", $top: 10 })).value ?? [];
-    const buildsP = q(`refs/pull/${p.pullRequestId}/merge`).then(async (b) => (b.length ? b : q(p.sourceRefName)));
-    await Promise.allSettled([statsP, buildsP]);
+    let pipelinesError: string | undefined;
+    // one repository whose runs cannot be read must not hide the status of the others
+    const buildsP = q(`refs/pull/${p.pullRequestId}/merge`)
+      .then(async (b) => (b.length ? b : q(p.sourceRefName)))
+      .catch((e: Error) => ((pipelinesError = e.message), [] as Build[]));
     const [s, builds] = await Promise.all([statsP, buildsP]);
     const ahead = s?.aheadCount;
     const behind = s?.behindCount;
@@ -55,6 +60,7 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean }
       ahead,
       behind,
       pipelines: latestPerDefinition(builds).map((b) => ({ name: b.definition?.name ?? "pipeline", state: b.status === "completed" ? (b.result ?? "completed") : (b.status ?? "unknown") })),
+      ...(pipelinesError ? { pipelinesError } : {}),
       url: c.prUrl(p.pullRequestId),
     };
   });
@@ -64,7 +70,7 @@ export function formatStatus(story: number, rows: RepoStatus[]): string {
   const lines = [`story ${story}: ${rows.length} pull request(s) in ${new Set(rows.map((r) => r.repo)).size} repo(s)`];
   for (const r of rows) {
     const ab = r.ahead === undefined ? "branch gone" : `ahead ${r.ahead} behind ${r.behind ?? 0}`;
-    const pipes = r.pipelines.length ? r.pipelines.map((p) => `${p.name} ${p.state}`).join(", ") : "no pipeline run";
+    const pipes = r.pipelinesError ? `pipelines not readable: ${r.pipelinesError.split("\n")[0]}` : r.pipelines.length ? r.pipelines.map((p) => `${p.name} ${p.state}`).join(", ") : "no pipeline run";
     lines.push(`${r.repo}: ${r.branch} -> ${r.target}  ${ab}  PR !${r.pr} ${r.prStatus}  ${pipes}`);
     lines.push(`  ${r.url}`);
   }
@@ -77,6 +83,8 @@ export interface LinkResult {
   repo: string;
   pr: number;
   updated: boolean;
+  /** this pull request could not be updated; the others still were */
+  error?: string;
 }
 
 /** `repo!42` or `repo:42` */
@@ -131,7 +139,12 @@ export async function linkPrs(ctx: Ctx, o: { story: number; extra?: string[] }):
     const heading = parseSections(desc).sections.find((s) => codeKindOf(s.heading) === "linked")?.heading ?? defaultHeading;
     const next = editSection(desc, heading, { replace: list });
     if (next.trim() === desc.trim()) return { repo, pr: p.pullRequestId, updated: false };
-    await c.patch(`${c.repoPath()}/pullrequests/${p.pullRequestId}`, { description: next });
+    try {
+      await c.patch(`${c.repoPath()}/pullrequests/${p.pullRequestId}`, { description: next });
+    } catch (e) {
+      // one pull request that cannot be written (no access, abandoned) must not hide which others were updated
+      return { repo, pr: p.pullRequestId, updated: false, error: (e as Error).message };
+    }
     return { repo, pr: p.pullRequestId, updated: true };
   });
   return { results, linkedToStory };

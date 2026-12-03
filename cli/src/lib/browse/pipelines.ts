@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AdoClient } from "../ado.js";
@@ -175,8 +175,7 @@ export async function browsePipeline(b: Browse, project: string, id: number, top
   const now = b.now();
   const { data, meta } = await guarded(b, project, () =>
     cached(b, `pipe|${b.org}|${project}|${id}|${top}`, TTL.short, async () => {
-      const d = await c.get<DefRaw>(`build/definitions/${id}`);
-      const builds = (await c.get<{ value?: RawBuild[] }>("build/builds", { definitions: id, $top: top, queryOrder: "queueTimeDescending" })).value ?? [];
+      const [d, builds] = await Promise.all([c.get<DefRaw>(`build/definitions/${id}`), c.get<{ value?: RawBuild[] }>("build/builds", { definitions: id, $top: top, queryOrder: "queueTimeDescending" }).then((x) => x.value ?? [])]);
       const msg = await messages(c, d.repository?.id, builds.map((x) => x.sourceVersion ?? "").filter(Boolean));
       const runs: PipelineRun[] = builds.map((x) => {
         const st = runState(x);
@@ -339,6 +338,8 @@ export async function browseArtifacts(b: Browse, project: string, run: number): 
 }
 
 const safe = (s: string) => s.replace(/[^\w.-]+/g, "_");
+/** One part of a path inside the artifact as a folder name: `.` and `..` (a zip may name them) never leave the artifact's folder. */
+const safePart = (s: string) => (/^\.*$/.test(s) ? "_" : safe(s));
 export const artifactDir = (b: Browse, project: string, run: number, name: string) => join(tmpdir(), "aihub-artifacts", safe(`${b.org}-${project}-${run}-${name}`));
 
 /** The artifact as a zip in a temporary folder; a finished run's artifact does not change, so a zip already there is used again. */
@@ -354,7 +355,10 @@ async function artifactZip(b: Browse, project: string, run: number, name: string
   const zipUrl = /format=zip/i.test(url) ? url : `${url}${url.includes("?") ? "&" : "?"}%24format=zip`;
   const bytes = Buffer.from(await b.client.fetchBytes(zipUrl, MAX_ARTIFACT_ZIP));
   mkdirSync(dirname(zip), { recursive: true });
-  writeFileSync(zip, bytes);
+  // written aside and then renamed: a half-written zip (the CLI stopped) would otherwise be used again for good
+  const part = `${zip}.${process.pid}.tmp`;
+  writeFileSync(part, bytes);
+  renameSync(part, zip);
   return { zip, buf: bytes };
 }
 
@@ -397,7 +401,7 @@ export async function browseArtifactOpen(b: Browse, project: string, run: number
     const e = zipEntries(z.buf).find((x) => inside(name, x.path) === want);
     if (!e) throw new BrowseError("notFound", `artifact '${name}' has no file '${want}'`);
     const data = zipRead(z.buf, e);
-    const file = join(artifactDir(b, project, run, name), "files", ...want.split("/").map(safe));
+    const file = join(artifactDir(b, project, run, name), "files", ...want.split("/").map(safePart));
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, data);
     const kind = kindOfFile(want, data);
@@ -572,19 +576,20 @@ export async function browseDraftDelete(b: Browse, project: string, id: number, 
     // pipeline ("Pipeline:<id>", "Branch:<repo>:<ref>"): those go with it; a lease of something else (a release, a person) keeps the
     // run, counted in runsKept
     const ids = ((await c.get<{ value?: { id: number }[] }>("build/builds", { definitions: id, $top: 1000 })).value ?? []).map((x) => x.id);
-    let runs = 0;
-    for (const r of ids) {
+    // up to 1000 runs of two or three calls each: ADO_PARALLEL runs at a time, not one after the other
+    const gone = await pool(ids, ADO_PARALLEL, async (r) => {
       try {
         const leases = (await c.get<{ value?: { leaseId: number; ownerId?: string; definitionId?: number }[] }>(`build/builds/${r}/leases`).catch(() => ({ value: [] }))).value ?? [];
         const own = leases.filter((l) => /^(pipeline|branch):/i.test(l.ownerId ?? "") && (l.definitionId === undefined || l.definitionId === id) && (!/^pipeline:/i.test(l.ownerId ?? "") || (l.ownerId ?? "").toLowerCase() === `pipeline:${id}`));
-        if (own.length < leases.length) continue;
+        if (own.length < leases.length) return false;
         if (own.length) await c.del("build/retention/leases", { ids: own.map((l) => l.leaseId).join(",") });
         await c.del(`build/builds/${r}`);
-        runs++;
+        return true;
       } catch {
-        /* kept: counted in runsKept */
+        return false; // kept: counted in runsKept
       }
-    }
+    });
+    const runs = gone.filter(Boolean).length;
     await c.del(`build/definitions/${id}`);
     let branchGone: string | null = null;
     let kept: string | null = null;
