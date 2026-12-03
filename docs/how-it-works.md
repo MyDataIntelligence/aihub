@@ -77,6 +77,11 @@ It is never a stop: who goes on, goes on. With an active goal (`aihub goal`) the
   150K input limit it set before), `manual` (`"compaction": { "auto": false }`: only `/compact`) or `150k` (aihub's input limit
   per model, a summary at about 150K tokens: cheaper turns, but more often a summary that loses the detail before it). A limit
   you set yourself stays. Pruning old tool outputs (`"compaction": { "prune": true }` in your opencode config) is your choice; aihub does not set it.
+- **ADHD-friendly answers** in every opencode chat: `aihub skills install` installs the third-party skill
+  [i-have-adhd](https://github.com/ayghri/i-have-adhd) (MIT, copied unchanged in `extras/i-have-adhd/`, see `SOURCE.md` there)
+  with its plugin and the always-on flag: the next action first, numbered steps, no preamble or closer. "stop adhd mode" in a
+  chat turns it off for that chat; `"iHaveAdhd": false` in `<config home>/settings.json` and `aihub skills install` remove it
+  for you.
 
 ## Idle chats are closed (opencode 2.0)
 
