@@ -192,3 +192,23 @@ describe("aihub insights", () => {
     expect(existsSync(join(t.ctx.env.AIHUB_CONFIG_HOME!, "insights", "weekly.json"))).toBe(false);
   });
 });
+
+describe("aihub insights: the digests kept on this PC (audit 2026-12-03)", () => {
+  it("a digest no period reaches any more is removed; the recent ones and other files stay", async () => {
+    const { mkdirSync, utimesSync, writeFileSync } = await import("node:fs");
+    const { insightsDir } = await import("../src/lib/insightsWeekly.js");
+    const t = world();
+    const cache = join(insightsDir(t.ctx.env), "cache");
+    mkdirSync(cache, { recursive: true });
+    const old = join(cache, "ses_gone.json");
+    const recent = join(cache, "ses_recent.json");
+    const other = join(cache, "notes.txt");
+    for (const f of [old, recent, other]) writeFileSync(f, "{}");
+    const at = (f: string, ms: number) => utimesSync(f, new Date(ms), new Date(ms));
+    at(old, NOW - 200 * 86_400_000);
+    at(other, NOW - 200 * 86_400_000);
+    at(recent, NOW - 10 * 86_400_000);
+    await insights(["--days", "7"], t.ctx, fakeService().api);
+    expect([existsSync(old), existsSync(recent), existsSync(other)]).toEqual([false, true, true]);
+  });
+});

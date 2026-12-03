@@ -79,7 +79,23 @@ function readSession(info: Record<string, any>, api: ApiRunner): RawSession {
 }
 
 /** The digests of the conversations since `since`: read from opencode once, then kept on this PC until the conversation changes. */
-function fromService(env: NodeJS.ProcessEnv, since: number, api: ApiRunner): { digests: Digest[]; unread: number } {
+/** A digest of a conversation is kept this long at least (longer when the period asked for is longer). */
+export const DIGEST_KEEP_MS = 90 * 86_400_000;
+
+/** Removes digests no period reaches any more: one file per conversation ever read, kept for ever before. */
+function pruneDigests(cache: string, keepMs: number, now: number): void {
+  try {
+    for (const n of readdirSync(cache)) {
+      if (!n.endsWith(".json")) continue;
+      const f = join(cache, n);
+      if (now - statSync(f).mtimeMs > keepMs) rmSync(f, { force: true });
+    }
+  } catch {
+    /* a cache */
+  }
+}
+
+function fromService(env: NodeJS.ProcessEnv, since: number, api: ApiRunner, now: number): { digests: Digest[]; unread: number } {
   let sessions: Record<string, any>[];
   try {
     sessions = listSessions(since, api);
@@ -88,6 +104,8 @@ function fromService(env: NodeJS.ProcessEnv, since: number, api: ApiRunner): { d
   }
   const cache = join(insightsDir(env), "cache");
   mkdirSync(cache, { recursive: true });
+  // a digest is written when its conversation changed: one older than the period holds no conversation of it
+  pruneDigests(cache, Math.max(DIGEST_KEEP_MS, now - since), now);
   const digests: Digest[] = [];
   let unread = 0;
   for (const info of sessions) {
@@ -235,7 +253,7 @@ export async function run(argv: string[], ctx: Ctx, api?: ApiRunner): Promise<vo
   if (sub) throw new AihubError(`usage:\n${INSIGHTS_USAGE}`);
 
   const since = sinceOf(v, now);
-  const read = v.from ? fromFolder(resolve(ctx.cwd, v.from)) : fromService(env, since, api ?? apiRunner(120_000));
+  const read = v.from ? fromFolder(resolve(ctx.cwd, v.from)) : fromService(env, since, api ?? apiRunner(120_000), now);
   // an export folder is read as a whole when no period is asked: its conversations may be older than a week
   const from = v.from && !v.since && !v.days ? Math.min(...read.digests.map((d) => d.created || d.updated)) : since;
   const until = v.from ? Math.max(now, ...read.digests.map((d) => d.updated)) : now;
