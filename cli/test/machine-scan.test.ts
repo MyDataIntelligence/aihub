@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -105,6 +105,24 @@ describe("scan of the PC", () => {
     expect(scanMachine(env, [B, A], { now: t0 + 2000 }).repos.map((r) => r.name)).toEqual(["repo-a", "repo-b"]);
     // a short TTL walks again
     expect(scanMachine(env, [A, B], { now: t0 + 2000, ttlMs: 500 }).repos).toHaveLength(4);
+  });
+
+  it("scan-cache.json keeps the old shape for a VS Code extension built before; one in the 2.0.20 shape is rewritten at once", () => {
+    clone(join(root, "a", "repo-a"));
+    const A = join(root, "a");
+    const file = join(env.AIHUB_CONFIG_HOME!, "scan-cache.json");
+    mkdirSync(env.AIHUB_CONFIG_HOME!, { recursive: true });
+    writeFileSync(file, JSON.stringify({ schema: 2, roots: {} }));
+    scanMachine(env, [A], { now: 1_000_000 });
+    const old = JSON.parse(readFileSync(file, "utf8"));
+    // what an extension from before reads: cached.folders.length, cached.at, repos, sets
+    expect(old.folders.length).toBe(1);
+    expect(old.repos.map((r: { name: string }) => r.name)).toEqual(["repo-a"]);
+    expect(Array.isArray(old.sets)).toBe(true);
+    // a cached answer (no walk) leaves it as it is; forgetScan sets its time to 0, as before
+    scanMachine(env, [A], { now: 1_001_000 });
+    forgetScan(env);
+    expect(JSON.parse(readFileSync(file, "utf8")).at).toBe(0);
   });
 
   it("folders to look in: the personal list wins, else the parents of what is known (never a root)", () => {

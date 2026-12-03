@@ -373,31 +373,41 @@ function merge(folders: string[], parts: Scan[]): Scan {
 
 // ---- the cache ---------------------------------------------------------------------------------------------
 
-/** One walk per folder to look in, each with its own time: windows and agents that look in different folders share it. */
+/**
+ * One walk per folder to look in, each with its own time (scan-cache-roots.json): windows and agents that look in different
+ * folders share it. scan-cache.json keeps the merged scan in the format it always had: a VS Code extension built before
+ * (it bundles this file) reads that one, and a file in another shape would break its menus.
+ */
 interface ScanCache {
   schema: 2;
   roots: Record<string, Scan>;
 }
+const ROOTS = "scan-cache-roots.json";
 
-function readCache(env: NodeJS.ProcessEnv): ScanCache {
+function readJson<T>(env: NodeJS.ProcessEnv, name: string): T | undefined {
   try {
-    const f = join(configHome(env), CACHE);
-    if (!existsSync(f)) return { schema: 2, roots: {} };
-    const j = JSON.parse(readFileSync(f, "utf8")) as Partial<ScanCache>;
-    // a cache from before per-folder walks (one slot for one list of folders) is read as empty
-    return j.schema === 2 && j.roots && typeof j.roots === "object" ? { schema: 2, roots: j.roots } : { schema: 2, roots: {} };
+    const f = join(configHome(env), name);
+    return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as T) : undefined;
   } catch {
-    return { schema: 2, roots: {} };
+    return undefined;
   }
 }
 
-function writeCache(env: NodeJS.ProcessEnv, cache: ScanCache): void {
+function readCache(env: NodeJS.ProcessEnv): ScanCache {
+  const j = readJson<Partial<ScanCache>>(env, ROOTS);
+  return j?.schema === 2 && j.roots && typeof j.roots === "object" ? { schema: 2, roots: j.roots } : { schema: 2, roots: {} };
+}
+
+/** The merged scan in the old shape (folders, at, repos, sets...), as every version reads it. */
+const isScan = (j: unknown): j is Scan => !!j && typeof j === "object" && Array.isArray((j as Scan).folders) && Array.isArray((j as Scan).repos) && Array.isArray((j as Scan).sets);
+
+function writeAtomicJson(env: NodeJS.ProcessEnv, name: string, data: unknown): void {
   try {
     const dir = configHome(env);
     mkdirSync(dir, { recursive: true });
-    const tmp = join(dir, `${CACHE}.${process.pid}.tmp`);
-    writeFileSync(tmp, JSON.stringify(cache), "utf8");
-    renameSync(tmp, join(dir, CACHE));
+    const tmp = join(dir, `${name}.${process.pid}.tmp`);
+    writeFileSync(tmp, JSON.stringify(data), "utf8");
+    renameSync(tmp, join(dir, name));
   } catch {
     /* an unwritable cache only costs the next walk */
   }
@@ -406,10 +416,13 @@ function writeCache(env: NodeJS.ProcessEnv, cache: ScanCache): void {
 /** The next scan walks again (after a branch switch, a new set, a removed set, a changed list of folders). */
 export function forgetScan(env: NodeJS.ProcessEnv): void {
   try {
-    if (!existsSync(join(configHome(env), CACHE))) return;
-    const old = readCache(env);
-    for (const k of Object.keys(old.roots)) old.roots[k] = { ...old.roots[k], at: 0 };
-    writeFileSync(join(configHome(env), CACHE), JSON.stringify(old), "utf8");
+    if (existsSync(join(configHome(env), ROOTS))) {
+      const old = readCache(env);
+      for (const k of Object.keys(old.roots)) old.roots[k] = { ...old.roots[k], at: 0 };
+      writeFileSync(join(configHome(env), ROOTS), JSON.stringify(old), "utf8");
+    }
+    const merged = readJson<unknown>(env, CACHE);
+    if (isScan(merged)) writeFileSync(join(configHome(env), CACHE), JSON.stringify({ ...merged, at: 0 }), "utf8");
   } catch {
     /* nothing cached */
   }
@@ -433,12 +446,15 @@ export function scanMachine(env: NodeJS.ProcessEnv, folders: string[], o: { refr
     cache.roots[pathKey(f)] = fresh;
     return fresh;
   });
+  const scan = merge(folders, parts);
   if (walked) {
     // folders nobody asked for in a day (a test world, a folder taken off the list) leave the cache
     for (const [k, v] of Object.entries(cache.roots)) if (now - v.at > 24 * 3_600_000 && !folders.some((f) => pathKey(f) === k)) delete cache.roots[k];
-    writeCache(env, cache);
+    writeAtomicJson(env, ROOTS, cache);
   }
-  return merge(folders, parts);
+  // the old file: after a walk, and at once when it is not in the old shape (2.0.20 to 2.0.22 wrote the per-folder cache there)
+  if (walked || !isScan(readJson<unknown>(env, CACHE))) writeAtomicJson(env, CACHE, scan);
+  return scan;
 }
 
 /** The set whose workspace file or folder is `id` (as ScanSet.id says). */
