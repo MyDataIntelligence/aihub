@@ -1,5 +1,5 @@
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
+import { join, sep } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
@@ -281,6 +281,21 @@ describe("pipeline browser: artifacts", () => {
     expect(s.calls.find((c) => /_apis\/artifact\/x/.test(c.url))!.url).toContain("format=zip");
     expect(await browseArtifactFiles(s.b(), "test-project", 339, "huge")).toMatchObject({ files: null, tooLarge: true });
     await expect(browseArtifactOpen(s.b(), "test-project", 339, "robot-report", "nope.txt")).rejects.toMatchObject({ kind: "notFound" });
+  });
+
+  it("a file the zip names with .. is opened inside the artifact's folder, never next to it", async () => {
+    const zip = zipOf({ "evil/../../../escaped.txt": "x\n" });
+    const s = setup([
+      { match: /build\/builds\/340\/artifacts/, respond: () => ({ body: { value: [{ name: "evil", resource: { type: "PipelineArtifact", downloadUrl: "https://dev.azure.com/ferron-test/_apis/artifact/y?format=file", properties: { artifactsize: "50" } } }] } }) },
+      { match: /_apis\/artifact\/y/, respond: () => ({ bytes: zip }) },
+    ]);
+    const dir = artifactDir(s.b(), "test-project", 340, "evil");
+    rmSync(dir, { recursive: true, force: true });
+    const r = await browseArtifactOpen(s.b(), "test-project", 340, "evil", "../../../escaped.txt");
+    expect(r.content).toBe("x\n");
+    expect(r.file.startsWith(join(dir, "files") + sep)).toBe(true);
+    expect(existsSync(join(dir, "..", "escaped.txt"))).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

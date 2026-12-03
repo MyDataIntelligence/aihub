@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { browseOf } from "../src/lib/browse/core.js";
@@ -89,6 +90,22 @@ describe("ask agent about selected", () => {
     expect(a).toMatchObject({ finding: "No filter on active.", refs: [{ path: "/src/load.py", line: 1 }], base: { branch: "main", commit: C1 }, change: null });
     expect(a.proposals.map((p) => [p.path, p.status, p.additions, p.deletions])).toEqual([["/src/load.py", "modified", 1, 1]]);
     expect(st.repos.find((r) => r.repo === "repo-b")?.proposals).toEqual([]);
+  });
+
+  it("never writes a proposal outside the question: a path with .. is refused", async () => {
+    const w = world();
+    const s = askStart(w.b(), { scope: SCOPE, prompt: "x" });
+    await expect(askPropose(w.b(), s.id, { project: "test-project", repo: "repo-a", path: "/../../../../escaped.py", content: "x = 1\n" })).rejects.toMatchObject({ kind: "badInput" });
+    expect(existsSync(join(s.dir, "..", "escaped.py"))).toBe(false);
+    expect(existsSync(join(s.dir, "escaped.py"))).toBe(false);
+  });
+
+  it("lists the questions with the number of files read", async () => {
+    const w = world();
+    const s = askStart(w.b(), { scope: SCOPE, prompt: "x" });
+    await askRead(w.b(), s.id, { project: "test-project", repo: "repo-a", path: "/src/load.py" });
+    await askRead(w.b(), s.id, { project: "test-project", repo: "repo-a", path: "/src/b.py" });
+    expect(askList(w.ctx.env).asks).toMatchObject([{ id: s.id, reads: 2, answered: false }]);
   });
 
   it("applies the proposals per repository as a change, one branch name for every repository; nothing is pushed", async () => {

@@ -3,6 +3,7 @@ import {
   cached,
   cacheRead,
   cacheWrite,
+  exactPath,
   guarded,
   kindOf,
   normPath,
@@ -98,8 +99,8 @@ export function rankFind(rows: FindRow[], q: string, top: number): FindRow[] {
 
 async function treeOf(b: Browse, project: string, repo: string, branch: string): Promise<string[]> {
   const rc = repoClientOf(b, project, repo);
-  // which commit the branch is on (2 min), then the tree of that commit (for good)
-  const head = await cached(b, `head|${b.org}|${project}|${repo}|${branch}`, TTL.lists, async () => {
+  // which commit the branch is on (2 min: a new file shows soon), then the tree of that commit (for good)
+  const head = await cached(b, `head|${b.org}|${project}|${repo}|${branch}`, TTL.branchRef, async () => {
     const r = await rc.get<{ value?: { objectId: string }[] }>(`${rc.repoPath()}/refs`, { filter: `heads/${branch}` });
     return r.value?.[0]?.objectId ?? "";
   });
@@ -304,7 +305,7 @@ async function searchOne(b: Browse, o: { text: string; project?: string; repo?: 
     if (hits.length && commit) {
       try {
         // the lines come from the file at the indexed commit (kept for good)
-        const f = await cached(b, `file|${b.org}|${project}|${repo}|${path}||commit:${commit}`, TTL.forever, () => readFileAt(b, project, repo, path, { name: commit, kind: "commit" }));
+        const f = await cached(b, `file|${b.org}|${project}|${repo}|${exactPath(path)}||commit:${commit}`, TTL.forever, () => readFileAt(b, project, repo, path, { name: commit, kind: "commit" }));
         if (f.data.content !== null) matches = linesOf(f.data.content, hits);
       } catch (e) {
         notSearched.push({ what: `${project}/${repo}${path}`, reason: `lines not read: ${kindOf(e)}` });

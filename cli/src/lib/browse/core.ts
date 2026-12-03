@@ -57,6 +57,12 @@ export const TTL = { lists: 4 * HOUR, project: HOUR, branchRef: 2 * MIN, short: 
 const cacheDir = (env: NodeJS.ProcessEnv) => join(configHome(env), "cache", "browse");
 const fileOf = (env: NodeJS.ProcessEnv, key: string) => join(cacheDir(env), `${createHash("sha1").update(key.toLowerCase()).digest("hex")}.json`);
 
+/**
+ * A repository path in a cache key: keys are matched without case (an organisation or project typed in another case is the same),
+ * but paths in a repository are not (README.md and readme.md at one commit are two files), so the exact path's hash goes with it.
+ */
+export const exactPath = (p: string) => `${p}#${createHash("sha1").update(p).digest("hex").slice(0, 12)}`;
+
 export interface Cached<T> {
   at: number;
   data: T;
@@ -240,6 +246,13 @@ export const normPath = (p: string | undefined): string => {
   const withSlash = s.startsWith("/") ? s : `/${s}`;
   return withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : "/";
 };
+
+/** A path of a repository to join to a local folder (a change or question workspace): a `..` part would leave that folder. */
+export function repoRelPath(p: string | undefined): string {
+  const n = normPath(p);
+  if (n.split("/").includes("..")) throw new BrowseError("badInput", `'${p}' is not a path in the repository (it holds ..)`);
+  return n;
+}
 
 export const shortSha = (s: string | undefined | null) => (s ? s.slice(0, 7) : "");
 

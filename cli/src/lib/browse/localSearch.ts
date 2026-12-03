@@ -116,9 +116,13 @@ export function searchClones(b: Pick<Browse, "env">, targets: LocalTarget[], o: 
     const dirs = onBranch.map((t) => (sub ? join(t.clone.path, sub) : t.clone.path)).filter((d) => existsSync(d));
     const args = ["--json", "-i", "-F", "--max-count", "20", "--max-filesize", "5M", ...globsOf(ext).flatMap((g) => ["-g", g]), "-e", o.text, ...dirs];
     const r = spawnSync(rg, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    if (r.status === 0 || r.status === 1) {
+    // exit 2 is "an error occurred" (one unreadable or locked file): the matches it printed are still right, so they are used;
+    // only an rg that did not run falls back to git grep, one process per clone
+    if (!r.error && (r.status === 0 || r.status === 1 || (r.status === 2 && /"type":"(begin|summary)"/.test(r.stdout ?? "")))) {
+      // the clone the file is in; the deepest one when a clone lies inside another
+      const byDepth = [...onBranch].sort((x, y) => y.clone.path.length - x.clone.path.length);
       for (const h of parseRgJson(r.stdout ?? "", o.text)) {
-        const t = onBranch.find((x) => h.file.toLowerCase().startsWith(`${x.clone.path.toLowerCase()}${sep}`) || h.file.toLowerCase().startsWith(`${x.clone.path.toLowerCase()}/`));
+        const t = byDepth.find((x) => h.file.toLowerCase().startsWith(`${x.clone.path.toLowerCase()}${sep}`) || h.file.toLowerCase().startsWith(`${x.clone.path.toLowerCase()}/`));
         if (t) add(t, relative(t.clone.path, h.file), t.clone.branch, h);
       }
     } else {

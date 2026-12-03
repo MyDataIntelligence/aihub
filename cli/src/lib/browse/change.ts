@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { configHome } from "../configHome.js";
-import { BrowseError, normPath, repoClientOf, shortSha, webCommitUrl, webRepoUrl, type Browse } from "./core.js";
+import { BrowseError, normPath, pool, repoClientOf, repoRelPath, shortSha, webCommitUrl, webRepoUrl, type Browse } from "./core.js";
+import { ADO_PARALLEL } from "../pool.js";
 import { hunks, merge3, splitLines, type Hunk } from "./lineDiff.js";
 import { contentAt, createRemotePr, criteriaGate, headOf, isProtected, teamOf, verifyTests } from "./push.js";
 import { browseHistory, readFileAt, repoRowOf } from "./read.js";
@@ -40,7 +41,8 @@ const dirOf = (env: NodeJS.ProcessEnv, id: string) => {
 const metaFile = (dir: string) => join(dir, "change.json");
 const filesDir = (dir: string) => join(dir, "files");
 const baseDir = (dir: string) => join(dir, ".base");
-const rel = (p: string) => normPath(p).slice(1);
+// every path the agent gives is joined to files/ or .base/: a .. part would read, write or remove outside the change
+const rel = (p: string) => repoRelPath(p).slice(1);
 const ABSENT = ".absent";
 
 export function readMeta(env: NodeJS.ProcessEnv, id: string): { dir: string; meta: ChangeMeta } {
@@ -328,19 +330,17 @@ function walk(root: string, at = root, out: string[] = []): string[] {
 
 export async function changeDiff(b: Browse, id: string) {
   const { dir, meta } = readMeta(b.env, id);
-  const files: ChangedFile[] = [];
-  for (const p of walk(filesDir(dir))) {
+  // a file the agent added under files/ has no base yet: those reads go ADO_PARALLEL at a time, not one after the other
+  const read = await pool(walk(filesDir(dir)), ADO_PARALLEL, async (p): Promise<ChangedFile | undefined> => {
     const content = readFileSync(join(filesDir(dir), rel(p)), "utf8");
     const base = await baseOf(b, dir, meta, p);
-    if (base.exists && base.content === content) continue;
-    if (base.exists && base.content === null) {
-      files.push({ path: p, status: "modified", additions: 0, deletions: 0, hunks: [], content });
-      continue;
-    }
+    if (base.exists && base.content === content) return undefined;
+    if (base.exists && base.content === null) return { path: p, status: "modified", additions: 0, deletions: 0, hunks: [], content };
     const h = hunks(base.content ?? "", content);
     const count = (k: "add" | "del") => h.reduce((n, x) => n + x.lines.filter((l) => l.kind === k).length, 0);
-    files.push({ path: p, status: base.exists ? "modified" : "added", additions: count("add"), deletions: count("del"), hunks: h, content });
-  }
+    return { path: p, status: base.exists ? "modified" : "added", additions: count("add"), deletions: count("del"), hunks: h, content };
+  });
+  const files: ChangedFile[] = read.filter((f): f is ChangedFile => !!f);
   for (const p of meta.deleted) {
     const base = await baseOf(b, dir, meta, p);
     if (!base.exists || existsSync(join(filesDir(dir), rel(p)))) continue;
@@ -417,9 +417,10 @@ export async function changePush(b: Browse, id: string, o: { message?: string; p
   if (head.toLowerCase() !== meta.base.commit.toLowerCase()) {
     const conflicts: Extract<ChangePushResult, { status: "conflict" }>["files"] = [];
     const merged = new Map<string, string | null>();
-    for (const f of d.files) {
-      const then = await contentAt(b, meta.project, meta.repo, f.path, meta.base.commit);
-      const now = await contentAt(b, meta.project, meta.repo, f.path, head);
+    // both versions of every file at once (up to 20 files, three reads each); the checks below keep the order of the files
+    const versions = await pool(d.files, ADO_PARALLEL, (f) => Promise.all([contentAt(b, meta.project, meta.repo, f.path, meta.base.commit), contentAt(b, meta.project, meta.repo, f.path, head)]));
+    for (const [i, f] of d.files.entries()) {
+      const [then, now] = versions[i];
       if ((then?.objectId ?? null) === (now?.objectId ?? null)) continue;
       const mine = contents.get(f.path) ?? null;
       const m = then?.content != null && now?.content != null && mine !== null ? merge3(then.content, mine, now.content) : { overlap: true as const, merged: undefined };
@@ -437,11 +438,9 @@ export async function changePush(b: Browse, id: string, o: { message?: string; p
     rebased = merged.size > 0 || !!o.rebase;
   }
   const exists = async (p: string) => (await contentAt(b, meta.project, meta.repo, p, startFrom)) !== null;
-  const changes = [];
-  for (const f of d.files) {
-    if (f.status === "deleted") changes.push({ changeType: "delete", item: { path: f.path } });
-    else changes.push({ changeType: (await exists(f.path)) ? "edit" : "add", item: { path: f.path }, newContent: { content: contents.get(f.path) ?? "", contentType: "rawtext" } });
-  }
+  const changes = await pool(d.files, ADO_PARALLEL, async (f) =>
+    f.status === "deleted" ? { changeType: "delete", item: { path: f.path } } : { changeType: (await exists(f.path)) ? "edit" : "add", item: { path: f.path }, newContent: { content: contents.get(f.path) ?? "", contentType: "rawtext" } },
+  );
   const message = (o.message?.trim() || defaultMessage(meta, d.summary)).trim();
   // a story whose criteria are not all proven: the user chooses first (test, --draft or --anyway); nothing is pushed until then
   if (o.pr) await criteriaGate(b, { project: meta.project, story: o.story ?? meta.story, draft: o.draft, anyway: o.anyway, team });
