@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isTestPath, parseHunks } from "../src/lib/learn.js";
+import { isTestPath, parseHunks, splitPatch } from "../src/lib/learn.js";
+import { observeSpawns } from "../src/lib/proc.js";
 import { mermaidProblem, validateExplanation } from "../src/lib/learnSchema.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
@@ -393,5 +394,76 @@ describe("iDiagram links in an explanation", () => {
     const d = { title: "t", kind: "flow", mermaid: "flowchart LR\n A-->B" };
     expect(validateExplanation({ ...GOOD, diagrams: [{ ...d, idiagramUrl: "https://idiagram.vercel.app/#board=x", playUrl: "https://idiagram.vercel.app/#board=x&play=1" }] }).ok).toBe(true);
     expect(validateExplanation({ ...GOOD, diagrams: [{ ...d, playUrl: "javascript:alert(1)" }] }).errors.join(" ")).toContain("playUrl must be an https link");
+  });
+});
+
+describe("the process budget of learn (audit 2026-12-03)", () => {
+  const isGit = (cmd: string) => /(^|[\\/])git(\.exe)?$/i.test(cmd);
+  const counted = async (dir: string, args: string[]) => {
+    const gits: string[] = [];
+    observeSpawns((cmd, a) => void (isGit(cmd) && gits.push(a.join(" "))));
+    try {
+      return { r: await go(dir, args), gits };
+    } finally {
+      observeSpawns(undefined);
+    }
+  };
+
+  it("learn change: one diff for all files, one grep for all names and one for the dbt lineage, not one per row", async () => {
+    const dir = world();
+    for (let n = 0; n < 8; n++) write(dir, `app/mod_${n}.py`, `def helper_${n}(x):\n    return x + ${n}\n`);
+    for (let n = 0; n < 4; n++) write(dir, `dbt/models/m_${n}.sql`, `select * from {{ ref('orders') }} -- ${n}\n`);
+    write(dir, "docs/a file with spaces.md", "# notes\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "many files"]);
+    const { r, gits } = await counted(dir, ["learn", "change", "--json", "--full"]);
+    const f = JSON.parse(r.out);
+    expect(f.files.length).toBe(16);
+    expect(f.files.every((x: { hunks: unknown[] }) => x.hunks.length > 0)).toBe(true);
+    expect(f.files.find((x: { path: string }) => x.path === "docs/a file with spaces.md").hunks[0].added).toEqual(["# notes"]);
+    expect(f.impact.callers.map((c: { file: string }) => c.file)).toContain("app/report.py");
+    expect(f.impact.dbt.find((m: { name: string }) => m.name === "orders").downstream.sort()).toEqual(["m_0", "m_1", "m_2", "m_3", "revenue"]);
+    expect(gits.filter((a) => /^diff -U0/.test(a))).toHaveLength(1);
+    expect(gits.filter((a) => /^grep -n -w/.test(a))).toHaveLength(1);
+    expect(gits.filter((a) => /^grep (-l )?-I -E/.test(a))).toHaveLength(1);
+  });
+
+  it("splits one patch per file: a rename under its new path, a deletion under its old one, a quoted name", () => {
+    const d = [
+      "diff --git a/x.py b/y.py",
+      "similarity index 90%",
+      "rename from x.py",
+      "rename to y.py",
+      "--- a/x.py",
+      "+++ b/y.py",
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      "diff --git a/gone.py b/gone.py",
+      "deleted file mode 100644",
+      "--- a/gone.py",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-z",
+      'diff --git "a/caf\\303\\251.py" "b/caf\\303\\251.py"',
+      '--- "a/caf\\303\\251.py"',
+      '+++ "b/caf\\303\\251.py"',
+      "@@ -1 +1 @@",
+      "-c",
+      "+d",
+    ].join("\n");
+    const m = splitPatch(d);
+    expect([...m.keys()]).toEqual(["y.py", "gone.py", "caf\u00e9.py"]);
+    expect(parseHunks(m.get("y.py")!)[0].added).toEqual(["b"]);
+  });
+
+  it("learn item never reads a file outside the repository", async () => {
+    const dir = world();
+    const other = tmp("aihub-outside-");
+    write(other, "secret.py", "def leaked():\n    pass\n");
+    const r = await go(dir, ["learn", "item", relative(dir, join(other, "secret.py")).replace(/\\/g, "/"), "--json"]);
+    expect(r.code).toBe(1);
+    expect(r.out).not.toContain("leaked");
+    expect(r.errs).toContain("is not in this checkout");
   });
 });
