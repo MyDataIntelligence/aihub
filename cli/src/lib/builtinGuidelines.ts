@@ -113,10 +113,25 @@ export function renderBuiltin(source: string, values: Record<string, string>): s
     .join("\n");
 }
 
-/** The rendered topic files that are switched on, with the names of the team (and the logger module found by aihub). */
-export function builtinGuidelines(team: TeamConfig, loggerModule?: string, o: { teamFileExists?: boolean } = {}): { topic: string; text: string }[] {
+/**
+ * The script layout a repository already has, for the names the team did not set: task scripts in a folder with a `functions/`
+ * folder beside them (`scripts/*.py` and `scripts/functions/`). Two existence checks, no walk. Example: a repository with
+ * `scripts/functions/` gives the shared folder `scripts/functions/`, its files `scripts/functions/**` (Python) and the scripts `scripts/*.py`.
+ */
+export function detectedLayout(root: string | undefined): Record<string, string> {
+  if (!root) return {};
+  for (const dir of ["scripts", "src/scripts"]) {
+    if (!existsSync(join(root, dir, "functions"))) continue;
+    return { sharedCodeFolders: `\`${dir}/functions/\``, sharedCodeFiles: `${dir}/functions/**/*.py`, scriptFiles: `${dir}/*.py` };
+  }
+  return {};
+}
+
+/** The rendered topic files that are switched on, with the names of the team, else the layout found in the repository (and the logger module found by aihub). */
+export function builtinGuidelines(team: TeamConfig, loggerModule?: string, o: { teamFileExists?: boolean; root?: string } = {}): { topic: string; text: string }[] {
   const s = builtinSettings(team, o);
-  const values: Record<string, string> = { ...s.names, ...(loggerModule && !s.names.loggerModule ? { loggerModule } : {}) };
+  // a name the team set wins; one it did not set comes from the repository's own layout
+  const values: Record<string, string> = { ...detectedLayout(o.root), ...s.names, ...(loggerModule && !s.names.loggerModule ? { loggerModule } : {}) };
   return builtinTopics(s).flatMap((topic) => {
     const f = join(builtinDir(), `${topic}.md`);
     return existsSync(f) ? [{ topic, text: renderBuiltin(readFileSync(f, "utf8"), values) }] : [];
