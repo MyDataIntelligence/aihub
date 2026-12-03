@@ -40,7 +40,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   // another chat on this branch (another copy of the repository, or another chat here): one line, from the plugin's status files
   const others = otherChatsOnBranch(ctx.env, ctx.cwd, (ctx.now ?? Date.now)());
+  // branches whose pull request is completed go by themselves: at most once a day per repository, only when signed in;
+  // not for --json, which the editor's bar polls in the background (its process budget, and no deletes nobody reads about)
+  const cleaned = s.signedIn && !v.json ? await (await import("../lib/branchCleanup.js")).autoBranchCleanup(ctx) : "";
   ctx.out(v.json ? JSON.stringify(others.length ? { ...s, otherChats: others } : s) : formatStatus(s));
+  if (cleaned) ctx.out(cleaned);
   if (!v.json && others.length) ctx.out(otherChatsLine(ctx.env, ctx.cwd, (ctx.now ?? Date.now)()));
   // idle chats aihub closed: one line while it is fresh (one small file read)
   const idle = v.json ? "" : idleChatsLine(ctx.env, (ctx.now ?? Date.now)());

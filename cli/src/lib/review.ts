@@ -7,10 +7,11 @@ import { getThreads, type ThreadView } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
 import { diffLines } from "./diff.js";
 import { AihubError } from "./errors.js";
-import { currentBranch, workItemFromBranch } from "./git.js";
+import { neverDeleted, removeLocalAfterComplete } from "./branchCleanup.js";
+import { currentBranch, originDefaultBranch, workItemFromBranch } from "./git.js";
 import { evaluations } from "./policy.js";
 import { parsePrRef } from "./pr.js";
-import { readUtf8 } from "./team.js";
+import { loadTeam, readUtf8, type TeamConfig } from "./team.js";
 
 interface PrFull extends PullRequest {
   createdBy?: { displayName?: string; id?: string };
@@ -332,18 +333,32 @@ const voteName = (v?: number) => (v === 10 ? "approved" : v === 5 ? "approved wi
 export interface CompleteOpts {
   pr: string;
   auto?: boolean;
-  deleteSource?: boolean;
+  /** leave the source branch on origin and the local branch (default: both go when the PR completes) */
+  keepBranch?: boolean;
   squash?: boolean;
   json?: boolean;
 }
 
+function teamOrNone(root: string): TeamConfig {
+  try {
+    return loadTeam(root);
+  } catch {
+    return {};
+  }
+}
+
 export async function prComplete(ctx: Ctx, o: CompleteOpts): Promise<string> {
-  const { client } = repoClient(ctx);
+  const { client, root } = repoClient(ctx);
   const id = parsePrRef(o.pr);
   const pr = await getFull(client, id);
   if (pr.status !== "active") throw new AihubError(`PR !${id} is ${pr.status}, not active`);
   if (pr.isDraft) throw new AihubError(`PR !${id} is a draft; mark it ready first (aihub pr update --draft false)`);
-  const completionOptions: Record<string, unknown> = { deleteSourceBranch: !!o.deleteSource, bypassPolicy: false };
+  const source = shortBranch(pr.sourceRefName);
+  // a release PR (staging -> main) completes too: a protected or default branch is never deleted with it
+  const deleteSource = !o.keepBranch && !neverDeleted(teamOrNone(root), source, [originDefaultBranch(root)]);
+  const completionOptions: Record<string, unknown> = { deleteSourceBranch: deleteSource, bypassPolicy: false };
+  // the local branch goes with it when nothing is lost; what happened is part of the answer
+  const local = (commit?: string) => (deleteSource && commit ? removeLocalAfterComplete(root, source, commit, true) : "");
   if (o.squash) completionOptions.mergeStrategy = "squash";
   const url = client.prUrl(id);
   const path = `${client.repoPath()}/pullrequests/${id}`;
@@ -359,7 +374,10 @@ export async function prComplete(ctx: Ctx, o: CompleteOpts): Promise<string> {
     await client.patch(path, { autoCompleteSetBy: { id: userId }, completionOptions });
     const after = await settle(ctx, client, id);
     if (after.status === "completed") {
-      return o.json ? JSON.stringify({ pr: id, autoComplete: false, status: "completed", url }) : `PR !${id}: completed immediately, nothing was waiting on it (no blocking policies) (${url})`;
+      const gone = local(after.lastMergeSourceCommit?.commitId);
+      return o.json
+        ? JSON.stringify({ pr: id, autoComplete: false, status: "completed", ...(gone ? { localBranch: gone } : {}), url })
+        : `PR !${id}: completed immediately, nothing was waiting on it (no blocking policies)${gone ? `; ${gone}` : ""} (${url})`;
     }
     const waits = await waitingFor(client, id, after);
     return o.json
@@ -370,7 +388,10 @@ export async function prComplete(ctx: Ctx, o: CompleteOpts): Promise<string> {
   if (!commit) throw new AihubError(`PR !${id} has no source commit yet`);
   await client.patch<PrFull>(path, { status: "completed", lastMergeSourceCommit: { commitId: commit }, completionOptions });
   const done = await settle(ctx, client, id);
-  if (done.status === "completed") return o.json ? JSON.stringify({ pr: id, status: "completed", url }) : `PR !${id}: completed (${url})`;
+  if (done.status === "completed") {
+    const gone = local(commit);
+    return o.json ? JSON.stringify({ pr: id, status: "completed", ...(gone ? { localBranch: gone } : {}), url }) : `PR !${id}: completed${gone ? `; ${gone}` : ""} (${url})`;
+  }
   const why = await waitingFor(client, id, done);
   return o.json
     ? JSON.stringify({ pr: id, status: done.status, waitsFor: why, url })

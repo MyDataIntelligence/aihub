@@ -105,6 +105,29 @@ the service: closing the program loses nothing, the chat stays in opencode's ses
 - **One definition of idle** for every bar: `aihub chats close-idle --dry-run --json` (`chats[]`: `pid`, `session`, `title`,
   `directory`, `memMb`, `idleMinutes`, `close`, `why`, `reason`); `--keep-pid <pid>` keeps the chat of the asking window.
 
+## Branches whose pull request is done
+
+A branch is judged by its newest pull request (`aihub branch cleanup [--repos a,b | --all-repos] [--abandoned] [--list-all]
+[--dry-run] [--offline] [--json]`; worktrees themselves: `aihub worktree cleanup`):
+
+- **Completed**: deleted at once, local and on origin, also old ones. `aihub pr complete` already asks Azure DevOps to delete the
+  source branch and deletes the local one (`--keep-branch` keeps both).
+- **Abandoned**: listed with the reason (its commits are not merged) and the command; deleted only with `--abandoned`.
+- **No pull request**: never deleted, also when merged; listed only with `--list-all` or in `--json`. An active pull request
+  is kept the same way.
+- **Never**: a protected branch (team.yaml), the default branch or a usual target name; a branch checked out in a worktree (the
+  line says where, and names `aihub worktree cleanup` for a clean worktree); a local branch with commits that are not in the
+  pull request's last source commit and on no remote; on origin a branch whose head is not that source commit, or of a
+  colleague's pull request.
+- **Cost**: one `git for-each-ref` per repository for the local and remote branches, one request for origin's refs, the pull
+  request lookups through the shared pool (`ADO_PARALLEL` at a time), one ref update request for every remote delete and one
+  `git branch -D` for every local delete.
+- **By itself**: `aihub status` (the text; not `--json`, which the editor bar polls) runs the completed part for the branches
+  that are not checked out, at most once per 24 hours per repository (a stamp per git common dir in
+  `<config home>/branch-cleanup.json`), only signed in and never with `--dry-run`; an error is swallowed. Within the day it is
+  one file read. It prints one line only when it deleted something. Off: `"autoBranchCleanup": false` in
+  `<config home>/settings.json`.
+
 ## A budget per chat (% of the monthly GitHub Copilot allowance)
 
 "This chat at most 5%": `aihub budget set 5%` (or "budget 5%" in the first request), or for every chat

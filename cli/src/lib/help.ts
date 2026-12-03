@@ -141,7 +141,8 @@ export const USAGES: Record<string, Load> = {
       (await import("../commands/pr-list.js")).PR_LIST_USAGE,
       (await import("../commands/pr-admin.js")).USAGE,
       "aihub pr checks|requeue --pr <n|url> [--policy build] [--json]",
-      "aihub pr explain|complete --pr <n|url> [--json]",
+      "aihub pr explain --pr <n|url> [--json]",
+      "aihub pr complete --pr <n|url> [--auto] [--squash] [--keep-branch] [--json] (deletes the source branch on origin, and the local branch when nothing is lost)",
     ),
   comments: async () =>
     'aihub comments get [--pr <url|N>] [--json]\naihub comments reply [--pr <url|N>] --reply "<threadId>:<status>:<text>" [--reply ...] | reply [--pr <url|N>] --replies-file replies.yaml\n    status: fixed|wontFix|closed|active; replies.yaml is a list of {threadId, text, status}; --return-threads --json gives the changed threads back.\naihub comments threads [--pr <N|repo:N> ...]\n    for editors: every thread (also resolved) as JSON, positions tracked to the latest iteration, outdated, suggestions; one call for several pull requests.',
@@ -180,7 +181,7 @@ export const USAGES: Record<string, Load> = {
       "aihub story open --id <story> [--mode worktree|switch] [--window new|this|none] [--json]",
     ),
   worktree: async () =>
-    "aihub worktree create|list|remove --story <id> [--repos a,b] [--root <folder>] | list --all [--refresh] [--json] (every set and repository on this PC) | look-in [add <folder>|remove <folder>|reset] | open --group <name>|--repos a,b --branch <b> [--from <target>] [--mode worktree|switch] [--window new|this] [--new-set [--title '<task>' [--instructions-file f]]] | rename --folder <set> --name '<name>' | link-story --folder <set> --id <story> | add --repos d [--branch <b>] | drop --repos d | repair | branches --group <name>|--repos a,b | groups list|save <name> --repos a,b|remove <name> | cleanup [--json] [--repos a,b] [--remove p1,p2 [--delete-branch]]",
+    "aihub worktree create|list|remove --story <id> [--repos a,b] [--root <folder>] | list --all [--refresh] [--json] (every set and repository on this PC) | look-in [add <folder>|remove <folder>|reset] | open --group <name>|--repos a,b --branch <b> [--from <target>] [--mode worktree|switch] [--window new|this] [--new-set [--title '<task>' [--instructions-file f]]] | rename --folder <set> --name '<name>' | link-story --folder <set> --id <story> | add --repos d [--branch <b>] | drop --repos d | repair | branches --group <name>|--repos a,b | groups list|save <name> --repos a,b|remove <name> | cleanup [--json] [--repos a,b] [--remove p1,p2 [--delete-branch]] (branches whose PR is done: aihub branch cleanup)",
   recent: async () => "aihub recent [--json] | recent forget <path>",
   review: async () => "aihub review show|prepare --pr <n|url> [--json] | post --pr <n> [--pick 1,3,5] [--findings-file f] | post --pr <n> --comments-file <file.yaml>",
   wiki: async () => (await import("../commands/wiki.js")).USAGE,
