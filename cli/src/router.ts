@@ -7,6 +7,7 @@ import { cliVersion } from "./lib/pack.js";
 import { agentOf, setTrace } from "./lib/trace.js";
 import { setAdoCacheMode } from "./lib/adoCache.js";
 import { runAllRepos, wantsAllRepos } from "./lib/allRepos.js";
+import { isInside } from "./lib/gitx.js";
 import { appendJournal, isJournaled } from "./lib/journal.js";
 
 export type CommandFn = (argv: string[], ctx: Ctx) => Promise<void>;
@@ -349,7 +350,7 @@ function setFolderCtx(name: string, args: string[], ctx: Ctx): Ctx {
   if (!subs || (subs !== "all" && !subs.includes(args[0] ?? ""))) return ctx;
   if (existsSync(join(ctx.cwd, ".git"))) return ctx;
   const set = findSet(ctx.cwd);
-  if (!set?.repos.length || set.repos.some((r) => resolve(ctx.cwd).toLowerCase().startsWith(resolve(r.path).toLowerCase()))) return ctx;
+  if (!set?.repos.length || set.repos.some((r) => isInside(ctx.cwd, r.path))) return ctx;
   const repo = set.repos[0];
   ctx.err(`note: set folder: ran in ${repo.name}${set.repos.length > 1 ? ` (of ${set.repos.map((r) => r.name).join(", ")}; another: cd into it)` : ""}`);
   return { ...ctx, cwd: repo.path };

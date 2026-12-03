@@ -3,7 +3,7 @@ import type { CommandFn } from "../router.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, originDefaultBranch, repoRoot, workItemFromBranch } from "./git.js";
-import { ARTIFACT_EXCLUDES, mustGit, tryGit } from "./gitx.js";
+import { ARTIFACT_EXCLUDES, isInside, mustGit, tryGit } from "./gitx.js";
 import { linkPrs } from "./crossRepoOps.js";
 import { resolveRepoDirs } from "./repos.js";
 import { appendJournal } from "./journal.js";
@@ -184,8 +184,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
 export function setHint(cwd: string, kind: "commit" | "pr create"): string {
   const set = findSet(cwd);
   if (!set || set.repos.length < 2) return "";
-  const here = resolve(cwd);
-  const others = set.repos.filter((r) => !here.toLowerCase().startsWith(resolve(r.path).toLowerCase()));
+  const others = set.repos.filter((r) => !isInside(cwd, r.path));
   const busy = kind === "commit" ? others.filter((r) => { try { return changedFiles(r.path) > 0; } catch { return false; } }) : others;
   if (!busy.length) return "";
   return kind === "commit"

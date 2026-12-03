@@ -3,10 +3,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { repoRoot } from "./git.js";
-import { tryGit } from "./gitx.js";
+import { cloneMany, type CloneJob } from "./cloneMany.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 import { chooseClone, samePath, usedAt } from "./cloneChoice.js";
 import { configHome } from "./notifyPolicy.js";
-import { loadTeam, newCloneOptions, type TeamConfig } from "./team.js";
+import { loadTeam, type TeamConfig } from "./team.js";
 import { isCloneDir, mainGitDir } from "./bareClone.js";
 
 /**
@@ -282,15 +283,9 @@ export async function adoRepos(ctx: Ctx, o: { refresh?: boolean; now?: number } 
   // without a project list: one call for every repository of the organisation you can see
   const projects = team.projects?.length ? team.projects : [];
   if (!projects.length) for (const r of (await client.getOrg<{ value?: Raw[] }>("git/repositories")).value ?? []) add(r.project?.name ?? "", r);
-  for (const project of projects) {
-    let list: Raw[] = [];
-    try {
-      list = (await client.forProject(project).get<{ value?: Raw[] }>("git/repositories")).value ?? [];
-    } catch {
-      continue; // a project you cannot read is left out, the others still show
-    }
-    for (const r of list) add(project, r);
-  }
+  // every project at the same time; a project you cannot read is left out, the others still show
+  const lists = await pool(projects, ADO_PARALLEL, (project) => client.forProject(project).get<{ value?: Raw[] }>("git/repositories").then((x) => x.value ?? [], () => [] as Raw[]));
+  projects.forEach((project, i) => lists[i].forEach((r) => add(project, r)));
   repos.sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ at: now, org, repos } satisfies Cache), "utf8");
@@ -314,8 +309,9 @@ export async function cloneRepos(ctx: Ctx, specs: string[], o: { root?: string }
   if (!root) throw new AihubError("no repos root: pass --root <folder>, set reposRoot in team.yaml, or run this inside a clone");
   const { repos } = await adoRepos(ctx);
   const pat = ctx.env.AIHUB_ADO_PAT;
-  const auth = pat ? ["-c", `http.extraheader=Authorization: Basic ${Buffer.from(`:${pat}`).toString("base64")}`] : [];
+  const header = pat ? `Basic ${Buffer.from(`:${pat}`).toString("base64")}` : undefined;
   const out: CloneResult[] = [];
+  const jobs: { at: number; job: CloneJob }[] = [];
   for (const s of specs) {
     const [p, n] = s.includes("/") ? [s.slice(0, s.lastIndexOf("/")), s.slice(s.lastIndexOf("/") + 1)] : ["", s];
     const r = repos.find((x) => x.name.toLowerCase() === n.toLowerCase() && (!p || x.project.toLowerCase() === p.toLowerCase()));
@@ -324,13 +320,18 @@ export async function cloneRepos(ctx: Ctx, specs: string[], o: { root?: string }
       continue;
     }
     const dir = join(root, r.name);
-    if (existsSync(dir)) {
+    if (existsSync(dir) || jobs.some((j) => samePath(j.job.dir, dir))) {
       out.push({ repo: r.name, project: r.project, path: dir, status: "already there" });
       continue;
     }
     mkdirSync(root, { recursive: true });
-    const res = tryGit(root, [...auth, "clone", "--quiet", ...newCloneOptions(ctx.cwd), r.remoteUrl, dir]);
-    out.push(res.ok ? { repo: r.name, project: r.project, path: dir, status: "cloned" } : { repo: r.name, project: r.project, path: dir, status: "failed", error: res.err.split("\n").filter(Boolean).slice(-2).join(" ") || "git clone failed" });
+    jobs.push({ at: out.length, job: { cwd: root, url: r.remoteUrl, dir, header } });
+    out.push({ repo: r.name, project: r.project, path: dir, status: "cloned" });
   }
+  // the clones at the same time; the sign-in in git's environment, for the host of the clone only
+  const done = await cloneMany(jobs.map((j) => j.job), { env: ctx.env, cwd: ctx.cwd });
+  jobs.forEach((j, i) => {
+    if (!done[i].ok) out[j.at] = { ...out[j.at], status: "failed", error: done[i].err || "git clone failed" };
+  });
   return out;
 }

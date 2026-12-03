@@ -6,7 +6,7 @@ import { ensureBranch } from "./branches.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { originDefaultBranch, repoRoot } from "./git.js";
-import { excludeAihubFiles, hasTrackedChanges, listWorktrees, mustGit, refSha, samePath, tryGit, type Worktree } from "./gitx.js";
+import { excludeAihubFiles, hasTrackedChanges, isInside as cwdInside, listWorktrees, mustGit, refSha, samePath, tryGit, type Worktree } from "./gitx.js";
 import { checkExisting, moveAside, moveExisting, readWhenExists, recreateExisting, type WhenExists } from "./existingWorktree.js";
 import { findGroup, groupDirs, resolveRepos } from "./repoGroups.js";
 import { fetchOrigin, type RepoDir } from "./repos.js";
@@ -232,7 +232,7 @@ export function defaultSetsRootFor(cwd: string, root: string | undefined, firstR
 function outsideSet(ctx: Ctx): Ctx {
   const meta = setHere(ctx.cwd)?.meta;
   if (!meta?.repos?.length) return ctx;
-  const mine = meta.repos.find((r) => samePath(r.path, ctx.cwd) || resolve(ctx.cwd).toLowerCase().startsWith(resolve(r.path).toLowerCase())) ?? meta.repos[0];
+  const mine = meta.repos.find((r) => cwdInside(ctx.cwd, r.path)) ?? meta.repos[0];
   return mine.source && existsSync(mine.source) ? { ...ctx, cwd: mine.source } : ctx;
 }
 

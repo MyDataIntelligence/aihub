@@ -1,7 +1,7 @@
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { headBranchOf } from "./machineScan.js";
-import { readSetFile, repoBranch, setLabel, writeSetFile, type SetMeta } from "./setFile.js";
+import { readSetFile, repoBranch, setLabel, setStoryInPlace, writeSetFile, type SetMeta } from "./setFile.js";
 import { setFolderOf } from "./e2e/state.js";
 import { storyWorktreesFileFor, updateStoryWorktrees } from "./storyWorktrees.js";
 import { linkLocally } from "./repoSet.js";
@@ -59,7 +59,9 @@ export function linkSetToStory(ctx: Ctx, o: { folder: string; story: number | un
   const s = setAt(o.folder);
   if (s.top.story && s.top.story !== o.story) throw new AihubError(`this set belongs to story ${s.top.story} already; open the other story's set instead`);
   const meta: SetMeta = { ...s.top, story: o.story };
-  writeSetFile(s.folder, s.kind, meta);
+  // in place: the set's identity (story + branch + group) changes, so a write of the whole set would keep the old one as a ghost
+  if (s.kind === "aihub") setStoryInPlace(s.folder, s.top, o.story);
+  else writeSetFile(s.folder, s.kind, meta);
   for (const r of meta.repos) linkLocally(r.path, o.story, repoBranch(meta, r), r.path, (ctx.now ?? Date.now)());
   const l = setLabel(meta, nowBranches(meta));
   return o.json ? JSON.stringify({ folder: s.folder, story: o.story, label: l.label, labelSource: l.source }) : `set ${s.folder} belongs to story ${o.story} now: ${l.label}`;

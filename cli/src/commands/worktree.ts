@@ -11,7 +11,7 @@ import { readLookIn, resetLookIn, writeLookIn } from "../lib/machineScan.js";
 import { pathKey } from "../lib/recentUse.js";
 import { existingFlag, orChoice, orChoiceAsync, readWhenExists, WHEN_EXISTS, writeWhenExists } from "../lib/existingWorktree.js";
 import { againOf } from "../lib/repoSet.js";
-import { formatCleanup, formatRemoved, listCleanup, removeCleanup } from "../lib/worktreeCleanup.js";
+import { formatCleanup, formatRemoved, listCleanup, removeCleanup, rowsForPaths } from "../lib/worktreeCleanup.js";
 
 const USAGE =
   "usage: aihub worktree create|list|remove --story <id> [--repos a,b] [--branch-for b=<branch>] [--root <folder>] | worktree open --group <name> | --repos a,b,c --branch <b> [--from <target>] [--mode worktree|switch] [--window new|this] [--story <id>] [--branch-for b=<branch>,c=<branch>] [--from-for b=<target>,c=<target>] [--new-set] [--existing move|reuse|recreate [--discard-local-work]] | worktree list --all [--refresh] [--json] | worktree look-in [add <folder>|remove <folder>|reset] | worktree when-exists [ask|move|reuse|recreate] | worktree add --repos d [--branch <b>] [--from <target>] | worktree drop --repos d | worktree repair | worktree branches --group <name> | --repos a,b | worktree groups list|save <name> --repos a,b|remove <name> | worktree remove --branch <b> | --folder <set folder> | worktree cleanup [--json] [--repos a,b] [--remove p1,p2 [--delete-branch]]";
@@ -66,7 +66,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     // outside any repository or set (a chat in the home folder): the sets and clones on this PC, not "not a git repository"
     const nowhere = !v.all && !root && (await import("../lib/repoHere.js")).placeOf(ctx.cwd).kind === "none" && !findSet(ctx.cwd);
     if (nowhere && !json) ctx.out("not in a repository: the sets and clones on this PC (aihub worktree list --all)");
-    ctx.out(v.all || nowhere ? listEverything(ctx, { json, refresh: !!v.refresh }) : listSets(ctx, { root, json }));
+    ctx.out(v.all || nowhere ? listEverything(ctx, { json, refresh: !!v.refresh }) : await listSets(ctx, { root, json }));
   } else if (sub === "remove") {
     ctx.out(removeSet(ctx, { story: optInt(v.story, "--story"), branch: v.branch as string | undefined, root, folder: v.folder as string | undefined, json, discardLocalWork: ex.discardLocalWork }));
   } else if (sub === "rename" || sub === "link-story") {
@@ -96,11 +96,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (bad && !json) throw new AihubError(`${bad} of ${r.repos.length} repositories need attention`);
   } else if (sub === "cleanup") {
     // aihub worktree cleanup [--json] [--repos a,b] [--no-size] [--offline] [--remove p1,p2 [--delete-branch]]
-    const rows = await listCleanup(ctx, { repos: repoList(v.repos), sizes: !v["no-size"], offline: !!v.offline });
     if (v.remove) {
-      const done = removeCleanup(rows, String(v.remove).split(",").map((p) => p.trim()).filter(Boolean), { deleteBranch: !!v["delete-branch"], discardLocalWork: ex.discardLocalWork });
+      // only the named worktrees: no listing (status, size, PRs, stories) of every other worktree first
+      const paths = String(v.remove).split(",").map((p) => p.trim()).filter(Boolean);
+      const done = removeCleanup(rowsForPaths(paths), paths, { deleteBranch: !!v["delete-branch"], discardLocalWork: ex.discardLocalWork });
       ctx.out(json ? JSON.stringify({ removed: done, freedBytes: done.reduce((n, r) => n + r.freedBytes, 0) }) : formatRemoved(done));
-    } else ctx.out(json ? JSON.stringify({ worktrees: rows, preselected: rows.filter((r) => r.preselected).length, preselectedBytes: rows.filter((r) => r.preselected).reduce((n, r) => n + (r.sizeBytes ?? 0), 0) }) : formatCleanup(rows));
+    } else {
+      const rows = await listCleanup(ctx, { repos: repoList(v.repos), sizes: !v["no-size"], offline: !!v.offline });
+      ctx.out(json ? JSON.stringify({ worktrees: rows, preselected: rows.filter((r) => r.preselected).length, preselectedBytes: rows.filter((r) => r.preselected).reduce((n, r) => n + (r.sizeBytes ?? 0), 0) }) : formatCleanup(rows));
+    }
   } else if (sub === "branches") {
     const dirs = v.group ? groupDirs(ctx, findGroup(ctx, String(v.group))).dirs : resolveRepos(ctx, repoList(v.repos));
     if (!dirs.length) throw new AihubError("--group <name> or --repos a,b needed");

@@ -2,9 +2,8 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { repoClient, type Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
-import { tryGit } from "./gitx.js";
+import { cloneMany, type CloneJob } from "./cloneMany.js";
 import { shortBranch } from "./ado.js";
-import { newCloneOptions } from "./team.js";
 
 interface RawRepo {
   id: string;
@@ -56,19 +55,22 @@ export async function reposClone(ctx: Ctx, o: { names: string[]; root?: string; 
   if (!o.names.length) throw new AihubError("aihub repos clone needs --name <repository>[,<repository>] (see 'aihub repos list')");
   const { repos, base, token } = await projectRepos(ctx, o.root);
   const out: { name: string; dir: string; status: string }[] = [];
+  const jobs: { at: number; job: CloneJob }[] = [];
   for (const n of o.names) {
     const r = repos.find((x) => x.name.toLowerCase() === n.toLowerCase());
     if (!r) throw new AihubError(`repository '${n}' not found in the project (see 'aihub repos list')`);
     const dir = join(base, r.name);
-    if (r.clone || existsSync(dir)) {
+    if (r.clone || existsSync(dir) || jobs.some((j) => j.job.dir === dir)) {
       out.push({ name: r.name, dir, status: "already there" });
       continue;
     }
     mkdirSync(base, { recursive: true }); // --root may not exist yet (git would fail with ENOENT on the missing cwd)
-    const args = [...(token ? ["-c", `http.extraheader=Authorization: Basic ${token}`] : []), "clone", "--quiet", ...newCloneOptions(ctx.cwd), r.remoteUrl, dir];
-    const res = tryGit(base, args);
-    if (!res.ok) throw new AihubError(`git clone of '${r.name}' failed: ${res.err.split("\n")[0]}`);
+    jobs.push({ at: out.length, job: { cwd: base, url: r.remoteUrl, dir, header: token ? `Basic ${token}` : undefined } });
     out.push({ name: r.name, dir, status: "cloned" });
   }
+  // the clones at the same time; the sign-in in git's environment, for the host of the clone only
+  const done = await cloneMany(jobs.map((j) => j.job), { env: ctx.env, cwd: ctx.cwd });
+  const failed = jobs.flatMap((j, i) => (done[i].ok ? [] : [`git clone of '${out[j.at].name}' failed: ${done[i].err || "git clone failed"}`]));
+  if (failed.length) throw new AihubError(failed.join("; "));
   return o.json ? JSON.stringify(out) : out.map((x) => `${x.name}: ${x.status} at ${x.dir}`).join("\n");
 }

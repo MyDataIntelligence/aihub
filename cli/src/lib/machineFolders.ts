@@ -108,6 +108,6 @@ export function machineFolders(env: NodeJS.ProcessEnv, inUse?: string, extra: st
   return prune([...new Map([...lookInFolders(env, knownPlaces(env, inUse, extra)), ...roots].map((f) => [pathKey(f), f])).values()]);
 }
 
-export function scanThisPc(env: NodeJS.ProcessEnv, inUse?: string, o: { refresh?: boolean; now?: number } = {}): Scan {
+export function scanThisPc(env: NodeJS.ProcessEnv, inUse?: string, o: { refresh?: boolean; now?: number; ttlMs?: number } = {}): Scan {
   return scanMachine(env, machineFolders(env, inUse), o);
 }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { configHome } from "../configHome.js";
 import type { Ctx } from "../context.js";
@@ -30,18 +30,37 @@ export function setFolderOf(dir: string): string | undefined {
 
 export type StateKind = "criteria" | "run";
 
+/** A miss in the cached scan walks again only when that scan is older than this (a set made a moment ago is not in it yet). */
+const MISS_RESCAN_MS = 30_000;
+/** Answers of this process, valid while the scan cache file is unchanged (a walk or forgetScan rewrites it). */
+const storySets = new Map<string, { stamp: number; folder: string | undefined }>();
+const cacheStamp = (env: NodeJS.ProcessEnv): number => {
+  try {
+    return statSync(join(configHome(env), "scan-cache.json")).mtimeMs;
+  } catch {
+    return -1;
+  }
+};
+
 /** The set of this story: the set this runs in when it is the story's, else the story's set on this PC (cached scan). */
 export function storySetFolder(ctx: Ctx, id: number): string | undefined {
   const here = setFolderOf(ctx.cwd);
   if (here && readSetFile(here)?.top.story === id) return here;
+  const key = `${configHome(ctx.env)}|${resolve(ctx.cwd)}|${id}`;
+  const memo = storySets.get(key);
+  if (memo && memo.stamp === cacheStamp(ctx.env)) return memo.folder;
   const now = (ctx.now ?? Date.now)();
-  const find = (refresh: boolean) => scanThisPc(ctx.env, ctx.cwd, { now, refresh }).sets.find((x) => x.story === id && x.repos.some((r) => r.exists))?.folder;
+  const find = (ttlMs?: number) => scanThisPc(ctx.env, ctx.cwd, { now, ...(ttlMs !== undefined ? { ttlMs } : {}) }).sets.find((x) => x.story === id && x.repos.some((r) => r.exists))?.folder;
+  let folder: string | undefined;
   try {
-    // the cached scan first; a set made a moment ago (Run End to End just opened it) is not in it yet: look once more
-    return find(false) ?? find(true);
+    // the cached scan first; on a miss walk again, but only when that scan is older than MISS_RESCAN_MS: a story worked in a
+    // plain clone is always a miss, and the jobs, heartbeat and goal commands ask this often (a new set calls forgetScan)
+    folder = find() ?? find(MISS_RESCAN_MS);
   } catch {
     return undefined;
   }
+  storySets.set(key, { stamp: cacheStamp(ctx.env), folder });
+  return folder;
 }
 
 export function stateFile(ctx: Ctx, id: number, kind: StateKind, setFolder?: string): string {

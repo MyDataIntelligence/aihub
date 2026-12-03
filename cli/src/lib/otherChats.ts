@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { configHome } from "./configHome.js";
 import { headBranchOf, remoteOfFolder } from "./machineScan.js";
@@ -19,6 +19,8 @@ export interface OtherChat {
 /** A chat counts as active this long after its last change, and while it works or waits up to ACTIVE_WORKING_MS. */
 export const ACTIVE_MS = 60 * 60_000;
 export const ACTIVE_WORKING_MS = 12 * 60 * 60_000;
+/** A chat status file this old belongs to a chat nobody uses any more: it is removed. */
+export const STALE_STATUS_MS = 30 * 24 * 60 * 60_000;
 
 /** The folder holding `.git` (a clone or a linked worktree) at or above `dir`, at most 8 levels up. */
 export function repoRootOf(dir: string): string | undefined {
@@ -60,6 +62,14 @@ export function otherChatsOnBranch(env: NodeJS.ProcessEnv, cwd: string, nowMs: n
   const own = env.OPENCODE_SESSION_ID || "";
   const out: OtherChat[] = [];
   for (const n of names) {
+    // the opencode plugin leaves one file per folder ever used: an old one is not opened (and after STALE_STATUS_MS removed)
+    try {
+      const age = nowMs - statSync(join(dir, n)).mtimeMs;
+      if (age > STALE_STATUS_MS) rmSync(join(dir, n), { force: true });
+      if (age > ACTIVE_WORKING_MS) continue;
+    } catch {
+      continue;
+    }
     let s: StatusFile;
     try {
       s = JSON.parse(readFileSync(join(dir, n), "utf8").replace(/^﻿/, "")) as StatusFile;

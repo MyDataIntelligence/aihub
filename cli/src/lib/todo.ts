@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { renameInPlace, withFileLock } from "./fileLock.js";
+import { ACTIVE_WORKING_MS } from "./otherChats.js";
 
 /**
  * The to-do list of a chat. It is off until the user asks for one ("maak een takenlijst", "zet dit op een lijst", "plan dit
@@ -257,6 +258,12 @@ function isSubagentChat(ctx: Ctx): boolean {
   try {
     for (const name of readdirSync(sessionsDir(ctx.env))) {
       if (!name.endsWith(".agent.json")) continue;
+      // the main chat of a running subagent wrote its status lately: an old file is not opened
+      try {
+        if (Date.now() - statSync(join(sessionsDir(ctx.env), name)).mtimeMs > ACTIVE_WORKING_MS) continue;
+      } catch {
+        continue;
+      }
       const kids = readJson<{ children?: { session?: string }[] }>(join(sessionsDir(ctx.env), name))?.children;
       if (Array.isArray(kids) && kids.some((k) => k?.session === session)) return true;
     }

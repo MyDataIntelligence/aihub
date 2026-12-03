@@ -6,6 +6,7 @@ import { branchOf, checkSkips, mergeParameters, mergeVariables, planStages, read
 import { BrowseError, cached, guarded, meOf, normPath, parseRef, repoClientOf, TTL, versionQuery, type Browse, type ReadMeta } from "./core.js";
 import { NEVER_PUSH } from "./push.js";
 import { zipEntries, zipRead } from "./zip.js";
+import { ADO_PARALLEL, pool } from "../pool.js";
 
 /**
  * The pipeline browser: the pipelines of a project as a folder tree with their latest run, one pipeline with its latest
@@ -548,11 +549,12 @@ export async function browseDrafts(b: Browse, project: string): Promise<{ projec
   const c = b.client.forProject(project);
   return guarded(b, project, async () => {
     const defs = (await c.list<DefRaw>("build/definitions", { path: DRAFT_FOLDER, includeLatestBuilds: true, includeAllProperties: true })).filter(isDraftDef);
-    const drafts: DraftRow[] = [];
-    for (const d of defs) {
+    // every draft at the same time, its run count and its branch's lead together; the rows keep the order of the definitions
+    const drafts = await pool(defs, ADO_PARALLEL, async (d): Promise<DraftRow> => {
       const row = rowOfDef(b, project, d, me.id);
-      drafts.push({ id: d.id, name: d.name, repo: row.repo, branch: row.defaultBranch, yamlPath: row.yamlPath, runs: await runCount(c, d.id), latestRun: row.latestRun, branchAhead: await aheadOf(b, project, d.repository?.id, row.defaultBranch), createdAt: d.createdDate ?? null, mine: row.mine, webUrl: row.webUrl });
-    }
+      const [runs, branchAhead] = await Promise.all([runCount(c, d.id), aheadOf(b, project, d.repository?.id, row.defaultBranch)]);
+      return { id: d.id, name: d.name, repo: row.repo, branch: row.defaultBranch, yamlPath: row.yamlPath, runs, latestRun: row.latestRun, branchAhead, createdAt: d.createdDate ?? null, mine: row.mine, webUrl: row.webUrl };
+    });
     return { project, drafts };
   });
 }
