@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.25
+
+- A build policy with a manual trigger (the team's integration test) is never queued by aihub on its own: `pr fill` and `pr requeue` without `--policy` leave it alone; it runs when named (`aihub pr requeue --policy "<name>"`) (#803).
+
 ## 2.0.24
 
 - Python guideline: the smallest change (no wrapper, class or config object for one use, no unused parameter or branch, no try/except that only logs or re-raises, no log line per step), and a script does one task with its new logic in the shared functions; `aihub commit` notes a new def or class in a script. New team name `guidelines.builtin.names.scriptFiles`. Run `aihub skills install` after the update (#800).
