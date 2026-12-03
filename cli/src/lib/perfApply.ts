@@ -69,14 +69,21 @@ export function applyFinding(env: NodeJS.ProcessEnv, f: Finding, o: ApplyOptions
   if (o.dryRun) return [`dry-run: would run${f.scope === "admin" ? " as administrator (UAC prompt)" : ""}:`, ...f.apply.map((c) => `  ${c}`), "undo:", ...f.revert.map((c) => `  ${c}`)];
   const run = o.run ?? runCommand;
   const out: string[] = [];
+  const record = () => {
+    const applied = readApplied(env).filter((a) => a.id !== f.id);
+    applied.push({ id: f.id, title: f.title, scope: f.scope, at: new Date((o.now ?? Date.now)()).toISOString(), apply: f.apply, revert: f.revert });
+    writeApplied(env, applied);
+  };
   for (const c of f.apply) {
     const r = run(c, f.scope === "admin");
-    if (!r.ok) throw new AihubError(`${c} failed: ${r.output.split(/\r?\n/)[0]}${f.itRequest ? " (Defender is managed by IT: use the IT request text)" : ""}`);
+    if (!r.ok) {
+      // the commands that ran before stay in place: recorded, so the undo can still put them back
+      if (out.length) record();
+      throw new AihubError(`${c} failed: ${r.output.split(/\r?\n/)[0]}${f.itRequest ? " (Defender is managed by IT: use the IT request text)" : ""}${out.length ? `; ${out.length} command(s) before it ran and stay, undo: aihub doctor --perf --undo ${f.id}` : ""}`);
+    }
     out.push(`ran: ${c}`);
   }
-  const applied = readApplied(env).filter((a) => a.id !== f.id);
-  applied.push({ id: f.id, title: f.title, scope: f.scope, at: new Date((o.now ?? Date.now)()).toISOString(), apply: f.apply, revert: f.revert });
-  writeApplied(env, applied);
+  record();
   out.push(`recorded in ${recordFile(env)}; undo: aihub doctor --perf --undo ${f.id}`);
   return out;
 }

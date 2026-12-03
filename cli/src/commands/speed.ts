@@ -167,7 +167,14 @@ async function fix(ctx: Ctx, hooks: SpeedHooks, f: SpeedFacts, v: Opts): Promise
     writeUserSetting(ctx.env, WORKTREES, wtTarget);
     ctx.out(`new worktrees: ${wtTarget}`);
   }
-  for (const c of caches) for (const l of applyFinding(ctx.env, c, { run })) ctx.out(l);
+  // one cache that cannot move does not stop the git settings and Defender steps below
+  for (const c of caches) {
+    try {
+      for (const l of applyFinding(ctx.env, c, { run })) ctx.out(l);
+    } catch (e) {
+      ctx.out(`${c.title}: stopped (${(e as Error).message.split("\n")[0]})`);
+    }
+  }
   // 3
   for (const t of tuning) {
     try {
@@ -226,7 +233,12 @@ function undo(ctx: Ctx, hooks: SpeedHooks, planOnly: boolean): void {
       ctx.out(`aihub settings put back: ${Object.keys(JSON.parse(a.revert[0])).join(", ")}`);
       continue;
     }
-    for (const l of undoApplied(ctx.env, a.id, { run: hooks.run, elevate: a.scope === "admin" })) ctx.out(l);
+    // one change that cannot be put back does not keep the others in place; it stays recorded for the next --undo
+    try {
+      for (const l of undoApplied(ctx.env, a.id, { run: hooks.run, elevate: a.scope === "admin" })) ctx.out(l);
+    } catch (e) {
+      ctx.out(`${a.title}: not put back (${(e as Error).message.split("\n")[0]}); it stays recorded, aihub speed fix --undo --yes tries again`);
+    }
   }
 }
 
