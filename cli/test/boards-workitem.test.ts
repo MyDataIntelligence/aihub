@@ -85,6 +85,20 @@ describe("aihub workitem (administration)", () => {
     expect(patches[3]).toEqual([{ op: "add", path: "/fields/System.Tags", value: "B" }]);
   });
 
+  it("unlinks and retags only the revision it read (a concurrent change is refused, not overwritten)", async () => {
+    const { dir } = makeRepo();
+    const patches: any[] = [];
+    const r: Route[] = [
+      { match: /wit\/workitems\/12\?.*relations/, respond: () => ({ body: { ...wi(12, {}, [{ rel: "System.LinkTypes.Related", url: "https://x/_apis/wit/workItems/5" }]), rev: 7 } }) },
+      { match: /wit\/workitems\/12\?.*fields=System\.Tags/, respond: () => ({ body: { ...wi(12, { "System.Tags": "a" }), rev: 7 } }) },
+      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) },
+    ];
+    expect(await main(["workitem", "unlink", "--id", "12", "--type", "related", "--to", "5"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
+    expect(patches[0]).toEqual([{ op: "test", path: "/rev", value: 7 }, { op: "remove", path: "/relations/0" }]);
+    expect(await main(["workitem", "tag", "--id", "12", "--tags", "b"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
+    expect(patches[1]).toEqual([{ op: "test", path: "/rev", value: 7 }, { op: "add", path: "/fields/System.Tags", value: "a; b" }]);
+  });
+
   it("attaches a file, lists and downloads attachments, deletes with --yes and restores", async () => {
     const { dir } = makeRepo();
     const patches: any[] = [];
