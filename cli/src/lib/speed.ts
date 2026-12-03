@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, release, tmpdir } from "node:os";
 import { basename, join, resolve, win32 } from "node:path";
@@ -299,7 +300,9 @@ export function gitTuningFinding(r: GitRepoFacts, platform: NodeJS.Platform, git
   if (!off.length) return undefined;
   const name = folderName(r.path);
   return {
-    id: `speed:git:${name}`,
+    // the folder name alone collides for two clones named alike (the second record replaced the first); records with the
+    // old id form still start with "speed:" and are undone like the rest
+    id: `speed:git:${name}:${createHash("sha1").update(resolve(r.path).replace(/\\/g, "/").toLowerCase()).digest("hex").slice(0, 8)}`,
     cause: "git",
     title: `git settings for a large repository in ${name}: ${off.join(", ")}`,
     evidence: [`${r.files ?? "?"} files, git status ${r.statusMs ?? "?"} ms`],

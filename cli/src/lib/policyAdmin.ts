@@ -3,6 +3,7 @@ import type { AdoClient } from "./ado.js";
 import { AihubError } from "./errors.js";
 import { cut, encode, emit, readJsonFile, table, top, type Flags } from "./devops.js";
 import type { Ctx } from "./context.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 /** Branch policy types by the short name the command takes -> the display name of the type in Azure DevOps (ids are looked up, never typed). */
 export const POLICY_TYPES: Record<string, RegExp> = {
@@ -55,6 +56,12 @@ export async function scopeOf(c: AdoClient, v: Flags): Promise<object[]> {
   return [{ repositoryId, matchKind: "DefaultBranch" }];
 }
 
+/** A scope without a repository applies to every repository of the project: that change needs --yes (or --dry-run). */
+function confirmProjectWide(scope: any[] | undefined, v: Flags, what: string): void {
+  if (!(scope ?? []).some((x) => !x?.repositoryId) || v.yes || trace.dryRun) return;
+  throw new AihubError(`${what} applies to every repository of the project: add --yes after the user's go (or --dry-run to see the call first)`);
+}
+
 function bool(v: Flags, name: string, fallback: boolean): boolean {
   const x = v[name];
   if (x === undefined) return fallback;
@@ -71,18 +78,14 @@ function intFlag(v: Flags, name: string, fallback?: number): number | undefined 
 }
 
 export async function identityIds(c: AdoClient, raw: string): Promise<string[]> {
-  const out: string[] = [];
-  for (const r of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r)) {
-      out.push(r);
-      continue;
-    }
+  // the lookups side by side, the ids in the order given
+  return pool(raw.split(",").map((s) => s.trim()).filter(Boolean), ADO_PARALLEL, async (r) => {
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r)) return r;
     const found = await c.forService("vssps").get<{ value?: { id: string; providerDisplayName?: string }[] }>("identities", { searchFilter: "General", filterValue: r, queryMembership: "None", "api-version": "7.1" });
     const one = found.value ?? [];
     if (one.length !== 1) throw new AihubError(`reviewer '${r}' matches ${one.length} identities; give the id (guid) or a more exact name or e-mail address`);
-    out.push(one[0].id);
-  }
-  return out;
+    return one[0].id;
+  });
 }
 
 /** Settings of a policy from the flags of `policy create|update`; `current` = the existing settings that stay unless a flag changes them. */
@@ -194,6 +197,7 @@ export async function policyCreate(c: AdoClient, ctx: Ctx, v: Flags): Promise<vo
   const short = String(v.type ?? "");
   const type = await resolveType(c, short);
   const body = { isEnabled: !bool(v, "disabled", false), isBlocking: !bool(v, "optional", false), type: { id: type.id }, settings: { ...(await settingsFor(c, short, v)), scope: await scopeOf(c, v) } };
+  confirmProjectWide(body.settings.scope, v, `a ${type.displayName} policy`);
   const made = await c.post<PolicyConfig>("policy/configurations", body);
   emit(ctx, v, made, trace.dryRun ? `dry-run: would create ${type.displayName}` : `created: ${describe(made)}`);
 }
@@ -209,6 +213,7 @@ export async function policyUpdate(c: AdoClient, ctx: Ctx, v: Flags, id: number)
     isBlocking: v.optional ? false : v.blocking ? true : cur.isBlocking,
     settings,
   };
+  confirmProjectWide(settings.scope, v, `policy #${id}`);
   const done = await c.put<PolicyConfig>(`policy/configurations/${id}`, body);
   emit(ctx, v, done, trace.dryRun ? `dry-run: would update policy #${id}` : `updated: ${describe(done)}`);
 }

@@ -65,6 +65,26 @@ describe("aihub workitem (administration)", () => {
     expect(h.lines.join(NL)).toBe("r2 2026-11-11 Bob | State: New -> Active");
   });
 
+  it("comments --top above 200 reads the next pages with the continuation token", async () => {
+    const { dir } = makeRepo();
+    const one = (id: number) => ({ id, text: `c${id}`, createdBy: { displayName: "Ann" }, createdDate: "2026-11-10T10:00:00Z" });
+    const r: Route[] = [
+      {
+        match: /wit\/workItems\/12\/comments\?/,
+        respond: (c) => {
+          const next = /continuationToken=p2/.test(c.url);
+          const page = Array.from({ length: next ? 100 : 200 }, (_, i) => one((next ? 200 : 0) + i + 1));
+          return { body: { comments: page, ...(next ? {} : { continuationToken: "p2" }) } };
+        },
+      },
+    ];
+    const l = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["workitem", "comments", "--id", "12", "--top", "250", "--json"], l.ctx)).toBe(0);
+    const rows = JSON.parse(l.lines.join(""));
+    expect(rows).toHaveLength(250);
+    expect(rows[249].id).toBe(250);
+  });
+
   it("links and unlinks by type, and adds and removes tags without duplicates", async () => {
     const { dir } = makeRepo();
     const patches: any[] = [];
@@ -83,6 +103,20 @@ describe("aihub workitem (administration)", () => {
     expect(patches[2]).toEqual([{ op: "add", path: "/fields/System.Tags", value: "a; B; c" }]);
     expect(await main(["workitem", "untag", "--id", "12", "--tags", "A"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
     expect(patches[3]).toEqual([{ op: "add", path: "/fields/System.Tags", value: "B" }]);
+  });
+
+  it("unlinks and retags only the revision it read (a concurrent change is refused, not overwritten)", async () => {
+    const { dir } = makeRepo();
+    const patches: any[] = [];
+    const r: Route[] = [
+      { match: /wit\/workitems\/12\?.*relations/, respond: () => ({ body: { ...wi(12, {}, [{ rel: "System.LinkTypes.Related", url: "https://x/_apis/wit/workItems/5" }]), rev: 7 } }) },
+      { match: /wit\/workitems\/12\?.*fields=System\.Tags/, respond: () => ({ body: { ...wi(12, { "System.Tags": "a" }), rev: 7 } }) },
+      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) },
+    ];
+    expect(await main(["workitem", "unlink", "--id", "12", "--type", "related", "--to", "5"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
+    expect(patches[0]).toEqual([{ op: "test", path: "/rev", value: 7 }, { op: "remove", path: "/relations/0" }]);
+    expect(await main(["workitem", "tag", "--id", "12", "--tags", "b"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
+    expect(patches[1]).toEqual([{ op: "test", path: "/rev", value: 7 }, { op: "add", path: "/fields/System.Tags", value: "a; b" }]);
   });
 
   it("attaches a file, lists and downloads attachments, deletes with --yes and restores", async () => {

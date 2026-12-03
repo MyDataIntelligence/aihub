@@ -120,6 +120,22 @@ export interface StartOpts {
 export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   const { root, client: mainClient } = repoClient(ctx);
   const team = loadTeam(root);
+  // while the work item and its state are read: every repository fetches (async git, at the same time) and each repository's
+  // id is read. A fetch makes no branch, so a wrong or unclear state still stops before anything is created
+  let repos: RepoDir[] = [];
+  let noTargets: unknown;
+  try {
+    repos = targets(ctx, o.repos, root, team, o.root);
+  } catch (e) {
+    noTargets = e; // said after the work item, as before
+  }
+  const fetched = fetchOrigins(repos.map((r) => r.dir), ctx.env);
+  fetched.catch(() => undefined);
+  const infos = repos.map((r) => {
+    const p = repoInfo(clientForDir(ctx, r.dir));
+    p.catch(() => undefined); // awaited in the loop below, where a failure stops the command as before
+    return p;
+  });
   const wi = await getWorkItem(mainClient, o.id);
   if (!wi.title) throw new AihubError(`work item ${o.id} not found or has no title`);
   // the state first: a wrong or unclear state must stop before a branch is created, pushed or linked
@@ -129,15 +145,15 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   const lines: string[] = [];
   const results: Record<string, unknown>[] = [];
 
-  const repos = targets(ctx, o.repos, root, team, o.root);
-  // all repositories fetch at the same time; the rest (branches, links on the one work item) stays one after the other
-  await fetchOrigins(repos.map((r) => r.dir), ctx.env);
-  for (const r of repos) {
+  if (noTargets) throw noTargets;
+  await fetched;
+  // the branches and the links on the one work item stay one after the other
+  for (const [i, r] of repos.entries()) {
     const client = clientForDir(ctx, r.dir);
     const base = await baseFor(r.dir, client, team, o.base);
     const branch = findStoryBranchName(r.dir, o.id, storyBranchName(team, o.id, wi.title)) ?? storyBranchName(team, o.id, wi.title);
     const e = ensureBranch(r.dir, branch, base);
-    const info = await repoInfo(client);
+    const info = await infos[i];
     const linked = await addArtifactLink(mainClient, wi, branchArtifact(info, branch), "Branch");
     // the branch you start a story on is its star in this repository (story-worktrees.json, shared with the extensions)
     markStarted(r.dir, o.id, branch);

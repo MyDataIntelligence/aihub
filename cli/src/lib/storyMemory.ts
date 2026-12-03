@@ -57,7 +57,7 @@ export async function recallStory(ctx: Ctx, o: { id: number; json?: boolean }): 
   if (!wi.title) throw new AihubError(`work item ${o.id} not found`);
   let prs: RepoStatus[] = [];
   try {
-    prs = await crossStatus(ctx, { story: o.id });
+    prs = await crossStatus(ctx, { story: o.id, relations: wi.relations }); // the links of the read above: no second read
   } catch (e) {
     warnings.push((e as Error).message);
   }

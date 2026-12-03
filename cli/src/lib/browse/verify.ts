@@ -166,7 +166,8 @@ export async function changeVerify(b: Browse, id: string, o: { lint?: boolean; t
     // the branch may have moved on since the change started: then the base commit itself (one more shallow fetch)
     let at = "HEAD";
     let baseNote = "";
-    if (git(copy, ["rev-parse", "HEAD"], env).trim() !== meta.base.commit) {
+    const cloned = git(copy, ["rev-parse", "HEAD"], env).trim();
+    if (cloned !== meta.base.commit) {
       try {
         git(copy, ["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", meta.base.commit], env);
         at = meta.base.commit;
@@ -178,7 +179,8 @@ export async function changeVerify(b: Browse, id: string, o: { lint?: boolean; t
     if (!tests) git(copy, ["sparse-checkout", "set", "--cone", ...sparseFolders(files)], env);
     git(copy, ["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", at], env);
     // guidelines check and test changed compare with origin/<base branch>: it points at the commit the change starts from
-    git(copy, ["update-ref", `refs/remotes/origin/${meta.base.branch}`, git(copy, ["rev-parse", "HEAD"], env).trim()], env);
+    // the commit checked out is known: the base commit, or the one cloned (no second rev-parse, a process less)
+    git(copy, ["update-ref", `refs/remotes/origin/${meta.base.branch}`, at === "HEAD" ? cloned : meta.base.commit], env);
     if (baseNote) notes.push(baseNote);
     say("apply", `applying ${files.length} changed file(s)`);
     const applied = await changeApply(b, id, copy);

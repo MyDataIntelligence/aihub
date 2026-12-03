@@ -8,6 +8,7 @@ import { tryGit } from "./gitx.js";
 import { fetchOrigin } from "./repos.js";
 import type { PlanItem, ReleasePlan } from "./release.js";
 import { loadTeam, type TeamConfig } from "./team.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 /**
  * `aihub release plan --from DEV --to ACC`: what would move from one environment to the next. Git (`<to-branch>..<from-branch>`) says which
@@ -148,18 +149,18 @@ export async function computeEnvDiff(
   const commits = rangeCommits(root, ref(toBranch), ref(fromBranch));
 
   const byCommit = await prsOf(client, commits);
-  const prInfo = new Map<number, EnvPr>();
-  for (const [sha, ids] of byCommit) {
-    for (const id of ids) {
-      if (prInfo.has(id)) continue;
-      try {
-        const pr = (await getPr(client, id)) as PullRequest & { workItemRefs?: { id: string }[]; lastMergeCommit?: { commitId: string } };
-        prInfo.set(id, { id, title: pr.title, commit: pr.lastMergeCommit?.commitId ?? sha, stories: await storiesOf(client, id, pr.workItemRefs) });
-      } catch {
-        prInfo.set(id, { id, title: `PR !${id}`, commit: sha, stories: [] });
-      }
+  // every pull request at the same time (its details, then its stories); the map keeps the order of the commits
+  const firstSha = new Map<number, string>();
+  for (const [sha, ids] of byCommit) for (const id of ids) if (!firstSha.has(id)) firstSha.set(id, sha);
+  const found = await pool([...firstSha], ADO_PARALLEL, async ([id, sha]): Promise<EnvPr> => {
+    try {
+      const pr = (await getPr(client, id)) as PullRequest & { workItemRefs?: { id: string }[]; lastMergeCommit?: { commitId: string } };
+      return { id, title: pr.title, commit: pr.lastMergeCommit?.commitId ?? sha, stories: await storiesOf(client, id, pr.workItemRefs) };
+    } catch {
+      return { id, title: `PR !${id}`, commit: sha, stories: [] };
     }
-  }
+  });
+  const prInfo = new Map<number, EnvPr>(found.map((p) => [p.id, p]));
   const prs = [...prInfo.values()].sort((a, b) => commits.findIndex((c) => byCommit.get(c.sha)?.includes(a.id)) - commits.findIndex((c) => byCommit.get(c.sha)?.includes(b.id)));
   const direct = commits.filter((c) => !byCommit.has(c.sha)).map((c) => ({ commit: c.sha, title: c.subject }));
 

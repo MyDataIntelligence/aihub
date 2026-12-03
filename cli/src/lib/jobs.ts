@@ -128,12 +128,16 @@ export function rememberBoard(ctx: Ctx, ref: string): void {
 }
 
 /** No --id/--board: AIHUB_BOARD, else the story of this branch when its board has jobs, else the board of the last `jobs add`. */
-function defaultBoardRef(ctx: Ctx): { id?: string; board?: string } | undefined {
+function defaultBoardRef(ctx: Ctx): { id?: string; board?: string } | Board | undefined {
   if (ctx.env.AIHUB_BOARD?.trim()) return { id: ctx.env.AIHUB_BOARD.trim() };
   try {
     const folders = gitFolders(ctx.cwd); // the HEAD file: a card or a list needs no git process
     const story = workItemFromBranch((folders && headBranch(folders.gitDir)) ?? currentBranch(ctx.cwd));
-    if (story && existsSync(boardFor(ctx, { id: String(story) }).dir)) return { id: String(story) };
+    if (story) {
+      // the board itself: boardFor need not look for the story's set a second time
+      const b = boardFor(ctx, { id: String(story) });
+      if (existsSync(b.dir)) return b;
+    }
   } catch {
     /* not in a git repository: the last board */
   }
@@ -152,6 +156,7 @@ function defaultBoardRef(ctx: Ctx): { id?: string; board?: string } | undefined 
  */
 export function boardFor(ctx: Ctx, o: { id?: string; board?: string }): Board {
   const ref = o.id || o.board ? o : defaultBoardRef(ctx);
+  if (ref && "dir" in ref) return ref;
   if (!ref) throw new AihubError("no board yet: the orchestrator adds the jobs first (aihub jobs add --id <story> --task \"...\"); a subagent reports this to its orchestrator and never asks the user for a board or job id");
   const name = (ref.id ?? ref.board) as string;
   const story = /^(?:AB#)?(\d+)$/i.exec(name.trim());

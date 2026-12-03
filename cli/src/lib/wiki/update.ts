@@ -12,6 +12,7 @@ import { nameOf, pagePath, parentOf, wikiOf } from "./core.js";
 import { wikiPage } from "./read.js";
 import { wikiCreate, wikiPublish } from "./write.js";
 import { ADO_PARALLEL, pool } from "../pool.js";
+import { renameInPlace, withFileLock } from "../fileLock.js";
 
 /**
  * Update Wiki with Context from…: a workspace per update in the user's config folder (never in a repository). `pages/` holds
@@ -61,7 +62,8 @@ export interface UpdateMeta {
 
 export const updatesRoot = (env: NodeJS.ProcessEnv) => join(configHome(env), "wiki-updates");
 const dirOf = (env: NodeJS.ProcessEnv, id: string) => {
-  if (!/^[\w.-]+$/.test(id)) throw new BrowseError("badInput", `'${id}' is not a wiki update id`);
+  // `.` or `..` would name the updates folder or the config folder itself (discard removes the folder)
+  if (!/^[\w.-]+$/.test(id) || /^\.+$/.test(id)) throw new BrowseError("badInput", `'${id}' is not a wiki update id`);
   return join(updatesRoot(env), id);
 };
 const metaFile = (dir: string) => join(dir, "update.json");
@@ -78,7 +80,29 @@ export function readUpdate(env: NodeJS.ProcessEnv, id: string): { dir: string; m
 }
 const writeMeta = (dir: string, meta: UpdateMeta) => {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(metaFile(dir), JSON.stringify(meta, null, 2), "utf8");
+  const tmp = `${metaFile(dir)}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  writeFileSync(tmp, JSON.stringify(meta, null, 2), "utf8");
+  renameInPlace(tmp, metaFile(dir)); // a reader (diff, list) never sees half a file
+};
+
+/**
+ * One read-change-write of update.json at a time: an agent fetches pages side by side (`wiki update read` twice at once), and
+ * each read waits on the network between reading and writing; the change starts from the newest file, so no page is lost.
+ */
+function changeMeta(dir: string, fn: (m: UpdateMeta) => void): UpdateMeta {
+  return withFileLock(`${metaFile(dir)}.lock`, "the wiki update", () => {
+    const m = JSON.parse(readFileSync(metaFile(dir), "utf8")) as UpdateMeta;
+    fn(m);
+    writeMeta(dir, m);
+    return m;
+  });
+}
+
+/** Puts `p` in the list of pages read (replacing the entry of the same page). */
+const keepPage = (m: UpdateMeta, p: UpdatePage) => {
+  const i = m.pages.findIndex((x) => x.path.toLowerCase() === p.path.toLowerCase());
+  if (i < 0) m.pages.push(p);
+  else m.pages[i] = p;
 };
 
 // ---- page <-> file ---------------------------------------------------------------------------------------------------
@@ -87,6 +111,8 @@ const writeMeta = (dir: string, meta: UpdateMeta) => {
 export function pageFile(path: string): string {
   const segs = pagePath(path).split("/").filter(Boolean);
   if (!segs.length) throw new BrowseError("badInput", "a page path is needed, such as /Runbooks/Order export");
+  // a `..` segment would put the file outside the workspace
+  if (segs.some((s) => /^\.+$/.test(s))) throw new BrowseError("badInput", `'${path}' is not a page path`);
   return `${segs.map((s) => s.replace(/[%:*?"<>|\\]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`)).join("/")}.md`;
 }
 
@@ -266,6 +292,7 @@ export async function updateStart(b: Browse, o: { project: string; wiki: string;
   const chosen = (o.pages ?? []).map((p) => pagePath(p)).filter((p, i, a) => p !== "/" && a.indexOf(p) === i);
   const sources = o.sources ?? [];
   const { team, template } = await teamFor(b, sources);
+  pruneUpdates(b.env, b.now());
   const id = newId(w.name, b.now());
   const dir = dirOf(b.env, id);
   mkdirSync(pagesDir(dir), { recursive: true });
@@ -321,7 +348,7 @@ export async function updateRead(b: Browse, id: string, path: string) {
   const { dir, meta } = readUpdate(b.env, id);
   const p = pagePath(path);
   const page = await fetchPage(b, dir, meta, p);
-  writeMeta(dir, meta);
+  changeMeta(dir, (m) => keepPage(m, page));
   if (!page.exists) throw new BrowseError("notFound", `page ${p} is not in ${meta.wiki}${meta.allowNew ? ` (create ./pages/${pageFile(p)} to propose it as a new page)` : ""}`);
   return { id, path: page.path, file: join(pagesDir(dir), pageFile(page.path)), content: readText(join(pagesDir(dir), pageFile(page.path))) };
 }
@@ -418,6 +445,7 @@ export async function updateApply(b: Browse, id: string, o: { paths?: string[]; 
   if (want.length) for (const p of want) if (!d.pages.some((x) => x.path.toLowerCase() === p)) throw new BrowseError("badInput", `${p} has no proposed change in this update`);
   const comment = (o.comment ?? "").trim() || "Updated with context from the source files (aihub wiki update)";
   const results: ApplyRow[] = [];
+  const read: UpdatePage[] = [];
   for (const page of todo) {
     const problem = d.problems.find((x) => x.path === page.path);
     if (problem) {
@@ -431,7 +459,7 @@ export async function updateApply(b: Browse, id: string, o: { paths?: string[]; 
         const r = await wikiCreate(b, { project: meta.project, wiki: meta.wikiId, parent: parentOf(page.path), name: nameOf(page.path), content, comment });
         if (r.status !== "created") throw new BrowseError("badInput", "a code wiki page is created through the repository");
         results.push({ path: page.path, status: "created", etag: r.etag, webUrl: r.webUrl });
-        meta.pages.push({ path: page.path, etag: r.etag, version: null, exists: true });
+        read.push({ path: page.path, etag: r.etag, version: null, exists: true });
       } else {
         const r = await wikiPublish(b, { project: meta.project, wiki: meta.wikiId, path: page.path, content, etag: known?.etag ?? undefined, comment });
         if (r.status === "conflict") {
@@ -439,10 +467,7 @@ export async function updateApply(b: Browse, id: string, o: { paths?: string[]; 
           continue;
         }
         results.push({ path: page.path, status: "published", etag: r.etag, webUrl: r.webUrl });
-        if (known) {
-          known.etag = r.etag;
-          known.version = r.version;
-        }
+        if (known) read.push({ ...known, etag: r.etag, version: r.version });
       }
       // the published text is the new base: the page no longer shows as a proposal
       const f = pageFile(page.path);
@@ -453,13 +478,12 @@ export async function updateApply(b: Browse, id: string, o: { paths?: string[]; 
     }
   }
   const at = new Date(b.now()).toISOString();
-  for (const r of results) meta.applied.push({ path: r.path, status: r.status, at, ...(r.etag !== undefined ? { etag: r.etag } : {}) });
-  writeMeta(dir, meta);
+  changeMeta(dir, (m) => {
+    for (const p of read) keepPage(m, p);
+    for (const r of results) m.applied.push({ path: r.path, status: r.status, at, ...(r.etag !== undefined ? { etag: r.etag } : {}) });
+  });
   const left = updateDiff(b.env, id).pages.map((p) => p.path);
-  if (!left.length) {
-    meta.status = "applied";
-    writeMeta(dir, meta);
-  }
+  if (!left.length) changeMeta(dir, (m) => void (m.status = "applied"));
   return { id, results, left };
 }
 
@@ -477,6 +501,41 @@ export function updateDiscard(env: NodeJS.ProcessEnv, id: string, path?: string)
   if (base !== null) writeFileSync(join(pagesDir(dir), f), base, "utf8");
   else rmSync(join(pagesDir(dir), f), { force: true });
   return { id, discarded: true, path: known?.path ?? p };
+}
+
+const DAY_MS = 86_400_000;
+export const PRUNE_AFTER_DAYS = 30;
+
+/**
+ * Applied or discarded updates stayed forever. Removed PRUNE_AFTER_DAYS after their last apply, at most once a day (a stamp
+ * in the updates folder). Only folders with an update.json (aihub made them), never an open one. Removes what it can and
+ * never fails the command that called it.
+ */
+export function pruneUpdates(env: NodeJS.ProcessEnv, now: number): string[] {
+  const root = updatesRoot(env);
+  const stamp = join(root, ".pruned");
+  if (now - Number(readText(stamp) ?? 0) < DAY_MS) return [];
+  const removed: string[] = [];
+  try {
+    for (const e of readdirSync(root, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      let m: UpdateMeta;
+      try {
+        m = JSON.parse(readFileSync(metaFile(join(root, e.name)), "utf8")) as UpdateMeta;
+      } catch {
+        continue;
+      }
+      if (m.status === "open") continue;
+      const last = Math.max(Date.parse(m.createdAt) || 0, ...(m.applied ?? []).map((a) => Date.parse(a.at) || 0));
+      if (now - last <= PRUNE_AFTER_DAYS * DAY_MS) continue;
+      rmSync(join(root, e.name), { recursive: true, force: true });
+      removed.push(e.name);
+    }
+    writeFileSync(stamp, String(now), "utf8");
+  } catch {
+    /* no updates folder yet, or a folder in use: the next day tries again */
+  }
+  return removed;
 }
 
 export function updateList(env: NodeJS.ProcessEnv) {

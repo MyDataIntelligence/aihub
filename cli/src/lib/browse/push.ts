@@ -280,19 +280,13 @@ export async function createRemotePr(
   // the branch template and the default template (both: a branch template that only adds a block goes after the default)
   const configured = typeof o.team.pullRequest?.template === "string" && o.team.pullRequest.template.trim() ? [o.team.pullRequest.template.trim().replace(/^\/+/, "")] : [];
   const cands = templateCandidates(o.target);
-  for (const group of [cands.filter((p) => p.includes("/branches/")), [...configured, ...cands.filter((p) => !p.includes("/branches/"))]]) {
-    for (const p of group) {
-      try {
-        const f = await readFileAt(b, o.project, o.repo, `/${p}`, { name: o.target, kind: "branch" });
-        if (f.content !== null) {
-          tplFiles.set(p, f.content);
-          break;
-        }
-      } catch {
-        /* not this one */
-      }
-    }
-  }
+  // every candidate at once (most are a 404), the first one there in each group wins: not up to nine reads one after the other
+  const groups = [cands.filter((p) => p.includes("/branches/")), [...configured, ...cands.filter((p) => !p.includes("/branches/"))]];
+  const read = await Promise.all(groups.map((g) => Promise.all(g.map((p) => readFileAt(b, o.project, o.repo, `/${p}`, { name: o.target, kind: "branch" }).then((f) => f.content, () => null)))));
+  groups.forEach((g, i) => {
+    const at = read[i].findIndex((c) => c !== null);
+    if (at >= 0) tplFiles.set(g[at], read[i][at]!);
+  });
   const tpl = resolvePrTemplate(o.target, { readRef: (_b, p) => tplFiles.get(p) }, o.team);
   const storyTitle = o.story ? await getWorkItemTitle(b.client.forProject(o.project), o.story) : undefined;
   const subject = o.message.trim().split(/\r?\n/)[0];

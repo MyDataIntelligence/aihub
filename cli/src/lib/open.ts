@@ -191,7 +191,7 @@ export interface OpenOpts {
   print?: boolean;
 }
 
-export function openEvent(ctx: Ctx, o: OpenOpts, launcher: Launcher = launch, platform: NodeJS.Platform = process.platform, wt: boolean = hasWindowsTerminal()): string {
+export function openEvent(ctx: Ctx, o: OpenOpts, launcher: Launcher = launch, platform: NodeJS.Platform = process.platform, wt?: boolean): string {
   if (o.url && /^aihub:\/\/quiet/i.test(o.url)) {
     // the toast's "Stil 1 uur" button: no terminal, just silence
     const q = new URL(o.url).searchParams.get("for") ?? "1h";
@@ -201,7 +201,8 @@ export function openEvent(ctx: Ctx, o: OpenOpts, launcher: Launcher = launch, pl
   }
   const ev = o.url ? readEvent(ctx.env, eventFromUrl(o.url)) : o.event ? readEvent(ctx.env, o.event) : o.last ? lastEvent(ctx.env) : undefined;
   if (!ev) throw new AihubError("usage: aihub open --event <id> | --last | --url aihub://open?event=<id> [--print]");
-  const plan = planOpen(ev, platform, wt, ev.client === "opencode" && ev.agent ? opencodeTakesAgentFlag(ctx.env) : true);
+  // `where wt.exe` is a process: only asked when a terminal is really started on Windows (not for --print or the quiet button)
+  const plan = planOpen(ev, platform, wt ?? (platform === "win32" && !o.print && hasWindowsTerminal()), ev.client === "opencode" && ev.agent ? opencodeTakesAgentFlag(ctx.env) : true);
   if (o.print) return plan.text;
   if (launcher(plan)) return `opened ${ev.client ?? "VS Code"} in ${ev.repo}: ${ev.message}`;
   return `could not launch a terminal here; run: ${plan.text}`;

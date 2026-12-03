@@ -7,6 +7,7 @@ import { cut, day, emit, encode, table, type Flags } from "./devops.js";
 import { identityIds } from "./policyAdmin.js";
 import { parsePrRef } from "./pr.js";
 import { prArtifact, repoInfo } from "./workitems.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 const VOTES: Record<string, number> = { approve: 10, "approve-with-suggestions": 5, reset: 0, none: 0, wait: -5, "wait-for-author": -5, reject: -10 };
 const VOTE_NAME = (n: number) => Object.entries(VOTES).find(([, x]) => x === n)?.[0] ?? String(n);
@@ -22,6 +23,15 @@ export async function prIdOf(c: AdoClient, root: string, v: Flags, status: "acti
 
 const base = (c: AdoClient, id: number) => `${c.repoPath()}/pullrequests/${id}`;
 const dry = (what: string, done: string) => (trace.dryRun ? `dry-run: would ${what}` : done);
+
+/** One call per item, side by side; a failure names what was done and what was not (nothing is rolled back). */
+async function each<T>(items: T[], what: string, fn: (x: T) => Promise<unknown>): Promise<void> {
+  const err = await pool(items, ADO_PARALLEL, (x) => fn(x).then(() => undefined, (e: Error) => e));
+  const bad = items.filter((_, i) => err[i]);
+  if (!bad.length) return;
+  const done = items.filter((_, i) => !err[i]);
+  throw new AihubError(`${what}: done ${done.join(", ") || "none"}; failed ${bad.join(", ")} (${err.find(Boolean)!.message})`);
+}
 
 export async function prSetStatus(c: AdoClient, ctx: Ctx, v: Flags, id: number, status: "abandoned" | "active"): Promise<void> {
   const cur = await c.get<{ status: string }>(base(c, id));
@@ -60,14 +70,14 @@ export async function reviewersList(c: AdoClient, ctx: Ctx, v: Flags, id: number
 export async function reviewersAdd(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
   if (typeof v.reviewers !== "string") throw new AihubError("--reviewers <id|name|e-mail>[,...] is required");
   const ids = await identityIds(c, v.reviewers);
-  for (const rid of ids) await c.put(`${base(c, id)}/reviewers/${rid}`, { vote: 0, isRequired: !!v.required });
+  await each(ids, `adding reviewers to PR !${id}`, (rid) => c.put(`${base(c, id)}/reviewers/${rid}`, { vote: 0, isRequired: !!v.required }));
   emit(ctx, v, { pr: id, added: ids, required: !!v.required }, dry(`add ${ids.length} reviewer(s) to PR !${id}`, `PR !${id}: added ${ids.length} ${v.required ? "required " : ""}reviewer(s)`));
 }
 
 export async function reviewersRemove(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
   if (typeof v.reviewers !== "string") throw new AihubError("--reviewers <id|name|e-mail>[,...] is required");
   const ids = await identityIds(c, v.reviewers);
-  for (const rid of ids) await c.del(`${base(c, id)}/reviewers/${rid}`);
+  await each(ids, `removing reviewers from PR !${id}`, (rid) => c.del(`${base(c, id)}/reviewers/${rid}`));
   emit(ctx, v, { pr: id, removed: ids }, dry(`remove ${ids.length} reviewer(s) from PR !${id}`, `PR !${id}: removed ${ids.length} reviewer(s)`));
 }
 
@@ -91,10 +101,7 @@ export async function labelsList(c: AdoClient, ctx: Ctx, v: Flags, id: number): 
 export async function labelsChange(c: AdoClient, ctx: Ctx, v: Flags, id: number, add: boolean): Promise<void> {
   const names = typeof v.labels === "string" ? v.labels.split(",").map((s) => s.trim()).filter(Boolean) : [];
   if (!names.length) throw new AihubError("--labels <a,b> is required");
-  for (const n of names) {
-    if (add) await c.post(`${base(c, id)}/labels`, { name: n });
-    else await c.del(`${base(c, id)}/labels/${encode(n)}`);
-  }
+  await each(names, `${add ? "adding" : "removing"} labels on PR !${id}`, (n) => (add ? c.post(`${base(c, id)}/labels`, { name: n }) : c.del(`${base(c, id)}/labels/${encode(n)}`)));
   emit(ctx, v, { pr: id, [add ? "added" : "removed"]: names }, dry(`${add ? "add" : "remove"} label(s) ${names.join(", ")} on PR !${id}`, `PR !${id}: ${add ? "added" : "removed"} label(s) ${names.join(", ")}`));
 }
 
@@ -116,11 +123,12 @@ export async function statusesPost(c: AdoClient, ctx: Ctx, v: Flags, id: number)
 export async function workitemsList(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
   const r = await c.get<{ value?: { id: string; url?: string }[] }>(`${base(c, id)}/workitems`);
   const ids = (r.value ?? []).map((x) => Number(x.id));
-  const rows: { id: number; title?: string; state?: string }[] = [];
-  for (const wi of ids) {
-    const w = await c.get<{ fields?: Record<string, string> }>(`wit/workitems/${wi}`, { fields: "System.Title,System.State" });
-    rows.push({ id: wi, title: w.fields?.["System.Title"], state: w.fields?.["System.State"] });
-  }
+  // one read per 200 work items, not one per item
+  const chunks: number[][] = [];
+  for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));
+  const got = (await pool(chunks, ADO_PARALLEL, (ch) => c.get<{ value?: ({ id: number; fields?: Record<string, string> } | null)[] }>("wit/workitems", { ids: ch.join(","), fields: "System.Title,System.State", errorPolicy: "omit" }))).flatMap((r) => r.value ?? []);
+  const byId = new Map(got.filter((w): w is { id: number; fields?: Record<string, string> } => !!w).map((w) => [Number(w.id), w.fields ?? {}]));
+  const rows = ids.map((wi) => ({ id: wi, title: byId.get(wi)?.["System.Title"], state: byId.get(wi)?.["System.State"] }));
   emit(ctx, v, rows, rows.length ? rows.map((x) => `AB#${x.id} ${x.state ?? ""} ${cut(x.title, 70)}`).join("\n") : `PR !${id} has no linked work items`);
 }
 
@@ -132,10 +140,11 @@ export async function workitemsChange(c: AdoClient, ctx: Ctx, v: Flags, id: numb
   if (add) {
     await c.jsonPatch("PATCH", `wit/workitems/${wi}`, [{ op: "add", path: "/relations/-", value: { rel: "ArtifactLink", url, attributes: { name: "Pull Request" } } }]);
   } else {
-    const w = await c.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${wi}`, { $expand: "relations" });
+    const w = await c.get<{ rev?: number; relations?: { rel: string; url: string }[] }>(`wit/workitems/${wi}`, { $expand: "relations" });
     const idx = (w.relations ?? []).findIndex((r) => r.rel === "ArtifactLink" && decodeURIComponent(r.url).toLowerCase() === decodeURIComponent(url).toLowerCase());
     if (idx < 0) throw new AihubError(`work item ${wi} is not linked to PR !${id}`);
-    await c.jsonPatch("PATCH", `wit/workitems/${wi}`, [{ op: "remove", path: `/relations/${idx}` }]);
+    // the index is of the revision read: a link added or removed since must not shift it onto another link
+    await c.jsonPatch("PATCH", `wit/workitems/${wi}`, [...(w.rev ? [{ op: "test", path: "/rev", value: w.rev }] : []), { op: "remove", path: `/relations/${idx}` }]);
   }
   emit(ctx, v, { pr: id, workItem: wi, linked: add }, dry(`${add ? "link" : "unlink"} work item ${wi} ${add ? "to" : "from"} PR !${id}`, `PR !${id}: work item ${wi} ${add ? "linked" : "unlinked"}`));
 }
@@ -143,8 +152,16 @@ export async function workitemsChange(c: AdoClient, ctx: Ctx, v: Flags, id: numb
 export async function iterationsList(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
   if (typeof v.iteration === "string") {
     const n = Number(v.iteration);
-    const r = await c.get<{ changeEntries?: { changeType: string; item?: { path?: string } }[] }>(`${base(c, id)}/iterations/${n}/changes`);
-    const rows = (r.changeEntries ?? []).map((x) => ({ type: String(x.changeType), path: x.item?.path }));
+    // pages of at most 2000 (the server's default is 100): nextSkip says where the next one starts
+    const entries: { changeType: string; item?: { path?: string } }[] = [];
+    let skip = 0;
+    for (let page = 0; page < 50; page++) {
+      const r = await c.get<{ changeEntries?: { changeType: string; item?: { path?: string } }[]; nextSkip?: number }>(`${base(c, id)}/iterations/${n}/changes`, { $top: 2000, $skip: skip });
+      entries.push(...(r.changeEntries ?? []));
+      if (!r.nextSkip || r.nextSkip <= skip) break;
+      skip = r.nextSkip;
+    }
+    const rows = entries.map((x) => ({ type: String(x.changeType), path: x.item?.path }));
     return emit(ctx, v, rows, rows.length ? rows.map((x) => `${x.type.padEnd(6)} ${x.path}`).join("\n") : `iteration ${n} has no changes`);
   }
   const r = await c.get<{ value?: any[] }>(`${base(c, id)}/iterations`);

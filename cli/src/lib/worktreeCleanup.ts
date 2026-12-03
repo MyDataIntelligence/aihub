@@ -3,13 +3,13 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { findPullRequests } from "./worktreeCleanupAdo.js";
 import { originDefaultBranch, repoRoot } from "./git.js";
-import { listWorktrees, pruneIfSafe, samePath, tryGit } from "./gitx.js";
+import { listWorktrees, pruneIfSafe, samePath } from "./gitx.js";
 import { listGroups, resolveRepos } from "./repoGroups.js";
 import { clientForDir } from "./repos.js";
 import { dirSize, findDirLinks, removeWorktreeSafely } from "./safeWorktree.js";
 import { readStoryWorktrees, storyIdFromBranch, storyWorktreesFileFor } from "./storyWorktrees.js";
 import { defaultTargetFor, loadTeam } from "./team.js";
-import { getWorkItem } from "./workitems.js";
+import { gitRawAsync, parallelRepos, pool } from "./parallel.js";
 
 /**
  * `aihub worktree cleanup`: every linked worktree of the user's repositories (this one, the repo groups, --repos) with
@@ -95,9 +95,24 @@ function lastActive(worktree: string): number | undefined {
   return times.length ? Math.max(...times) : undefined;
 }
 
+/** State and title of many work items in one request per 200 (errorPolicy omit: a deleted one is left out). */
+async function storyStates(client: { get: <T>(path: string, q?: Record<string, string>) => Promise<T> }, ids: number[]): Promise<Map<number, { state?: string; title?: string }>> {
+  const out = new Map<number, { state?: string; title?: string }>();
+  for (let i = 0; i < ids.length; i += 200) {
+    try {
+      const r = await client.get<{ value?: ({ id: number; fields?: Record<string, string> } | null)[] }>("wit/workitems", { ids: ids.slice(i, i + 200).join(","), fields: "System.State,System.Title", errorPolicy: "omit" });
+      for (const w of r.value ?? []) if (w) out.set(w.id, { state: w.fields?.["System.State"], title: w.fields?.["System.Title"] });
+    } catch {
+      /* unknown state: nothing is preselected for it */
+    }
+  }
+  for (const id of ids) if (!out.has(id)) out.set(id, {});
+  return out;
+}
+
 export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boolean; offline?: boolean }): Promise<CleanupRow[]> {
-  const rows: CleanupRow[] = [];
-  for (const repo of cleanupRepos(ctx, o.repos ?? [])) {
+  // every repository at the same time (git and REST); within one repository its git calls take turns (withRepoLock)
+  const perRepo = await pool(cleanupRepos(ctx, o.repos ?? []), parallelRepos(ctx.env), async (repo) => {
     const team = (() => {
       try {
         return loadTeam(repo.dir);
@@ -118,44 +133,68 @@ export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boole
       }
     })();
     const signedIn = client ? await client.signIn().then(() => true, () => false) : false;
-    const prs = signedIn && client ? await findPullRequests(client, worktrees.map((w) => w.branch!)) : new Map<string, { id: number; status: string }>();
-    const stories = new Map<number, { state?: string; title?: string }>();
-    for (const w of worktrees) {
+    const storyOf = (branch: string) => links[branch]?.storyId ?? storyIdFromBranch(branch, pattern);
+    const ids = [...new Set(worktrees.map((w) => storyOf(w.branch!)).filter((x): x is number => !!x))];
+    // the pull requests, the stories (one request) and git at the same time
+    const [prs, stories, local] = await Promise.all([
+      signedIn && client ? findPullRequests(client, worktrees.map((w) => w.branch!)) : Promise.resolve(new Map<string, { id: number; status: string }>()),
+      signedIn && client && ids.length ? storyStates(client, ids) : Promise.resolve(new Map<number, { state?: string; title?: string }>()),
+      pool(worktrees, worktrees.length || 1, async (w) => {
+        const linkFiles = new Set(findDirLinks(w.path).map((l) => l.rel.replace(/\\/g, "/")));
+        const st = await gitRawAsync(w.path, ["status", "--porcelain"]);
+        const uncommitted = st.stdout.split("\n").filter(Boolean).filter((l) => !linkFiles.has(l.slice(3).replace(/\/$/, ""))).length;
+        const up = await gitRawAsync(w.path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]);
+        const unpushed = up.status === 0 ? Number(up.stdout.trim()) || 0 : 0;
+        const merged = (await gitRawAsync(repo.dir, ["merge-base", "--is-ancestor", `refs/heads/${w.branch}`, `refs/remotes/origin/${target}`])).status === 0;
+        return { uncommitted, unpushed, merged };
+      }),
+    ]);
+    return worktrees.map((w, i) => {
       const branch = w.branch!;
-      const linkFiles = new Set(findDirLinks(w.path).map((l) => l.rel.replace(/\\/g, "/")));
-      const uncommitted = tryGit(w.path, ["status", "--porcelain"]).out.split("\n").filter(Boolean).filter((l) => !linkFiles.has(l.slice(3).replace(/\/$/, ""))).length;
-      const up = tryGit(w.path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]);
-      const unpushed = up.ok ? Number(up.out) || 0 : 0;
-      const merged = tryGit(repo.dir, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, `refs/remotes/origin/${target}`]).ok;
-      const storyId = links[branch]?.storyId ?? storyIdFromBranch(branch, pattern);
-      if (storyId && signedIn && client && !stories.has(storyId)) {
-        try {
-          const wi = await getWorkItem(client, storyId);
-          stories.set(storyId, { state: wi.state, title: wi.title });
-        } catch {
-          stories.set(storyId, {});
-        }
-      }
+      const storyId = storyOf(branch);
       const s = storyId ? stories.get(storyId) : undefined;
       const row: Omit<CleanupRow, "reasons" | "warning" | "preselected"> = {
         repo: repo.name,
         source: repo.dir,
         path: w.path,
         branch,
-        sizeBytes: o.sizes === false ? undefined : dirSize(w.path),
         lastActive: lastActive(w.path),
-        uncommitted,
-        unpushed,
+        ...local[i],
         target,
-        merged,
         pr: prs.get(branch),
         story: storyId ? { id: storyId, state: s?.state, title: s?.title, done: !!s?.state && DONE_STATES.test(s.state) } : undefined,
         remote: signedIn,
       };
-      rows.push({ ...row, ...decideRow(row) });
-    }
-  }
+      return { ...row, ...decideRow(row) };
+    });
+  });
+  const rows = perRepo.flat();
+  // the sizes last: a walk of every file, only when asked for
+  if (o.sizes !== false) for (const r of rows) r.sizeBytes = dirSize(r.path);
   return rows.sort((a, b) => Number(b.preselected) - Number(a.preselected) || (a.lastActive ?? 0) - (b.lastActive ?? 0));
+}
+
+/**
+ * The rows of the named worktrees only, for `cleanup --remove`: one `git worktree list` per path, no sizes, no sign-in, no
+ * status of the other worktrees (removeWorktreeSafely checks the local work of the ones it removes).
+ */
+export function rowsForPaths(paths: string[]): CleanupRow[] {
+  const rows: CleanupRow[] = [];
+  for (const p of paths) {
+    if (!existsSync(p)) continue;
+    let listed: ReturnType<typeof listWorktrees>;
+    try {
+      listed = listWorktrees(p);
+    } catch {
+      continue;
+    }
+    const w = listed.find((x) => !x.main && samePath(x.path, resolve(p)));
+    const main = listed.find((x) => x.main);
+    if (!w?.branch || !main) continue;
+    const row = { repo: basename(main.path), source: main.path, path: w.path, branch: w.branch, uncommitted: 0, unpushed: 0, remote: false };
+    rows.push({ ...row, ...decideRow(row) });
+  }
+  return rows;
 }
 
 export interface RemovedRow {

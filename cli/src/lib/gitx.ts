@@ -170,6 +170,14 @@ export const unpushedCount = (dir: string): number => {
 export const samePath = (a: string, b: string): boolean =>
   a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === b.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
+/** `dir` is `folder` or a folder inside it: on a separator, so `api-gateway` is not inside `api`. Slashes and case do not matter. */
+export const isInside = (dir: string, folder: string): boolean => {
+  const norm = (p: string) => resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const d = norm(dir);
+  const f = norm(folder);
+  return d === f || d.startsWith(`${f}/`);
+};
+
 /**
  * `git worktree prune`, but only when every registration that has lost its folder lost it for real: the parent folder
  * of the worktree exists. A worktree on a drive or share that is not there right now (USB disk, network path, OneDrive

@@ -22,7 +22,7 @@ export const proposalFile = (s: Stories, id: number, kind = "refine") => join(co
 const emptyOf = (s: Stories) => emptyFor(s.teamCfg, s.teamCfg.workItems?.emptySection);
 
 export async function refineAsk(s: Stories, id: number): Promise<{ id: number; rev: number; title: string; type: string; gaps: string[]; sections: { heading: string; markdown: string }[]; proposalFile: string; prompt: string }> {
-  const item = await readItem(s, id, await me(s));
+  const item = await readItem(s, id, me(s));
   const file = proposalFile(s, id);
   mkdirSync(join(configHome(s.b.env), "stories", "proposals"), { recursive: true });
   const gaps = item.sections.filter((x) => isGap(x.markdown, emptyOf(s))).map((x) => x.heading);
@@ -61,7 +61,7 @@ const taskLines = (body: string) =>
 
 export async function refineRead(s: Stories, id: number, file = proposalFile(s, id)): Promise<Proposal> {
   if (!existsSync(file)) throw new BrowseError("notFound", `no proposal yet for ${id}: ask for one first (aihub stories refine-ask --id ${id})`);
-  const item = await readItem(s, id, await me(s));
+  const item = await readItem(s, id, me(s));
   const proposed = parseSections(readFileSync(file, "utf8")).sections;
   const parts: Part[] = [];
   let tasks: Proposal["tasks"] = { current: item.tasks.map((t) => t.title), proposed: [], new: [] };

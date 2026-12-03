@@ -6,12 +6,11 @@ import { AdoClient } from "./ado.js";
 import { makeAuth } from "./auth.js";
 import { browseOf, resolveOrg } from "./browse/core.js";
 import type { Ctx } from "./context.js";
-import { tryGit } from "./gitx.js";
+import { cloneMany, type CloneJob } from "./cloneMany.js";
 import { commonRoots, configuredClones, machineFolders } from "./machineFolders.js";
 import { adoKey, readLocal, readPreferredClones, scanLocal, type CloneResult, type LocalRepo } from "./repoPicker.js";
 import { readCopy, readSources, type TeamRepo } from "./teamSource.js";
 import { isCloneDir } from "./bareClone.js";
-import { newCloneOptions } from "./team.js";
 
 /**
  * `aihub repos clone` outside a git repository (an agent started in the home folder): the repository is found by name in
@@ -137,6 +136,7 @@ export async function cloneOutsideRepo(ctx: Ctx, specs: string[], o: { root?: st
     return lists.get(lc(p.org))!;
   };
   const out: CloneResult[] = [];
+  const jobs: { at: number; org: string; job: CloneJob }[] = [];
   for (const s of specs) {
     const [p, n] = s.includes("/") ? [s.slice(0, s.lastIndexOf("/")), s.slice(s.lastIndexOf("/") + 1)] : ["", s];
     // already on this PC: the preferred clone, else one whose origin (or folder) is that repository; never a second clone
@@ -179,12 +179,17 @@ export async function cloneOutsideRepo(ctx: Ctx, specs: string[], o: { root?: st
     } catch {
       /* the user's own git credential helper then */
     }
-    const auth = header ? ["-c", `http.extraheader=Authorization: ${header}`] : [];
-    const res = tryGit(root, [...auth, "clone", "--quiet", ...newCloneOptions(ctx.cwd), r.remoteUrl, dir]);
-    if (res.ok) browseOf(ctx, { org: r.org }); // remembered as the last organisation: the next lookup outside a clone knows it
-    out.push(res.ok ? { repo: r.name, project: r.project, path: dir, status: "cloned" } : { repo: r.name, project: r.project, path: dir, status: "failed", error: res.err.split("\n").filter(Boolean).slice(-2).join(" ") || "git clone failed" });
-    if (res.ok) local.push({ name: r.name, path: resolve(dir), branch: "", remoteUrl: r.remoteUrl, key: adoKey(r.remoteUrl), project: r.project });
+    jobs.push({ at: out.length, org: r.org, job: { cwd: root, url: r.remoteUrl, dir, header } });
+    out.push({ repo: r.name, project: r.project, path: dir, status: "cloned" });
+    // the same repository named twice is cloned once
+    local.push({ name: r.name, path: resolve(dir), branch: "", remoteUrl: r.remoteUrl, key: adoKey(r.remoteUrl), project: r.project });
   }
+  // the clones at the same time; the sign-in in git's environment (never on its command line), for the host of the clone only
+  const done = await cloneMany(jobs.map((j) => j.job), { env: ctx.env, cwd: ctx.cwd });
+  jobs.forEach((j, i) => {
+    if (done[i].ok) browseOf(ctx, { org: j.org }); // remembered as the last organisation: the next lookup outside a clone knows it
+    else out[j.at] = { ...out[j.at], status: "failed", error: done[i].err || "git clone failed" };
+  });
   return out;
 }
 

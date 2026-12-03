@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { main } from "../src/router.js";
 import { BUILTIN_TOPICS, builtinDir, builtinRuffConfig, builtinSettings, renderBuiltin } from "../src/lib/builtinGuidelines.js";
 import { collectGuidelines, formatGuidelines, rulesOf } from "../src/lib/guidelines.js";
+import { observeSpawns } from "../src/lib/proc.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -116,5 +117,28 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
     expect(cfg).toContain('"**/src/shared/log_setup.py" = ["TID251"]');
     expect(builtinRuffConfig(tmp(), {} as never)).not.toContain("extend =");
     expect(rulesOf(cfg, "x").length).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("guidelines check: the process budget (audit 2026-12-03)", () => {
+  it("the repository's logger is searched once (not again for Ruff), the folders of new files are listed with one ls-tree", async () => {
+    const dir = repo(ON("  linters: [ruff]\n"));
+    sh(dir, ["switch", "-q", "-c", "feature/3-budget"]);
+    write(dir, "src/load.py", "from src.shared.log_setup import get_logger\n\nLOGGER = get_logger(__name__)\n\ndef load():\n    return 2\n");
+    write(dir, "src/shared/json_more.py", "def more():\n    return 1\n");
+    write(dir, "src/jobs/run_load.py", "def run():\n    return 1\n");
+    write(dir, "tools/load_tool.py", "def tool():\n    return 1\n");
+    const gits: string[] = [];
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    observeSpawns((cmd, a) => void (/(^|[\\/])git(\.exe)?$/i.test(cmd) && gits.push(a.join(" "))));
+    try {
+      expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx)).toBe(0);
+    } finally {
+      observeSpawns(undefined);
+    }
+    expect(JSON.parse(lines[0]).codeRules.logger.module).toBe("src/shared/log_setup.py");
+    expect(gits.filter((a) => /^ls-files -z -- \*\.py$/.test(a))).toHaveLength(1);
+    expect(gits.filter((a) => /^ls-tree /.test(a))).toHaveLength(1);
+    expect(JSON.parse(lines[0]).notes.filter((n: { source: string }) => n.source === "reuse").map((n: { file: string }) => n.file)).toContain("src/shared/json_more.py");
   });
 });

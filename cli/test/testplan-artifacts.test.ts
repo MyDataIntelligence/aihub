@@ -32,10 +32,11 @@ describe("aihub testplan", () => {
     const patches: any[] = [];
     const routes: Route[] = [{ method: "PATCH", match: /test\/Plans\/1\/Suites\/3\/points\/100/, respond: (c) => (patches.push(c.body), { body: {} }) }];
     const ok = await run(routes, ["testplan", "outcome", "--plan", "1", "--suite", "3", "--point", "100", "--to", "Passed"]);
-    expect(ok.out).toContain("set to Passed");
+    expect(ok.out).toContain("set test point 100 (suite 3) to Passed");
     expect(patches).toEqual([{ outcome: "Passed" }]);
-    await run(routes, ["testplan", "outcome", "--plan", "1", "--suite", "3", "--point", "100", "--to", "failed", "--dry-run"]);
+    const dry = await run(routes, ["testplan", "outcome", "--plan", "1", "--suite", "3", "--point", "100", "--to", "failed", "--dry-run"]);
     expect(patches).toHaveLength(1);
+    expect(dry.out).toContain("dry-run: would set test point 100");
     expect((await run(routes, ["testplan", "outcome", "--plan", "1", "--suite", "3", "--point", "100", "--to", "great"])).code).not.toBe(0);
   });
 
@@ -48,6 +49,31 @@ describe("aihub testplan", () => {
     const r = await run(routes, ["testplan", "results", "--run", "48"]);
     expect(r.out).toBe(["run 48: 1 passed, 1 failed", "  Failed: bad one - AssertionError: 1 != 2"].join(NL));
     expect((await run(routes, ["testplan", "results", "--run", "48", "--all"])).out).toContain("Passed: ok one");
+  });
+
+  it("results of a run past the first 1000: counts and failures of every page", async () => {
+    const routes: Route[] = [
+      {
+        match: /test\/runs\/49\/results/,
+        respond: (c) => {
+          const skip = Number(new URL(c.url).searchParams.get("$skip") ?? 0);
+          const n = skip === 0 ? 1000 : skip === 1000 ? 5 : 0;
+          return { body: { value: Array.from({ length: n }, (_, i) => (skip + i === 1003 ? { id: 1003, outcome: "Failed", testCaseTitle: "late failure" } : { id: skip + i, outcome: "Passed", testCaseTitle: "ok" })) } };
+        },
+      },
+    ];
+    const r = await run(routes, ["testplan", "results", "--run", "49"]);
+    expect(r.out).toBe(["run 49: 1004 passed, 1 failed", "  Failed: late failure"].join(NL));
+  });
+
+  it("a test case that is created but not added to its suite says which work item exists", async () => {
+    const routes: Route[] = [
+      { method: "POST", match: /wit\/workitems\/\$Test%20Case/, respond: () => ({ body: { id: 78 } }) },
+      { method: "POST", match: /Suites\/7\/TestCase/, respond: () => ({ status: 400, body: { message: "suite is query based" } }) },
+    ];
+    const r = await run(routes, ["testplan", "create-case", "--plan", "5", "--suite", "7", "--title", "Refund"]);
+    expect(r.code).toBe(1);
+    expect(r.errs.join(NL)).toContain("test case 78 'Refund' was created but not added to suite 7");
   });
 
   it("creates a plan, a suite under the root suite, and a test case added to a suite", async () => {

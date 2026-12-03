@@ -41,22 +41,32 @@ export async function changedFilesOf(client: AdoClient, from: string): Promise<{
   return { label: `!${id}`, files: changes.map((c) => c.path.replace(/^\//, "")) };
 }
 
-/** A local clone of `name`: team.yaml `path`, else a sibling folder with that repository name; undefined when there is none (never cloned here). */
-export function localClone(here: string, entry: RepoEntry | undefined, name: string): string | undefined {
-  if (entry?.path) {
-    const p = isAbsolute(entry.path) ? entry.path : resolve(here, entry.path);
-    return isGitDir(p) ? p : undefined;
-  }
+/** The clones next to `here`: repository name (lower case) -> the first folder of it. */
+export function siblingClones(here: string): Map<string, string> {
+  const out = new Map<string, string>();
   const parent = dirname(here);
   try {
     for (const d of readdirSync(parent, { withFileTypes: true })) {
       const p = join(parent, d.name);
-      if (d.isDirectory() && isGitDir(p) && repoNameAt(p) === name.toLowerCase()) return p;
+      const name = d.isDirectory() && isGitDir(p) ? repoNameAt(p) : undefined;
+      if (name && !out.has(name)) out.set(name, p);
     }
   } catch {
     /* no parent folder to look in */
   }
-  return undefined;
+  return out;
+}
+
+/**
+ * A local clone of `name`: team.yaml `path`, else a sibling folder with that repository name; undefined when there is none (never
+ * cloned here). `siblings`: the folders next to `here`, read once for every repository (siblingClones).
+ */
+export function localClone(here: string, entry: RepoEntry | undefined, name: string, siblings?: Map<string, string>): string | undefined {
+  if (entry?.path) {
+    const p = isAbsolute(entry.path) ? entry.path : resolve(here, entry.path);
+    return isGitDir(p) ? p : undefined;
+  }
+  return (siblings ?? siblingClones(here)).get(name.toLowerCase());
 }
 
 export async function crossImpact(ctx: Ctx, o: { from?: string; json?: boolean }): Promise<string> {
@@ -68,7 +78,8 @@ export async function crossImpact(ctx: Ctx, o: { from?: string; json?: boolean }
   const here = client.remote.repo;
   const { label, files } = await changedFilesOf(client, o.from);
   const others = ((team.repositories ?? []) as RepoEntry[]).filter((r) => r.name && r.name.toLowerCase() !== here.toLowerCase());
-  const clones = new Map<string, string | undefined>(others.map((r) => [r.name!, localClone(root, r, r.name!)]));
+  const siblings = siblingClones(root); // one walk of the parent folder, not one per repository
+  const clones = new Map<string, string | undefined>(others.map((r) => [r.name!, localClone(root, r, r.name!, siblings)]));
   const impact: Impact = { from: label, repo: here, files, maps: [], unknown: [], noClone: [] };
   const named = new Set<string>();
   for (const [map, list] of Object.entries(maps) as [string, PathMapping[]][]) {

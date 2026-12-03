@@ -16,6 +16,7 @@ const READS = (branch: string): string[][] => [
   ["rev-parse", "--absolute-git-dir"],
   ["rev-parse", "--git-path", "info/exclude"],
   ["rev-parse", "--git-path", "index"],
+  ["rev-parse", "--git-path", "hooks"],
   ["rev-parse", "--abbrev-ref", "HEAD"],
   ["branch", "--show-current"],
   ["rev-parse", "HEAD"],
@@ -100,7 +101,11 @@ describe("git answers from the .git files", () => {
     expect(answerFromFiles(dir, ["rev-parse", "--verify", "--quiet", "origin/main@{u}"])).toBeUndefined();
     expect(answerFromFiles(dir, ["rev-parse", "--verify", "--quiet", "abc1234"])).toBeUndefined();
     expect(answerFromFiles(dir, ["rev-parse", "--short", "HEAD"])).toBeUndefined();
-    expect(answerFromFiles(dir, ["rev-parse", "--git-path", "hooks"])).toBeUndefined(); // core.hooksPath may be set anywhere
+    sh(dir, ["config", "core.hooksPath", ".githooks"]); // a hooks folder of the team: git says where it is
+    expect(answerFromFiles(dir, ["rev-parse", "--git-path", "hooks"])).toBeUndefined();
+    sh(dir, ["config", "--unset", "core.hooksPath"]);
+    // set nowhere (also not in this machine's global config): answered from the files, the same as git (compare above)
+    if (git(dir, ["config", "--get", "core.hooksPath"]).status === 1) expect(answerFromFiles(dir, ["rev-parse", "--git-path", "hooks"])).toBeDefined();
     sh(dir, ["config", "--add", "include.path", "../other.gitconfig"]);
     expect(answerFromFiles(dir, ["config", "--get", "remote.origin.url"])).toBeUndefined();
     expect(answerFromFiles(dir, ["rev-parse", "HEAD"])).toBeUndefined();

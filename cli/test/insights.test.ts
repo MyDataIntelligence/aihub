@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -190,5 +190,43 @@ describe("aihub insights", () => {
     await insights(["weekly", "off"], t.ctx);
     expect(weeklyOn(t.ctx.env)).toBe(false);
     expect(existsSync(join(t.ctx.env.AIHUB_CONFIG_HOME!, "insights", "weekly.json"))).toBe(false);
+  });
+
+  it("weekly: when the bar and status tick at the same moment, the week is claimed once (audit 2026-12-03)", async () => {
+    const t = world();
+    const started: string[][] = [];
+    t.ctx.spawnReaper = (args) => void started.push(args);
+    await insights(["weekly", "on"], t.ctx);
+    const file = join(t.ctx.env.AIHUB_CONFIG_HOME!, "insights", "weekly.json");
+    const at = t.ctx.now!();
+    let other = true;
+    // the other tick claims the week right after this one read the file
+    t.ctx.now = () => {
+      if (other) writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), startedAt: at }));
+      other = false;
+      return at;
+    };
+    weeklyTick(t.ctx);
+    expect(started).toEqual([]);
+  });
+});
+
+describe("aihub insights: the digests kept on this PC (audit 2026-12-03)", () => {
+  it("a digest no period reaches any more is removed; the recent ones and other files stay", async () => {
+    const { mkdirSync, utimesSync, writeFileSync } = await import("node:fs");
+    const { insightsDir } = await import("../src/lib/insightsWeekly.js");
+    const t = world();
+    const cache = join(insightsDir(t.ctx.env), "cache");
+    mkdirSync(cache, { recursive: true });
+    const old = join(cache, "ses_gone.json");
+    const recent = join(cache, "ses_recent.json");
+    const other = join(cache, "notes.txt");
+    for (const f of [old, recent, other]) writeFileSync(f, "{}");
+    const at = (f: string, ms: number) => utimesSync(f, new Date(ms), new Date(ms));
+    at(old, NOW - 200 * 86_400_000);
+    at(other, NOW - 200 * 86_400_000);
+    at(recent, NOW - 10 * 86_400_000);
+    await insights(["--days", "7"], t.ctx, fakeService().api);
+    expect([existsSync(old), existsSync(recent), existsSync(other)]).toEqual([false, true, true]);
   });
 });

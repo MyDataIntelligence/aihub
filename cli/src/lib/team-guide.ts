@@ -192,7 +192,9 @@ export function setKey(root: string, key: string, value: unknown): { file: strin
   setKeep(doc, path, value);
   const now = validateTeam(doc.toJS(), required).filter((p) => !was.includes(p));
   if (now.length) throw new AihubError(`not set: ${now.join("; ")}`);
-  writeFileSync(file, String(doc), "utf8");
+  // checked like a real set, written only without --dry-run
+  if (trace.dryRun) trace.plan(`would write ${file}`);
+  else writeFileSync(file, String(doc), "utf8");
   return { file, before: before && typeof before === "object" ? JSON.parse(JSON.stringify(before)) : before };
 }
 

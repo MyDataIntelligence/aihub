@@ -1,10 +1,21 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { commands, main } from "../src/router.js";
 import { mapPaths, parsePathMap, swapRepoInUrl } from "../src/lib/crossRepo.js";
 import { rewritePatch, splitPatch } from "../src/lib/port.js";
 import { ctxFor, fakeFetch, sh, tmp, write, type Route } from "./helpers.js";
+
+/** Every command line aihub starts (spawnSync), to prove a value never travels on one. */
+const argvs: string[][] = vi.hoisted(() => []);
+vi.mock("node:child_process", async (orig) => {
+  const m = await orig<typeof import("node:child_process")>();
+  const spawnSync = (cmd: string, args?: unknown, ...rest: unknown[]) => {
+    if (Array.isArray(args)) argvs.push([cmd, ...args.map(String)]);
+    return (m.spawnSync as (...x: unknown[]) => unknown)(cmd, args, ...rest);
+  };
+  return { ...m, spawnSync, default: { ...m, spawnSync } };
+});
 
 const ORG = "https://dev.azure.com/ferron-org/test-project/_git";
 const API = "/ferron-org/test-project/_apis/";
@@ -203,11 +214,16 @@ describe("aihub port", () => {
       ["remote.origin.url", `${ORG}/test-project`],
       [`url.${w.a.bare.replace(/\\/g, "/")}.insteadOf`, `${ORG}/test-project`],
       [`url.${w.b.bare.replace(/\\/g, "/")}.insteadOf`, `${ORG}/test-developers`],
+      // a rewrite that holds a token: it must never be on a command line
+      ["url.https://user:fake-token-4711@example.invalid/.insteadOf", "https://never.example.invalid/"],
     ])
       sh(join(lonely, "test-project"), ["config", k, v]);
     const { ctx, lines } = ctxFor(join(lonely, "test-project"), fakeFetch([]).fn);
+    argvs.length = 0;
     expect(await main(["port", "--from-repo", "test-project", "--from", sha, "--to-repo", "test-developers", "--path-map", MAP, "--json"], ctx, commands)).toBe(0);
     expect(JSON.parse(lines.join("")).result).toBe("ok");
+    expect(argvs.some((a) => a[0] === "git" && a.includes("clone"))).toBe(true);
+    expect(argvs.filter((a) => a.some((x) => x.includes("fake-token-4711")))).toEqual([]);
     expect(branches(w.b.bare).some((b) => /^feature\/.*-from-/.test(b))).toBe(true);
     expect(branches(w.b.bare).some((b) => b.startsWith("port/"))).toBe(false);
   });
@@ -300,6 +316,39 @@ describe("aihub crossrepo status and link-prs", () => {
     expect(out).toContain("test-project: feature/7-x -> main  ahead 3 behind 1  PR !11 active  tp-ci failed");
     expect(out).toContain("test-developers: feature/7-x -> main  branch gone  PR !12 completed  no pipeline run");
     expect(out).toContain("/_git/test-developers/pullrequest/12");
+  });
+
+  it("a repository whose runs cannot be read says so; the other rows still come", async () => {
+    const w = seeded();
+    const routes: Route[] = [
+      storyRoute([rel("r-a", 11), rel("r-b", 12)]),
+      ...prRoutes,
+      { match: /stats\/branches\?/, respond: () => ({ body: { aheadCount: 1, behindCount: 0 } }) },
+      { match: /build\/builds\?.*pull%2F12%2Fmerge/, respond: () => ({ status: 403, body: { message: "no access to the builds" } }) },
+      { match: /build\/builds\?.*pull%2F11%2Fmerge/, respond: () => ({ body: { value: [{ id: 5, status: "completed", result: "succeeded", definition: { id: 1, name: "tp-ci" } }] } }) },
+    ];
+    const { ctx, lines } = ctxFor(w.a.dir, fakeFetch(routes).fn);
+    expect(await main(["crossrepo", "status", "--story", "7"], ctx, commands)).toBe(0);
+    const out = lines.join("\n");
+    expect(out).toContain("test-project: feature/7-x -> main  ahead 1 behind 0  PR !11 active  tp-ci succeeded");
+    expect(out).toMatch(/test-developers: .*PR !12 completed {2}pipelines not readable: /);
+  });
+
+  it("a pull request that cannot be updated is named; the others are still cross-linked and reported", async () => {
+    const w = seeded();
+    const patched: Record<number, string> = {};
+    const routes: Route[] = [
+      storyRoute([rel("r-a", 11), rel("r-b", 12)]),
+      ...prRoutes,
+      { method: "PATCH", match: /repositories\/test-project\/pullrequests\/11\?/, respond: (c) => ((patched[11] = c.body.description), { body: {} }) },
+      { method: "PATCH", match: /repositories\/test-developers\/pullrequests\/12\?/, respond: () => ({ status: 403, body: { message: "no access" } }) },
+    ];
+    const { ctx, lines, errs } = ctxFor(w.a.dir, fakeFetch(routes).fn);
+    expect(await main(["crossrepo", "link-prs", "--story", "7"], ctx, commands)).toBe(1);
+    expect(lines.join("\n")).toContain("test-project !11: related PRs section updated");
+    expect(lines.join("\n")).toMatch(/test-developers !12: not updated: /);
+    expect(errs.join("\n")).toContain("1 pull request(s) not updated: test-developers !12");
+    expect(patched[11]).toContain("[test-developers !12]");
   });
 
   it("cross-links the PRs in their descriptions, replacing an existing section and adding a missing one", async () => {

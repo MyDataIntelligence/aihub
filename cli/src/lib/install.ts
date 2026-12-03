@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { trace } from "./trace.js";
 import { configHome } from "./configHome.js";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { configFile, ensureCompactionAt150K, ensureDefaultAgent, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeDefaultAgent, removeSkillsPermission } from "./opencodePermission.js";
 import { neverTouchList } from "./never-touch.js";
 import { loadTeamNear } from "./team.js";
@@ -90,7 +90,7 @@ export function installEntries(dir: string, entries: Entry[], version: string): 
     mk(dir);
     wq(join(dir, MANIFEST), JSON.stringify({ version, files: next }, null, 2) + "\n");
   }
-  pruneEmpty(dir, dir);
+  pruneEmpty(results, dir);
   return results;
 }
 
@@ -113,15 +113,35 @@ export function uninstallDir(dir: string): Result[] {
   const mf = join(dir, MANIFEST);
   if (Object.keys(keep).length) wq(mf, JSON.stringify({ version: man.version, files: keep }, null, 2) + "\n");
   else if (existsSync(mf) && !trace.dryRun) unlinkSync(mf);
-  pruneEmpty(dir, dir);
+  pruneEmpty([...results, { action: "removed", path: mf }], dir);
   return results;
 }
 
-/** Delete empty directories below dir and dir itself when it ends up empty. */
-function pruneEmpty(dir: string, top: string): void {
-  if (!existsSync(dir)) return;
-  for (const n of readdirSync(dir, { withFileTypes: true })) if (n.isDirectory()) pruneEmpty(join(dir, n.name), top);
-  if (readdirSync(dir).length === 0 && !trace.dryRun) rmdirSync(dir);
+/**
+ * Delete the folders this run emptied: from the folder of each file it removed upwards, while the folder is empty and inside
+ * `top` (`top` included). An empty folder of the user's own (a draft skill, a notes folder) is never touched.
+ */
+function pruneEmpty(results: Result[], top: string): void {
+  if (trace.dryRun) return;
+  const root = resolve(top);
+  const inside = (d: string) => {
+    const r = relative(root, d);
+    return r === "" || (!r.startsWith("..") && !isAbsolute(r));
+  };
+  for (const r of results) {
+    if (r.action !== "removed") continue;
+    let d = dirname(resolve(r.path));
+    while (inside(d) && existsSync(d)) {
+      try {
+        if (readdirSync(d).length) break;
+        rmdirSync(d);
+      } catch {
+        break;
+      }
+      if (d === root) break;
+      d = dirname(d);
+    }
+  }
 }
 
 export function skillEntries(version = cliVersion()): Entry[] {

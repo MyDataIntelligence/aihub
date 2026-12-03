@@ -177,6 +177,17 @@ describe("browse items and file", () => {
     expect(png).toMatchObject({ binary: true, content: null, sizeBytes: null });
   });
 
+  it("keeps README.md and readme.md of one commit apart: paths in a repository are case-sensitive", async () => {
+    const s = setup([
+      { match: /repo-a\/items\?path=%2FREADME\.md/, respond: () => ({ body: { ...item("/README.md", "blob"), content: "upper\n" } }) },
+      { match: /repo-a\/items\?path=%2Freadme\.md/, respond: () => ({ body: { ...item("/readme.md", "blob"), content: "lower\n" } }) },
+    ]);
+    expect((await browseFile(s.b(), { project: "test-project", repo: "repo-a", path: "/README.md", ref: `commit:${C1}` })).content).toBe("upper\n");
+    expect((await browseFile(s.b(), { project: "test-project", repo: "repo-a", path: "/readme.md", ref: `commit:${C1}` })).content).toBe("lower\n");
+    // the same path again comes from the cache, also when the project is typed in another case
+    expect(await browseFile(s.b(), { project: "TEST-project", repo: "repo-a", path: "/readme.md", ref: `commit:${C1}` })).toMatchObject({ cached: true, content: "lower\n" });
+  });
+
   it("reads the size first: a binary or a file over 5 MB is never downloaded; a folder lists its sizes", async () => {
     const s = setup([
       { match: /items\?path=%2Fdata%2Forders\.parquet/, respond: () => ({ body: item("/data/orders.parquet", "blob", C1, { objectId: "pq" }) }) },
@@ -408,6 +419,23 @@ describe("Ctrl+P and code search", () => {
     expect(r.results.map((x) => x.path)).toEqual(["/src/orders_export.py"]);
     expect(r.searched.repos).toBe(1);
     expect(r.searched.notSearched.map((x) => `${x.repo}:${x.reason}`)).toContain("agile-repo:never opened");
+  });
+
+  it("without Code Search, Ctrl+P finds a file added a few minutes ago: the branch's commit is read again after 2 minutes", async () => {
+    let head = C1;
+    const s = setup([
+      { method: "POST", match: /codesearchresults/, respond: () => ({ status: 404, body: { message: "Code Search is not installed" } }) },
+      { match: /repo-a\/refs\?filter=heads%2Fmain/, respond: () => ({ body: { value: [{ name: "refs/heads/main", objectId: head }] } }) },
+      {
+        match: /repo-a\/items\?scopePath=%2F&recursionLevel=Full/,
+        respond: (c) => ({ body: { value: [item("/", "tree"), item("/src/orders_export.py", "blob"), ...(c.url.includes(C2) ? [item("/src/orders_new.py", "blob", C2)] : [])] } }),
+      },
+    ]);
+    rememberRepo(s.b(), "test-project", "repo-a");
+    expect((await browseFind(s.b(), { query: "orders_new" })).results).toEqual([]);
+    head = C2;
+    s.ctx.now = () => NOW + 3 * 60_000;
+    expect((await browseFind(s.b(), { query: "orders_new" })).results.map((x) => x.path)).toEqual(["/src/orders_new.py"]);
   });
 
   it("turns Code Search offsets into lines with ranges", () => {

@@ -4,16 +4,16 @@ import { ensureBranch, findStoryBranchName } from "./branches.js";
 import { repoClient, type Ctx } from "./context.js";
 import { repoRoot } from "./git.js";
 import { AihubError } from "./errors.js";
-import { excludeAihubFiles, isDirty, listWorktrees, mustGit, pruneIfSafe, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
+import { excludeAihubFiles, listWorktrees, mustGit, pruneIfSafe, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
 import { clientForDir, resolveRepoDirs } from "./repos.js";
-import { fetchOrigins } from "./parallel.js";
+import { fetchOrigins, gitRawAsync, parallelRepos, perRepository } from "./parallel.js";
 import { findSet } from "./setInfo.js";
 import { baseFor } from "./story-flow.js";
 import { loadTeam } from "./team.js";
 import { getWorkItem, storyBranchName } from "./workitems.js";
 import { storyFolderFor, storyIdFromBranch, worktreePathFor } from "./storyWorktrees.js";
-import { findDirLinks, removeDirLink } from "./safeWorktree.js";
-import { MAKER_SET, readJsonText, readSetFile, repoBranch, writeAtomic, writeSetFile, type SetMeta } from "./setFile.js";
+import { findDirLinks, removeDirLink, restoreDirLinks } from "./safeWorktree.js";
+import { MAKER_SET, readJsonText, readSetFile, repoBranch, withSetLock, writeAtomic, writeSetFile, type SetMeta } from "./setFile.js";
 import { checkExisting, moveExisting, readWhenExists, recreateExisting, type WhenExists } from "./existingWorktree.js";
 import { guardLocalFiles } from "./localFiles.js";
 
@@ -33,6 +33,33 @@ export function setFolder(root: string, story: number, branch = ""): string {
   if (existsSync(legacy)) return legacy;
   const folders = existsSync(root) ? readdirSync(root) : [];
   return storyFolderFor({ root, storyId: story, branch, storyFolders: folders });
+}
+
+/** The identity of a set in `.aihub-set.json`: story, branch and group. */
+const sameSet = (a: Pick<SetMeta, "story" | "branch" | "group">, b: Pick<SetMeta, "story" | "branch" | "group">) => a.story === b.story && a.branch === b.branch && (a.group ?? "") === (b.group ?? "");
+
+/**
+ * Writes the set `id` of `.aihub-set.json` as `change` makes it from the file as it is NOW (read again under the set lock), so a set,
+ * a repository or a name another command wrote while this one fetched or ran git is kept. `change` gets the set as it is now
+ * (undefined: not in the file) and returns the new one, or undefined to drop it. The other sets keep their place.
+ */
+function updateSetLocked(folder: string, id: Pick<SetMeta, "story" | "branch" | "group">, change: (now: SetMeta | undefined) => SetMeta | undefined): void {
+  withSetLock(folder, () => {
+    const p = join(folder, META);
+    const top = existsSync(p) ? (JSON.parse(readJsonText(p)) as SetMeta) : undefined;
+    const sets = top ? [{ ...top, others: undefined }, ...(top.others ?? [])] : [];
+    const at = sets.findIndex((x) => sameSet(x, id));
+    const next = change(at >= 0 ? sets[at] : undefined);
+    const strip = (m: SetMeta): SetMeta => {
+      const { others: _o, ...rest } = m;
+      return rest as SetMeta;
+    };
+    const out = sets.map(strip);
+    if (at >= 0) next ? (out[at] = strip(next)) : out.splice(at, 1);
+    else if (next) out.unshift(strip(next));
+    if (!out.length) return void rmSync(p, { force: true });
+    writeAtomic(p, JSON.stringify({ ...out[0], ...(out.length > 1 ? { others: out.slice(1) } : {}) }, null, 2));
+  });
 }
 
 export interface CreateSetOpts {
@@ -96,6 +123,16 @@ export async function createSet(ctx: Ctx, o: CreateSetOpts): Promise<string> {
   const lists = checkExisting(todo.map((t) => ({ repo: t.d.name, source: t.d.dir, branch: t.own, target: t.path })), { folder, policy, again });
   mkdirSync(folder, { recursive: true });
   const lines: string[] = [];
+  // the set as it is in the file now, with the repositories this command added: never the snapshot read before the fetch
+  const added: SetMeta["repos"] = [];
+  const id = { story: meta.story, branch: meta.branch, group: meta.group };
+  const save = () =>
+    updateSetLocked(folder, id, (now) => {
+      const { others: _o, ...mine } = meta;
+      const base = now ?? (mine as SetMeta);
+      const repos = [...base.repos.filter((r) => !added.some((a) => a.name === r.name)), ...added];
+      return { ...(mine as SetMeta), ...base, branch: meta.branch, repos };
+    });
   for (const d of dirs) if (meta.repos.some((r) => r.name === d.name)) lines.push(`${d.name}: already in the set`);
   // all repositories fetch at the same time, before the first worktree is made
   await fetchOrigins(todo.map((t) => t.d.dir), ctx.env);
@@ -109,29 +146,31 @@ export async function createSet(ctx: Ctx, o: CreateSetOpts): Promise<string> {
       const how = policy === "ask" ? "reuse" : policy;
       const inside = samePath(dirname(busy.path), folder);
       if (inside || how === "reuse") {
-        meta.repos.push({ name: d.name, source: d.dir, path: busy.path, ...(own !== meta.branch ? { branch: own } : {}) });
+        added.push({ name: d.name, source: d.dir, path: busy.path, ...(own !== meta.branch ? { branch: own } : {}) });
         lines.push(`${d.name}: worktree ${busy.path} on '${own}' reused`);
-        writeAtomic(metaPath, JSON.stringify(meta, null, 2));
+        save();
         continue;
       }
       const p = how === "move" ? moveExisting(d.dir, own, busy.path, path, again) : recreateExisting(d.dir, own, busy.path, path, { discard: o.discardLocalWork, again });
       if (!p.ok) throw new AihubError(`${d.name}: ${p.note}`);
-      meta.repos.push({ name: d.name, source: d.dir, path, ...(own !== meta.branch ? { branch: own } : {}) });
+      added.push({ name: d.name, source: d.dir, path, ...(own !== meta.branch ? { branch: own } : {}) });
       lines.push(`${d.name}: ${p.note}`);
-      writeAtomic(metaPath, JSON.stringify(meta, null, 2));
+      save();
       continue;
     }
     const base = await baseFor(d.dir, clientForDir(ctx, d.dir), team, o.base);
     const e = ensureBranch(d.dir, own, base);
     mustGit(d.dir, ["worktree", "add", path, own]);
     excludeAihubFiles(d.dir);
-    meta.repos.push({ name: d.name, source: d.dir, path, ...(own !== meta.branch ? { branch: own } : {}) });
+    added.push({ name: d.name, source: d.dir, path, ...(own !== meta.branch ? { branch: own } : {}) });
     lines.push(`${d.name}: worktree ${path} on '${own}'${e.created ? ` (new, from ${base})` : ""}`);
-    writeAtomic(metaPath, JSON.stringify(meta, null, 2));
+    save();
   }
-  writeAtomic(metaPath, JSON.stringify(meta, null, 2));
+  save();
   lines.unshift(`set for story ${o.story}: ${folder}`);
-  return o.json ? JSON.stringify({ folder, ...meta }) : lines.join("\n");
+  const saved = readSetFile(folder);
+  const out = saved && sameSet(saved.top, meta) ? { ...saved.top, others: undefined } : { ...meta, repos: [...meta.repos, ...added] };
+  return o.json ? JSON.stringify({ folder, ...out }) : lines.join("\n");
 }
 
 /** The sets under a root: `.aihub-set.json` and the extension's `.worktree-set.json`. */
@@ -145,19 +184,28 @@ export function readSets(setsRoot: string): { folder: string; meta: SetMeta }[] 
   return out;
 }
 
-function status(path: string): string {
+/** clean, dirty, N unpushed, missing, or "not a git work tree" (a folder left over from a half-failed removal): never throws. */
+async function statusAsync(path: string): Promise<string> {
   if (!existsSync(path)) return "missing";
+  const st = await gitRawAsync(path, ["status", "--porcelain"]);
+  if (st.status !== 0) return "not a git work tree";
   const parts: string[] = [];
-  if (isDirty(path)) parts.push("dirty");
-  const n = unpushedCount(path);
+  if (st.stdout.trim()) parts.push("dirty");
+  const rl = await gitRawAsync(path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]);
+  const n = rl.status === 0 ? Number(rl.stdout.trim()) || 0 : 0;
   if (n) parts.push(`${n} unpushed`);
   return parts.join(", ") || "clean";
 }
 
-export function listSets(ctx: Ctx, o: { root?: string; json?: boolean }): string {
+export async function listSets(ctx: Ctx, o: { root?: string; json?: boolean }): Promise<string> {
   const root = repoRoot(ctx.cwd);
   const here = o.root ? undefined : findSet(ctx.cwd);
   const sets = readSets(resolve(o.root ?? (here ? dirname(here.folder) : defaultSetsRoot(root))));
+  // every repository of every set at the same time (one git process per clone at a time)
+  const paths = sets.flatMap((s) => s.meta.repos.map((r) => r.path));
+  const found = await perRepository(paths, (p) => (existsSync(p) ? p : dirname(p)), parallelRepos(ctx.env), statusAsync);
+  const byPath = new Map(paths.map((p, i) => [p, found[i]]));
+  const status = (p: string) => byPath.get(p) ?? "missing";
   if (o.json) return JSON.stringify(sets.map((s) => ({ folder: s.folder, ...s.meta, status: s.meta.repos.map((r) => ({ name: r.name, branch: repoBranch(s.meta, r), status: status(r.path) })) })));
   if (!sets.length) return "no worktree sets";
   return sets
@@ -190,7 +238,12 @@ export function removeWorktreeSafely(r: { name: string; source: string; path: st
   const saved = guardLocalFiles(r.path, r.source, { discard: o.discardLocalWork, env: o.env });
   if (!saved.ok) return { removed: false, line: `${r.name}: kept, ${saved.note}` };
   for (const l of links) removeDirLink(join(r.path, l.rel));
-  mustGit(r.source, ["worktree", "remove", r.path]);
+  const gone = tryGit(r.source, ["worktree", "remove", r.path]);
+  if (!gone.ok) {
+    // git refused (a locked worktree, a file open in an editor): the worktree stays, so its folder links come back
+    restoreDirLinks(r.path, links);
+    return { removed: false, line: `${r.name}: kept, ${gone.err.split("\n")[0] || "git worktree remove failed"}` };
+  }
   return { removed: true, line: `${r.name}: worktree removed (branch '${branch}' kept)${saved.note ? `; ${saved.note}` : ""}` };
 }
 
@@ -226,16 +279,26 @@ export function removeSet(ctx: Ctx, o: { story?: number; branch?: string; root?:
     if (!x.removed) left.push(r);
     lines.push(x.line);
   }
-  const write = (sets: SetMeta[]) => maker ? writeSetFile(folder, "maker", sets[0]) : writeAtomic(metaPath, JSON.stringify({ ...sets[0], ...(sets.length > 1 ? { others: sets.slice(1) } : {}) }, null, 2));
-  if (left.length) {
-    write([{ ...meta, repos: left }, ...rest]);
-    lines.push(`set kept: ${left.length} worktree(s) need attention`);
+  const key = (r: { path: string }) => resolve(folder, r.path).toLowerCase();
+  const gone = new Set(meta.repos.filter((r) => !left.includes(r)).map(key));
+  let removedAll = !left.length;
+  if (maker) {
+    if (left.length) writeSetFile(folder, "maker", { ...meta, repos: left });
+  } else {
+    // the file as it is now (read again under the set lock): a set or repository another command added meanwhile stays
+    updateSetLocked(folder, meta, (now) => {
+      const repos = (now ?? meta).repos.filter((r) => !gone.has(key(r)));
+      removedAll = !repos.length;
+      return repos.length ? { ...(now ?? meta), repos } : undefined;
+    });
+  }
+  if (!removedAll) {
+    lines.push(left.length ? `set kept: ${left.length} worktree(s) need attention` : "set kept: another command added worktree(s) to it meanwhile");
   } else {
     // the workspace file is the set's own (a hand-edited set file may name another one)
     if (meta.workspace && dirname(resolve(meta.workspace)).toLowerCase() === resolve(folder).toLowerCase()) rmSync(meta.workspace, { force: true });
-    if (rest.length) write(rest);
-    else {
-      rmSync(metaPath);
+    if (maker) rmSync(metaPath, { force: true });
+    if (!existsSync(metaPath)) {
       try {
         rmdirSync(folder);
       } catch {

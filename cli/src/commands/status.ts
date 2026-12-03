@@ -3,6 +3,7 @@ import type { Ctx } from "../lib/context.js";
 import { resume } from "../lib/resume.js";
 import { formatStatus, getStatus, setFoldersLine } from "../lib/status.js";
 import { findSet } from "../lib/setInfo.js";
+import { isInside } from "../lib/gitx.js";
 import { AihubError } from "../lib/errors.js";
 import { otherChatsLine, otherChatsOnBranch } from "../lib/otherChats.js";
 import { weeklyOn, weeklyTick } from "../lib/insightsWeekly.js";
@@ -18,7 +19,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   // the folder of a set (not a repository itself): name its repositories and their folders, the agent works in those
   const set = findSet(ctx.cwd);
-  if (set && !set.repos.some((r) => ctx.cwd.toLowerCase().startsWith(r.path.toLowerCase()))) {
+  if (set && !set.repos.some((r) => isInside(ctx.cwd, r.path))) {
     const paths = Object.fromEntries(set.repos.map((r) => [r.name, r.path]));
     if (v.json) return void ctx.out(JSON.stringify({ set: { folder: set.folder, story: set.story, branch: set.branch, group: set.group, repos: set.repos } }));
     if (!set.repos.length) throw new AihubError(`the set in ${set.folder} has no repository folder left: aihub worktree repair`);

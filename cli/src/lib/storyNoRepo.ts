@@ -47,7 +47,7 @@ export async function storyShowNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; js
   if (o.askedProject && o.askedProject.toLowerCase() !== s.project.toLowerCase()) ctx.err(`note: work item ${o.id} is in project ${s.project}, not ${o.askedProject}; shown from ${s.project}`);
   const { readItem } = await import("./stories/read.js");
   const core = await import("./stories/core.js");
-  const item = await readItem(s, o.id, await core.me(s));
+  const item = await readItem(s, o.id, core.me(s));
   const sections = item.sections.map((x) => ({ heading: x.heading, body: x.markdown }));
   if (o.json) return JSON.stringify({ id: item.id, type: item.type, state: item.state, title: item.title, parent: item.parentItem?.id, url: item.url, project: s.project, sections, template: item.template });
   const head = `${labelOf(await core.storyTypeOf(s), item.type)} ${item.id} [${item.type}, ${item.state}] ${item.title}\n${item.url}${item.parentItem ? `\nparent: ${item.parentItem.id}` : ""}`;
@@ -60,7 +60,7 @@ export async function storyRefineNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; 
   const core = await import("./stories/core.js");
   const { isGap } = await import("./story.js");
   const { DEFAULT_EMPTY } = await import("./templates.js");
-  const item = await readItem(s, o.id, await core.me(s));
+  const item = await readItem(s, o.id, core.me(s));
   const label = labelOf(await core.storyTypeOf(s), item.type);
   if (o.body === undefined) {
     const gaps = item.sections.filter((x) => isGap(x.markdown, DEFAULT_EMPTY)).map((x) => x.heading);

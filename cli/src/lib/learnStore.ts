@@ -8,6 +8,7 @@ import type { Ctx } from "./context.js";
 import type { ChangeFacts } from "./learn.js";
 import { validateExplanation } from "./learnSchema.js";
 import { readUtf8 } from "./team.js";
+import { renameInPlace, withFileLock } from "./fileLock.js";
 
 /** A JSON file the agent wrote (UTF-8, UTF-8 with BOM or UTF-16); a parse error names the file and the fix. */
 export function readJsonFile<T = unknown>(file: string): T {
@@ -146,9 +147,21 @@ const readProgress = (ctx: Ctx): Progress => {
   }
 };
 
-const writeProgress = (ctx: Ctx, p: Progress) => {
+/** Only the newest scores are kept; nothing reads older ones, and the file is read on every concepts call. */
+export const MAX_SCORES = 500;
+
+/** Read-change-write under the lock (a quiz score and a concept mark can come from two agents at once). */
+const updateProgress = (ctx: Ctx, change: (p: Progress) => void) => {
+  const file = progressFile(ctx);
   mkdirSync(learnHome(ctx.env), { recursive: true });
-  writeFileSync(progressFile(ctx), JSON.stringify(p, null, 2), "utf8");
+  withFileLock(`${file}.lock`, "progress.json", () => {
+    const p = readProgress(ctx);
+    change(p);
+    p.scores = p.scores.slice(-MAX_SCORES);
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(p, null, 2), "utf8");
+    renameInPlace(tmp, file);
+  });
 };
 
 export interface ConceptRow {
@@ -175,11 +188,11 @@ export function learnConcepts(ctx: Ctx, o: { all?: boolean } = {}): ConceptRow[]
 }
 
 export function learnMark(ctx: Ctx, concept: string, learned: boolean): void {
-  const p = readProgress(ctx);
   const k = concept.toLowerCase();
-  if (learned) p.learned[k] = new Date((ctx.now ?? Date.now)()).toISOString();
-  else delete p.learned[k];
-  writeProgress(ctx, p);
+  updateProgress(ctx, (p) => {
+    if (learned) p.learned[k] = new Date((ctx.now ?? Date.now)()).toISOString();
+    else delete p.learned[k];
+  });
 }
 
 /** The questions of one lesson, or the newest questions across the saved lessons. */
@@ -191,7 +204,5 @@ export function learnQuiz(ctx: Ctx, o: { id?: string; max?: number }): { id: str
 }
 
 export function learnScore(ctx: Ctx, id: string, correct: number, of: number): void {
-  const p = readProgress(ctx);
-  p.scores.push({ id, at: new Date((ctx.now ?? Date.now)()).toISOString(), correct, of });
-  writeProgress(ctx, p);
+  updateProgress(ctx, (p) => p.scores.push({ id, at: new Date((ctx.now ?? Date.now)()).toISOString(), correct, of }));
 }

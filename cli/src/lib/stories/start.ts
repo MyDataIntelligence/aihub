@@ -99,7 +99,11 @@ export async function storyFixBranch(s: Stories, o: { id: number; repo?: string;
   const e = ensureBranch(dir, branch, base);
   const linked = await addArtifactLink(main, wi, branchArtifact(await repoInfo(client), branch), "Branch");
   const file = storyWorktreesFileFor(dir);
-  if (file) updateStoryWorktrees(file, (d) => linkBranch(d, { storyId: o.id, branch, current: true }, (ctx.now ?? Date.now)()));
+  try {
+    if (file) updateStoryWorktrees(file, (d) => linkBranch(d, { storyId: o.id, branch, current: true }, (ctx.now ?? Date.now)()));
+  } catch {
+    /* the shared file is a convenience: the branch is made and linked in Azure DevOps; a file another program holds does not fail the start */
+  }
   bumpGeneration(s);
   forgetScan(s.b.env);
   return { id: o.id, repo: client.remote.repo, branch, base, created: e.created, pushed: e.pushed, linked };
