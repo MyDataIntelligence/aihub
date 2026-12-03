@@ -335,3 +335,28 @@ describe("aihub budget: one chat at most N% of the month", () => {
     expect(await budgetHint(ctx)).toEqual([]);
   });
 });
+
+describe("the budget file with two writers (audit 2026-12-03)", () => {
+  it("'zonder grens' while a finished step is still reading the usage: the reading never turns the limit back on", async () => {
+    const { ctx, state, later } = world();
+    await main(["budget", "set", "5%"], ctx);
+    state.used = 160; // past the limit: the step would stop the chat
+    later();
+    const real = ctx.fetch;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let first = true;
+    ctx.fetch = ((...a: Parameters<typeof fetch>) => {
+      if (!first) return real(...a);
+      first = false;
+      return gate.then(() => real(...a)); // the step's reading answers late
+    }) as typeof fetch;
+    const step = budgetHint(ctx);
+    await new Promise((r) => setTimeout(r, 20));
+    await main(["budget", "off"], ctx); // the user, meanwhile
+    open();
+    expect(await step).toEqual([]);
+    const f = budgetFile(ctx.env, ctx.cwd);
+    expect(JSON.parse(readFileSync(f, "utf8"))).toMatchObject({ off: true, limit: 5 });
+  });
+});

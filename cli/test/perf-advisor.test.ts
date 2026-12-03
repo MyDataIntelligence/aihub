@@ -147,3 +147,30 @@ describe("aihub doctor --perf", () => {
     expect(lines.join("\n")).toMatch(/dry-run: would run as administrator/);
   });
 });
+
+describe("the CLI's performance log in doctor --perf (audit 2026-12-03)", () => {
+  it("reads only the day files written within the last 24 hours (a week of them is up to 70 MB)", async () => {
+    const { fromPerfLog } = await import("../src/lib/perfFacts.js");
+    const { utimesSync, writeFileSync } = await import("node:fs");
+    const dir = mkdtempSync(join(tmpdir(), "aihub-perflog-"));
+    const now = Date.parse("2026-12-03T10:00:00Z");
+    const lines = (ms: number) => Array.from({ length: 5 }, () => JSON.stringify({ t: now - 3_600_000, type: "cli.run", startupMs: ms })).join("\n");
+    const today = join(dir, "aihub-cli-perf-2026-12-03.jsonl");
+    const old = join(dir, "aihub-cli-perf-2026-11-28.jsonl");
+    writeFileSync(today, lines(100));
+    // an old day file: whatever it holds is not read (its time stamps here would count if it were)
+    writeFileSync(old, lines(900) + "\n" + lines(900));
+    utimesSync(today, new Date(now - 60_000), new Date(now - 60_000));
+    utimesSync(old, new Date(now - 5 * 86_400_000), new Date(now - 5 * 86_400_000));
+    expect(fromPerfLog({ AIHUB_PERF_LOG: dir }, now).logCliStartMs).toBe(100);
+  });
+
+  it("a change half applied (a later command failed) is recorded with its undo", () => {
+    const env = { AIHUB_HOME: tmp("aihub-home-") };
+    const f = { ...decide(base({ repos: [{ path: repo, oneDrive: false, indexed: true, network: false, git: {} }] }))[0] };
+    f.apply = ["first ok", "second fails"];
+    const run: Runner = (c) => ({ ok: c === "first ok", output: "no access" });
+    expect(() => applyFinding(env, f, { run, now: () => 0 })).toThrow(/second fails failed: no access; 1 command\(s\) before it ran and stay, undo: aihub doctor --perf --undo indexing:test-project/);
+    expect(readApplied(env).map((a) => a.id)).toEqual(["indexing:test-project"]);
+  });
+});

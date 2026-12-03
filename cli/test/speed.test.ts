@@ -182,3 +182,27 @@ describe("counting the processes of a fetch from git's trace files", () => {
     expect(countTrace(d)).toEqual({ processes: 10, helperProcesses: 7 });
   });
 });
+
+describe("aihub speed fix: one change that fails does not stop the others (audit 2026-12-03)", () => {
+  const big = { path: "C:\\git\\test-project-large", files: 12000, statusMs: 850, settings: {}, commitGraph: true, maintenance: true };
+  const ok = { on: true, tokenAtHand: true, azureDevOpsOrigin: true };
+
+  it("a cache that cannot move still lets the git settings run; a half-applied change is recorded and can be undone", async () => {
+    const env = envOf();
+    const ran: string[] = [];
+    // npm is not on the PATH here; the second git setting fails after the first one ran
+    const run: Runner = (c) => (ran.push(c), /^npm /.test(c) || /feature\.manyFiles true/.test(c) ? { ok: false, output: "failed" } : { ok: true, output: "" });
+    const f = facts({ devDrives: ["D:\\"], gitRepos: [big], signIn: ok });
+    const r = await speed(["fix", "--yes"], { facts: () => f, run, statusMs: () => 120 }, env);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toMatch(/npm cache -> .*: stopped \(npm config set cache .* failed: failed\)/);
+    expect(ran.some((c) => /^setx PIP_CACHE_DIR/.test(c))).toBe(true);
+    expect(ran.some((c) => /config core\.fsmonitor true/.test(c))).toBe(true);
+    expect(r.text).toMatch(/git settings in .*test-project-large: stopped \(.*2 command\(s\) before it ran and stay, undo/);
+    ran.length = 0;
+    const u = await speed(["fix", "--undo", "--yes"], { facts: () => f, run: (c) => (ran.push(c), /PIP_CACHE_DIR/.test(c) ? { ok: false, output: "denied" } : { ok: true, output: "" }) }, env);
+    expect(u.code, u.text).toBe(0);
+    expect(u.text).toMatch(/pip cache -> .*: not put back \(.*denied\); it stays recorded/);
+    expect(ran.some((c) => /config --unset core\.fsmonitor/.test(c))).toBe(true);
+  });
+});

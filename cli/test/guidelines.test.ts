@@ -473,3 +473,15 @@ describe("repository guidelines reach the agent: links followed, globs as in VS 
     expect(errs.join("\n")).toContain("run aihub guidelines lint again");
   });
 });
+
+describe("guidelines show: which paths are in the repository (audit 2026-12-03)", () => {
+  it("a folder whose name starts with two dots is inside; a path above the repository is not", async () => {
+    const dir = world();
+    write(dir, "..notes/a.py", "x = 1\n");
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "show", "--paths", "..notes/a.py", "--json"], ctx, commands)).toBe(0);
+    expect(JSON.parse(lines[0]).paths).toEqual(["..notes/a.py"]);
+    expect(await main(["guidelines", "show", "--paths", "../a.py"], ctx, commands)).toBe(1);
+    expect(errs.join("\n")).toContain("is not inside the repository");
+  });
+});

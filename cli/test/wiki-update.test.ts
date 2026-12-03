@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { browseOf } from "../src/lib/browse/core.js";
-import { fileToPage, pageFile, parseSources, updateApply, updateDiff, updateDiscard, updateList, updateRead, updateStart, updateWrite } from "../src/lib/wiki/update.js";
+import { fileToPage, pageFile, parseSources, readUpdate, updateApply, updateDiff, updateDiscard, updateList, updateRead, updateStart, updateWrite } from "../src/lib/wiki/update.js";
 import { ctxFor, fakeFetch, tmp, write, type Route } from "./helpers.js";
 
 // A synthetic organisation: test-project has a project wiki orders.wiki and a code wiki ingest.wiki.
@@ -199,5 +199,54 @@ describe("aihub wiki update", () => {
     s.lines.length = 0;
     expect(await main(["wiki", "update", "diff", "--id", "nope"], s.ctx)).toBe(1);
     expect(JSON.parse(s.lines.join("")).error.kind).toBe("notFound");
+  });
+});
+
+describe("wiki update: the workspace on disk (audit 2026-12-03)", () => {
+  it("two pages read at the same time are both kept in update.json", async () => {
+    const s = setup({ "/A": { content: "# A\n", etag: E1 }, "/B": { content: "# B\n", etag: E2 } });
+    const r = await updateStart(s.b(), { project: "test-project", wiki: "orders.wiki" });
+    await Promise.all([updateRead(s.b(), r.id, "/A"), updateRead(s.b(), r.id, "/B")]);
+    expect(readUpdate(s.ctx.env, r.id).meta.pages.map((p) => [p.path, p.etag]).sort()).toEqual([["/A", E1], ["/B", E2]]);
+  });
+
+  it("an id of dots never names the config folder, a page path never leaves the workspace", async () => {
+    const s = setup({});
+    const home = s.ctx.env.AIHUB_CONFIG_HOME!;
+    writeFileSync(join(home, "update.json"), JSON.stringify({ id: "x", status: "open", pages: [], applied: [], chosen: [] }));
+    writeFileSync(join(home, "settings.json"), "{}");
+    expect(() => updateDiscard(s.ctx.env, "..")).toThrow(/not a wiki update id/);
+    expect(existsSync(join(home, "settings.json"))).toBe(true);
+    const r = await updateStart(s.b(), { project: "test-project", wiki: "orders.wiki" });
+    expect(() => updateWrite(s.ctx.env, r.id, "/../../escape", "# x\n")).toThrow(/not a page path/);
+    expect(existsSync(join(home, "wiki-updates", "escape.md"))).toBe(false);
+  });
+});
+
+describe("wiki update start with page links (audit 2026-12-03)", () => {
+  it("reads the path of every linked page id, side by side, and keeps the order they were given in", async () => {
+    const pages = { "/A": { content: "# A\n", etag: E1 }, "/B": { content: "# B\n", etag: E2 } };
+    const byId: Record<string, string> = { "17": "/B", "18": "/A" };
+    let open = 0;
+    let most = 0;
+    const idRoute: Route = { match: /wikis\/orders\.wiki\/pages\/\d+\?/, respond: (c) => ({ body: { path: byId[/pages\/(\d+)/.exec(c.url)![1]] } }) };
+    const f = fakeFetch([idRoute, ...wikiWorld(pages)]);
+    // the page-id reads answer after a moment: how many run at the same time is counted
+    const slow = (async (input: string, init?: unknown) => {
+      if (!/pages\/\d+\?/.test(String(input))) return f.fn(input, init as never);
+      open++;
+      most = Math.max(most, open);
+      await new Promise((r) => setTimeout(r, 30));
+      open--;
+      return f.fn(input, init as never);
+    }) as typeof f.fn;
+    const { ctx, lines } = ctxFor(tmp(), slow);
+    ctx.env.AIHUB_ADO_ORG = "ferron-test";
+    ctx.env.AIHUB_CONFIG_HOME = tmp();
+    ctx.now = () => NOW;
+    const link = (id: number) => `https://dev.azure.com/ferron-test/test-project/_wiki/wikis/orders.wiki/${id}/Page`;
+    expect(await main(["wiki", "update", "start", "--path", link(17), "--path", link(18)], ctx)).toBe(0);
+    expect(JSON.parse(lines.join("")).chosen).toEqual(["/B", "/A"]);
+    expect(most).toBe(2);
   });
 });

@@ -174,12 +174,69 @@ function changedFiles(root: string, base: string, head: string): FileChange[] {
     const f = files.find((x) => x.path === (b ?? a));
     if (f) f.status = s.startsWith("A") ? "added" : s.startsWith("D") ? "deleted" : s.startsWith("R") ? "renamed" : "modified";
   }
-  for (const f of files) {
-    if (f.additions + f.deletions === 0 || f.language === "other" && f.additions + f.deletions > 400) continue;
-    const d = git(root, ["diff", "-U0", "--no-color", "--find-renames", base, head, "--", f.path], { allowFail: true });
-    f.hunks = parseHunks(d);
+  // the hunks of every file from one diff (a git process per file cost 60 starts on a big change); a rename brings its old path
+  const want = files.filter((f) => f.additions + f.deletions > 0 && !(f.language === "other" && f.additions + f.deletions > 400));
+  const patches = new Map<string, string>();
+  for (const chunk of pathChunks(want.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])))) {
+    const d = git(root, ["diff", "-U0", "--no-color", "--no-ext-diff", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", base, head, "--", ...chunk.map((p) => `:(literal)${p}`)], { allowFail: true });
+    for (const [p, text] of splitPatch(d)) patches.set(p, text);
   }
+  for (const f of want) f.hunks = parseHunks(patches.get(f.path) ?? "");
   return files;
+}
+
+/** Pathspecs in groups that keep a command line well under the 32k characters Windows allows. */
+function pathChunks(paths: string[], max = 16_000): string[][] {
+  const out: string[][] = [];
+  let cur: string[] = [];
+  let len = 0;
+  for (const p of paths) {
+    if (cur.length && len + p.length + 12 > max) {
+      out.push(cur);
+      cur = [];
+      len = 0;
+    }
+    cur.push(p);
+    len += p.length + 12;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+/** git's C-quoted path (`"b/sp\303\251c\"ial"`) back to text. */
+function unquotePath(q: string): string {
+  if (!q.startsWith('"')) return q;
+  const bytes: number[] = [];
+  const esc: Record<string, number> = { n: 10, t: 9, r: 13, a: 7, b: 8, f: 12, v: 11, '"': 34, "\\": 92 };
+  const s = q.slice(1, q.endsWith('"') ? -1 : undefined);
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== "\\") {
+      bytes.push(...Buffer.from(s[i], "utf8"));
+      continue;
+    }
+    const oct = /^[0-7]{3}/.exec(s.slice(i + 1));
+    if (oct) {
+      bytes.push(parseInt(oct[0], 8));
+      i += 3;
+    } else {
+      bytes.push(esc[s[i + 1]] ?? s.charCodeAt(i + 1));
+      i++;
+    }
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+/** One `git diff` of several files -> the patch per (new) path; a deleted file under its old path. */
+export function splitPatch(diff: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const block of diff.split(/^(?=diff --git )/m)) {
+    // git ends the name with a tab when it holds a space
+    const plus = /^\+\+\+ (.+?)\t?$/m.exec(block)?.[1];
+    const minus = /^--- (.+?)\t?$/m.exec(block)?.[1];
+    const side = plus && plus !== "/dev/null" ? unquotePath(plus).replace(/^b\//, "") : minus && minus !== "/dev/null" ? unquotePath(minus).replace(/^a\//, "") : undefined;
+    if (side) out.set(side, block);
+  }
+  return out;
 }
 
 // ---- symbols ----------------------------------------------------------------------------------
@@ -221,32 +278,51 @@ export function symbolsOf(files: FileChange[]): Symbol[] {
 
 // ---- impact -----------------------------------------------------------------------------------
 
-function grepRefs(root: string, head: string, symbol: string, skip: string): Reference[] {
-  const out = git(root, ["grep", "-n", "-w", "-I", "-F", symbol, head, "--", ":!" + skip, ":!*.lock", ":!*.min.js", ":!node_modules"], { allowFail: true });
-  const refs: Reference[] = [];
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The places that name each symbol as a word (git grep -w), outside the symbol's own file: one git grep for all of them. */
+function grepRefs(root: string, head: string, symbols: { name: string; file: string }[]): Reference[][] {
+  if (!symbols.length) return [];
+  const names = [...new Set(symbols.map((s) => s.name))];
+  const out = git(root, ["grep", "-n", "-w", "-I", "-F", ...names.flatMap((n) => ["-e", n]), head, "--", ":!*.lock", ":!*.min.js", ":!node_modules"], { allowFail: true });
   const prefix = `${head}:`;
+  const hits: { file: string; line: number; text: string }[] = [];
   for (const l of out.split("\n")) {
-    if (!l) continue;
-    const m = /^(.*?):(\d+):(.*)$/.exec(l.startsWith(prefix) ? l.slice(prefix.length) : l);
-    if (m) refs.push({ symbol, file: m[1], line: +m[2], text: m[3].trim().slice(0, 160) });
-    if (refs.length >= MAX_REFS * 3) break;
+    const m = l && /^(.*?):(\d+):(.*)$/.exec(l.startsWith(prefix) ? l.slice(prefix.length) : l);
+    if (m) hits.push({ file: m[1], line: +m[2], text: m[3] });
   }
-  return refs;
+  // a word as git -w sees it: no letter, digit or underscore on either side
+  return symbols.map((s) => {
+    const word = new RegExp(`(?<![A-Za-z0-9_])${reEscape(s.name)}(?![A-Za-z0-9_])`);
+    const refs: Reference[] = [];
+    for (const h of hits) {
+      if (h.file === s.file || !word.test(h.text)) continue;
+      refs.push({ symbol: s.name, file: h.file, line: h.line, text: h.text.trim().slice(0, 160) });
+      if (refs.length >= MAX_REFS * 3) break;
+    }
+    return refs;
+  });
 }
 
 export function dbtImpact(root: string, head: string, files: FileChange[]): DbtModel[] {
   const models = files.filter((f) => f.language === "sql" && /(^|\/)models\//.test(f.path) && f.status !== "deleted");
+  if (!models.length) return [];
+  // the models that ref any changed model: one git grep for all of them, the lines split per model here
+  const names = models.map((f) => basename(f.path, ".sql"));
+  const grep = git(root, ["grep", "-I", "-E", ...names.flatMap((n) => ["-e", `ref\\(\\s*['"]${n}['"]\\s*\\)`]), head, "--", "*.sql"], { allowFail: true });
+  const lines = grep.split("\n").flatMap((l) => {
+    const rest = l.startsWith(`${head}:`) ? l.slice(head.length + 1) : l;
+    const cut = rest.indexOf(".sql:");
+    return cut < 0 ? [] : [{ file: rest.slice(0, cut + 4), text: rest.slice(cut + 5) }];
+  });
   const out: DbtModel[] = [];
   for (const f of models) {
     const name = basename(f.path, ".sql");
     const body = git(root, ["show", `${head}:${f.path}`], { allowFail: true });
     const refs = [...body.matchAll(/ref\(\s*['"]([\w.-]+)['"]\s*\)/g)].map((m) => m[1]);
     const sources = [...body.matchAll(/source\(\s*['"]([\w.-]+)['"]\s*,\s*['"]([\w.-]+)['"]\s*\)/g)].map((m) => `${m[1]}.${m[2]}`);
-    const down = git(root, ["grep", "-l", "-I", "-E", `ref\\(\\s*['"]${name}['"]\\s*\\)`, head, "--", "*.sql"], { allowFail: true })
-      .split("\n")
-      .map((l) => l.replace(`${head}:`, ""))
-      .filter((p) => p && p !== f.path)
-      .map((p) => basename(p, ".sql"));
+    const refsMe = new RegExp(`ref\\(\\s*['"]${reEscape(name)}['"]\\s*\\)`);
+    const down = lines.filter((x) => x.file !== f.path && refsMe.test(x.text)).map((x) => basename(x.file, ".sql"));
     out.push({ name, file: f.path, upstream: [...new Set(refs)], downstream: [...new Set(down)], sources: [...new Set(sources)] });
   }
   return out;
@@ -256,8 +332,8 @@ export function impactOf(root: string, head: string, files: FileChange[], symbol
   const callers: Reference[] = [];
   const tests: Reference[] = [];
   // names defined in a test file are tests themselves: they are not searched for
-  for (const s of symbols.filter((x) => x.kind !== "model" && !COMMON.has(x.name) && !isTestPath(x.file)).slice(0, 12)) {
-    for (const r of grepRefs(root, head, s.name, s.file)) (isTestPath(r.file) ? tests : callers).push(r);
+  for (const refs of grepRefs(root, head, symbols.filter((x) => x.kind !== "model" && !COMMON.has(x.name) && !isTestPath(x.file)).slice(0, 12))) {
+    for (const r of refs) (isTestPath(r.file) ? tests : callers).push(r);
   }
   const cut = (l: Reference[]) => {
     const per = new Map<string, number>();

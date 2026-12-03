@@ -1,11 +1,11 @@
 import { deflateRawSync } from "node:zlib";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { browseOf } from "../src/lib/browse/core.js";
 import { fileInRepo, gitPathToPage, nameToFile, pagePath, pageToGitPath, wikiList, wikiOf } from "../src/lib/wiki/core.js";
-import { attachmentFile, attachmentsOf, mapTree, wikiAttachment, wikiHistory, wikiPage, wikiRevisionDiff, wikiTree } from "../src/lib/wiki/read.js";
+import { ATTACHMENT_KEEP_MS, attachmentFile, attachmentsOf, mapTree, wikiAttachment, wikiHistory, wikiPage, wikiRevisionDiff, wikiTree } from "../src/lib/wiki/read.js";
 import { hitLines, mapSearch, wikiSearch } from "../src/lib/wiki/search.js";
 import { templateText, WIKI_TEMPLATES } from "../src/lib/wiki/templates.js";
 import { rewriteLinks, wikiCreate, wikiDeletePage, wikiMove, wikiMovePlan, wikiPublish, wikiUpload } from "../src/lib/wiki/write.js";
@@ -263,6 +263,21 @@ describe("wiki reads", () => {
     expect(r).toMatchObject({ name: "flow.png", mime: "image/png", bytes: 7, cached: false });
     expect(readFileSync(r.file)).toEqual(png);
     expect((await wikiAttachment(s.b(), { project: "test-project", wiki: "orders.wiki", ref: "/.attachments/flow.png" })).cached).toBe(true);
+  });
+
+  it("removes downloads older than a month, never another file in the folder (audit 2026-12-03)", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const s = setup([], (url) => (/octetStream/.test(url) ? png : undefined));
+    const dir = join(s.ctx.env.AIHUB_CONFIG_HOME!, "cache", "wiki-attachments");
+    mkdirSync(dir, { recursive: true });
+    const old = join(dir, `${"c".repeat(40)}.png`);
+    const mine = join(dir, "notes.txt");
+    const recent = join(dir, `${"d".repeat(40)}.pdf`);
+    for (const f of [old, mine, recent]) writeFileSync(f, "x");
+    const long = new Date(NOW - ATTACHMENT_KEEP_MS - 86_400_000);
+    for (const f of [old, mine]) utimesSync(f, long, long);
+    await wikiAttachment(s.b(), { project: "test-project", wiki: "orders.wiki", ref: "/.attachments/flow.png" });
+    expect([existsSync(old), existsSync(mine), existsSync(recent)]).toEqual([false, true, true]);
   });
 });
 

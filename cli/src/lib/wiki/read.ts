@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { extname, join, posix } from "node:path";
 import { configHome } from "../configHome.js";
 import { BrowseError, cached, cacheRead, cacheWrite, guarded, kindOf, meOf, personOf, shortSha, TTL, type Browse, type Person, type ReadMeta } from "../browse/core.js";
@@ -308,6 +308,30 @@ export function attachmentFile(w: Pick<WikiInfo, "kind" | "mappedPath">, ref: st
   return posix.normalize(posix.join(dir, r));
 }
 
+/** A downloaded attachment nobody opened for this long goes (a cache file aihub made, never anything else in the folder). */
+export const ATTACHMENT_KEEP_MS = 30 * 24 * 3_600_000;
+
+/** Removes the old downloads, at most once a day (a stamp file): the folder grew with every image ever previewed. */
+export function pruneAttachments(dir: string, now: number): void {
+  const stamp = join(dir, ".pruned");
+  try {
+    if (now - statSync(stamp).mtimeMs < 24 * 3_600_000) return;
+  } catch {
+    /* never pruned */
+  }
+  try {
+    for (const n of readdirSync(dir)) {
+      if (!/^[0-9a-f]{40}(\.[a-z0-9]+)?$/.test(n)) continue;
+      const f = join(dir, n);
+      if (now - statSync(f).mtimeMs > ATTACHMENT_KEEP_MS) rmSync(f, { force: true });
+    }
+    writeFileSync(stamp, "");
+    utimesSync(stamp, new Date(now), new Date(now));
+  } catch {
+    /* a cache: the next download tries again */
+  }
+}
+
 export async function wikiAttachment(b: Browse, o: { project: string; wiki: string; ref: string; pagePath?: string }): Promise<{ name: string; mime: string; bytes: number; file: string; cached: boolean }> {
   const w = await wikiOf(b, o.project, o.wiki);
   if (!o.ref?.trim() || /^[a-z][a-z0-9+.-]*:/i.test(o.ref)) throw new BrowseError("badInput", "--ref must be a path in the wiki, such as /.attachments/image.png");
@@ -337,6 +361,7 @@ export async function wikiAttachment(b: Browse, o: { project: string; wiki: stri
       throw e;
     }
     mkdirSync(dir, { recursive: true });
+    pruneAttachments(dir, b.now());
     writeFileSync(out, bytes);
     cacheWrite(b.env, memo, bytes.length, b.now());
     return { name, mime: mimeOf(name), bytes: bytes.length, file: out, cached: false };

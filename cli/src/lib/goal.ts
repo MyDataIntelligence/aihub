@@ -187,10 +187,12 @@ export async function reachedByWork(ctx: Ctx, id: number): Promise<string | unde
     const st = await criteriaStatus(ctx, s, id);
     if (!st.total || st.proven < st.total) return undefined;
     const { getWorkItemPrIds } = await import("./ado.js");
-    for (const pr of await getWorkItemPrIds(s.c, id)) {
-      const p = await s.c.get<{ status?: string }>(`git/pullrequests/${pr}`).catch(() => undefined);
-      if (p?.status === "active" || p?.status === "completed") return `PR !${pr} ${p.status === "active" ? "open" : "completed"} and ${st.proven}/${st.total} criteria proven`;
-    }
+    // the linked pull requests side by side (one round trip, not one per PR); the first open or completed one in link order
+    const { ADO_PARALLEL, pool } = await import("./pool.js");
+    const ids = await getWorkItemPrIds(s.c, id);
+    const prs = await pool(ids, ADO_PARALLEL, (pr) => s.c.get<{ status?: string }>(`git/pullrequests/${pr}`).catch(() => undefined));
+    const i = prs.findIndex((p) => p?.status === "active" || p?.status === "completed");
+    if (i >= 0) return `PR !${ids[i]} ${prs[i]!.status === "active" ? "open" : "completed"} and ${st.proven}/${st.total} criteria proven`;
   } catch {
     return undefined;
   }
@@ -211,18 +213,21 @@ export async function taskCheck(ctx: Ctx, g: Goal): Promise<{ reached: boolean; 
   let pushed = repos.length > 0;
   const { tryGit } = await import("./gitx.js");
   for (const r of repos) {
+    // one git status per repository gives the branch, how far it is ahead of its upstream and the uncommitted changes (it was
+    // three or four processes per repository, on every goal check)
+    const st = tryGit(r, ["status", "--porcelain=v2", "--branch"]);
+    const lines = st.out.split("\n");
+    const head = lines.find((l) => l.startsWith("# branch.head "))?.slice(14).trim() ?? "";
+    const ab = lines.find((l) => l.startsWith("# branch.ab "));
     // the upstream, else origin/<the branch> (a branch pushed without -u)
-    let ahead = tryGit(r, ["rev-list", "--count", "@{upstream}..HEAD"]);
-    if (!ahead.ok) {
-      const b = tryGit(r, ["branch", "--show-current"]).out.trim();
-      if (b) ahead = tryGit(r, ["rev-list", "--count", `origin/${b}..HEAD`]);
-    }
+    let ahead = ab ? { ok: true, out: String(Number(/\+(\d+)/.exec(ab)?.[1] ?? 0)) } : { ok: false, out: "" };
+    if (!ahead.ok && head && head !== "(detached)") ahead = tryGit(r, ["rev-list", "--count", `origin/${head}..HEAD`]);
     if (!ahead.ok) {
       pushed = false;
       facts.push(`${r}: not pushed yet (no branch on origin)`);
     }
     else if (Number(ahead.out) > 0) missing.push(`${r}: ${ahead.out} commit(s) not pushed`);
-    if (tryGit(r, ["status", "--porcelain"]).out.trim()) missing.push(`${r}: uncommitted changes`);
+    if (lines.some((l) => l && !l.startsWith("#"))) missing.push(`${r}: uncommitted changes`);
   }
   if (/\b(pr|pull request|pull-request)\b/i.test(g.text)) {
     try {

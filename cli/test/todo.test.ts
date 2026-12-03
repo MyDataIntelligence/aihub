@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentStatusFile } from "../src/commands/session.js";
@@ -190,4 +191,23 @@ describe("the list is of one chat", () => {
     expect(await w.go("goal", "check", "--json")).toBe(0);
     expect(JSON.parse(w.lines[0])).toMatchObject({ reached: true, openJobs: 0 });
   });
+});
+
+describe("drop --all and another writer (audit 2026-12-03)", () => {
+  it("never takes away the lock of a change that is running: it waits, and says so when that takes too long", async () => {
+    const w = chat("ses_1");
+    await w.go("add", "a", "b");
+    const lock = `${chatList(w.ctx.env, "ses_1").file}.lock`;
+    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "ignore" });
+    try {
+      const held = `${holder.pid} ${Date.now()} other`;
+      writeFileSync(lock, held);
+      expect(await w.go("drop", "--all")).toBe(1);
+      expect(w.errs.join("\n")).toMatch(/is being written by another process/);
+      expect(readFileSync(lock, "utf8")).toBe(held);
+      expect(w.items()).toHaveLength(2);
+    } finally {
+      holder.kill();
+    }
+  }, 30_000);
 });
