@@ -228,6 +228,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const { rememberTitle } = await import("./prTitleCurrent.js");
   const [linkNote, , rest] = await Promise.all([wi ? ensureStoryLink(client, created, wi, ctx.sleep) : undefined, o.title ? undefined : rememberTitle(client, created.pullRequestId, title), postRest(created.pullRequestId)]);
   const after = [...(linkNote ? [linkNote] : []), ...(rest ? [rest] : []), ...(await runAfterCreate(ctx, team, created.pullRequestId, wi, target))];
+  // the size of the diff and its whitespace-only lines, so the agent takes those out (commit --pr says it in its own line)
+  if (!o.json) after.push((await import("./diffSize.js")).diffSizeLine((await import("./diffSize.js")).diffSize(root, base)));
   return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after, requiredEmpty }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : ""));
 }
 

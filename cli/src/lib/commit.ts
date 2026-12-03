@@ -469,9 +469,13 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   // the team's integration test for this branch (Robot or a functional pipeline in team.yaml): the agent offers it after the PR
   const { pendingFunctionalTest } = await import("./prPendingTest.js");
   const files = git(root, ["diff", "--name-only", `origin/${target ?? (originDefaultBranch(root) || "main")}...HEAD`], { allowFail: true }).split("\n").filter(Boolean);
+  // the size of the PR's diff and its whitespace-only lines: the agent takes those out, the reviewer reads less
+  const { diffSize, diffSizeLine } = await import("./diffSize.js");
+  const mb = git(root, ["merge-base", `origin/${target ?? (originDefaultBranch(root) || "main")}`, "HEAD"], { allowFail: true }).trim();
+  const size = mb ? diffSize(root, mb) : undefined;
   const integration = pendingFunctionalTest(root, team, { files, branch, nl: team.language === "nl" });
   const notTested = ["the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (aihub pr fill)`] : [])].join("; ");
   const integrationPart = integration?.command ? `integration test: ${integration.command}` : "integration test: none set for this repository (team.yaml robot or pipelines)";
-  if (o.json) return JSON.stringify({ ...pr, branch, sha: committed.sha, tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}) });
-  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}`;
+  if (o.json) return JSON.stringify({ ...pr, branch, sha: committed.sha, tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}), ...(size ? { diff: size } : {}) });
+  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}${size ? ` | ${diffSizeLine(size)}` : ""}`;
 }
