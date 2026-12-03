@@ -104,7 +104,7 @@ describe("aihub pr administration", () => {
     const r = base([
       { match: /pullrequests\/7\/workitems\?/, respond: () => ({ body: { value: [{ id: "12" }] } }) },
       { match: /wit\/workitems\/12\?.*expand/i, respond: () => ({ body: { relations: [{ rel: "Hyperlink", url: "http://x" }, { rel: "ArtifactLink", url: art }] } }) },
-      { match: /wit\/workitems\/12\?.*fields/, respond: () => ({ body: { fields: { "System.Title": "Export totals", "System.State": "Active" } } }) },
+      { match: /wit\/workitems\?ids=12&.*fields/, respond: () => ({ body: { value: [{ id: 12, fields: { "System.Title": "Export totals", "System.State": "Active" } }] } }) },
       { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) },
       { match: /pullrequests\/7\/iterations\?/, respond: () => ({ body: { value: [{ id: 1, createdDate: "2026-11-10T10:00:00Z", sourceRefCommit: { commitId: "abcdef123456" }, description: "first push" }] } }) },
     ]);
@@ -126,5 +126,56 @@ describe("aihub pr administration", () => {
     const { ctx, lines } = ctxFor(dir, fakeFetch(r).fn);
     expect(await main(["pr", "labels", "list"], ctx)).toBe(0);
     expect(lines.join(NL)).toContain("PR !7 has no labels");
+  });
+
+  it("lists linked work items with one read for all of them, in the order of the pull request", async () => {
+    const { dir } = makeRepo();
+    const f = fakeFetch(
+      base([
+        { match: /pullrequests\/7\/workitems\?/, respond: () => ({ body: { value: [{ id: "14" }, { id: "12" }, { id: "13" }] } }) },
+        // 13 was deleted: errorPolicy=omit answers null for it
+        { match: /wit\/workitems\?ids=/, respond: () => ({ body: { value: [{ id: 12, fields: { "System.Title": "Twelve", "System.State": "New" } }, { id: 14, fields: { "System.Title": "Fourteen", "System.State": "Active" } }, null] } }) },
+      ]),
+    );
+    const l = ctxFor(dir, f.fn);
+    expect(await main(["pr", "workitems", "list", "--pr", "7"], l.ctx)).toBe(0);
+    expect(f.calls.filter((c) => /wit\/workitems/.test(c.url)).length).toBe(1);
+    expect(l.lines.join(NL).split(NL)).toEqual(["AB#14 Active Fourteen", "AB#12 New Twelve", "AB#13  "]);
+  });
+
+  it("unlinks a work item only from the revision it read", async () => {
+    const { dir } = makeRepo();
+    const patches: any[] = [];
+    const art = "vstfs:///Git/PullRequestId/proj-guid%2Frepo-guid%2F7";
+    const r = base([
+      { match: /wit\/workitems\/12\?.*expand/i, respond: () => ({ body: { rev: 9, relations: [{ rel: "ArtifactLink", url: art }] } }) },
+      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) },
+    ]);
+    expect(await main(["pr", "workitems", "remove", "--pr", "7", "--work-item", "12"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
+    expect(patches[0]).toEqual([{ op: "test", path: "/rev", value: 9 }, { op: "remove", path: "/relations/0" }]);
+  });
+
+  it("lists every change of an iteration, past the first page", async () => {
+    const { dir } = makeRepo();
+    const f = fakeFetch(
+      base([
+        {
+          match: /pullrequests\/7\/iterations\/2\/changes\?/,
+          respond: (c) => (/%24skip=0|\$skip=0/.test(c.url) ? { body: { changeEntries: [{ changeType: "edit", item: { path: "/a.sql" } }], nextSkip: 1, nextTop: 2000 } } : { body: { changeEntries: [{ changeType: "add", item: { path: "/b.sql" } }] } }),
+        },
+      ]),
+    );
+    const l = ctxFor(dir, f.fn);
+    expect(await main(["pr", "iterations", "--pr", "7", "--iteration", "2"], l.ctx)).toBe(0);
+    expect(l.lines.join(NL)).toContain("/a.sql");
+    expect(l.lines.join(NL)).toContain("/b.sql");
+  });
+
+  it("a failing label says which labels were done and which not", async () => {
+    const { dir } = makeRepo();
+    const r = base([{ method: "POST", match: /pullrequests\/7\/labels\?/, respond: (c) => (c.body.name === "b" ? { status: 400, body: { message: "bad label" } } : { body: {} }) }]);
+    const e = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["pr", "labels", "add", "--pr", "7", "--labels", "a,b,c"], e.ctx)).toBe(1);
+    expect(e.errs.join(NL)).toContain("done a, c; failed b");
   });
 });
