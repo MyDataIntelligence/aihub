@@ -8,7 +8,7 @@ import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, hasRef, repoRoot } from "./git.js";
 import { aihubDir, ensureDir } from "./aihubDir.js";
-import { diffWithStatus } from "./gitx.js";
+import { diffWithStatus, isInside } from "./gitx.js";
 import { switchedOffInDiff, type SwitchedOff } from "./testGuard.js";
 import { loadTeam, TEAM_FILE, type TeamConfig } from "./team.js";
 import { builtinGuidelines, builtinRuffConfig, builtinSettings } from "./builtinGuidelines.js";
@@ -525,7 +525,8 @@ function toRepoPath(root: string, cwd: string, p: string): string {
   const abs = resolve(cwd, p);
   const rel = relative(root, abs);
   if (rel === "") throw new AihubError(`'${p}' is the whole repository: name the files you change (aihub guidelines show --paths a.py,b.py), or run aihub guidelines check for the changes of this branch`);
-  if (rel.startsWith("..")) throw new AihubError(`'${p}' is not inside the repository ${root}`);
+  // on a separator: a folder named `..notes` is inside; another drive (an absolute rel) is not
+  if (!isInside(abs, root)) throw new AihubError(`'${p}' is not inside the repository ${root}`);
   return norm(rel.split(sep).join("/"));
 }
 
@@ -767,10 +768,16 @@ export function codeNotes(root: string, o: { files: string[]; added: Map<string,
   }
   if (rules.preferExistingFiles) {
     const tokens = (p: string) => (p.split("/").pop() ?? "").replace(/\.[^.]+$/, "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 4);
-    const dirs = new Map<string, string[]>();
-    for (const f of [...o.newFiles].filter((x) => !isTestFile(x)).sort()) {
-      const dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
-      if (!dirs.has(dir)) dirs.set(dir, git(root, ["ls-tree", "--name-only", o.base, dir ? `${dir}/` : "."], { allowFail: true }).split("\n").map((s) => s.trim()).filter(Boolean));
+    const news = [...o.newFiles].filter((x) => !isTestFile(x)).sort();
+    const dirOf = (f: string) => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
+    // what is next to every new file at the base: one ls-tree for all their folders, not one per folder
+    const dirs = new Map<string, string[]>([...new Set(news.map(dirOf))].map((d) => [d, []]));
+    if (dirs.size) {
+      const listed = git(root, ["ls-tree", "--name-only", o.base, "--", ...[...dirs.keys()].map((d) => (d ? `${d}/` : "."))], { allowFail: true });
+      for (const e of listed.split("\n").map((s) => s.trim()).filter(Boolean)) dirs.get(dirOf(e))?.push(e);
+    }
+    for (const f of news) {
+      const dir = dirOf(f);
       const ext = f.slice(f.lastIndexOf("."));
       const mine = tokens(f);
       const fits = dirs.get(dir)!.filter((e) => e !== f && e.endsWith(ext) && !isTestFile(e) && tokens(e).some((t) => mine.some((m) => m.startsWith(t.slice(0, 5)) || t.startsWith(m.slice(0, 5)))));
@@ -959,8 +966,9 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const isNew = new Set(untracked);
   const onChanged = (f: Finding) => !f.line || isNew.has(f.file) || lines.get(f.file)?.has(f.line) === true;
   const team = loadTeam(root);
-  const { findings, skipped } = runLinters(root, team, files, onChanged, () => codeRulesFor(root, files.length ? files : ["x.py"], team).logger.module);
+  // the guidelines first: Ruff's logger then comes from their code rules instead of a second search (two git processes)
   const collected = files.length ? collectGuidelines(root, files, team) : undefined;
+  const { findings, skipped } = runLinters(root, team, files, onChanged, () => collected?.codeRules.logger.module);
   const rules = collected?.rules ?? [];
   const codeRules = collected?.codeRules ?? codeRulesSettings(team);
   const added = diff.files.filter((f) => f.status === "A").map((f) => f.path);
