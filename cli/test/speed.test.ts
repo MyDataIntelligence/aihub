@@ -167,6 +167,22 @@ describe("aihub speed: git's own settings for large repositories", () => {
     await speed(["fix", "--undo", "--yes"], { facts: () => f, run }, env);
     expect(ran).toEqual([`git -C ${q} config --unset core.fsmonitor`, `git -C ${q} fsmonitor--daemon stop`, `git -C ${q} config --unset feature.manyFiles`, `git -C ${q} config --unset fetch.writeCommitGraph`, `git -C ${q} maintenance unregister`, `git -C ${q} config --unset maintenance.auto`, `git -C ${q} config --unset maintenance.strategy`]);
   });
+
+  it("two repositories with the same folder name each keep their undo record, and an old-form record is still undone", async () => {
+    const env = envOf();
+    // written by an older aihub: the id was the folder name only
+    const old = { id: "speed:git:test-project-old", title: "old", scope: "user", at: "2026-11-01T00:00:00.000Z", apply: [], revert: ["git -C old config --unset core.untrackedCache"] };
+    writeFileSync(join(env.AIHUB_HOME, "perf-advisor.json"), JSON.stringify({ applied: [old] }), "utf8");
+    const ran: string[] = [];
+    const run: Runner = (c) => (ran.push(c), { ok: true, output: "" });
+    const f = facts({ gitRepos: [{ ...big, path: "C:\\a\\test-project-large" }, { ...big, path: "C:\\b\\test-project-large" }], signIn: ok });
+    await speed(["fix", "--yes"], { facts: () => f, run, statusMs: () => 120 }, env);
+    ran.length = 0;
+    await speed(["fix", "--undo", "--yes"], { facts: () => f, run }, env);
+    expect(ran).toContain("git -C old config --unset core.untrackedCache");
+    expect(ran).toContain('git -C "C:\\a\\test-project-large" maintenance unregister');
+    expect(ran).toContain('git -C "C:\\b\\test-project-large" maintenance unregister');
+  });
 });
 
 describe("counting the processes of a fetch from git's trace files", () => {
