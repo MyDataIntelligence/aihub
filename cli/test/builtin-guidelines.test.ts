@@ -108,6 +108,26 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
     expect(JSON.parse(o.lines[0]).notes.filter((n: { source: string }) => n.source === "guideline")).toEqual([]);
   });
 
+  it("without names in team.yaml the repository's own scripts/functions/ layout is used; a team name still wins", async () => {
+    const dir = repo(ON());
+    write(dir, "scripts/functions/rows.py", 'def read_rows(path):\n    """Read rows.\n\n    Example: read_rows("a.csv") -> []\n    """\n    return []\n');
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-qm", "layout"]);
+    sh(dir, ["push", "-q", "origin", "main"]);
+    sh(dir, ["switch", "-q", "-c", "feature/4-layout"]);
+    write(dir, "scripts/rows_job.py", "def helper():\n    return 1\n\n\ndef main(argv):\n    return helper()\n");
+    const text = formatGuidelines(collectGuidelines(dir, ["scripts/rows_job.py"]));
+    expect(text).toContain("A script (scripts/*.py) does one task: `main(argv)` calls functions in `scripts/functions/`");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx)).toBe(0);
+    const notes = JSON.parse(lines[0]).notes.filter((n: { source: string }) => n.source === "guideline").map((n: { file: string; line?: number; message: string }) => `${n.file}${n.line ? `:${n.line}` : ""} ${n.message.slice(0, 16)}`);
+    expect(notes).toEqual(["scripts/rows_job.py:1 A script (script", "scripts/rows_job.py A script's file "]);
+    // a name the team set wins over the layout found
+    const own = repo(ON('    names:\n      sharedCodeFolders: "`lib/common/`"\n'));
+    write(own, "scripts/functions/x.py", "X = 1\n");
+    expect(formatGuidelines(collectGuidelines(own, ["scripts/a.py"]))).toContain("calls functions in `lib/common/`");
+  });
+
   it("scripts and shared functions: one task per script, its name a verb; shared functions generic, a new one with a docstring example", async () => {
     const dir = repo(ON('    names:\n      sharedCodeFolders: "`scripts/functions/`"\n      sharedCodeFiles: ["scripts/functions/**/*.py"]\n      scriptFiles: ["scripts/*.py"]\n'));
     write(dir, "scripts/old_task.py", "def helper():\n    return 1\n\n\ndef main(argv):\n    return helper()\n");

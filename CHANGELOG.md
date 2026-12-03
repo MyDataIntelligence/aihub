@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.27
+
+- A repository with `scripts/functions/` gets the script and shared-function rules and checks without team.yaml names (its own layout is the default; a team name wins) (#811).
+
 ## 2.0.26
 
 - The PR answer of `commit --pr` and `pr create` names the diff size and the whitespace-only lines to put back; the code skill reads its own diff before the push (#808).
