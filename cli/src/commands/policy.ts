@@ -6,7 +6,7 @@ import { policyCreate, policyDelete, policyList, policyShow, policyTypesCmd, pol
 
 export const USAGE = [
   "aihub policy types | list [--branch B] [--type T] [--all-repos] | show --id N",
-  "aihub policy create --type <min-reviewers|build|work-item-linking|comment-resolution|required-reviewers|merge-strategy|status> (--branch B|--branch-prefix P|--default-branch) [flags]",
+  "aihub policy create --type <min-reviewers|build|work-item-linking|comment-resolution|required-reviewers|merge-strategy|status> (--branch B|--branch-prefix P|--default-branch) [--all-repos --yes] [flags]",
   "    flags: min-reviewers --count N; build --pipeline P [--manual true]; required-reviewers --reviewers a,b [--path /p]; merge-strategy --allow-squash true|false; status --status-name N; any type: --optional|--blocking, --disabled",
   "aihub policy update --id N [flags] | delete --id N --yes",
 ].join("\n");
