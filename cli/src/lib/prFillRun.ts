@@ -217,7 +217,7 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   const overflowP = fit.overflow ? (await import("./prGold.js")).postOverflow(client, pr.pullRequestId, fit.overflow, lang) : undefined;
   overflowP?.catch(() => undefined); // awaited below: a failure still fails the command there
   const { evaluations, prRequeue } = await import("./policy.js");
-  const failedP = evaluations(client, pr.pullRequestId, projectIdOf(pr)).then((all) => all.filter((p) => p.status === "rejected" || p.status === "broken"));
+  const failedP = evaluations(client, pr.pullRequestId, projectIdOf(pr)).then((all) => all.filter((p) => (p.status === "rejected" || p.status === "broken") && !p.manual)); // a manual build (an integration test) only runs on request
   failedP.catch(() => undefined);
   await rememberP;
   const after: string[] = [];
