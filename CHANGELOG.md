@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.24
+
+- Python guideline: the smallest change (no wrapper, class or config object for one use, no unused parameter or branch, no try/except that only logs or re-raises, no log line per step), and a script does one task with its new logic in the shared functions; `aihub commit` notes a new def or class in a script. New team name `guidelines.builtin.names.scriptFiles`. Run `aihub skills install` after the update (#800).
+
 ## 2.0.23
 
 - The extension menus show every set and repository on this PC again: `scan-cache.json` is back in the shape every extension version reads (2.0.20 broke it: "Cannot read properties of undefined (reading 'length')"); the per-folder cache is in `scan-cache-roots.json` (#797).
