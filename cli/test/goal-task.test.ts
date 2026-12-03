@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { autopilotOn } from "../src/lib/goal.js";
+import { observeSpawns } from "../src/lib/proc.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
 
 /** A free task's set (no story): the set file names the task. */
@@ -66,5 +67,37 @@ describe("a goal without a story (a free task)", () => {
     const r = JSON.parse(c.lines[0]);
     expect(r.reached).toBe(false);
     expect(r.missing.join("; ")).toMatch(/1 commit\(s\) not pushed; .*uncommitted changes/);
+  });
+});
+
+describe("goal check: the process budget per repository (audit 2026-12-03)", () => {
+  it("one git status per repository; origin/<branch> only when the branch has no upstream", async () => {
+    const { dir } = makeRepo();
+    const c = ctxFor(dir, fakeFetch([]).fn);
+    c.ctx.env = { ...c.ctx.env, AIHUB_AUTOPILOT: "" };
+    await main(["goal", "set", "--text", "Fix the CSV export", "--criterion", "the export has a header"], c.ctx);
+    await main(["goal", "criterion", "--n", "1", "--result", "pass", "--evidence", "test_header"], c.ctx);
+    write(dir, "a.txt", "x\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "local"]);
+    write(dir, "b.txt", "y\n");
+    const check = async () => {
+      const gits: string[] = [];
+      c.lines.length = 0;
+      observeSpawns((cmd, a) => void (/(^|[\\/])git(\.exe)?$/i.test(cmd) && gits.push(a.join(" "))));
+      try {
+        await main(["goal", "check", "--json"], c.ctx);
+      } finally {
+        observeSpawns(undefined);
+      }
+      return { r: JSON.parse(c.lines[0]), gits: gits.filter((g) => /^(status|rev-list|branch)\b/.test(g)) };
+    };
+    const noUpstream = await check();
+    expect(noUpstream.r.missing.join("; ")).toMatch(/1 commit\(s\) not pushed; .*uncommitted changes/);
+    expect(noUpstream.gits).toEqual(["status --porcelain=v2 --branch", "rev-list --count origin/main..HEAD"]);
+    sh(dir, ["branch", "-u", "origin/main"]);
+    const withUpstream = await check();
+    expect(withUpstream.r.missing.join("; ")).toMatch(/1 commit\(s\) not pushed; .*uncommitted changes/);
+    expect(withUpstream.gits).toEqual(["status --porcelain=v2 --branch"]);
   });
 });
