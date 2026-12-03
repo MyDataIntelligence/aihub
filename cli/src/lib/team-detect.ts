@@ -179,9 +179,9 @@ interface PolicyConfig {
 /** Protected branches (blocking branch policies) and the pipelines that validate them as a build policy. */
 export async function detectPolicies(ctx: Ctx, root: string): Promise<Detection[]> {
   const client = repoClientAt(ctx, root).client;
-  const repo = await client.get<{ id: string }>(client.repoPath());
-  const all = await client.get<{ value?: PolicyConfig[] }>("policy/configurations");
-  const mine = (all.value ?? []).filter((p) => p.isEnabled !== false && !p.isDeleted);
+  // every page: a project with many repositories has more policies than one answer holds (x-ms-continuationtoken)
+  const [repo, all] = await Promise.all([client.get<{ id: string }>(client.repoPath()), client.list<PolicyConfig>("policy/configurations")]);
+  const mine = all.filter((p) => p.isEnabled !== false && !p.isDeleted);
   const protectedSet = new Set<string>();
   const pipelines = new Set<string>();
   for (const p of mine) {
