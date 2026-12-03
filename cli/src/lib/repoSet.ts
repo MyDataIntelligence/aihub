@@ -190,7 +190,10 @@ export interface WindowSet {
   repos: { name: string; branch: string }[];
 }
 
-export function workspaceJson(folder: string, repos: RepoResult[], set?: Omit<WindowSet, "repos">): string {
+/** The window's terminals know their set: a folder can hold several sets of one story, each with its own workspace file. */
+const windowEnv = (file: string) => Object.fromEntries(["windows", "linux", "osx"].map((os) => [`terminal.integrated.env.${os}`, { AIHUB_WORKSPACE: norm(file) }]));
+
+export function workspaceJson(folder: string, repos: RepoResult[], set?: Omit<WindowSet, "repos">, file?: string): string {
   const ok = repos.filter((r) => r.ok && r.path);
   const folders = ok.map((r) => {
     const rel = relative(folder, r.path!);
@@ -200,6 +203,7 @@ export function workspaceJson(folder: string, repos: RepoResult[], set?: Omit<Wi
   // a new terminal starts in the set's root, not in whichever repository VS Code would ask for
   const settings: Record<string, unknown> = { "terminal.integrated.cwd": norm(commonRoot(folder, ok.map((r) => r.path!))) };
   if (set) settings["aihub.set"] = { ...set, repos: ok.map((r) => ({ name: r.repo, branch: r.branch })) } satisfies WindowSet;
+  if (file) Object.assign(settings, windowEnv(file));
   return JSON.stringify({ folders, settings }, null, 2);
 }
 
@@ -241,7 +245,7 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
   if (!branch) throw new AihubError("--branch <name> is required");
   // inside a set, naming some of its repositories changes those in this set: no new set, no new window
   if (!o.newSet && !o.group && !o.branches && o.repos?.length) {
-    const here = setHere(setCtx.cwd);
+    const here = setHere(setCtx.cwd, setCtx.env);
     if (here && someOfSet(here, o.repos)) return switchInSet(here, { repos: o.repos, branch, from: o.from, mode: o.mode, existing: o.existing, discardLocalWork: o.discardLocalWork, again: o.again, env: setCtx.env });
     // another repository for the same work ("kun je dat ook meepakken"): it joins this set, on this set's branch, in this
     // window. A second set (and window) for one story is never what the user meant; --new-set asks for one on purpose
@@ -299,7 +303,7 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
     mkdirSync(folder, { recursive: true });
     const name = slug(o.group ?? (storyId ? `story-${storyId}` : `set-${branch}`)) + (storyId && !o.branches ? `--${variantOf(branch, storyId)}` : "");
     workspace = join(folder, `${name}.code-workspace`);
-    writeFileSync(workspace, workspaceJson(folder, repos, { story: storyId, group: o.group, branch, mode }), "utf8");
+    writeFileSync(workspace, workspaceJson(folder, repos, { story: storyId, group: o.group, branch, mode }, workspace), "utf8");
     if (mode === "worktree") {
       const meta: SetMeta = { story: storyId ?? 0, branch, group: o.group, ...(task ? { task } : {}), workspace, repos: okRepos.map((r) => ({ name: r.repo, source: dirs.find((d) => d.name === r.repo)!.dir, path: r.path!, ...(r.branch !== branch ? { branch: r.branch } : {}) })) };
       saveSetMeta(folder, meta);
@@ -362,8 +366,8 @@ export interface HereSet {
   kind: SetKind;
 }
 
-export function setHere(cwd: string): HereSet | undefined {
-  const s = findSet(cwd);
+export function setHere(cwd: string, env: NodeJS.ProcessEnv = process.env): HereSet | undefined {
+  const s = findSet(cwd, env);
   const file = s && readSetFile(s.folder);
   if (!s || !file?.top.repos?.length) return undefined;
   const all = [file.top, ...(file.top.others ?? [])];
@@ -515,7 +519,7 @@ export function switchInSet(
   const changed = repos.filter((r) => r.ok && r.state !== "already-on");
   // the set file keeps each repository's own branch (`repos[].branch`), so status, list and --all-repos show it
   if (added.length || switched.size || replaced.size) writeSetFile(folder, kind, { ...meta, repos: [...meta.repos.map((r) => (replaced.has(r.name) ? { ...r, path: replaced.get(r.name)!, branch } : switched.has(r.name) ? { ...r, branch } : r)), ...added] });
-  if (meta.workspace && changed.length) updateWorkspace(meta.workspace, folder, changed, kind);
+  if (changed.length) for (const f of windowFiles(folder, meta)) updateWorkspace(f, folder, changed, kind);
   const total = meta.repos.length + added.length;
   const what = changed.map((r) => `${r.repo} ${added.some((a) => a.name === r.repo) ? "added" : "now"} on ${r.branch}`);
   if (what.length) return result(repos, `the window stays as it is: ${total} repositories, ${what.join(", ")}`);
@@ -562,7 +566,7 @@ const hasWorktree = (p: string) => existsSync(join(p, ".git"));
  * in the set file without a worktree (added by hand) gets its worktree at the folder the set file names. No window.
  */
 export function addToSet(ctx: Ctx, o: { repos: string[]; branch?: string; from?: string; existing?: Exclude<WhenExists, "ask">; discardLocalWork?: boolean; again?: string }): OpenSetResult {
-  const here = setHere(ctx.cwd);
+  const here = setHere(ctx.cwd, ctx.env);
   if (!here) throw notInSet("aihub worktree add");
   if (!o.repos.length) throw new AihubError("usage: aihub worktree add --repos a,b [--branch <b>] [--from <target>]");
   const { folder, meta, kind } = here;
@@ -608,9 +612,14 @@ export function addToSet(ctx: Ctx, o: { repos: string[]; branch?: string; from?:
   }
   const changed = repos.filter((r) => r.ok && r.state !== "already-on");
   if (changed.length) writeSetFile(folder, kind, { ...meta, repos: entries });
-  if (meta.workspace && changed.length) updateWorkspace(meta.workspace, folder, changed, kind);
+  if (changed.length) for (const f of windowFiles(folder, meta)) updateWorkspace(f, folder, changed, kind);
   const what = changed.map((r) => `${r.repo} added on ${r.branch}`);
-  return { story: meta.story || undefined, group: meta.group, branch: meta.branch, mode: "worktree", folder, workspace: meta.workspace, repos, opened: false, stays: what.length ? `the window stays as it is: ${entries.length} repositories, ${what.join(", ")}` : "nothing was changed; the window stays as it is" };
+  // several sets in this folder, run from its root by a terminal that does not say its window: name the one that was used
+  const sets = kind === "aihub" ? [readSetFile(folder)?.top, ...(readSetFile(folder)?.top.others ?? [])].filter(Boolean) : [];
+  const unsure = sets.length > 1 && !ctx.env.AIHUB_WORKSPACE && !meta.repos.some((r) => cwdInside(ctx.cwd, r.path))
+    ? `; this folder holds ${sets.length} sets (${sets.map((x) => x!.branch).join(", ")}): this went to the set on ${meta.branch}. Another set: run it in one of that set's repositories`
+    : "";
+  return { story: meta.story || undefined, group: meta.group, branch: meta.branch, mode: "worktree", folder, workspace: meta.workspace, repos, opened: false, stays: (what.length ? `the window stays as it is: ${entries.length} repositories, ${what.join(", ")}` : "nothing was changed; the window stays as it is") + unsure };
 }
 
 /** `aihub worktree repair`: every repository in the set file without a worktree gets one (see addToSet). */
@@ -674,10 +683,60 @@ function dropFromWorkspace(file: string, folder: string, gone: SetRepo[]): void 
 }
 
 /** The set's workspace file: a new folder is added, the branch of a switched one is updated; VS Code reloads it itself. */
+/** JSON with comments and trailing commas (as VS Code writes and reads workspace files) as plain JSON; strings stay as they are. */
+export function jsonc(text: string): string {
+  let out = "";
+  for (let i = 0, t = text.replace(/^﻿/, ""); i < t.length; i++) {
+    const c = t[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < t.length && t[j] !== '"') j += t[j] === "\\" ? 2 : 1;
+      out += t.slice(i, j + 1);
+      i = j;
+    } else if (c === "/" && t[i + 1] === "/") {
+      while (i < t.length && t[i] !== "\n") i++;
+      out += "\n";
+    } else if (c === "/" && t[i + 1] === "*") {
+      i = t.indexOf("*/", i + 2);
+      if (i < 0) break;
+      i++;
+    } else out += c;
+  }
+  return out.replace(/,(\s*[}\]])/g, "$1");
+}
+
+/**
+ * The workspace files that show this set: its own, and any other `.code-workspace` in the set folder that holds one of its
+ * repositories (a window opened on an older file). A workspace file of another set in the folder is left alone.
+ */
+function windowFiles(folder: string, meta: SetMeta): string[] {
+  const files = new Set<string>(meta.workspace && existsSync(meta.workspace) ? [resolve(meta.workspace)] : []);
+  let names: string[] = [];
+  try {
+    names = readdirSync(folder).filter((n) => n.endsWith(".code-workspace"));
+  } catch {
+    /* no folder listing: the set's own file only */
+  }
+  for (const n of names) {
+    const f = resolve(folder, n);
+    if (files.has(f)) continue;
+    try {
+      const ws = JSON.parse(jsonc(readFileSync(f, "utf8"))) as { folders?: { path: string }[] };
+      if ((ws.folders ?? []).some((x) => meta.repos.some((r) => samePath(resolve(folder, x.path), r.path)))) files.add(f);
+    } catch {
+      /* not readable: not ours to change */
+    }
+  }
+  return [...files];
+}
+
 function updateWorkspace(file: string, folder: string, rows: RepoResult[], kind: SetKind = "aihub"): void {
   try {
-    const ws = JSON.parse(readFileSync(file, "utf8")) as { folders?: { name?: string; path: string }[]; settings?: Record<string, unknown> };
+    // a file VS Code or a user saved may carry a BOM, comments or trailing commas: read it as VS Code does
+    const ws = JSON.parse(jsonc(readFileSync(file, "utf8"))) as { folders?: { name?: string; path: string }[]; settings?: Record<string, unknown> };
     const folders = (ws.folders ??= []);
+    // a workspace file from before: its terminals learn which set they belong to (a new terminal picks it up)
+    ws.settings = { ...windowEnv(file), ...(ws.settings ?? {}) };
     const set = ws.settings?.["aihub.set"] as WindowSet | undefined;
     for (const r of rows) {
       if (!r.path) continue;

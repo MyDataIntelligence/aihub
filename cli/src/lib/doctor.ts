@@ -11,7 +11,7 @@ import { defaultExec, type Exec, ADO_RESOURCE } from "./auth.js";
 import { CLIENTS, clientDirs, opencodeAgentSource, opencodeVersion } from "./clients.js";
 import type { Ctx } from "./context.js";
 import { originDefaultBranch, remoteUrl, repoRoot } from "./git.js";
-import { COMPACT_AT_TOKENS, compactionState, DEFAULT_AGENT, DEFAULT_AGENT_SETTING, defaultAgentState, permissionState } from "./opencodePermission.js";
+import { aihubLimits, COMPACT_AT_TOKENS, COMPACTION_SETTING, compactionMode, compactionState, DEFAULT_AGENT, DEFAULT_AGENT_SETTING, defaultAgentState, permissionState } from "./opencodePermission.js";
 import { clientHasAgents, compareVersions, COPILOT_CHEAP_MODEL, installedVersion, subagentModels } from "./install.js";
 import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
 import { cliVersion, packRoot } from "./pack.js";
@@ -261,8 +261,22 @@ export function runChecks(ctx: Ctx): Check[] {
           ? ok("permission:opencode", `skills folder may be read without a prompt (${s.file})`)
           : fix("permission:opencode", s.state === "unreadable" ? `${s.file} has comments, aihub cannot edit it` : "opencode will ask before a skill reads its templates (and 'opencode run' rejects that)", s.state === "unreadable" ? `add "permission": {"external_directory": {"${s.pattern}": "allow"}}` : "aihub skills install --client opencode"),
       );
-      if (opencodeAgentSource(ctx.env) === "opencode2") {
-        // opencode 2.0 summarises near the model's window (about 1M): aihub sets about 150K per model
+      const mode = compactionMode(ctx.env);
+      if (opencodeAgentSource(ctx.env) === "opencode2" && mode !== "150k") {
+        // late (default): opencode's own moment near the model's window; manual: only /compact. aihub's old 150K limit is gone
+        const l = aihubLimits(ctx.env);
+        const how = mode === "manual" ? "only when you ask (/compact)" : "near the model's window (about 1M tokens); /compact any time";
+        checks.push(
+          l.unreadable
+            ? fix("compaction:opencode", `${l.file} has comments, aihub cannot check it`, mode === "manual" ? 'set "compaction": {"auto": false}' : "remove an input limit aihub set on your models")
+            : l.models.length
+            ? fix("compaction:opencode", `${l.models.join(", ")} still ${l.models.length === 1 ? "summarises" : "summarise"} at about 150K tokens (aihub's old limit)`, "aihub skills install --client opencode")
+            : mode === "manual" && !l.autoOff
+            ? fix("compaction:opencode", "opencode still summarises by itself", "aihub skills install --client opencode")
+            : ok("compaction:opencode", `opencode summarises ${how} (settings.json ${COMPACTION_SETTING}: late, manual or 150k)`),
+        );
+      } else if (opencodeAgentSource(ctx.env) === "opencode2") {
+        // 150k: opencode 2.0 summarises near the model's window (about 1M): aihub sets about 150K per model
         const m = subagentModels(ctx.env);
         const c = compactionState(ctx.env, [m.orchestrator, m.cheap, m.strong]);
         const by = (st: string) => c.rows.filter((r) => r.state === st).map((r) => r.model);
