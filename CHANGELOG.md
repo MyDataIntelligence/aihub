@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.26
+
+- The PR answer of `commit --pr` and `pr create` names the diff size and the whitespace-only lines to put back; the code skill reads its own diff before the push (#808).
+- Python guideline: a new script's name starts with a verb (check kind `name`), shared functions are generic (no environment variable, print or exit), a new shared file has a docstring example; team name `sharedCodeFiles` (#807).
+- i-have-adhd (third party, MIT) in every opencode chat, always on; off per person with `iHaveAdhd: false` in settings.json (#806).
+Run `aihub skills install` after the update.
+
 ## 2.0.25
 
 - A build policy with a manual trigger (the team's integration test) is never queued by aihub on its own: `pr fill` and `pr requeue` without `--policy` leave it alone; it runs when named (`aihub pr requeue --policy "<name>"`) (#803).
