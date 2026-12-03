@@ -573,7 +573,7 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
   const overruled: { path: string; by: string }[] = [];
   // and the Sonar rules the team meets most (team.yaml sonar.rules and the ones learned from earlier PRs, lib/sonar.ts)
   const sonar = sonarGuidelines(team, readSonarStore(root, process.env));
-  for (const b of [...builtinGuidelines(team, codeRules.logger.module, { teamFileExists: hasTeamFile(root, team) }), ...sonar]) {
+  for (const b of [...builtinGuidelines(team, codeRules.logger.module, { teamFileExists: hasTeamFile(root, team), root }), ...sonar]) {
     const label = `aihub:${b.topic}`;
     const name = `${b.topic}.md`;
     if (/^applyTo:\s*""\s*$/m.test(b.text)) continue; // a topic whose files only the team can name, and the team did not
