@@ -69,6 +69,25 @@ describe("aihub policy", () => {
     expect(dry.lines.join("\n")).toContain("dry-run: would POST");
   });
 
+  it("a policy for every repository of the project (--all-repos) needs --yes, also when it is updated", async () => {
+    const { dir } = makeRepo();
+    const written: any[] = [];
+    const wide = cfg(4, "Minimum number of reviewers", { minimumApproverCount: 1, scope: [{ repositoryId: null, matchKind: "DefaultBranch" }] });
+    const r = routes([
+      { method: "POST", match: /_apis\/policy\/configurations\?/, respond: (c) => (written.push(c.body), { body: cfg(9, "Minimum number of reviewers", c.body.settings) }) },
+      { match: /_apis\/policy\/configurations\/4\?/, respond: () => ({ body: wide }) },
+      { method: "PUT", match: /_apis\/policy\/configurations\/4\?/, respond: (c) => (written.push(c.body), { body: c.body }) },
+    ]);
+    const no = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["policy", "create", "--type", "min-reviewers", "--default-branch", "--all-repos"], no.ctx)).toBe(1);
+    expect(no.errs.join(String.fromCharCode(10))).toContain("every repository of the project");
+    expect(await main(["policy", "update", "--id", "4", "--disable"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(1);
+    expect(written).toEqual([]);
+    expect(await main(["policy", "create", "--type", "min-reviewers", "--default-branch", "--all-repos", "--yes"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
+    expect(await main(["policy", "update", "--id", "4", "--disable", "--yes"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
+    expect(written.map((w) => w.settings.scope[0].repositoryId)).toEqual([null, null]);
+  });
+
   it("resolves a build policy by pipeline name and refuses a build policy without one", async () => {
     const { dir } = makeRepo();
     const posted: any[] = [];

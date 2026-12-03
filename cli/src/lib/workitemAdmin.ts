@@ -6,6 +6,10 @@ import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { confirmDelete, cut, day, emit, encode, table, top, type Flags } from "./devops.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
+
+/** A change computed from the revision read: refused (409/412) when someone changed the item since, instead of overwriting it. */
+const sameRev = (w: { rev?: number }) => (w.rev ? [{ op: "test", path: "/rev", value: w.rev }] : []);
 
 /** Short field names accepted by `workitem update --field name=value`. */
 export const FIELD_ALIASES: Record<string, string> = {
@@ -186,7 +190,7 @@ export async function link(c: AdoClient, ctx: Ctx, v: Flags, id: number, add: bo
     const w = await c.get<Wi>(`wit/workitems/${id}`, { $expand: "relations" });
     const i = (w.relations ?? []).findIndex((r) => r.rel === rel && idOf(r.url) === to);
     if (i < 0) throw new AihubError(`AB#${id} has no ${type} link to AB#${to}`);
-    await c.jsonPatch("PATCH", `wit/workitems/${id}`, [{ op: "remove", path: `/relations/${i}` }]);
+    await c.jsonPatch("PATCH", `wit/workitems/${id}`, [...sameRev(w), { op: "remove", path: `/relations/${i}` }]);
   }
   emit(ctx, v, { id, type, to, linked: add }, `${trace.dryRun ? "dry-run: would " : ""}${add ? "link" : "unlink"} AB#${id} ${type} AB#${to}`);
 }
@@ -197,7 +201,7 @@ export async function tags(c: AdoClient, ctx: Ctx, v: Flags, id: number, add: bo
   const w = await c.get<Wi>(`wit/workitems/${id}`, { fields: "System.Tags" });
   const have = String(w.fields?.["System.Tags"] ?? "").split(";").map((s) => s.trim()).filter(Boolean);
   const next = add ? [...have, ...want.filter((t) => !have.some((h) => h.toLowerCase() === t.toLowerCase()))] : have.filter((h) => !want.some((t) => t.toLowerCase() === h.toLowerCase()));
-  await c.jsonPatch("PATCH", `wit/workitems/${id}`, [{ op: "add", path: "/fields/System.Tags", value: next.join("; ") }]);
+  await c.jsonPatch("PATCH", `wit/workitems/${id}`, [...sameRev(w), { op: "add", path: "/fields/System.Tags", value: next.join("; ") }]);
   emit(ctx, v, { id, tags: next }, `${trace.dryRun ? "dry-run: would set" : "set"} tags of AB#${id}: ${next.join(", ") || "(none)"}`);
 }
 
@@ -242,12 +246,10 @@ export async function types(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
 
 /** Batch-fetch a few fields for many ids (WIQL answers ids only). */
 export async function fetchItems(c: AdoClient, ids: number[], fields: string[] = ["System.Id", "System.WorkItemType", "System.State", "System.Title", "System.AssignedTo", "System.IterationPath"]): Promise<Record<string, any>[]> {
-  const out: Record<string, any>[] = [];
-  for (let i = 0; i < ids.length; i += 200) {
-    const r = await c.post<{ value?: { fields?: Record<string, any> }[] }>("wit/workitemsbatch", { ids: ids.slice(i, i + 200), fields });
-    out.push(...(r.value ?? []).map((x) => x.fields ?? {}));
-  }
-  return out;
+  const chunks: number[][] = [];
+  for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));
+  const pages = await pool(chunks, ADO_PARALLEL, (ch) => c.post<{ value?: { fields?: Record<string, any> }[] }>("wit/workitemsbatch", { ids: ch, fields }));
+  return pages.flatMap((r) => (r.value ?? []).map((x) => x.fields ?? {}));
 }
 
 export const itemLine = (f: Record<string, any>) => `AB#${f["System.Id"]} ${String(f["System.WorkItemType"] ?? "").padEnd(10)} ${String(f["System.State"] ?? "").padEnd(8)} ${cut(f["System.Title"], 70)}${f["System.AssignedTo"] ? `  (${who(f["System.AssignedTo"])})` : ""}`;

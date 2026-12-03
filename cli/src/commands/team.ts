@@ -7,6 +7,7 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { loadTeam, TEAM_FILE } from "../lib/team.js";
+import { trace } from "../lib/trace.js";
 import { detectAll } from "../lib/team-detect.js";
 import { effective, parseValue, proposalYaml, questions, setKey, specOf, writeProposal, type Effective, type Question } from "../lib/team-guide.js";
 import { teamLearn } from "../lib/teamLearn.js";
@@ -67,7 +68,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!existsSync(join(root, TEAM_FILE))) await setup(ctx); // the answer to a "missing team setting" also works before any team.yaml
     const r = setKey(root, key, v);
     ctx.out(`${key}: ${r.before === null || r.before === undefined ? "(not set)" : short(r.before)} -> ${short(v)} (${TEAM_FILE}; propose it with 'aihub init' or a pull request)`);
-    if (key === NEVER_TOUCH_KEY) {
+    if (key === NEVER_TOUCH_KEY && !trace.dryRun) {
       // the shell net in opencode right away (also done by aihub skills install), when opencode has aihub's config
       const list = neverTouchList({ fabric: { neverTouchWorkspaces: v } });
       const res = applyNeverTouchToOpencode(ctx.env, list);

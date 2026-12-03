@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { configHome } from "./configHome.js";
+import { renameInPlace, withFileLock } from "./fileLock.js";
 
 /**
  * The team repository: where the team.yaml of a set (or of every repository on this PC) lives when a repository has none
@@ -52,7 +53,7 @@ const writeJson = (file: string, data: unknown) => {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
-  renameSync(tmp, file);
+  renameInPlace(tmp, file);
 };
 
 export const hasTeamSources = (env: NodeJS.ProcessEnv): boolean => existsSync(sourceFile(env));
@@ -72,11 +73,15 @@ export function teamRepoFor(env: NodeJS.ProcessEnv, setFolder: string | undefine
   return (setFolder ? s.sets?.[resolve(setFolder).toLowerCase()] : undefined) ?? s.default;
 }
 
+/** One file for every set on this PC: read, change and write under its lock, so two sets pointed at once both stay. */
 export function setTeamRepo(env: NodeJS.ProcessEnv, r: TeamRepo, setFolder?: string): void {
-  const s = readSources(env);
-  if (setFolder) s.sets = { ...(s.sets ?? {}), [resolve(setFolder).toLowerCase()]: r };
-  else s.default = r;
-  writeJson(sourceFile(env), s);
+  const file = sourceFile(env);
+  withFileLock(`${file}.lock`, "team-source.json", () => {
+    const s = readSources(env);
+    if (setFolder) s.sets = { ...(s.sets ?? {}), [resolve(setFolder).toLowerCase()]: r };
+    else s.default = r;
+    writeJson(file, s);
+  });
 }
 
 export function readCopy(env: NodeJS.ProcessEnv, r: TeamRepo): (TeamCopy & { ageMs: number }) | undefined {

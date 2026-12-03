@@ -7,6 +7,7 @@ import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { confirmDelete, cut, day, emit, encode, guardStage, table, top, type Flags } from "./devops.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 
 const PREVIEW = { "api-version": "7.1-preview.1" };
 
@@ -104,7 +105,8 @@ export async function defDelete(c: AdoClient, ctx: Ctx, v: Flags, ref: string): 
 /** The YAML pipeline of this repository that runs `file` (its yamlFilename), else the first YAML pipeline of the repository. */
 export async function pipelineForFile(c: AdoClient, root: string, file: string | undefined): Promise<string> {
   const repo = await c.get<{ id: string }>(c.repoPath());
-  const defs = (await c.list<Definition>("build/definitions", { repositoryId: repo.id, repositoryType: "TfsGit", includeAllProperties: true })).filter((d) => d.process?.yamlFilename);
+  // a sort order: without one Azure DevOps refuses the continuation token of the next page (400 "ambiguous")
+  const defs = (await c.list<Definition>("build/definitions", { repositoryId: repo.id, repositoryType: "TfsGit", includeAllProperties: true, queryOrder: "definitionNameAscending" })).filter((d) => d.process?.yamlFilename);
   if (!defs.length) throw new AihubError("this repository has no YAML pipeline to validate against; create one with: aihub pipeline def create --name N --yaml <file>");
   const slash = (p: string) => p.replace(/\\/g, "/");
   const rel = file ? slash(resolve(file)).replace(slash(resolve(root)), "").replace(/^[/]/, "").toLowerCase() : "";
@@ -278,7 +280,7 @@ async function withEnvironment(c: AdoClient, a: Approval): Promise<Approval> {
 
 export async function approvalsList(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
   const r = await c.get<{ value?: Approval[] }>("pipelines/approvals", { ...PREVIEW, state: typeof v.state === "string" ? v.state : "pending", $expand: "steps" });
-  const found = await Promise.all((r.value ?? []).slice(0, top(v, 50)).map((a) => withEnvironment(c, a)));
+  const found = await pool((r.value ?? []).slice(0, top(v, 50)), ADO_PARALLEL, (a) => withEnvironment(c, a));
   const rows = found.map((a) => ({ id: a.id, status: a.status, environment: a.resource?.name, pipeline: a.pipeline?.name ?? a.pipeline?.owner?.name, run: a.pipeline?.owner?.id, since: day(a.createdOn), approvers: (a.steps ?? []).map((s) => s.assignedApprover?.displayName).filter(Boolean) }));
   emit(ctx, v, rows, rows.length ? table([["approval", "status", "environment", "pipeline", "run"], ...rows.map((a) => [a.id, a.status, a.environment ?? "", a.pipeline ?? "", String(a.run ?? "")])]) : "no approvals match");
 }
