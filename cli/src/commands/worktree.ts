@@ -11,7 +11,7 @@ import { readLookIn, resetLookIn, writeLookIn } from "../lib/machineScan.js";
 import { pathKey } from "../lib/recentUse.js";
 import { existingFlag, orChoice, orChoiceAsync, readWhenExists, WHEN_EXISTS, writeWhenExists } from "../lib/existingWorktree.js";
 import { againOf } from "../lib/repoSet.js";
-import { formatCleanup, formatRemoved, listCleanup, removeCleanup, rowsForPaths } from "../lib/worktreeCleanup.js";
+import { formatCleanup, formatRemoved, listCleanup, removeCleanup, rowsForPaths, staleAfterDays, staleSets } from "../lib/worktreeCleanup.js";
 
 const USAGE =
   "usage: aihub worktree create|list|remove --story <id> [--repos a,b] [--branch-for b=<branch>] [--root <folder>] | worktree open --group <name> | --repos a,b,c --branch <b> [--from <target>] [--mode worktree|switch] [--window new|this] [--story <id>] [--branch-for b=<branch>,c=<branch>] [--from-for b=<target>,c=<target>] [--new-set] [--existing move|reuse|recreate [--discard-local-work]] | worktree list --all [--refresh] [--json] | worktree look-in [add <folder>|remove <folder>|reset] | worktree when-exists [ask|move|reuse|recreate] | worktree add --repos d [--branch <b>] [--from <target>] | worktree drop --repos d | worktree repair | worktree branches --group <name> | --repos a,b | worktree groups list|save <name> --repos a,b|remove <name> | worktree remove --branch <b> | --folder <set folder> | worktree cleanup [--json] [--repos a,b] [--remove p1,p2 [--delete-branch]]";
@@ -103,7 +103,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       ctx.out(json ? JSON.stringify({ removed: done, freedBytes: done.reduce((n, r) => n + r.freedBytes, 0) }) : formatRemoved(done));
     } else {
       const rows = await listCleanup(ctx, { repos: repoList(v.repos), sizes: !v["no-size"], offline: !!v.offline });
-      ctx.out(json ? JSON.stringify({ worktrees: rows, preselected: rows.filter((r) => r.preselected).length, preselectedBytes: rows.filter((r) => r.preselected).reduce((n, r) => n + (r.sizeBytes ?? 0), 0) }) : formatCleanup(rows));
+      ctx.out(json ? JSON.stringify({ worktrees: rows, preselected: rows.filter((r) => r.preselected).length, preselectedBytes: rows.filter((r) => r.preselected).reduce((n, r) => n + (r.sizeBytes ?? 0), 0), staleAfterDays: staleAfterDays(ctx.env), stale: rows.filter((r) => r.stale).length, sets: staleSets(rows) }) : formatCleanup(rows));
     }
   } else if (sub === "branches") {
     const dirs = v.group ? groupDirs(ctx, findGroup(ctx, String(v.group))).dirs : resolveRepos(ctx, repoList(v.repos));
