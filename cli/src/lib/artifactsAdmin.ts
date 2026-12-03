@@ -17,8 +17,10 @@ interface Feed {
 const host = (c: AdoClient) => c.forService("feeds");
 
 async function allFeeds(c: AdoClient): Promise<{ org: Feed[]; project: Feed[] }> {
-  const org = await host(c).request<{ value?: Feed[] }>("GET", "packaging/feeds", { orgLevel: true }).then((r) => r.data.value ?? []);
-  const project = await host(c).list<Feed>("packaging/feeds").catch(() => [] as Feed[]);
+  const [org, project] = await Promise.all([
+    host(c).request<{ value?: Feed[] }>("GET", "packaging/feeds", { orgLevel: true }).then((r) => r.data.value ?? []),
+    host(c).list<Feed>("packaging/feeds").catch(() => [] as Feed[]),
+  ]);
   return { org, project };
 }
 
