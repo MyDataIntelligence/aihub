@@ -79,6 +79,19 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
     expect(picked).not.toContain("[aihub:python]");
   });
 
+  it("the structure rules stay when the repository has its own Python guideline", () => {
+    const dir = repo(ON());
+    write(dir, ".github/guidelines/python.md", "## Rules\n\n- The repository's own Python rule.\n");
+    write(dir, ".github/instructions/python.instructions.md", '---\napplyTo: "**/*.py"\n---\n\nRead [Python](../guidelines/python.md).\n');
+    write(dir, "scripts/functions/x.py", "X = 1\n");
+    const text = formatGuidelines(collectGuidelines(dir, ["scripts/run_x.py"]));
+    expect(text).toContain("The repository's own Python rule.");
+    expect(text).not.toContain("[aihub:python]");
+    expect(text).toContain("[aihub:structure]");
+    expect(text).toContain("- Smallest change:");
+    expect(text).toContain("calls functions in `scripts/functions/`");
+  });
+
   it("the repository's own guideline of a topic wins, and show says so", () => {
     const dir = repo(ON());
     write(dir, ".github/guidelines/python.md", "## Rules\n\n- The repository's own Python rule.\n");
@@ -154,7 +167,7 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
     expect(notes.filter((n: string) => / A script \(/.test(n))).toEqual(["scripts/old_task.py:5 A script (scripts/*.py"]);
     expect(notes.filter((n: string) => / A script's file/.test(n))).toEqual(["scripts/rows_job.py A script's file name s"]);
     expect(notes.filter((n: string) => / A function in/.test(n))).toEqual(["scripts/functions/env_rows.py:5 A function in `scripts"]);
-    expect(notes.filter((n: string) => / Public functions/.test(n))).toEqual(["scripts/functions/env_rows.py Public functions have "]);
+    expect(notes.filter((n: string) => / A new file in/.test(n))).toEqual(["scripts/functions/env_rows.py A new file in `scripts"]);
   });
 
   it("Ruff: a temporary config that extends the repository's own, banned APIs from the team's names, nothing written in the repository", () => {
