@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
+import { renameInPlace, withFileLock } from "./fileLock.js";
 import { spawn } from "./proc.js";
 
 /**
@@ -40,7 +41,10 @@ export function readWeekly(env: NodeJS.ProcessEnv): Weekly {
 
 export function writeWeekly(env: NodeJS.ProcessEnv, w: Weekly): void {
   mkdirSync(insightsDir(env), { recursive: true });
-  writeFileSync(weeklyFile(env), JSON.stringify(w), "utf8");
+  // the bar reads it while status writes: never half a file (that reads as "off")
+  const tmp = `${weeklyFile(env)}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(w), "utf8");
+  renameInPlace(tmp, weeklyFile(env));
 }
 
 /** True when the weekly report is on: one file check, so a caller only loads this module when it is. */
@@ -54,8 +58,21 @@ export function weeklyTick(ctx: Pick<Ctx, "env" | "now" | "spawnReaper">): strin
   const w = readWeekly(ctx.env);
   if (!w.on) return undefined;
   const now = (ctx.now ?? Date.now)();
-  if (now - (w.lastRun ?? 0) >= WEEK_MS && now - (w.startedAt ?? 0) >= RETRY_MS) {
-    writeWeekly(ctx.env, { ...w, startedAt: now });
+  const due = (x: Weekly) => x.on && now - (x.lastRun ?? 0) >= WEEK_MS && now - (x.startedAt ?? 0) >= RETRY_MS;
+  if (due(w)) {
+    // the bar and status tick at the same moment: the week is claimed under the lock, from the newest file, so one report runs
+    let claimed = false;
+    try {
+      claimed = withFileLock(`${weeklyFile(ctx.env)}.lock`, "weekly.json", () => {
+        const cur = readWeekly(ctx.env);
+        if (!due(cur)) return false;
+        writeWeekly(ctx.env, { ...cur, startedAt: now });
+        return true;
+      });
+    } catch {
+      /* another tick holds the lock: that one claims the week */
+    }
+    if (!claimed) return w.ready?.line;
     const args = ["insights", "--days", "7", "--weekly"];
     if (ctx.spawnReaper) ctx.spawnReaper(args);
     else if (!process.env.VITEST && process.argv[1]) {

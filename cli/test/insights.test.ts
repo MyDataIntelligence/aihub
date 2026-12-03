@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -190,6 +190,24 @@ describe("aihub insights", () => {
     await insights(["weekly", "off"], t.ctx);
     expect(weeklyOn(t.ctx.env)).toBe(false);
     expect(existsSync(join(t.ctx.env.AIHUB_CONFIG_HOME!, "insights", "weekly.json"))).toBe(false);
+  });
+
+  it("weekly: when the bar and status tick at the same moment, the week is claimed once (audit 2026-12-03)", async () => {
+    const t = world();
+    const started: string[][] = [];
+    t.ctx.spawnReaper = (args) => void started.push(args);
+    await insights(["weekly", "on"], t.ctx);
+    const file = join(t.ctx.env.AIHUB_CONFIG_HOME!, "insights", "weekly.json");
+    const at = t.ctx.now!();
+    let other = true;
+    // the other tick claims the week right after this one read the file
+    t.ctx.now = () => {
+      if (other) writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), startedAt: at }));
+      other = false;
+      return at;
+    };
+    weeklyTick(t.ctx);
+    expect(started).toEqual([]);
   });
 });
 
