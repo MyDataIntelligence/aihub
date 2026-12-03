@@ -2,6 +2,12 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.29
+
+- A story's branch is pushed when `aihub worktree open` creates it (the CD builds its workspace meanwhile); the story run makes the draft pull request right after the first commit and keeps the time per step (#817).
+- `aihub branch cleanup`: deletes branches whose pull request is completed, local and on origin, old ones too; branches that never had a pull request stay. `aihub status` runs it once a day (`autoBranchCleanup: false` turns it off); `aihub pr complete` deletes the source branch (`--keep-branch` keeps it) (#819).
+- The clean-up reminder also names sets and worktrees unused for a week (`staleAfterDays`) (#818).
+
 ## 2.0.28
 
 - New builtin guideline topic `structure` (smallest change, a script per task with a verb name, generic shared functions, a docstring example, with their checks): it applies next to a repository's own python.md, which replaced them before (#814).
