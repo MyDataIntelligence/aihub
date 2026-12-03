@@ -157,7 +157,7 @@ The prompt commands (`prompts/*.md`: story-run, story-pr, ...) do not name a ski
 | Rule | Place |
 |---|---|
 | Triggers: "rond story 123 af", "finish story 123", "ruim de branches op", "complete the PR", "/finish" | desc:story, /finish |
-| Not merged: `aihub pr checks --pr 42`; merge on request: `aihub pr complete --pr 42 --auto --squash` (`--delete-source` on request) | story |
+| Not merged: `aihub pr checks --pr 42`; merge on request: `aihub pr complete --pr 42 --auto --squash` (`--keep-branch` on request) | story |
 | Preview `aihub story finish --id 123 --dry-run`, then run it; `--repos`; report per repository removed and kept, and the state | story, /finish |
 | What the CLI fills (only merged branches, clean worktrees, finished state, other state with `aihub workitem state`) | story/details |
 | A kept branch keeps its reason; never force or delete by hand; never discard local changes; no questions | story |

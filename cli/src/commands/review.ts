@@ -74,13 +74,15 @@ export async function runPrExtra(argv: string[], ctx: Ctx): Promise<void> {
   const v = parseFlags(rest, {
     pr: { type: "string" },
     auto: { type: "boolean" },
+    // the default now; still accepted so older skill texts and scripts keep working
     "delete-source": { type: "boolean" },
+    "keep-branch": { type: "boolean" },
     squash: { type: "boolean" },
     todo: { type: "boolean" },
     json: { type: "boolean" },
   });
   if (sub === "threads") return void ctx.out(await prThreadsTodo(ctx, { pr: v.pr as string | undefined, json: !!v.json }));
   if (sub === "explain") return void ctx.out(await prExplain(ctx, { pr: v.pr as string | undefined, json: !!v.json }));
-  if (sub !== "complete") throw new AihubError("usage: aihub pr explain [--pr <n>] | pr complete --pr <n>");
-  ctx.out(await prComplete(ctx, { pr: need(v.pr, "--pr"), auto: !!v.auto, deleteSource: !!v["delete-source"], squash: !!v.squash, json: !!v.json }));
+  if (sub !== "complete") throw new AihubError("usage: aihub pr explain [--pr <n>] | pr complete --pr <n> [--auto] [--squash] [--keep-branch]");
+  ctx.out(await prComplete(ctx, { pr: need(v.pr, "--pr"), auto: !!v.auto, keepBranch: !!v["keep-branch"], squash: !!v.squash, json: !!v.json }));
 }

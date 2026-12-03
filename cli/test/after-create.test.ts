@@ -62,7 +62,7 @@ describe("team.yaml pullRequest.afterCreate", () => {
     expect(r.out).toContain("PR !9 created");
     expect(r.out).toContain("after create: story AB#1234 -> Review; auto-complete set, it merges when: the policies pass");
     expect(r.seen.stateOps[0]).toEqual([{ op: "add", path: "/fields/System.State", value: "Review" }]);
-    expect(r.seen.completePatch[0]).toEqual({ autoCompleteSetBy: { id: "me-guid" }, completionOptions: { deleteSourceBranch: false, bypassPolicy: false } });
+    expect(r.seen.completePatch[0]).toEqual({ autoCompleteSetBy: { id: "me-guid" }, completionOptions: { deleteSourceBranch: true, bypassPolicy: false } });
   });
 
   it("without a blocking policy on the target branch auto-complete is NOT requested (it would merge at once)", async () => {
