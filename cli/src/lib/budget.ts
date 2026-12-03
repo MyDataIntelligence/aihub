@@ -6,6 +6,7 @@ import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { readState, stateFile, writeState, type RunState } from "./e2e/state.js";
 import { AihubError } from "./errors.js";
+import { renameInPlace, withFileLock } from "./fileLock.js";
 import { folderKey, sessionSize, where, writeHandoff } from "./newChat.js";
 
 /**
@@ -338,8 +339,31 @@ function readBudget(ctx: Ctx): { file: string; chat: ReturnType<typeof chatOf>; 
 
 const saveBudget = (file: string, b: Budget) => {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(b) + "\n", "utf8");
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  writeFileSync(tmp, JSON.stringify(b) + "\n", "utf8");
+  renameInPlace(tmp, file);
 };
+
+/**
+ * One read-change-write of the budget file at a time. A reading waits on the network (up to 10 s) between reading the file
+ * and writing it; meanwhile the user can say "ga door" (raise) or "zonder grens" (off), and a subagent of the same chat
+ * finishes a step too. The change starts from the file as it is now, so it never writes an older limit or flag back.
+ * `mine`: the budget this run read; it counts when the file has none for this chat.
+ */
+function updateBudget<T>(file: string, mine: Budget, fn: (cur: Budget) => T): T {
+  return withFileLock(`${file}.lock`, "the chat budget", () => {
+    let cur: Budget | undefined;
+    try {
+      cur = JSON.parse(readFileSync(file, "utf8")) as Budget;
+    } catch {
+      /* none yet */
+    }
+    if (!cur || cur.sessionID !== mine.sessionID) cur = { ...mine };
+    const out = fn(cur);
+    saveBudget(file, cur);
+    return out;
+  });
+}
 
 /** One AI credit is $0.01 (GitHub's usage-based billing); opencode prices a Copilot model with the provider's list price. */
 export const USD_PER_CREDIT = 0.01;
@@ -373,7 +397,12 @@ export async function budgetState(ctx: Ctx, o: { fresh?: boolean } = {}): Promis
   const opencodeCostUsd = chat.costUsd && chat.costUsd > 0 ? chat.costUsd : undefined;
   const note = (s: BudgetState) => {
     b.state = { level: levelOf(b, s), chatPercent: round2(s.chatPercent), monthPercent: round2(s.monthPercent), at: new Date((ctx.now ?? Date.now)()).toISOString() };
-    saveBudget(file, b);
+    // only what this reading knows: the chat's first reading and where it stands; limit, off and the flags stay as the file has them
+    const { state, base } = b;
+    updateBudget(file, b, (cur) => {
+      cur.state = state;
+      if (base) cur.base = base;
+    });
     return { file, b, s };
   };
   if (!r.ok) {
@@ -435,7 +464,10 @@ export function budgetLine(s: BudgetState | undefined, nl: boolean): string {
 export async function setBudget(ctx: Ctx, percent: number): Promise<string> {
   const { file, chat } = readBudget(ctx);
   const b: Budget = { sessionID: chat.sessionID, limit: percent, step: percent };
-  saveBudget(file, b);
+  updateBudget(file, b, (cur) => {
+    for (const k of Object.keys(cur)) delete (cur as unknown as Record<string, unknown>)[k];
+    Object.assign(cur, b);
+  });
   const r = await budgetState(ctx, { fresh: true }); // the first reading of this chat now
   return budgetLine(r.s, lang(ctx));
 }
@@ -443,13 +475,14 @@ export async function setBudget(ctx: Ctx, percent: number): Promise<string> {
 export async function changeBudget(ctx: Ctx, how: "raise" | "off"): Promise<string> {
   const { file, b } = readBudget(ctx);
   if (!b) throw new AihubError("no budget for this chat: aihub budget set 5%");
-  if (how === "off") b.off = true;
-  else {
-    b.limit += b.step;
-    b.off = false;
-  }
-  delete b.reached;
-  saveBudget(file, b);
+  updateBudget(file, b, (cur) => {
+    if (how === "off") cur.off = true;
+    else {
+      cur.limit += cur.step;
+      cur.off = false;
+    }
+    delete cur.reached;
+  });
   clearRunWait(ctx);
   const r = await budgetState(ctx);
   return budgetLine(r.s, lang(ctx));
@@ -508,10 +541,15 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
   const info = { limit: b.limit, chatPercent: Math.round(s.chatPercent * 100) / 100, monthPercent: Math.round((s.monthPercent ?? 0) * 100) / 100, measuredBy: s.measuredBy, at };
   if (s.chatPercent >= b.limit) {
     if (b.reached === b.limit) return [];
+    // said once per limit, also when two steps of the chat (a subagent's) finish at the same time
+    const first = updateBudget(file, b, (cur) => {
+      if (cur.reached === b.limit || cur.off || cur.limit !== b.limit) return false;
+      cur.reached = b.limit;
+      cur.warned = b.limit;
+      return true;
+    });
+    if (!first) return [];
     const h = writeHandoff(ctx);
-    b.reached = b.limit;
-    b.warned = b.limit;
-    saveBudget(file, b);
     markRun(ctx, { ...info, state: "reached", line: h.line, handoff: h.file }, true);
     return [
       nl
@@ -521,8 +559,12 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
     ];
   }
   if (s.chatPercent >= 0.8 * b.limit && b.warned !== b.limit) {
-    b.warned = b.limit;
-    saveBudget(file, b);
+    const first = updateBudget(file, b, (cur) => {
+      if (cur.warned === b.limit || cur.off || cur.limit !== b.limit) return false;
+      cur.warned = b.limit;
+      return true;
+    });
+    if (!first) return [];
     markRun(ctx, { ...info, state: "warning" }, false);
     return [
       nl
