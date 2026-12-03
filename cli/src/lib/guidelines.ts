@@ -38,11 +38,11 @@ export interface GuidelineRule {
   text: string;
   /** "path:line" */
   source: string;
-  /** a machine check of the rule: `<!-- check: forbid "regex" in glob [except glob] -->` (or require) */
+  /** a machine check of the rule: `<!-- check: forbid "regex" in glob [except glob] -->` (or require, or name: the file name of a new file) */
   check?: RuleCheck;
 }
 export interface RuleCheck {
-  mode: "forbid" | "require";
+  mode: "forbid" | "require" | "name";
   pattern: string;
   in: string[];
   except: string[];
@@ -400,7 +400,7 @@ const short = (s: string): string => {
   return one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
 };
 
-const CHECK = /<!--\s*check:\s*(forbid|require)\s+"((?:\\.|[^"\\])*)"\s+in\s+(\S+)(?:\s+except\s+(\S+))?\s*-->/i;
+const CHECK = /<!--\s*check:\s*(forbid|require|name)\s+"((?:\\.|[^"\\])*)"\s+in\s+(\S+)(?:\s+except\s+(\S+))?\s*-->/i;
 const checkOf = (l: string): RuleCheck | undefined => {
   const m = CHECK.exec(l);
   return m ? { mode: m[1].toLowerCase() as RuleCheck["mode"], pattern: m[2].replace(/\\"/g, '"'), in: m[3].split(","), except: (m[4] ?? "").split(",").filter(Boolean) } : undefined;
@@ -809,6 +809,11 @@ export function ruleCheckNotes(root: string, rules: GuidelineRule[], files: stri
       const lines = body.replace(/\r\n/g, "\n").split("\n");
       if (c.mode === "require") {
         if (!re.test(body)) notes.push({ source: "guideline", file: f, message: `${r.text} (${r.source})` });
+        continue;
+      }
+      // name: the file name of a new file (an existing file keeps its name: renaming it is no smallest change)
+      if (c.mode === "name") {
+        if (newFiles.has(f) && !re.test(f.split("/").pop() ?? f)) notes.push({ source: "guideline", file: f, message: `${r.text} (${r.source})` });
         continue;
       }
       const changed = newFiles.has(f) ? lines.map((_, i) => i + 1) : [...(added.get(f) ?? [])].sort((a, b) => a - b);

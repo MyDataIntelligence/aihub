@@ -36,7 +36,8 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
       const t = readFileSync(join(builtinDir(), f), "utf8").replace(/\r\n/g, "\n");
       expect(t, f).toMatch(/^---\napplyTo: ".*"\n---\n/);
       expect(t, f).toContain("\n## Rules\n");
-      expect(t.split(/\s+/).length, f).toBeLessThan(420);
+      // what the agent reads: the check markers stay out of its text
+      expect(t.replace(/<!--[\s\S]*?-->/g, "").split(/\s+/).length, f).toBeLessThan(420);
       expect(t, f).not.toMatch(/^\s{2,}\S/m); // no rule over several lines
       expect(t, f).not.toMatch(/cdp|fabric_|helpers\.py|rest_api_client|logging_config|validate_configs|ado\.py|scripts\/configs|tests\/robot|FabricError|decode_json/i);
     }
@@ -107,24 +108,33 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
     expect(JSON.parse(o.lines[0]).notes.filter((n: { source: string }) => n.source === "guideline")).toEqual([]);
   });
 
-  it("scripts: one task each; a new function or class in a script is noted, main() and the shared functions are not", async () => {
-    const dir = repo(ON('    names:\n      sharedCodeFolders: "`scripts/functions/`"\n      scriptFiles: ["scripts/*.py"]\n'));
+  it("scripts and shared functions: one task per script, its name a verb; shared functions generic, a new one with a docstring example", async () => {
+    const dir = repo(ON('    names:\n      sharedCodeFolders: "`scripts/functions/`"\n      sharedCodeFiles: ["scripts/functions/**/*.py"]\n      scriptFiles: ["scripts/*.py"]\n'));
     write(dir, "scripts/old_task.py", "def helper():\n    return 1\n\n\ndef main(argv):\n    return helper()\n");
     sh(dir, ["add", "."]);
     sh(dir, ["commit", "-qm", "old"]);
     sh(dir, ["push", "-q", "origin", "main"]);
     sh(dir, ["switch", "-q", "-c", "feature/3-scripts"]);
-    // the existing helper stays (smallest change); the new one in the script is noted
+    // the existing helper and name stay (smallest change); the new function in the script is noted
     write(dir, "scripts/old_task.py", "def helper():\n    return 1\n\n\ndef parse_rows(rows):\n    return rows\n\n\ndef main(argv):\n    return helper()\n");
-    write(dir, "scripts/new_task.py", "from scripts.functions.rows import read_rows\n\n\ndef main(argv):\n    return read_rows(argv[0])\n");
-    write(dir, "scripts/functions/rows.py", "def read_rows(path):\n    return []\n");
-    const text = formatGuidelines(collectGuidelines(dir, ["scripts/new_task.py"]));
+    write(dir, "scripts/read_rows.py", "from scripts.functions.rows import read_rows\n\n\ndef main(argv):\n    return read_rows(argv[0])\n");
+    write(dir, "scripts/rows_job.py", "def main(argv):\n    return 0\n");
+    // a generic shared function with an example; one that reads the environment and prints, without an example
+    write(dir, "scripts/functions/rows.py", 'def read_rows(path):\n    """Read the rows of a file.\n\n    Example: read_rows("a.csv") -> []\n    """\n    return []\n');
+    write(dir, "scripts/functions/env_rows.py", 'import os\n\n\ndef rows_here():\n    print(os.environ["ROWS"])\n');
+    const text = formatGuidelines(collectGuidelines(dir, ["scripts/read_rows.py"]));
     expect(text).toContain("A script (scripts/*.py) does one task: `main(argv)` calls functions in `scripts/functions/`");
     expect(text).toContain("- Smallest change:");
+    expect(text).toContain("- A script's file name starts with a verb");
+    expect(text).toContain("- A function in `scripts/functions/` is generic");
+    expect(text).toContain("one short example");
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx)).toBe(0);
-    const notes = JSON.parse(lines[0]).notes.filter((n: { source: string; message: string }) => n.source === "guideline" && n.message.startsWith("A script")).map((n: { file: string; line: number }) => `${n.file}:${n.line}`);
-    expect(notes).toEqual(["scripts/old_task.py:5"]);
+    const notes = JSON.parse(lines[0]).notes.filter((n: { source: string }) => n.source === "guideline").map((n: { file: string; line?: number; message: string }) => `${n.file}${n.line ? `:${n.line}` : ""} ${n.message.slice(0, 22)}`);
+    expect(notes.filter((n: string) => / A script \(/.test(n))).toEqual(["scripts/old_task.py:5 A script (scripts/*.py"]);
+    expect(notes.filter((n: string) => / A script's file/.test(n))).toEqual(["scripts/rows_job.py A script's file name s"]);
+    expect(notes.filter((n: string) => / A function in/.test(n))).toEqual(["scripts/functions/env_rows.py:5 A function in `scripts"]);
+    expect(notes.filter((n: string) => / Public functions/.test(n))).toEqual(["scripts/functions/env_rows.py Public functions have "]);
   });
 
   it("Ruff: a temporary config that extends the repository's own, banned APIs from the team's names, nothing written in the repository", () => {

@@ -261,3 +261,25 @@ describe("opencode compaction: late by default, manual on request (settings.json
     expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: opencode summarises only when you ask \(\/compact\)/);
   });
 });
+
+describe("i-have-adhd (third party, MIT): on for everyone in opencode, always on; off per person", () => {
+  it("skills install puts the upstream files, the loader and the flag; settings.json iHaveAdhd false takes them away", { timeout: 60_000 }, async () => {
+    const t = fakeHome();
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: "" };
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    const vendor = join(t.cfgDir, "vendor", "i-have-adhd");
+    const skill = readFileSync(join(vendor, "skills", "i-have-adhd", "SKILL.md"), "utf8");
+    expect(skill.startsWith("---\nname: i-have-adhd\n")).toBe(true); // unchanged: no aihub stamp before the front matter
+    expect(existsSync(join(vendor, "LICENSE"))).toBe(true);
+    expect(existsSync(join(vendor, ".opencode", "plugins", "i-have-adhd.mjs"))).toBe(true);
+    expect(readFileSync(join(t.cfgDir, "plugin", "i-have-adhd.js"), "utf8")).toContain("'../vendor/i-have-adhd/.opencode/plugins/i-have-adhd.mjs'");
+    expect(existsSync(join(t.cfgDir, ".i-have-adhd-always"))).toBe(true);
+    // off for this person: the next install takes it all away, aihub's own plugin stays
+    mkdirSync(join(t.h, ".config", "aihub"), { recursive: true });
+    writeFileSync(join(t.h, ".config", "aihub", "settings.json"), JSON.stringify({ iHaveAdhd: false }));
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    expect(existsSync(join(vendor, "skills", "i-have-adhd", "SKILL.md"))).toBe(false);
+    expect(existsSync(join(t.cfgDir, "plugin", "i-have-adhd.js"))).toBe(false);
+    expect(existsSync(join(t.cfgDir, ".i-have-adhd-always"))).toBe(false);
+  });
+});

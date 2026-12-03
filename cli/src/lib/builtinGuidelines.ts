@@ -35,6 +35,7 @@ const ALIASES: Record<string, string> = { "robot-integration-tests": "integratio
 export const BUILTIN_NAMES = [
   "sharedCodeFolders",
   "scriptFiles",
+  "sharedCodeFiles",
   "jsonHelper",
   "jsonHelperModule",
   "userErrorClass",
@@ -101,7 +102,7 @@ export function renderBuiltin(source: string, values: Record<string, string>): s
         return `applyTo: "${globs.join(",")}"`;
       }
       // a check marker: its globs are lists; a required name that is missing drops the marker
-      line = line.replace(/<!--\s*check:\s*(forbid|require)\s+("(?:\\.|[^"\\])*")\s+in\s+(\S+)(?:\s+except\s+(\S+))?\s*-->/i, (_all, mode: string, pattern: string, inGlobs: string, except?: string) => {
+      line = line.replace(/<!--\s*check:\s*(forbid|require|name)\s+("(?:\\.|[^"\\])*")\s+in\s+(\S+)(?:\s+except\s+(\S+))?\s*-->/i, (_all, mode: string, pattern: string, inGlobs: string, except?: string) => {
         const i = fillList(inGlobs);
         const e = except ? fillList(except) : "";
         if (i === undefined || !i || e === undefined) return "";

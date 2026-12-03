@@ -25,7 +25,8 @@ Example: "commit mijn wijzigingen en push ze" -> `aihub commit --type feat --sub
 3. Once, before the first edit: `aihub guidelines show --paths src/a.py,src/a.sql` gives the rules for those files. Write by them; do not open the rule files. Minimal change: no extra comments, docs or new files; a removed flag stays gone (no backwards compatibility unless asked). No new tests unless the user or the story asks: prove it functionally, never more test than code. Test only what changed: `aihub test changed --run`, never the whole suite. A failing test: fix the code; never skip, deselect, delete or weaken it (must it go: ask). dbt project: skill `dbt`. YAML under `preflight.watch`: `aihub preflight` first.
 4. No `guidelines check` per step: `aihub commit` checks its own lines and stops on a violation: fix those, run it again. Never reword or hide code to silence a linter. Notes: fix or say why not. A rule overrides the task: say so.
 5. One logical change per commit. With `commits.format` in `team.yaml`: the command above. Without: plain git with the commit template of `team.yaml` (else `<type>: <summary> (#<story id>)`), story id in the message.
-6. Push (`--push`, or git). `aihub commit` prints the hooks and their time: tell the user when slow. Then skill `pr`.
+6. Before the push: read your diff; put back each line the task does not need.
+7. Push (`--push`, or git). `aihub commit` prints the hooks and their time: tell the user when slow. Then skill `pr`.
 
 ### Only the guidelines ("volg de richtlijnen")
 Step 3; the whole branch without a commit: `aihub guidelines check` until exit 0. Example: [guidelines](references/guidelines.md).

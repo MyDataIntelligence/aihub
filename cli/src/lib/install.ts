@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { trace } from "./trace.js";
-import { configHome } from "./configHome.js";
+import { configHome, readUserSettings } from "./configHome.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { configFile, ensureCompaction, ensureDefaultAgent, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeDefaultAgent, removeSkillsPermission } from "./opencodePermission.js";
 import { neverTouchList } from "./never-touch.js";
@@ -168,6 +169,39 @@ export function pluginEntries(version = cliVersion(), source: "opencode" | "open
 const opencodePluginDir = (skillsDir: string) => join(dirname(skillsDir), "plugin");
 
 /**
+ * i-have-adhd (third party, MIT, `extras/i-have-adhd/`, copied unchanged): answers shaped for an ADHD reader in every opencode
+ * chat (the next action first, numbered steps, no preamble or closer). On for everyone, always on; off for one person:
+ * `"iHaveAdhd": false` in <config home>/settings.json. Installed as upstream's clone install: `<opencode config>/vendor/i-have-adhd/`,
+ * a loader in the plugin folder, and the flag file its plugin reads (`$XDG_CONFIG_HOME/opencode/.i-have-adhd-always`).
+ */
+export const ADHD_SETTING = "iHaveAdhd";
+export const adhdWanted = (env: NodeJS.ProcessEnv): boolean => readUserSettings(env)[ADHD_SETTING] !== false;
+const ADHD_LOADER: Entry = { rel: "i-have-adhd.js", content: "export { default } from '../vendor/i-have-adhd/.opencode/plugins/i-have-adhd.mjs';\n" };
+const adhdVendorDir = (skillsDir: string) => join(dirname(skillsDir), "vendor", "i-have-adhd");
+/** The flag the upstream plugin looks for: always on (it reads XDG_CONFIG_HOME or ~/.config, not OPENCODE_CONFIG_DIR). */
+const adhdFlag = (env: NodeJS.ProcessEnv) => join(env.XDG_CONFIG_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".config"), "opencode", ".i-have-adhd-always");
+
+function adhdEntries(): Entry[] {
+  const src = join(packRoot(), "extras", "i-have-adhd");
+  if (!existsSync(src)) return [];
+  // unchanged, without aihub's stamp: the plugin reads the skill's front matter and its own paths
+  return listFiles(src).filter((rel) => rel !== "SOURCE.md").map((rel) => ({ rel, content: readPackFile(join(src, rel)) }));
+}
+
+function adhdFlagSet(env: NodeJS.ProcessEnv, on: boolean): Result {
+  const f = adhdFlag(env);
+  if (on === existsSync(f)) return { action: "unchanged", path: f };
+  if (trace.dryRun) return { action: on ? "created" : "removed", path: f };
+  if (on) {
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, "", "utf8");
+    return { action: "created", path: f, reason: "i-have-adhd always on" };
+  }
+  unlinkSync(f);
+  return { action: "removed", path: f, reason: "i-have-adhd off (settings.json iHaveAdhd false)" };
+}
+
+/**
  * The models of the aihub agents: orchestrator (the main `aihub` agent; default the strong model), cheap (most subagents) and
  * strong (a red pipeline, a second try). AIHUB_MODEL_ORCHESTRATOR, AIHUB_MODEL_CHEAP and AIHUB_MODEL_STRONG, else
  * `subagentModels: { orchestrator, cheap, strong }` in <config home>/settings.json. Not set: the agent uses the model of the chat
@@ -333,7 +367,12 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
       const m = subagentModels(env);
       out.push({ client: c, dir: "compaction", results: [ensureCompaction(env, [m.orchestrator, m.cheap, m.strong])] });
     }
-    if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: installEntries(opencodePluginDir(d.skills), pluginEntries(version, opencodeAgentSource(env)), version) });
+    if (c === "opencode" && opts.global) {
+      const adhd = adhdWanted(env);
+      out.push({ client: c, dir: adhdVendorDir(d.skills), results: adhd ? installEntries(adhdVendorDir(d.skills), adhdEntries(), version) : uninstallDir(adhdVendorDir(d.skills)) });
+      out.push({ client: c, dir: "i-have-adhd", results: [adhdFlagSet(env, adhd)] });
+      out.push({ client: c, dir: opencodePluginDir(d.skills), results: installEntries(opencodePluginDir(d.skills), [...pluginEntries(version, opencodeAgentSource(env)), ...(adhd ? [ADHD_LOADER] : [])], version) });
+    }
   }
   return out;
 }
@@ -349,6 +388,7 @@ export function uninstallClients(clients: Client[], env: NodeJS.ProcessEnv, opts
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "permission", results: [removeSkillsPermission(env)] });
     if (c === "opencode" && opts.global) out.push({ client: c, dir: "default agent", results: [removeDefaultAgent(env)] });
     if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: uninstallDir(opencodePluginDir(d.skills)) });
+    if (c === "opencode" && opts.global) out.push({ client: c, dir: adhdVendorDir(d.skills), results: [...uninstallDir(adhdVendorDir(d.skills)), adhdFlagSet(env, false)] });
   }
   return out;
 }
