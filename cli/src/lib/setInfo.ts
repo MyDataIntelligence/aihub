@@ -29,13 +29,19 @@ const under = (cwd: string, p: string) => {
  * belongs to: the folder with a set file above it, or itself. A story folder can hold several sets (one per branch):
  * the one whose repositories contain `cwd` wins, else the newest.
  */
-export function findSet(cwd: string): SetInfo | undefined {
+/**
+ * The set of `cwd`. A folder can hold several sets (one per branch of a story): the one whose repository holds `cwd`, else
+ * the one of this VS Code window (AIHUB_WORKSPACE, which the set's workspace file gives the window's terminals), else the newest.
+ */
+export function findSet(cwd: string, env: NodeJS.ProcessEnv = process.env): SetInfo | undefined {
   let dir = resolve(cwd);
   for (let i = 0; i < 12; i++) {
     const file = readSetFile(dir);
     if (file) {
       const all = [file.top, ...(file.top.others ?? [])];
-      const m = all.find((s) => s.repos.some((r) => under(cwd, r.path))) ?? file.top;
+      const ws = env.AIHUB_WORKSPACE?.trim();
+      const ofWindow = ws ? all.find((s) => !!s.workspace && resolve(s.workspace).toLowerCase() === resolve(ws).toLowerCase()) : undefined;
+      const m = all.find((s) => s.repos.some((r) => under(cwd, r.path))) ?? ofWindow ?? file.top;
       return {
         folder: dir,
         story: m.story,
