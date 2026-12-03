@@ -2,6 +2,7 @@ import {
   BrowseError,
   cached,
   cacheRead,
+  cacheUpdate,
   cacheWrite,
   exactPath,
   guarded,
@@ -49,10 +50,8 @@ const recentKey = (b: Browse) => `recent-repos|${b.org}`;
 
 /** Remembers a repository you opened in the browser (the last 20). */
 export function rememberRepo(b: Browse, project: string, repo: string): void {
-  const now = b.now();
-  const list = cacheRead<{ project: string; repo: string }[]>(b.env, recentKey(b), TTL.forever, now)?.data ?? [];
-  const next = [{ project, repo }, ...list.filter((x) => !(x.project.toLowerCase() === project.toLowerCase() && x.repo.toLowerCase() === repo.toLowerCase()))].slice(0, 20);
-  cacheWrite(b.env, recentKey(b), next, now);
+  // under the entry's lock: two windows that open a repository at the same time both keep theirs
+  cacheUpdate<{ project: string; repo: string }[]>(b.env, recentKey(b), b.now(), (list = []) => [{ project, repo }, ...list.filter((x) => !(x.project.toLowerCase() === project.toLowerCase() && x.repo.toLowerCase() === repo.toLowerCase()))].slice(0, 20));
 }
 
 export const recentRepos = (b: Browse) => cacheRead<{ project: string; repo: string }[]>(b.env, recentKey(b), TTL.forever, b.now())?.data ?? [];

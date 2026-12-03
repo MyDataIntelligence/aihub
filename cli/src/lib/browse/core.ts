@@ -7,6 +7,7 @@ import { configHome } from "../configHome.js";
 import type { Ctx } from "../context.js";
 import { AihubError } from "../errors.js";
 import { remoteOf } from "../pipelineView.js";
+import { withFileLock } from "../fileLock.js";
 
 /**
  * The repository browser: everything an Azure DevOps project or repository shows without a clone. Every read is
@@ -87,6 +88,17 @@ export function cacheWrite<T>(env: NodeJS.ProcessEnv, key: string, data: T, now:
     renameSync(tmpFile, f);
   } catch {
     /* a read-only home only costs a call next time */
+  }
+}
+
+/** Read, change and write one entry under its lock (`<file>.lock`), so two processes that add to the same list both keep their item. */
+export function cacheUpdate<T>(env: NodeJS.ProcessEnv, key: string, now: number, change: (old: T | undefined) => T): void {
+  try {
+    const f = fileOf(env, key);
+    mkdirSync(dirname(f), { recursive: true });
+    withFileLock(`${f}.lock`, "the browse cache", () => cacheWrite(env, key, change(cacheRead<T>(env, key, Number.POSITIVE_INFINITY, now)?.data), now));
+  } catch {
+    /* a busy or read-only cache only loses this entry */
   }
 }
 

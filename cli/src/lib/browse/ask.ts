@@ -301,7 +301,7 @@ export async function askApply(b: Browse, id: string, o: { project: string; repo
   if (!contents.size) throw new BrowseError("badInput", `the question proposes nothing for ${k}`);
   const story = o.story ?? meta.story;
   const s = await changeStart(b, { project: o.project, repo: o.repo, ref: meta.bases[k]?.branch, branch: o.branch ?? meta.branch, story, prompt: meta.prompt });
-  for (const [p, c] of contents) await changeWrite(b, s.id, p, { content: c });
+  for (const [p, c] of contents) await changeWrite(b, s.id, p, { content: c, noDiff: true });
   meta.branch = s.branch;
   meta.applied[k] = s.id;
   save(dir, meta);

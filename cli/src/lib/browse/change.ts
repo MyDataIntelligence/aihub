@@ -266,7 +266,7 @@ export async function changeRead(b: Browse, id: string, path: string) {
   return { id, path: normPath(path), file: join(filesDir(dir), rel(path)), modified: r.modified, binary: r.binary, content: r.content };
 }
 
-export async function changeWrite(b: Browse, id: string, path: string, o: { content?: string; delete?: boolean }) {
+export async function changeWrite(b: Browse, id: string, path: string, o: { content?: string; delete?: boolean; noDiff?: boolean }) {
   const { dir, meta } = readMeta(b.env, id);
   openOnly(meta);
   const p = normPath(path);
@@ -288,6 +288,8 @@ export async function changeWrite(b: Browse, id: string, path: string, o: { cont
     meta.deleted = meta.deleted.filter((x) => x !== p);
   }
   writeMeta(dir, meta);
+  // several files in a row (askApply) skip the diff after each one: it reads every file of the change again
+  if (o.noDiff) return { id, path: p, deleted: !!o.delete, changedFiles: -1, problems: [] as Awaited<ReturnType<typeof changeDiff>>["problems"] };
   const d = await changeDiff(b, id);
   return { id, path: p, deleted: !!o.delete, changedFiles: d.totals.files, problems: d.problems };
 }
