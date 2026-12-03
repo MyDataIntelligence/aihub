@@ -71,9 +71,12 @@ It is never a stop: who goes on, goes on. With an active goal (`aihub goal`) the
   (`Now:`), local only, in a few hundred tokens.
 - **Keeping the context small** without settings: opencode 2.0 compacts by itself when the context is full (`compaction.auto`,
   default on) and cuts every tool output above 2000 lines or 50 KB (`tool_output`, the full text goes to a file); `aihub pipeline logs --failed`
-  prints the last 30 to 40 lines of a failed step (`--tail` for more). opencode 2.0 has no compaction threshold in tokens (only `compaction.buffer`, which depends on
-  the model's window), so aihub does not change opencode's config: the new-chat suggestion at 150K is the earlier "compact at about
-  150K". Pruning old tool outputs (`"compaction": { "prune": true }` in your opencode config) is your choice; aihub does not set it.
+  prints the last 30 to 40 lines of a failed step (`--tail` for more). When opencode summarises a chat is a personal setting,
+  `opencodeCompaction` in `<config home>/settings.json` (or `AIHUB_OPENCODE_COMPACTION`), applied by `aihub skills install`:
+  `late` (default: opencode's own moment near the model's window, about 1M tokens; `/compact` any time; aihub removes the
+  150K input limit it set before), `manual` (`"compaction": { "auto": false }`: only `/compact`) or `150k` (aihub's input limit
+  per model, a summary at about 150K tokens: cheaper turns, but more often a summary that loses the detail before it). A limit
+  you set yourself stays. Pruning old tool outputs (`"compaction": { "prune": true }` in your opencode config) is your choice; aihub does not set it.
 
 ## Idle chats are closed (opencode 2.0)
 

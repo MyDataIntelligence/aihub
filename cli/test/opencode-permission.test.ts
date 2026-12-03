@@ -125,7 +125,7 @@ describe("aihub doctor reports the opencode permission", () => {
 describe("opencode 2.0 summarises a chat at about 150K tokens", () => {
   it("install sets the input limit of Luna and Terra (GitHub Copilot) to 150K + reserved; a small window and the user's own limit stay; doctor says it", { timeout: 60_000 }, async () => {
     const t = fakeHome();
-    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.0.0" };
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.0.0", AIHUB_OPENCODE_COMPACTION: "150k" };
     // opencode's cached model list (models.dev)
     mkdirSync(join(t.h, ".cache", "opencode"), { recursive: true });
     const big = { context: 1_050_000, input: 922_000, output: 128_000 };
@@ -152,7 +152,7 @@ describe("opencode 2.4 keeps no models.json (live check 2.0.5)", () => {
   it("install reads the windows from the service's model list (opencode api GET /api/model) and sets the 150K limit", { timeout: 60_000 }, async () => {
     const t = fakeHome();
     const list = { data: [{ providerID: "opencode", id: "seaglass-alpha-free", limit: { context: 1_048_576, output: 131_072 } }, { providerID: "opencode", id: "big-pickle", limit: { context: 200_000, input: 160_000, output: 32_000 } }] };
-    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: JSON.stringify(list) };
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_COMPACTION: "150k", AIHUB_OPENCODE_MODEL_LIST: JSON.stringify(list) };
     mkdirSync(t.cfgDir, { recursive: true });
     writeFileSync(t.cfg, JSON.stringify({ model: "opencode/seaglass-alpha-free" }));
     expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
@@ -162,7 +162,7 @@ describe("opencode 2.4 keeps no models.json (live check 2.0.5)", () => {
 
   it("no models.json and no answer from the service: doctor says FIX, not OK; a limit set before still counts", { timeout: 60_000 }, async () => {
     const t = fakeHome();
-    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: "" };
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_COMPACTION: "150k", AIHUB_OPENCODE_MODEL_LIST: "" };
     mkdirSync(t.cfgDir, { recursive: true });
     writeFileSync(t.cfg, JSON.stringify({ model: "opencode/seaglass-alpha-free" }));
     expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
@@ -189,7 +189,7 @@ describe("a models.json an older opencode left behind (chats grew to 700K while 
     // the service knows the chat's model and Luna
     const t = staleHome("github-copilot/gpt-6.2-sol");
     const list = { data: [{ providerID: "github-copilot", id: "gpt-6.2-sol", limit: big }, { providerID: "github-copilot", id: "gpt-6-luna", limit: big }] };
-    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: JSON.stringify(list) };
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_COMPACTION: "150k", AIHUB_OPENCODE_MODEL_LIST: JSON.stringify(list) };
     expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
     const want = { context: 1_050_000, input: 170_000, output: 128_000 };
     const models = read(t.cfg).provider["github-copilot"].models;
@@ -200,7 +200,7 @@ describe("a models.json an older opencode left behind (chats grew to 700K while 
 
     // the service does not answer: the chat's model stays unknown, and doctor does not call that OK
     const u = staleHome("github-copilot/gpt-6.2-sol");
-    const silent = { ...u.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: "" };
+    const silent = { ...u.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_COMPACTION: "150k", AIHUB_OPENCODE_MODEL_LIST: "" };
     expect((await router(["skills", "install", "--client", "opencode"], silent)).code).toBe(0);
     expect(Object.keys(read(u.cfg).provider["github-copilot"].models).sort()).toEqual(["gpt-6-luna", "gpt-6.1-terra"]);
     const doctor = await doctorOf(silent);
@@ -226,5 +226,38 @@ describe("opencode's background service is never started for the model list", ()
     expect(opencodeServiceRuns({ XDG_STATE_HOME: state })).toBe(false);
     writeFileSync(join(state, "opencode", "service.json"), JSON.stringify({ pid: process.pid, url: "http://127.0.0.1:1" }));
     expect(opencodeServiceRuns({ XDG_STATE_HOME: state })).toBe(true);
+  });
+});
+
+describe("opencode compaction: late by default, manual on request (settings.json opencodeCompaction)", () => {
+  it("late: aihub's old 150K limit goes, the user's own limit and other keys stay; doctor says it", { timeout: 60_000 }, async () => {
+    const t = fakeHome();
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: "" };
+    mkdirSync(t.cfgDir, { recursive: true });
+    const aihub = { context: 1_050_000, input: 170_000, output: 128_000 };
+    const own = { context: 1_050_000, input: 300_000, output: 128_000 };
+    writeFileSync(t.cfg, JSON.stringify({ provider: { "github-copilot": { models: { "gpt-6-luna": { limit: aihub }, "gpt-6.1-terra": { limit: own }, "gpt-6.2-sol": { limit: aihub, name: "Sol" } } } } }));
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    const models = read(t.cfg).provider["github-copilot"].models;
+    expect(models["gpt-6-luna"]).toBeUndefined();
+    expect(models["gpt-6.1-terra"].limit).toEqual(own);
+    expect(models["gpt-6.2-sol"]).toEqual({ name: "Sol" });
+    expect(read(t.cfg).compaction?.auto).toBeUndefined();
+    expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: opencode summarises near the model's window/);
+    // an old limit back (an install from before this version): doctor says what to run
+    const cfg = read(t.cfg);
+    cfg.provider["github-copilot"].models["gpt-6-luna"] = { limit: aihub };
+    writeFileSync(t.cfg, JSON.stringify(cfg));
+    expect(await doctorOf(env)).toMatch(/FIX\s+compaction:opencode: github-copilot\/gpt-6-luna still summarises at about 150K tokens \(aihub's old limit\) -> aihub skills install --client opencode/);
+  });
+
+  it("manual: compaction.auto is false, so only /compact summarises", { timeout: 60_000 }, async () => {
+    const t = fakeHome();
+    const env = { ...t.env, AIHUB_OPENCODE_VERSION: "2.4.2", AIHUB_OPENCODE_MODEL_LIST: "" };
+    mkdirSync(join(t.h, ".config", "aihub"), { recursive: true });
+    writeFileSync(join(t.h, ".config", "aihub", "settings.json"), JSON.stringify({ opencodeCompaction: "manual" }));
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    expect(read(t.cfg).compaction).toEqual({ auto: false });
+    expect(await doctorOf(env)).toMatch(/OK\s+compaction:opencode: opencode summarises only when you ask \(\/compact\)/);
   });
 });

@@ -391,6 +391,64 @@ export function compactionState(env: NodeJS.ProcessEnv, models: (string | undefi
   return { file, rows, unreadable: raw === "unreadable", catalogFound: Object.keys(cat).length > 0 };
 }
 
+/**
+ * When opencode summarises a chat (personal setting `opencodeCompaction` in settings.json, or AIHUB_OPENCODE_COMPACTION):
+ * - late (default): opencode's own moment, near the model's window (about 1M); `/compact` any time. A summary loses the detail
+ *   of the conversation before it, so a long chat should keep it as long as the model can.
+ * - manual: never by itself (`compaction.auto` false); only `/compact`.
+ * - 150k: aihub's input limit per model, a summary at about 150K tokens (cheaper turns, more summaries).
+ */
+export type CompactionMode = "late" | "manual" | "150k";
+export const COMPACTION_SETTING = "opencodeCompaction";
+export function compactionMode(env: NodeJS.ProcessEnv): CompactionMode {
+  const v = String(env.AIHUB_OPENCODE_COMPACTION ?? readUserSettings(env)[COMPACTION_SETTING] ?? "").trim().toLowerCase();
+  return v === "manual" || v === "150k" ? v : "late";
+}
+
+/** The models that still carry aihub's 150K limit (an earlier install), and whether automatic compaction is off. */
+export function aihubLimits(env: NodeJS.ProcessEnv): { file: string; models: string[]; unreadable: boolean; autoOff: boolean } {
+  const file = configFile(env);
+  const raw = readConfig(file);
+  if (raw === "unreadable") return { file, models: [], unreadable: true, autoOff: false };
+  const reserved = typeof (raw?.compaction as Json | undefined)?.reserved === "number" ? ((raw!.compaction as Json).reserved as number) : OPENCODE_RESERVED;
+  const models: string[] = [];
+  for (const [provider, p] of Object.entries((raw?.provider as Json | undefined) ?? {}))
+    for (const [id, m] of Object.entries(((p as Json | undefined)?.models as Json | undefined) ?? {}))
+      if (((m as Json | undefined)?.limit as Limit | undefined)?.input === COMPACT_AT_TOKENS + reserved) models.push(`${provider}/${id}`);
+  return { file, models, unreadable: false, autoOff: (raw?.compaction as Json | undefined)?.auto === false };
+}
+
+/** `aihub skills install` for opencode 2.0: compaction as the personal setting says (see compactionMode). */
+export function ensureCompaction(env: NodeJS.ProcessEnv, models: (string | undefined)[]): Result {
+  const mode = compactionMode(env);
+  if (mode === "150k") return ensureCompactionAt150K(env, models);
+  const s = aihubLimits(env);
+  const path = `${s.file} compaction (${mode === "manual" ? "only on /compact" : "near the model's window"})`;
+  const wantOff = mode === "manual" && !s.autoOff;
+  if (!s.models.length && !wantOff) return { action: "unchanged", path };
+  if (s.unreadable) return { action: "skipped", path, reason: `${s.file} has comments or is not plain JSON; ${mode === "manual" ? 'set "compaction": {"auto": false} yourself' : "remove the input limit aihub set on your models yourself"}` };
+  if (trace.dryRun) {
+    trace.plan(`would ${[s.models.length ? `remove aihub's 150K limit of ${s.models.join(", ")}` : "", wantOff ? "set compaction.auto to false" : ""].filter(Boolean).join(" and ")} in ${s.file}`);
+    return { action: "updated", path };
+  }
+  const cfg = readConfig(s.file) as Json;
+  const providers = (cfg.provider as Json | undefined) ?? {};
+  // only the limit aihub put there: the model entry, and the user's own keys in it, stay
+  for (const model of s.models) {
+    const [provider, ...rest] = model.split("/");
+    const ms = (providers[provider] as Json).models as Json;
+    const { limit: _l, ...entry } = ms[rest.join("/")] as Json;
+    if (Object.keys(entry).length) ms[rest.join("/")] = entry;
+    else delete ms[rest.join("/")];
+    if (!Object.keys(ms).length) delete (providers[provider] as Json).models;
+    if (!Object.keys(providers[provider] as Json).length) delete providers[provider];
+  }
+  if (cfg.provider && !Object.keys(providers).length) delete cfg.provider;
+  if (wantOff) cfg.compaction = { ...((cfg.compaction as Json | undefined) ?? {}), auto: false };
+  writeFileSync(s.file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+  return { action: "updated", path };
+}
+
 /** `aihub skills install` for opencode 2.0: the input limit per model so opencode summarises a chat at about 150K tokens. */
 export function ensureCompactionAt150K(env: NodeJS.ProcessEnv, models: (string | undefined)[]): Result {
   const s = compactionState(env, models);
