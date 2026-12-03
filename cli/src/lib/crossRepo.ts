@@ -177,11 +177,13 @@ export const cannotRead = (e: unknown): boolean => /\((403|404)\)/.test((e as Er
 /**
  * PRs linked to a story through artifact links; project-wide so every repository counts. With `unreachable`: a linked PR
  * this account cannot read (another project, no access: 403/404) is listed there and skipped instead of failing the call.
+ * Read side by side (in id order). `relations`: the story's links when the caller read
+ * the work item already (with $expand=relations), which saves that read.
  */
-export async function storyPrs(base: AdoClient, story: number, o: { unreachable?: number[] } = {}): Promise<StoryPr[]> {
-  const wi = await base.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${story}`, { $expand: "relations" });
+export async function storyPrs(base: AdoClient, story: number, o: { unreachable?: number[]; relations?: { rel: string; url: string }[] } = {}): Promise<StoryPr[]> {
+  const relations = o.relations ?? (await base.get<{ relations?: { rel: string; url: string }[] }>(`wit/workitems/${story}`, { $expand: "relations" })).relations;
   const ids = new Set<number>();
-  for (const rel of wi.relations ?? []) {
+  for (const rel of relations ?? []) {
     if (rel.rel !== "ArtifactLink") continue;
     const m = /PullRequestId\/.*?(\d+)$/i.exec(decodeURIComponent(rel.url));
     if (m) ids.add(Number(m[1]));

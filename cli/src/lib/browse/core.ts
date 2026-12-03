@@ -114,10 +114,24 @@ export async function cached<T>(b: Browse, key: string, ttl: number, work: () =>
     const hit = cacheRead<T>(b.env, key, ttl, now);
     if (hit) return { data: hit.data, meta: { readAt: new Date(hit.at).toISOString(), cached: true } };
   }
-  const data = await work();
-  if (keep(data)) cacheWrite(b.env, key, data, now);
-  return { data, meta: { readAt: new Date(now).toISOString(), cached: false } };
+  // the same read already on its way (two parts of one command that run side by side): its answer, not a second request
+  let running = inFlight.get(b.env);
+  if (!running) inFlight.set(b.env, (running = new Map()));
+  const same = running.get(key) as Promise<T> | undefined;
+  if (same) return { data: await same, meta: { readAt: new Date(now).toISOString(), cached: false } };
+  const p = work();
+  running.set(key, p);
+  try {
+    const data = await p;
+    if (keep(data)) cacheWrite(b.env, key, data, now);
+    return { data, meta: { readAt: new Date(now).toISOString(), cached: false } };
+  } finally {
+    running.delete(key);
+  }
 }
+
+/** Reads of `cached` that have not answered yet, per cache (environment) and key. */
+const inFlight = new WeakMap<NodeJS.ProcessEnv, Map<string, Promise<unknown>>>();
 
 /** Failures that stay true for a while are remembered per organisation (and project), so a click does not wait on a call that cannot work. */
 const REMEMBERED: BrowseErrorKind[] = ["signedOut", "noAccess", "searchUnavailable"];

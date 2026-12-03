@@ -85,6 +85,22 @@ export async function devopsTemplate(root: string, client: AdoClient, team: Team
   const hit = readCache(root)[key];
   // a found template is kept a day; "none found" and failures ten minutes, so a template added in Azure DevOps is seen soon
   if (!refresh && hit && now - hit.at < (hit.ok && hit.text ? TTL_OK_MS : TTL_FAILED_MS)) return { text: hit.text, name: hit.name, note: hit.note };
+  // the same lookup already on its way (the item and its criteria are read side by side): its answer, not a second read
+  const flight = `${root}|${key}`;
+  const same = asking.get(flight);
+  if (same) return same;
+  const p = askDevops(root, client, teamName, key, type, now);
+  asking.set(flight, p);
+  try {
+    return await p;
+  } finally {
+    asking.delete(flight);
+  }
+}
+
+const asking = new Map<string, Promise<{ text?: string; name?: string; note?: string }>>();
+
+async function askDevops(root: string, client: AdoClient, teamName: string, key: string, type: string, now: number): Promise<{ text?: string; name?: string; note?: string }> {
   const tc = client.forTeam(teamName);
   let result: Cached;
   try {

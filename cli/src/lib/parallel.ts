@@ -8,6 +8,7 @@ import { bareHint, originSha, type GitResult } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
 import { gitGate } from "./trace.js";
 import { pool } from "./pool.js";
+import { answerFromFiles } from "./gitFiles.js";
 
 /**
  * Independent work at the same time: one repository per worker, at most `parallelRepos` workers. Two git processes never
@@ -162,14 +163,30 @@ Promise.all(Array.from({ length: Math.min(Number(n) || 1, dirs.length) }, one)).
 /** pushIfNeeded without blocking (the push of `pr create` may run a pre-push hook): true when a push happened. */
 export async function pushIfNeededAsync(cwd: string, branch: string, noVerify = false): Promise<boolean> {
   const remoteSha = originSha(cwd, branch); // the remote-tracking ref, not a network call (see originSha)
-  const local = (await gitAsync(cwd, ["rev-parse", "HEAD"])).trim();
+  // HEAD and the upstream from the .git files (gitFiles.ts): no git process unless the files cannot answer
+  const head = fromFiles(cwd, ["rev-parse", "HEAD"]);
+  const local = (head?.status === 0 ? head.stdout : await gitAsync(cwd, ["rev-parse", "HEAD"])).trim();
   const pushArgs = ["push", ...(noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`];
   if (remoteSha === local) {
     // on origin already: still make origin/<branch> the upstream (see pushIfNeeded)
-    const upstream = (await gitAsync(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { allowFail: true })).trim();
-    if (upstream !== `origin/${branch}`) await gitAsync(cwd, pushArgs);
+    if (!(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, pushArgs);
     return false;
   }
   await gitAsync(cwd, pushArgs);
   return true;
 }
+
+/**
+ * Is origin/<branch> the upstream of <branch>: branch.<b>.remote is origin and branch.<b>.merge is refs/heads/<b> (what
+ * `rev-parse --abbrev-ref @{u}` names origin/<branch>; the caller already knows the remote-tracking ref exists). From the
+ * .git files; git is asked only when they cannot answer.
+ */
+async function upstreamIsOrigin(cwd: string, branch: string): Promise<boolean> {
+  const remote = fromFiles(cwd, ["config", "--get", `branch.${branch}.remote`]);
+  const merge = fromFiles(cwd, ["config", "--get", `branch.${branch}.merge`]);
+  if (remote && merge) return remote.status === 0 && merge.status === 0 && remote.stdout.trim() === "origin" && merge.stdout.trim() === `refs/heads/${branch}`;
+  return (await gitAsync(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { allowFail: true })).trim() === `origin/${branch}`;
+}
+
+/** answerFromFiles, unless AIHUB_GIT_FROM_FILES=0 switched it off (then git is asked, as in proc.ts). */
+const fromFiles = (cwd: string, args: string[]) => (process.env.AIHUB_GIT_FROM_FILES === "0" ? undefined : answerFromFiles(cwd, args));

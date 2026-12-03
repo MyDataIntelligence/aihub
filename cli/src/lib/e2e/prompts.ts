@@ -184,9 +184,11 @@ const oneLine = (s: string, max: number) => {
 
 /** The values of the placeholders for one story: the work item, its criteria and tasks, its set on this PC, team.yaml. */
 export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Record<string, string>> {
-  const item = await readItem(s, id, await me(s));
+  // the criteria and the signed-in user are read side by side with the item
+  const critP = readCriteria(s, id).catch(() => undefined);
+  const item = await readItem(s, id, me(s));
   const lang = langOf(s);
-  const crit = await readCriteria(s, id).catch(() => undefined);
+  const crit = await critP;
   const set = storySetFolder(ctx, id);
   const top = set ? readSetFile(set)?.top : undefined;
   const branch = top && top.story === id ? top.branch : (item.local.branches[0]?.branch ?? (/^bug$/i.test(item.type) ? fixBranchName(s, id, item.title) : `feature/${id}-...`));
