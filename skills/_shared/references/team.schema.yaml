@@ -193,6 +193,7 @@ guidelines:                       # optional. A list of repo files the agent rea
     topics: [python, logging]      # list, python, logging, testing, azure-pipelines-yaml, yaml-configs, config-schemas, integration-tests, pull-requests; empty: all (optional)
     names:                         #   what this team's repositories call things; a rule says it generically and a check that needs it is left out without a value (optional)
       sharedCodeFolders: "`src/shared/`"   # where shared helpers live, searched before writing a new one (optional)
+      sharedCodeFiles: ["src/shared/**/*.py"]   # list, the files of sharedCodeFolders: generic functions (no environment variable, print or exit), a new file with a docstring example (optional)
       scriptFiles: ["scripts/*.py"]   # list, the entrypoint scripts: one task each, new functions go to sharedCodeFolders (aihub commit notes a new def or class in one) (optional)
       jsonHelper: "`read_json` (src/shared/json_tools.py)"   # the function that parses JSON text, as the rule shows it (optional)
       jsonHelperModule: src/shared/json_tools.py   # its file: the only place json.loads is fine (optional)
