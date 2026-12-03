@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { configHome } from "../configHome.js";
 import type { Ctx } from "../context.js";
@@ -50,17 +50,49 @@ export function storySetFolder(ctx: Ctx, id: number): string | undefined {
   const memo = storySets.get(key);
   if (memo && memo.stamp === cacheStamp(ctx.env)) return memo.folder;
   const now = (ctx.now ?? Date.now)();
-  const find = (ttlMs?: number) => scanThisPc(ctx.env, ctx.cwd, { now, ...(ttlMs !== undefined ? { ttlMs } : {}) }).sets.find((x) => x.story === id && x.repos.some((r) => r.exists))?.folder;
+  let folders: string[] = [];
+  const find = (ttlMs?: number) => {
+    const scan = scanThisPc(ctx.env, ctx.cwd, { now, ...(ttlMs !== undefined ? { ttlMs } : {}) });
+    folders = scan.folders;
+    return scan.sets.find((x) => x.story === id && x.repos.some((r) => r.exists))?.folder;
+  };
   let folder: string | undefined;
   try {
     // the cached scan first; on a miss walk again, but only when that scan is older than MISS_RESCAN_MS: a story worked in a
-    // plain clone is always a miss, and the jobs, heartbeat and goal commands ask this often (a new set calls forgetScan)
-    folder = find() ?? find(MISS_RESCAN_MS);
+    // plain clone is always a miss, and the jobs, heartbeat and goal commands ask this often. A set made since (by another
+    // window, without forgetScan) is found by its folder name: a look at the top two levels, no walk
+    folder = find() ?? find(MISS_RESCAN_MS) ?? newSetByName(folders, id);
   } catch {
     return undefined;
   }
-  storySets.set(key, { stamp: cacheStamp(ctx.env), folder });
+  // a miss is not remembered: the set may appear any moment
+  if (folder) storySets.set(key, { stamp: cacheStamp(ctx.env), folder });
   return folder;
+}
+
+/** A set folder of story `id` (`<id>-<slug>` or `story-<id>`) at most two levels below one of `folders`. Directory listings only. */
+function newSetByName(folders: string[], id: number): string | undefined {
+  const named = new RegExp(`^(?:story-)?${id}(?:-|$)`);
+  const isSet = (d: string) => {
+    const f = readSetFile(d);
+    return !!f && [f.top, ...(f.top.others ?? [])].some((m) => m.story === id && m.repos.some((r) => existsSync(r.path)));
+  };
+  const dirs = (d: string) => {
+    try {
+      return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules").map((e) => e.name);
+    } catch {
+      return [];
+    }
+  };
+  for (const root of folders) {
+    for (const a of dirs(root)) {
+      if (named.test(a) && isSet(join(root, a))) return join(root, a);
+      // one level deeper: <root>/worktrees/<id>-<slug> (one listing per child of a root, never a walk)
+      if (named.test(a)) continue;
+      for (const b of dirs(join(root, a))) if (named.test(b) && isSet(join(root, a, b))) return join(root, a, b);
+    }
+  }
+  return undefined;
 }
 
 export function stateFile(ctx: Ctx, id: number, kind: StateKind, setFolder?: string): string {
