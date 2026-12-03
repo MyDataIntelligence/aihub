@@ -33,6 +33,36 @@ async function twoRepoSet() {
   return { ...w, set, inside: join(set.folder, "repo-a") };
 }
 
+describe("worktree open from inside a set, for the same story (\"kun je dat ook meepakken\")", { timeout: 30_000 }, () => {
+  it("adds the other repository to this set on the set's branch: no second set, no new window", async () => {
+    const { set, inside, parent } = await twoRepoSet();
+    let launched = 0;
+    const { ctx, lines, errs } = ctxFor(inside, fakeFetch([]).fn);
+    // an agent that names its own branch for the same story (1)
+    const code = await main(["worktree", "open", "--repos", "repo-c", "--branch", "feature/1-workspace-tag", "--from", "main", "--json"], { ...ctx, env: { ...ctx.env, AIHUB_CODE_BIN: "aihub-test-no-such-code" } }, commands);
+    expect(errs.join(" ")).toBe("");
+    expect(code).toBe(0);
+    const r = JSON.parse(lines.join(""));
+    expect(r.opened).toBe(false);
+    expect(r.folder).toBe(set.folder);
+    expect(r.stays).toContain("repo-c added on feature/1-x");
+    expect(r.stays).toContain("not feature/1-workspace-tag");
+    expect(head(join(set.folder, "repo-c"))).toBe("feature/1-x");
+    const file = json(join(set.folder, ".aihub-set.json"));
+    expect(file.repos.map((x: { name: string }) => x.name).sort()).toEqual(["repo-a", "repo-b", "repo-c"]);
+    expect(file.others ?? []).toEqual([]);
+    expect(launched).toBe(0);
+    expect(existsSync(parent)).toBe(true);
+  });
+
+  it("another story from inside a set is still a set of its own", async () => {
+    const { set, inside } = await twoRepoSet();
+    const other = JSON.parse((await run(inside, ["worktree", "open", "--repos", "repo-c", "--branch", "feature/2-y", "--from", "main", "--window", "none", "--json"])).out);
+    expect(other.folder).not.toBe(set.folder);
+    expect(json(join(set.folder, ".aihub-set.json")).repos.map((x: { name: string }) => x.name).sort()).toEqual(["repo-a", "repo-b"]);
+  });
+});
+
 describe("aihub worktree add | drop | repair", { timeout: 30_000 }, () => {
   it("add puts a repository in the set on the set's branch: worktree, set file and workspace file, no window", async () => {
     const { set, inside } = await twoRepoSet();
