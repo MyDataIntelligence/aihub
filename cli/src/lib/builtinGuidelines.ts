@@ -34,6 +34,7 @@ const ALIASES: Record<string, string> = { "robot-integration-tests": "integratio
 /** The names a team can set; each explains itself in team.schema.yaml. */
 export const BUILTIN_NAMES = [
   "sharedCodeFolders",
+  "scriptFiles",
   "jsonHelper",
   "jsonHelperModule",
   "userErrorClass",
