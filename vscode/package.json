@@ -1343,7 +1343,7 @@
             "off"
           ],
           "default": "weekly",
-          "description": "Ask to clean up worktrees whose pull request is completed or abandoned, whose story is done, or that are merged (and that have no local work): at most once a week, sooner when three or more can go, never more than once a day. Clean Up Worktrees... always works."
+          "description": "Ask to clean up worktrees whose pull request is completed or abandoned, whose story is done, or that are merged (and that have no local work), and worktree sets and worktrees you have not used for 7 days or more (personal threshold: staleAfterDays in the aihub settings.json); an unused one with local work or an open pull request is listed but never ticked. At most once a week, sooner when three or more can go, never more than once a day, never while the window is not focused. Clean Up Worktrees... always works."
         },
         "aihub.worktrees.remote": {
           "type": "string",
