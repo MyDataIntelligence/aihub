@@ -107,6 +107,26 @@ describe("builtin guidelines: shipped with aihub, generic, on by default for new
     expect(JSON.parse(o.lines[0]).notes.filter((n: { source: string }) => n.source === "guideline")).toEqual([]);
   });
 
+  it("scripts: one task each; a new function or class in a script is noted, main() and the shared functions are not", async () => {
+    const dir = repo(ON('    names:\n      sharedCodeFolders: "`scripts/functions/`"\n      scriptFiles: ["scripts/*.py"]\n'));
+    write(dir, "scripts/old_task.py", "def helper():\n    return 1\n\n\ndef main(argv):\n    return helper()\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-qm", "old"]);
+    sh(dir, ["push", "-q", "origin", "main"]);
+    sh(dir, ["switch", "-q", "-c", "feature/3-scripts"]);
+    // the existing helper stays (smallest change); the new one in the script is noted
+    write(dir, "scripts/old_task.py", "def helper():\n    return 1\n\n\ndef parse_rows(rows):\n    return rows\n\n\ndef main(argv):\n    return helper()\n");
+    write(dir, "scripts/new_task.py", "from scripts.functions.rows import read_rows\n\n\ndef main(argv):\n    return read_rows(argv[0])\n");
+    write(dir, "scripts/functions/rows.py", "def read_rows(path):\n    return []\n");
+    const text = formatGuidelines(collectGuidelines(dir, ["scripts/new_task.py"]));
+    expect(text).toContain("A script (scripts/*.py) does one task: `main(argv)` calls functions in `scripts/functions/`");
+    expect(text).toContain("- Smallest change:");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx)).toBe(0);
+    const notes = JSON.parse(lines[0]).notes.filter((n: { source: string; message: string }) => n.source === "guideline" && n.message.startsWith("A script")).map((n: { file: string; line: number }) => `${n.file}:${n.line}`);
+    expect(notes).toEqual(["scripts/old_task.py:5"]);
+  });
+
   it("Ruff: a temporary config that extends the repository's own, banned APIs from the team's names, nothing written in the repository", () => {
     const dir = tmp();
     write(dir, "pyproject.toml", '[tool.ruff]\nline-length = 120\n');
