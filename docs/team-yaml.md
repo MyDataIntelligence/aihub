@@ -112,7 +112,8 @@ Where the rules come from: `AGENTS.md` (nearest first), `CLAUDE.md`, `.github/co
 `{a,b}` works), and the files it links to, one level deep, like Copilot reads them (an `AGENTS.md` link only into
 `.github/guidelines/`). Of a linked guideline only its `## Rules` section counts when it has one; an indented continuation line
 belongs to its rule. About 1500 tokens at most: each source keeps its first rules and names how many more it has.
-A rule may carry a check: `<!-- check: forbid "##vso\[" in scripts/**/*.py except scripts/ado.py -->` (or `require`);
+A rule may carry a check: `<!-- check: forbid "##vso\[" in scripts/**/*.py except scripts/ado.py -->` (or `require`: the
+whole new file must match; or `name`: the file name of a new file must match, e.g. `name "^(create|check)_" in scripts/*.py`);
 `aihub guidelines check` then notes the changed lines that break it. `aihub guidelines lint` (and `aihub doctor`) names what
 keeps rules from the agent: an `applyTo` that fits no file, a dead link, no `## Rules`, a rule over several lines, rules in a
 table, a guideline over about 600 words.
