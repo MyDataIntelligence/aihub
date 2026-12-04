@@ -15,7 +15,7 @@ Read the sources yourself, side by side in one message (one run: no subagent, th
 | pipeline | `aihub pipeline logs --failed --run <id>`, then `--search "<error>"` |
 | Robot | `aihub robot logs --run <id>` (published test results, else `output.xml` from an artifact) |
 | Fabric or Spark | `aihub fabric failures --item <item>` |
-| since the last green run | `aihub fabric failures --item <item> --since-green`, or the commits between the green and the red commit |
+| since the last green run | `aihub pipeline since-green --run <id>` (a pipeline, every repository it checked out); Fabric: `aihub fabric failures --item <item> --since-green` |
 
 A subagent answers in at most 5 lines: cause, one evidence line copied literally from the log (run, step, line), certainty (zeker, waarschijnlijk, gok). Its notes stay beside the job (`aihub jobs done --details "<notes>"`, no file outside the project). Reading jobs may share a `--key`. Compare the reports; do not open the logs or the notes yourself. Two reports that disagree: ask the subagent that has the detail, in its own session.
 

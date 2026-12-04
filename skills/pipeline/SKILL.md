@@ -9,7 +9,7 @@ Explain, repair or monitor a failed run; write, change, check or understand pipe
 
 ## Steps
 ### A red run ("pipeline is rood", /fix)
-A red Fabric run in a CD-filled workspace after a deployment: first `aihub fabric failures --workspace W --since-green`.
+First: `aihub pipeline since-green --run <id>`; Fabric: `aihub fabric failures --workspace W --since-green`.
 1. Read the failing step: `aihub pipeline logs --failed` (the newest failed run of this branch; another run: `--run 123` or the link; Robot: `aihub robot logs --run 123`). Cause unclear: [diagnose](references/diagnose.md). A `known error` line names the fix from before. After your fix: `aihub errors learn`. Follow a wrapper failure to its child. For an explanation, quote the error line as the log prints it (with its code), say where it happened, and stop.
 2. For a repair, inspect an existing working implementation. First the cheapest check that shows the error, before any new full run: an existing test, a temporary probe using the real helper, or one scenario. Match the failing input, runtime and identity. Reproduce the failure and rerun that check after the fix when feasible. Use a topic branch and PR for protected branches.
 3. Commit the fix with `aihub commit --type fix --subject "handle empty input"`. Add `--push` when ready. Check whether the push already triggered the intended run. Before queuing an expensive run inspect `aihub pipeline run-again --run 123 --plan`: verify repositories, branch, revision, parameters and scope against the request. Record actual checked-out revisions from the run where available.
