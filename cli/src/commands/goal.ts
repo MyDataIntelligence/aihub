@@ -3,9 +3,8 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
-import { agentStatusFile } from "./session.js";
 import { openTodos } from "../lib/todo.js";
-import { goalStory, isTaskId, openJobs, parseGoalId, reachedByWork, readGoal, taskCheck, writeGoal, type Goal, type GoalCriterion } from "../lib/goal.js";
+import { goalStory, isTaskId, opencodeGoal, openJobs, parseGoalId, reachedByWork, readGoal, taskCheck, writeGoal, type Goal, type GoalCriterion } from "../lib/goal.js";
 
 const USAGE =
   'usage: aihub goal suggest [--id <story>] [--json] | set --text "<goal>" [--id <story>|task-<slug>] [--criterion "<c>"]... [--criteria-file f] | show | check | done | pause | resume | clear [--id …] [--json] | criterion --n <k> --result pass|fail [--evidence e] [--reason r]';
@@ -136,22 +135,3 @@ async function suggest(ctx: Ctx, id: string | undefined, json: boolean): Promise
   return json ? JSON.stringify({ story: story ?? null, branch, target, ...g }) : formatGoalSuggestion(g, nl);
 }
 
-/** The opencode goal (`/goal`) of the chat in this folder, as the opencode 2.0 plugin notes it in the folder's agent status. */
-type OpencodeGoal = { id?: string; text: string; setAt: string; lastFollowUpAt?: string; status?: "active" | "paused" | "reached"; reachedAt?: string; reason?: string };
-function opencodeGoal(ctx: Ctx): OpencodeGoal | undefined {
-  const folders = [ctx.cwd];
-  try {
-    folders.unshift(repoRoot(ctx.cwd));
-  } catch {
-    /* not in a repository: this folder only */
-  }
-  for (const f of folders) {
-    try {
-      const s = JSON.parse(readFileSync(agentStatusFile(ctx.env, f), "utf8").replace(/^\uFEFF/, "")) as { goal?: OpencodeGoal };
-      if (s.goal?.setAt) return s.goal;
-    } catch {
-      /* no status for this folder */
-    }
-  }
-  return undefined;
-}
