@@ -10,6 +10,8 @@ Make the pipeline of story #{{story.id}} ({{branch}}) green.
 
 ## Do
 1. `aihub pipeline status` and `aihub pipeline logs --failed`: read the first real error.
+   Then `aihub pipeline since-green --run <id>`: what changed since the last green run (same branch, else staging), per
+   repository; start with the changes the error names. Fix every error of the run in one go.
 2. Fix the cause in the code (never weaken the pipeline definition or a test), run the targeted test, commit and push
    with aihub.
 3. Wait for the new run: `aihub wait --pr <n>` (exit 6: nothing yet, again).
