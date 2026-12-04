@@ -8,7 +8,7 @@ import { openTodos } from "../lib/todo.js";
 import { goalStory, isTaskId, openJobs, parseGoalId, reachedByWork, readGoal, taskCheck, writeGoal, type Goal, type GoalCriterion } from "../lib/goal.js";
 
 const USAGE =
-  'usage: aihub goal set --text "<goal>" [--id <story>|task-<slug>] [--criterion "<c>"]... [--criteria-file f] | show | check | done | pause | resume | clear [--id …] [--json] | criterion --n <k> --result pass|fail [--evidence e] [--reason r]';
+  'usage: aihub goal suggest [--id <story>] [--json] | set --text "<goal>" [--id <story>|task-<slug>] [--criterion "<c>"]... [--criteria-file f] | show | check | done | pause | resume | clear [--id …] [--json] | criterion --n <k> --result pass|fail [--evidence e] [--reason r]';
 
 /** Criteria from a file: its list lines ("- …", "1. …", "- [ ] …"), else its non-empty lines. */
 function criteriaOf(text: string): string[] {
@@ -30,6 +30,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     true,
   );
   const v = p.values;
+  if (sub === "suggest") return void ctx.out(await suggest(ctx, v.id, !!v.json));
   if (!sub || !["set", "show", "check", "done", "pause", "resume", "clear", "criterion"].includes(sub)) throw new AihubError(USAGE);
   const text = sub === "set" ? (v.text ?? p.positionals.join(" ")).trim() : undefined;
   let id: ReturnType<typeof goalStory>;
@@ -105,6 +106,34 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return { ...cur, state: sub === "done" ? "done" : sub === "pause" ? "paused" : "active" };
   });
   ctx.out(show(g));
+}
+
+/**
+ * `aihub goal suggest`: the goal to start an end-to-end run with (the team's done: PR to the target with the template filled,
+ * the integration test green, functional tests in the PR), with the `/goal` line for the chat and the `aihub goal set` line.
+ */
+async function suggest(ctx: Ctx, id: string | undefined, json: boolean): Promise<string> {
+  const { basename } = await import("node:path");
+  const { currentBranch, git, originDefaultBranch, workItemFromBranch } = await import("../lib/git.js");
+  const { defaultTargetFor, loadTeam } = await import("../lib/team.js");
+  const { teamLanguage } = await import("../lib/language.js");
+  const { pendingFunctionalTest } = await import("../lib/prPendingTest.js");
+  const { suggestGoal, formatGoalSuggestion } = await import("../lib/goalSuggest.js");
+  const root = repoRoot(ctx.cwd);
+  const team = loadTeam(root);
+  const branch = currentBranch(root);
+  const story = id ? Number(id) || undefined : workItemFromBranch(branch);
+  const target = defaultTargetFor(team, basename(root)) ?? (originDefaultBranch(root) || "staging");
+  let files: string[] = [];
+  const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
+  try {
+    files = lines(git(root, ["diff", "--name-only", `origin/${target}...HEAD`]));
+  } catch {
+    /* no origin/<target> here: the integration test without the changed files */
+  }
+  const nl = teamLanguage(team) !== "en";
+  const g = suggestGoal({ story, branch, target, nl, integration: pendingFunctionalTest(root, team, { files, branch, storyId: story, nl }) });
+  return json ? JSON.stringify({ story: story ?? null, branch, target, ...g }) : formatGoalSuggestion(g, nl);
 }
 
 /** The opencode goal (`/goal`) of the chat in this folder, as the opencode 2.0 plugin notes it in the folder's agent status. */
