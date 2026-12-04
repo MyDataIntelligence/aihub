@@ -35,11 +35,32 @@ export interface RepoDiff {
   unread?: string;
 }
 
+/** The tests of a run (its published test results). */
+export interface RunTests {
+  total: number;
+  failed: string[];
+  passed: string[];
+}
+
+export interface GreenRef {
+  id: number;
+  branch: string;
+  commit: string;
+  finished?: string;
+  why: string;
+  /** what else differs from the red run (parameters, repository branches); empty: like for like */
+  differs: string[];
+}
+
 export interface SinceGreen {
   run: { id: number; pipeline: string; branch: string; commit: string };
-  green?: { id: number; branch: string; commit: string; finished?: string; why: string; /** what else differs from the red run (parameters, repository branches); empty: like for like */ differs: string[] };
+  green?: GreenRef;
   errors: string[];
   repos: RepoDiff[];
+  /** the tests of the red run and of the green run: a smaller test set is no proof for the failing tests */
+  tests?: { red: RunTests; green?: RunTests; missing: string[] };
+  /** a green run in which the failing tests did pass (another branch or workspace is fine): what differs with that one */
+  proof?: GreenRef & { passed: string[]; repos: RepoDiff[] };
   notes: string[];
 }
 
@@ -82,6 +103,31 @@ export async function runRepos(c: AdoClient, b: RunBuild): Promise<RunRepo[]> {
 async function greenRuns(c: AdoClient, definition: number, branch: string, before: number): Promise<RunBuild[]> {
   const r = await c.get<{ value?: RunBuild[] }>("build/builds", { definitions: definition, branchName: branch, resultFilter: "succeeded", queryOrder: "queueTimeDescending", $top: LOOK_BACK });
   return (r.value ?? []).filter((b) => b.id < before && b.result === "succeeded").sort((x, y) => y.id - x.id);
+}
+
+/** The published tests of a run, the latest attempt per test run; undefined when the run published none or the read fails. */
+export async function runTests(c: AdoClient, build: number): Promise<RunTests | undefined> {
+  try {
+    type TR = { id: number; name?: string; totalTests?: number };
+    const all = (await c.get<{ value?: TR[] }>("test/runs", { buildUri: `vstfs:///Build/Build/${build}`, "api-version": "7.1" })).value ?? [];
+    const latest = new Map<string, TR>();
+    for (const r of all) if (!latest.has(r.name ?? `#${r.id}`) || r.id > latest.get(r.name ?? `#${r.id}`)!.id) latest.set(r.name ?? `#${r.id}`, r);
+    if (!latest.size) return undefined;
+    const out: RunTests = { total: 0, failed: [], passed: [] };
+    for (const r of latest.values()) {
+      const res = (await c.get<{ value?: { testCaseTitle?: string; automatedTestName?: string; outcome?: string }[] }>(`test/runs/${r.id}/results`, { $top: 2000, detailsToInclude: "None", "api-version": "7.1" })).value ?? [];
+      out.total += res.length || (r.totalTests ?? 0);
+      for (const x of res) {
+        const name = x.automatedTestName ?? x.testCaseTitle;
+        if (!name) continue;
+        if (/^passed$/i.test(x.outcome ?? "")) out.passed.push(name);
+        else if (/^failed|aborted|error/i.test(x.outcome ?? "")) out.failed.push(name);
+      }
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
 }
 
 /** How many green runs per branch are compared in detail (each costs one read). */
@@ -184,10 +230,50 @@ export async function pipelineSinceGreen(ctx: Ctx, o: { run: string; project?: s
   const { green, repos: before } = picked;
   data.green = { id: green.id, branch: shortBranch(green.sourceBranch ?? ""), commit: green.sourceVersion ?? "", finished: green.finishTime, why: picked.why, differs: picked.differs };
   const words = errorWords(errors);
+  data.repos = await diffRepos(client, before, after, words);
+
+  // the test set: the green run proves nothing for a failing test it did not have (9 scenarios against 13)
+  const red = await runTests(client, run.id);
+  if (red?.failed.length) {
+    const g = await runTests(client, green.id);
+    const missing = red.failed.filter((t) => !g?.passed.includes(t));
+    data.tests = { red, ...(g ? { green: g } : {}), missing };
+    // then the last green run in which those tests did pass, on any branch or workspace: what differs with that one
+    if (missing.length) {
+      const candidates = (await client.get<{ value?: RunBuild[] }>("build/builds", { definitions: run.definition.id, resultFilter: "succeeded", queryOrder: "queueTimeDescending", $top: LOOK_BACK })).value ?? [];
+      let best: { b: RunBuild; passed: string[] } | undefined;
+      for (const b of candidates.filter((x) => x.id < run.id && x.id !== green.id).slice(0, LIKE_FOR_LIKE)) {
+        const t = await runTests(client, b.id);
+        const passed = missing.filter((m) => t?.passed.includes(m));
+        if (passed.length > (best?.passed.length ?? 0)) best = { b, passed };
+        if (best && best.passed.length === missing.length) break;
+      }
+      if (best) {
+        const repos = await runRepos(client, best.b);
+        data.proof = {
+          id: best.b.id,
+          branch: shortBranch(best.b.sourceBranch ?? ""),
+          commit: best.b.sourceVersion ?? "",
+          finished: best.b.finishTime,
+          why: `the failing tests passed here (${best.passed.length}/${missing.length})`,
+          differs: runDifferences(run.templateParameters, best.b.templateParameters, after, repos),
+          passed: best.passed,
+          repos: await diffRepos(client, repos, after, words),
+        };
+      }
+    }
+  }
+  return data;
+}
+
+
+/** Per repository of the red run: the commits and pull requests since the green run, the ones named in the error first. */
+async function diffRepos(client: AdoClient, before: RunRepo[], after: RunRepo[], words: string[]): Promise<RepoDiff[]> {
+  const out: RepoDiff[] = [];
   for (const a of after) {
-    const b = before.find((x) => (a.id && x.id === a.id) || x.alias === a.alias);
+    const b = before.find((x) => (a.id && x.id === a.id) || x.alias === a.alias || x.name === a.name);
     const diff: RepoDiff = { name: a.name, before: b?.version ?? "", after: a.version, changed: !!b && b.version !== a.version, changes: [] };
-    data.repos.push(diff);
+    out.push(diff);
     if (!b) {
       diff.unread = "not in the green run";
       continue;
@@ -203,34 +289,54 @@ export async function pipelineSinceGreen(ctx: Ctx, o: { run: string; project?: s
       diff.unread = String((e as Error).message).split("\n")[0];
     }
   }
-  return data;
+  return out;
 }
+
+const when = (g: GreenRef) => `${short(g.commit)}${g.finished ? `, ${g.finished.slice(0, 16).replace("T", " ")} UTC` : ""}`;
+const list = (xs: string[], n = 4) => `${xs.slice(0, n).join(", ")}${xs.length > n ? ` +${xs.length - n}` : ""}`;
+
+/** The lines of the repositories of one comparison. */
+function repoLines(repos: RepoDiff[], pad = ""): string[] {
+  const lines: string[] = [];
+  for (const r of repos) {
+    if (r.unread && !r.changes.length) {
+      lines.push(`${pad}${r.name}: ${r.changed ? `${short(r.before)} -> ${short(r.after)}, ` : ""}${r.unread}`);
+      continue;
+    }
+    if (!r.changed) {
+      lines.push(`${pad}${r.name}: unchanged (${short(r.after)})`);
+      continue;
+    }
+    lines.push(`${pad}${r.name}: ${short(r.before)} -> ${short(r.after)}, ${r.changes.length} change(s)${r.capped ? " (the newest only)" : ""}; locally: git diff ${short(r.before)} ${short(r.after)}`);
+    for (const ch of r.changes) {
+      const who = ch.pr !== undefined ? `PR ${ch.pr}` : `commit ${short(ch.commits[0])}`;
+      const named = ch.named?.length ? ` <- named in the error: ${ch.named.slice(0, 3).join(", ")}` : "";
+      const files = ch.paths.length ? ` [${list(ch.paths)}]` : "";
+      lines.push(`${pad}  ${who} "${ch.title}"${ch.stories.length ? ` (${storyText(ch.stories)})` : ""}${files}${named}`);
+    }
+  }
+  return lines;
+}
+
+const notAlike = (g: GreenRef, pad = "") => (g.differs.length ? [`${pad}NOT like for like, besides the code: ${g.differs.join("; ")}. Say this before blaming a change; these can be the cause themselves`] : []);
 
 /** The text of `aihub pipeline since-green`. */
 export function formatSinceGreen(d: SinceGreen): string {
   const lines = [`run ${d.run.id} of ${d.run.pipeline} on ${d.run.branch || "?"} (${short(d.run.commit)}) failed`];
   if (d.errors.length) lines.push(`error (quote it as is): ${d.errors.join(" | ")}`);
   if (!d.green) return [...lines, ...d.notes].join("\n");
-  lines.push(`compared with run ${d.green.id} on ${d.green.branch} (${short(d.green.commit)}${d.green.finished ? `, ${d.green.finished.slice(0, 16).replace("T", " ")} UTC` : ""}): ${d.green.why}`);
-  if (d.green.differs.length) lines.push(`NOT like for like, besides the code: ${d.green.differs.join("; ")}. Say this before blaming a change; these can be the cause themselves`);
-  for (const r of d.repos) {
-    if (r.unread && !r.changes.length) {
-      lines.push(`${r.name}: ${r.changed ? `${short(r.before)} -> ${short(r.after)}, ` : ""}${r.unread}`);
-      continue;
-    }
-    if (!r.changed) {
-      lines.push(`${r.name}: unchanged (${short(r.after)})`);
-      continue;
-    }
-    lines.push(`${r.name}: ${short(r.before)} -> ${short(r.after)}, ${r.changes.length} change(s)${r.capped ? " (the newest only)" : ""}; locally: git diff ${short(r.before)} ${short(r.after)}`);
-    for (const ch of r.changes) {
-      const who = ch.pr !== undefined ? `PR ${ch.pr}` : `commit ${short(ch.commits[0])}`;
-      const named = ch.named?.length ? ` <- named in the error: ${ch.named.slice(0, 3).join(", ")}` : "";
-      const files = ch.paths.length ? ` [${ch.paths.slice(0, 4).join(", ")}${ch.paths.length > 4 ? ` +${ch.paths.length - 4}` : ""}]` : "";
-      lines.push(`  ${who} "${ch.title}"${ch.stories.length ? ` (${storyText(ch.stories)})` : ""}${files}${named}`);
-    }
+  lines.push(`compared with run ${d.green.id} on ${d.green.branch} (${when(d.green)}): ${d.green.why}`);
+  lines.push(...notAlike(d.green));
+  if (d.tests) {
+    const t = d.tests;
+    lines.push(`tests: ${t.red.total} in the red run (${t.red.failed.length} failed: ${list(t.red.failed)})${t.green ? `, ${t.green.total} in run ${d.green.id}` : ""}${t.missing.length ? `; not passed in run ${d.green.id} (not in its test set, or not run): ${list(t.missing)}, so it proves nothing for them` : ""}`);
   }
-  if (!d.repos.some((r) => r.changed)) lines.push(`no repository changed since the green run: the cause is outside the code (${d.green.differs.length ? "the differences above, " : ""}data, environment); compare the two runs' logs. Running the red run again only helps against flakiness`);
-  else lines.push("start with the changes named in the error, then the rest; fix every error of this run in one go");
+  lines.push(...repoLines(d.repos));
+  if (!d.repos.some((r) => r.changed)) lines.push(`no repository changed since the green run: the cause is outside the code (${d.green.differs.length ? "the differences above, " : ""}data, environment${d.tests?.missing.length ? ", the larger test set" : ""}); compare the two runs' logs. Running the red run again only helps against flakiness`);
+  if (d.proof) {
+    lines.push(`the failing tests passed in run ${d.proof.id} on ${d.proof.branch} (${when(d.proof)}): ${list(d.proof.passed)}; compare with it too`);
+    lines.push(...notAlike(d.proof, "  "), ...repoLines(d.proof.repos, "  "));
+  } else if (d.tests?.missing.length) lines.push(`no green run in the last ${LOOK_BACK} passed the failing tests: they may never have been green in this pipeline`);
+  if (d.repos.some((r) => r.changed) || d.proof?.repos.some((r) => r.changed)) lines.push("start with the changes named in the error, then the rest; fix every error of this run in one go");
   return [...lines, ...d.notes].join("\n");
 }

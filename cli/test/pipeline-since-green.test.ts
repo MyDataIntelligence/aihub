@@ -84,6 +84,30 @@ describe("pipeline since-green: what changed since the last green integration te
     expect(r.out).not.toContain("NOT like for like");
   });
 
+  it("a green run with a smaller test set proves nothing for the failing tests: the last green run where they passed is compared too", async () => {
+    const tests = (id: number, results: [string, string][]): Route[] => [
+      get(new RegExp(`test/runs\\?.*Build%2F${id}(&|$)`), { value: [{ id: id * 10, name: "Robot" }] }),
+      get(new RegExp(`test/runs/${id * 10}/results`), { value: results.map(([automatedTestName, outcome]) => ({ automatedTestName, outcome })) }),
+    ];
+    const nine: [string, string][] = Array.from({ length: 9 }, (_, i) => [`scenario ${i + 1}`, "Passed"]);
+    const routes = [
+      ...tests(50, [...nine, ["dbt load customers", "Failed"], ["dbt scd2", "Failed"], ["dbt snapshot", "Passed"], ["dbt seed", "Passed"]]),
+      ...tests(40, nine),
+      ...tests(45, [["dbt load customers", "Passed"], ["dbt scd2", "Passed"]]),
+      ...ado({ greenOnBranch: false }),
+      // every green run of the pipeline, any branch: 45 ran the dbt scenarios in its own workspace
+      get(/build\/builds\?(?!.*branchName)/, { value: [build(45, "succeeded", "feature/9-dbt", G_SELF, "ws_feature_9"), build(40, "succeeded", "staging", G_SELF)] }),
+      get(/pipelines\/9\/runs\/45\?/, resources(G_SELF, G_DEV)),
+    ];
+    const r = await go(routes);
+    expect(r.errs).toEqual([]);
+    expect(r.out).toContain("compared with run 40 on staging");
+    expect(r.out).toContain("tests: 13 in the red run (2 failed: dbt load customers, dbt scd2), 9 in run 40; not passed in run 40 (not in its test set, or not run): dbt load customers, dbt scd2, so it proves nothing for them");
+    expect(r.out).toContain("the failing tests passed in run 45 on feature/9-dbt");
+    expect(r.out).toContain("  NOT like for like, besides the code: parameter workspace: integration_test in the red run, ws_feature_9 in the green run");
+    expect(r.out).toMatch(/\n {2}cdp_central_repo: aaa1111 -> bbb2222/);
+  });
+
   it("no like-for-like green run: the newest one, and what differs is said first", async () => {
     const r = await go(ado({ greenOnBranch: true, branchWorkspace: "feature_7", stagingWorkspace: "staging_ws" }));
     expect(r.out).toContain("compared with run 48 on feature/7-x");
