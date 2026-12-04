@@ -16,6 +16,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     pr: { type: "string" },
     branch: { type: "string" },
     run: { type: "string" },
+    target: { type: "string" },
     definition: { type: "string" },
     name: { type: "string", multiple: true },
     top: { type: "string" },
@@ -55,6 +56,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "poll") return void ctx.out(JSON.stringify(await pipelinePoll(ctx, { run: needRun(), ...place })));
   if (sub === "log") return void ctx.out(JSON.stringify(await pipelineLog(ctx, { run: needRun(), step: v.step, tail: num(v.tail, "--tail"), fromLine: num(v["from-line"], "--from-line"), ...place })));
   if (sub === "run-again") return void ctx.out(JSON.stringify(await pipelineRunAgain(ctx, { run: needRun(), plan: v.plan, commit: v.commit, changesFile: v["changes-file"], ...place })));
+  if (sub === "since-green") {
+    if (!v.run) throw new AihubError("aihub pipeline since-green needs --run <id|link> (the failed run)");
+    const { pipelineSinceGreen, formatSinceGreen } = await import("../lib/pipelineSinceGreen.js");
+    const d = await pipelineSinceGreen(ctx, { run: v.run, project: place.project, org: place.org, target: v.target });
+    return void ctx.out(v.json ? JSON.stringify(d) : formatSinceGreen(d));
+  }
   if (sub === "follow") return pipelineFollow(ctx, { ...sel, timeout: v.timeout });
   if (sub === "status") return void ctx.out(await pipelineStatus(ctx, { ...sel, json: v.json }));
   if (sub === "runs") return void ctx.out(await pipelineRuns(ctx, { ...sel, json: v.json }));
@@ -75,7 +82,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!sel.run) throw new AihubError("aihub pipeline retry needs --run <id> (see 'aihub pipeline runs')");
     return void ctx.out(await pipelineRetry(ctx, { run: sel.run, stage: v.stage, json: v.json, project: place.project, org: place.org }));
   }
-  throw new AihubError("usage: aihub pipeline follow|status|runs|logs|run|rerun|retry|list|show|log|poll|run-again [flags]");
+  throw new AihubError("usage: aihub pipeline follow|status|runs|logs|since-green|run|rerun|retry|list|show|log|poll|run-again [flags]");
 }
 
 /** The team's protected branches; outside a repository (a run link from anywhere) only the defaults. */

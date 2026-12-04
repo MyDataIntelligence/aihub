@@ -283,7 +283,7 @@ export function runLinkPlace(s: string): { org?: string; project?: string } {
  * The client for one run: its own project (a run link from another project, or --project) without a repository; else the
  * repository of this folder. Outside a repository without either: what to pass instead of "not a git repository".
  */
-async function runClientFor(ctx: Ctx, o: { project?: string; org?: string }): Promise<{ client: AdoClient; root?: string }> {
+export async function runClientFor(ctx: Ctx, o: { project?: string; org?: string }): Promise<{ client: AdoClient; root?: string }> {
   if (o.project) return { client: await (await import("./pipelineView.js")).runClient(ctx, { project: o.project, org: o.org }) };
   try {
     return repoClient(ctx);
@@ -351,9 +351,31 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   // the work error log: seen before? then its known cause and fix come right under the error
   const failedRun = `run ${build.id}`;
   const known = errors.length ? await (await import("./workErrors.js")).noteWorkErrors(ctx, errors.map((message) => ({ source: "pipeline" as const, message, repo: client.remote.repo || undefined, branch: branch || undefined, ref: failedRun }))) : [];
-  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, errors, ...(known.length ? { known } : {}), logs });
+  // the first step of a fix: what changed since the last green run (an integration test: read now; another pipeline: the command)
+  const sinceGreen = await sinceGreenPart(ctx, build, o);
+  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, errors, ...(known.length ? { known } : {}), ...(sinceGreen.data ? { sinceGreen: sinceGreen.data } : {}), logs });
   const cause = errors.length ? `error (quote it as is): ${errors.join(" | ")}` : "";
-  return [head, cause, ...known, note, logs].filter(Boolean).join("\n");
+  return [head, cause, ...known, note, sinceGreen.text, logs].filter(Boolean).join("\n");
+}
+
+/** A pipeline whose name says it is an integration test (Robot, e2e, acceptance, regression). */
+export const INTEGRATION_TEST = /robot|integrati|e2e|end[-_ ]?to[-_ ]?end|acceptance|regressi/i;
+
+/** For `logs --failed`: the diff since the last green run of an integration test, or the command for another pipeline. */
+async function sinceGreenPart(ctx: Ctx, build: Build, o: { project?: string; org?: string }): Promise<{ text: string; data?: unknown }> {
+  const cmd = `aihub pipeline since-green --run ${build.id}`;
+  if (!INTEGRATION_TEST.test(build.definition?.name ?? "")) return { text: `what changed since the last green run: ${cmd}` };
+  try {
+    const { pipelineSinceGreen, formatSinceGreen } = await import("./pipelineSinceGreen.js");
+    const d = await pipelineSinceGreen(ctx, { run: String(build.id), project: o.project, org: o.org });
+    // its first line and the error repeat the head: from the comparison on
+    const text = formatSinceGreen(d)
+      .split("\n")
+      .filter((l) => !/^run \d+ of |^error \(quote/.test(l));
+    return { text: [`since the last green run (${cmd}):`, ...text.map((l) => `  ${l}`)].join("\n"), data: d };
+  } catch (e) {
+    return { text: `what changed since the last green run: ${cmd} (not read now: ${String((e as Error).message).split("\n")[0]})` };
+  }
 }
 
 /**

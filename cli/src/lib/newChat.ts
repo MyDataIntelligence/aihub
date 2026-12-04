@@ -7,7 +7,7 @@ import { readState, setFolderOf, stateFile, writeState, type RunState } from "./
 import { AihubError } from "./errors.js";
 import { folderKey } from "./folderKey.js";
 import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
-import { autopilotOn, goalStory, readGoal, writeGoal, type GoalId } from "./goal.js";
+import { autopilotOn, goalStory, opencodeGoal, readGoal, writeGoal, type GoalId } from "./goal.js";
 import { boardFor, boardText, view } from "./jobs.js";
 import { readJournal } from "./journal.js";
 import { resume } from "./resume.js";
@@ -250,7 +250,9 @@ const T = {
     big: (size: string) => `Nieuw gesprek: dit gesprek is groot (${size}). Een nieuw gesprek scheelt kosten. Plak daar:`,
     tokens: (n: string) => `${n} tokens`, euro: (n: string) => `ongeveer €${n}`, comp: (n: number) => `${n} keer samengevat`,
     written: "Overdracht",
-    goalPaused: (cmd: string) => `Doel gepauzeerd voor het nieuwe gesprek; daar weer aanzetten: ${cmd}`,
+    goalPaused: (cmd: string) => `Doel gepauzeerd voor het nieuwe gesprek; "aihub resume" zet het daar weer aan (of: ${cmd})`,
+    setGoal: "En zet daar het doel (plak het als eigen bericht):",
+    goalBack: "Doel weer actief",
   },
   en: {
     title: "Handoff", story: "story", branch: "branch", folder: "folder", goal: "Goal", active: "active", paused: "paused", reached: "reached",
@@ -259,7 +261,9 @@ const T = {
     big: (size: string) => `New chat: this chat is big (${size}). A new chat saves costs. Paste there:`,
     tokens: (n: string) => `${n} tokens`, euro: (n: string) => `about €${n}`, comp: (n: number) => `summarised ${n} times`,
     written: "Handoff",
-    goalPaused: (cmd: string) => `Goal paused for the new chat; switch it on there: ${cmd}`,
+    goalPaused: (cmd: string) => `Goal paused for the new chat; "aihub resume" switches it on there (or: ${cmd})`,
+    setGoal: "And set the goal there (paste it as a message of its own):",
+    goalBack: "Goal active again",
   },
 };
 
@@ -275,6 +279,28 @@ export interface Handoff {
   file: string;
   line: string;
   text: string;
+  /** the `/goal ...` line for the new chat, when this chat has a goal that is not reached */
+  goal?: string;
+}
+
+/**
+ * The goal the new chat goes on with: the aihub goal of the story or task (not done), else the chat's own opencode /goal (not
+ * reached); as the `/goal` line to paste there.
+ * @example goalLine(ctx, where(ctx)) // "/goal Story #123 af: integratietest groen ... Klaar als: 1) ..."
+ */
+export function goalLine(ctx: Ctx, w: Where): string | undefined {
+  let text: string | undefined;
+  try {
+    const g = readGoal(ctx, goalStory(ctx, w.story));
+    if (g && g.state !== "done") text = [g.text, ...(g.criteria?.length ? [`${w.lang === "nl" ? "Klaar als" : "Done when"}: ${g.criteria.map((c, i) => `${i + 1}) ${c.text}`).join("; ")}`] : [])].join(" ");
+  } catch {
+    /* no aihub goal here */
+  }
+  if (!text) {
+    const oc = opencodeGoal(ctx);
+    if (oc?.text && oc.status !== "reached") text = oc.text;
+  }
+  return text ? `/goal ${text.replace(/\s+/g, " ").trim()}` : undefined;
 }
 
 /** Writes the handoff (local only: git state, journal, goal, job board, the agent's own words) and returns the paste line. */
@@ -320,6 +346,8 @@ export function writeHandoff(ctx: Ctx, o: { id?: number; text?: string } = {}): 
   const own = (o.text ?? "").trim();
   if (own) lines.push(`${t.agent}:`, ...own.split(/\r?\n/).slice(0, 15).map((l) => (l.trim() ? `  ${l.trim().slice(0, 300)}` : "")).filter(Boolean));
   const line = pasteLine(w, ctx.cwd);
+  const goal = goalLine(ctx, w);
+  if (goal) lines.push("", t.setGoal, goal);
   const text = lines.join("\n") + "\n";
   const file = handoffFile(ctx, w);
   mkdirSync(dirname(file), { recursive: true });
@@ -333,7 +361,7 @@ export function writeHandoff(ctx: Ctx, o: { id?: number; text?: string } = {}): 
       /* the copy is a convenience */
     }
   }
-  return { file, line, text };
+  return { file, line, text, ...(goal ? { goal } : {}) };
 }
 
 /** The marker the opencode 2.0 plugin reads: this chat was handed off, so its goal and restart continuations are stopped. */
@@ -355,7 +383,7 @@ export function handOver(ctx: Ctx, o: { id?: number; text?: string } = {}): Hand
   try {
     const id = goalStory(ctx, o.id);
     if (readGoal(ctx, id)?.state === "active") {
-      writeGoal(ctx, id, (g) => g && { ...g, state: "paused" });
+      writeGoal(ctx, id, (g) => g && { ...g, state: "paused", pausedForNewChat: true });
       pausedGoal = id;
     }
   } catch {
@@ -434,6 +462,18 @@ export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; 
   } catch {
     /* no list */
   }
+  // the goal the handed-off chat paused for this one: on again here, so this chat goes on until it is reached
+  let goalBack: string | undefined;
+  try {
+    const id = goalStory(ctx, w.story);
+    const g = readGoal(ctx, id);
+    if (g?.state === "paused" && g.pausedForNewChat) {
+      writeGoal(ctx, id, (x) => x && { ...x, state: "active", pausedForNewChat: undefined });
+      goalBack = `${T[w.lang].goalBack}: ${g.text.replace(/\s+/g, " ").slice(0, 300)}`;
+    }
+  } catch {
+    /* no goal here */
+  }
   if (!handoff && !now && !todo.length) throw new AihubError(w.lang === "nl" ? "geen overdracht en geen repository hier: aihub status, of aihub story recall --id <story>" : "no handoff and no repository here: aihub status, or aihub story recall --id <story>");
   // the live state wins: from the handoff only what the live lines do not say again (goal, PR, board, the agent's words)
   const live = new Set((now ?? "").split("\n"));
@@ -441,7 +481,7 @@ export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; 
   const lastLine = /^(Vorige keer|Last time): /;
   const kept = handoff ? handoff.split("\n").filter((l) => !live.has(l) && !(now && lastLine.test(l))) : [];
   const todoLines = todo.length ? [...todo, '  (the to-do list of this chat: do the first open point; close it with aihub todo done <n> --note "<result>")'] : [];
-  const text = [...kept, ...(now ? [w.lang === "nl" ? "Nu:" : "Now:", ...now.split("\n").map((l) => `  ${l}`)] : []), ...todoLines].join("\n");
+  const text = [...(goalBack ? [goalBack] : []), ...kept, ...(now ? [w.lang === "nl" ? "Nu:" : "Now:", ...now.split("\n").map((l) => `  ${l}`)] : []), ...todoLines].join("\n");
   return { file: handoff ? file : undefined, handoff, now, todo: todo.length ? todo : undefined, text };
 }
 
@@ -512,9 +552,10 @@ export function newChatHint(ctx: Ctx, nowMs = (ctx.now ?? Date.now)()): string[]
   }
   return [
     `${t.big(size)} ${h.line}`,
+    ...(h.goal ? [`${t.setGoal} ${h.goal}`] : []),
     `${t.written}: ${h.file}`,
-    auto
-      ? "(agent: the goal is active: give the line above in your next report and go on with the next task; no stop)"
+    auto || h.goal
+      ? "(agent: the goal is active: give the lines above in your next report and go on with the next task; no stop, never pause the goal for it)"
       : "(agent: give the two lines above to the user once, word for word, at the end of your answer; it is no stop: if the user goes on, go on)",
   ];
 }
