@@ -530,7 +530,7 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
     if (digest) ctx.err(digest);
     throw e;
   }
-  const r = JSON.parse(json) as { tests: { file: string; only?: string[] }[]; runs?: LocalRun[]; tooBroad?: boolean; skipped?: string };
+  const r = JSON.parse(json) as { tests: { file: string; only?: string[] }[]; runs?: LocalRun[]; tooBroad?: boolean; skipped?: string; notRunHere?: string[] };
   const picked = r.tests.reduce((n, t) => n + (t.only?.length ?? 0), 0);
   const names = r.tests.flatMap((t) => (t.only ? t.only.map((id) => id.replace(/^.*\//, "")) : [t.file.replace(/^.*\//, "")])).slice(0, 4).join(", ");
   const what = r.runs?.length
@@ -547,7 +547,8 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
       : r.tooBroad
         ? "none here: the change touches more than half of the suite (the pipeline runs it)"
         : "none: no test touches the changed files";
-  return { ids, what: short, line: `${before}: ${what}; ${skipped}` };
+  const notRun = r.notRunHere?.length ? `; ${r.notRunHere.join("; ")}` : "";
+  return { ids, what: `${short}${notRun}`, line: `${before}: ${what}${notRun}; ${skipped}` };
 }
 
 /** A plain pre-push hook script (not the pre-commit framework) that starts a test runner: its path, or undefined. */
@@ -648,6 +649,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const hook = testsInCommitHook(root);
   if (hook && !o.json) lines.push(`note: the repository's pre-commit hook runs tests itself (${hook}); aihub commit starts it, so do not run them again by hand`);
   const runs: LocalRun[] = [];
+  const notRunHere: string[] = [];
   // the same tests passed before and since then only docs changed (markdown, text): not again
   if (o.run && runnable.length) {
     const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
@@ -709,8 +711,21 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       if (!o.json) lines.push(`running: ${exec}`);
       const started = Date.now();
       const r = env ? runner(exec, root, env) : runner(exec, root);
-      const code = typeof r === "number" ? r : r.code;
-      const output = typeof r === "number" ? "" : r.output;
+      let code = typeof r === "number" ? r : r.code;
+      let output = typeof r === "number" ? "" : r.output;
+      // a test file that imports a package this PC does not have (fabric_cicd): left out, the rest runs, one line says why
+      if (code !== 0 && /pytest/.test(exec) && missingModuleErrors(output)) {
+        const again = `${exec} --continue-on-collection-errors`;
+        const r2 = env ? runner(again, root, env) : runner(again, root);
+        const out2 = typeof r2 === "number" ? "" : r2.output;
+        const still = missingModuleErrors(out2);
+        if (still) {
+          code = 0;
+          output = out2;
+          notRunHere.push(`not run here: ${still.files.join(", ") || "a test file"}: module ${still.modules.join(", ")} is not installed on this PC (pip install ${still.modules.map((m) => m.replace(/_/g, "-")).join(" ")} to run it); the other tests ran`);
+          lines.push(notRunHere[notRunHere.length - 1]);
+        }
+      }
       const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}), ...(parallel.workers ? { workers: parallel.workers } : {}) };
       runs.push(run);
       if (branch) recordLocalRun(root, run);
@@ -729,7 +744,25 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const off = switchedOffIn(root, { base });
   const offNote = switchedOffNote(off);
   if (offNote && !o.json) lines.push(offNote);
-  return o.json ? JSON.stringify({ ...result, ...(tooBroad ? { tooBroad: true } : {}), ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}), ...(off.length ? { switchedOff: off } : {}) }) : lines.join("\n");
+  return o.json ? JSON.stringify({ ...result, ...(tooBroad ? { tooBroad: true } : {}), ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}), ...(notRunHere.length ? { notRunHere } : {}), ...(off.length ? { switchedOff: off } : {}) }) : lines.join("\n");
+}
+
+/**
+ * pytest could not collect test files only because a package is not installed here (no failed test, every collection error
+ * an import of a missing module): the files and the modules; undefined for any other failure.
+ * @example missingModuleErrors("ERROR tests/test_deploy.py - ModuleNotFoundError: No module named 'fabric_cicd'\n1 error during collection")
+ * // { files: ["tests/test_deploy.py"], modules: ["fabric_cicd"] }
+ */
+export function missingModuleErrors(output: string): { files: string[]; modules: string[] } | undefined {
+  const text = output.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
+  if (/^FAILED\s/m.test(text)) return undefined;
+  const modules = [...new Set([...text.matchAll(/No module named '([^'.]+)[^']*'/g)].map((m) => m[1]))];
+  if (!modules.length) return undefined;
+  const errors = [...text.matchAll(/^ERROR\s+(\S+?)(?:\s+-\s+(.*))?$/gm)];
+  // an ERROR line with another reason (a fixture, a syntax error) is a real failure
+  if (errors.some((e) => e[2] && !/ModuleNotFoundError|ImportError|No module named/.test(e[2]))) return undefined;
+  if (!errors.length && !/errors? during collection/.test(text)) return undefined;
+  return { files: [...new Set(errors.map((e) => e[1]))], modules };
 }
 
 const FAILED_TEST = /^(?:FAILED|ERROR)\s+\S|^\s*(?:FAIL|×|✗|✖)\s+\S/;
