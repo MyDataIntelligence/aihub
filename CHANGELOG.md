@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.31
+
+- A test is updated when the behaviour changes on purpose or the user asks for it; only switching a test off to get green stays forbidden (testing guideline, fix prompt, CLI notes) (#826).
+- `aihub test changed --run`: a test file that imports a package this PC does not have (fabric_cicd) is left out with one line; the other tests run (#827).
+
 ## 2.0.30
 
 - `aihub pipeline since-green --run <id|link>`: what changed since the last green run, per repository the run checked out, the changes named in the error first. A like-for-like green run first (same parameters and branch of every other repository), else what differs is said; a green run without the failing tests proves nothing for them, so the last green run in which they passed is compared too. `aihub pipeline logs --failed` shows it for an integration test (#822, #823).
