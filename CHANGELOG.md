@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.30
+
+- `aihub pipeline since-green --run <id|link>`: what changed since the last green run, per repository the run checked out, the changes named in the error first. A like-for-like green run first (same parameters and branch of every other repository), else what differs is said; a green run without the failing tests proves nothing for them, so the last green run in which they passed is compared too. `aihub pipeline logs --failed` shows it for an integration test (#822, #823).
+- An end-to-end run starts with a short intake: the spec of what will happen, at most 3 questions, and the goal from `aihub goal suggest` (PR to staging with the template filled, the integration test green, functional tests in the PR) with its `/goal` line (#823).
+- One story, one set: `aihub worktree open` from outside the set adds a repository to the story's set and window, on its own branch (#823).
+- A new chat keeps the goal: the `/goal` line goes with the paste line and in the handoff; an opencode goal counts as active; `aihub resume` switches on a goal paused for the new chat (#823).
+
 ## 2.0.29
 
 - A story's branch is pushed when `aihub worktree open` creates it (the CD builds its workspace meanwhile); the story run makes the draft pull request right after the first commit and keeps the time per step (#817).
