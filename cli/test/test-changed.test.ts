@@ -2,7 +2,7 @@ import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { main } from "../src/router.js";
-import { commandsFor, planTests } from "../src/lib/testChanged.js";
+import { commandsFor, missingModuleErrors, planTests, testChanged } from "../src/lib/testChanged.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
 const ALL = [
@@ -110,6 +110,31 @@ async function run(dir: string, args: string[]) {
   const code = await main(["test", ...args], ctx);
   return { code, out: lines.join("\n"), errs };
 }
+
+describe("a test file that needs a package this PC does not have", () => {
+  const COLLECT = "ERROR tests/unit/test_discount.py - ModuleNotFoundError: No module named 'fabric_cicd'\n!!! Interrupted: 1 error during collection !!!\n";
+  it("is named and left out; the other tests run and pass; any other failure stays a failure", () => {
+    expect(missingModuleErrors(COLLECT)).toEqual({ files: ["tests/unit/test_discount.py"], modules: ["fabric_cicd"] });
+    expect(missingModuleErrors(`${COLLECT}FAILED tests/unit/test_other.py::test_x - assert 1 == 2\n`)).toBeUndefined();
+    expect(missingModuleErrors("ERROR tests/unit/test_a.py - fixture 'db' not found\nNo module named 'fabric_cicd'\n")).toBeUndefined();
+    expect(missingModuleErrors("FAILED tests/x.py::t - AssertionError")).toBeUndefined();
+
+    const dir = repo();
+    write(dir, "src/orders/discount.py", "def d(): return 2\n");
+    sh(dir, ["commit", "-am", "feat: change discount"]);
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    const ran: string[] = [];
+    const out = testChanged(ctx, { base: "main", run: true }, (c) => {
+      ran.push(c);
+      return c.includes("--continue-on-collection-errors")
+        ? { code: 1, output: `${COLLECT.replace("!!! Interrupted: 1 error during collection !!!\n", "")}===== 4 passed, 1 error in 0.30s =====\n` }
+        : { code: 2, output: COLLECT };
+    });
+    expect(ran[1]).toContain("--continue-on-collection-errors");
+    expect(out).toContain("not run here: tests/unit/test_discount.py: module fabric_cicd is not installed on this PC (pip install fabric-cicd to run it); the other tests ran");
+    expect(out).toContain("changed tests passed");
+  });
+});
 
 describe("aihub test changed", () => {
   it("lists the tests of what the branch changed (committed, uncommitted and untracked) and not the rest", async () => {
