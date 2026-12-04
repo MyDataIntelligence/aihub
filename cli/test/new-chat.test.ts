@@ -95,6 +95,19 @@ describe("aihub handoff --new-chat and aihub resume", () => {
   });
 });
 
+describe("the chat's own opencode /goal goes along to the new chat", () => {
+  it("a big chat with only an opencode goal: no stop, and the /goal line to paste in the new chat", () => {
+    const dir = storyRepo();
+    const { ctx } = ctxFor(dir, fakeFetch([]));
+    const home = ctx.env.AIHUB_CONFIG_HOME!;
+    size(home, dir, { contextTokens: 351_000 });
+    writeFileSync(join(home, "sessions", `${folderKey(dir)}.agent.json`), JSON.stringify({ goal: { text: "Integratietest groen voor de branch en de PR", setAt: "2026-12-04T07:00:00Z", status: "active" } }));
+    const hint = newChatHint({ ...ctx, env: { ...ctx.env, AIHUB_AUTOPILOT: "" } });
+    expect(hint[1]).toBe("En zet daar het doel (plak het als eigen bericht): /goal Integratietest groen voor de branch en de PR");
+    expect(hint.at(-1)).toMatch(/goal is active.*no stop/);
+  });
+});
+
 describe("going on in a new chat stops the old chat softly", () => {
   it("'handoff --to nieuwe sessie' is the new chat: the goal is paused, and the plugin stops opencode's goal follow-up and restart resume of that chat only", async () => {
     const dir = storyRepo();
@@ -111,7 +124,12 @@ describe("going on in a new chat stops the old chat softly", () => {
     expect(lines[0]).toMatch(/goal \(paused\)/);
     lines.length = 0;
     expect(await main(["resume", "--id", "4711"], ctx)).toBe(0);
-    expect(lines.join("\n")).toContain("Doel gepauzeerd voor het nieuwe gesprek; daar weer aanzetten: aihub goal resume --id 4711");
+    // the new chat: resume switches the goal on again, and the handoff carries the /goal line to paste
+    expect(lines.join("\n")).toContain("Doel weer actief: PR with every criterion proven");
+    expect(lines.join("\n")).toContain("/goal PR with every criterion proven");
+    lines.length = 0;
+    await main(["goal", "show", "--id", "4711"], ctx);
+    expect(lines[0]).toMatch(/goal \(active\)/);
 
     const m = (await import(pathToFileURL(join(repo, "plugins", "opencode2", "aihub-run-state.js")).href)) as { onEvent: (d: string, s: Set<string>, e: unknown, a: unknown) => void };
     const stopped: string[] = [];
@@ -203,7 +221,10 @@ describe("the suggestion at a natural point", () => {
     size(ctx.env.AIHUB_CONFIG_HOME!, set, { contextTokens: 151_000 });
     const hint = newChatHint(ctx);
     expect(hint[0]).toMatch(/New chat: this chat is big \(151K tokens\)/);
-    expect(hint[2]).toMatch(/goal is active.*go on/);
+    // the goal goes along to the new chat, as a /goal line to paste there
+    expect(hint[1]).toBe("And set the goal there (paste it as a message of its own): /goal PR open");
+    expect(hint.at(-1)).toMatch(/goal is active.*go on.*never pause the goal/);
+    expect(readFileSync(join(set, ".aihub-handoff-101.md"), "utf8")).toContain("/goal PR open");
     const run = JSON.parse(readFileSync(join(set, ".aihub-run-101.json"), "utf8"));
     expect(run.newChat).toMatchObject({ contextTokens: 151_000, line: 'Go on with story 101: first run "aihub resume --id 101" and go on with the next step.' });
     expect(existsSync(join(set, ".aihub-handoff-101.md"))).toBe(true);

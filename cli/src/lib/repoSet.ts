@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fetchOriginsSync } from "./parallel.js";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawn } from "./proc.js";
@@ -287,6 +287,21 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
   const stray = strayOf(o.branches);
   if (stray.length) throw new AihubError(`--branch-for names ${stray.join(", ")}, which is not in --repos/--group (${dirs.map((d) => d.name).join(", ")}); nothing was changed`);
   const branchOf = (name: string) => o.branches?.[name] ?? branch;
+  // the story has a set already (opened from outside it, another repository, maybe on its own branch): the repositories join
+  // that set and its window. One story, one set; --new-set asks for a second one on purpose
+  const storyHome = !o.newSet && !o.group && storyId && mode === "worktree" ? storySetIn(setsRoot, storyId) : undefined;
+  const joining = storyHome ? dirs.filter((d) => !storyHome.meta.repos.some((r) => r.name === d.name)) : [];
+  if (storyHome && joining.length) {
+    const inSet = { ...setCtx, cwd: storyHome.folder };
+    let joined: OpenSetResult | undefined;
+    // one call per branch: each repository keeps the branch it was asked on
+    for (const b of [...new Set(joining.map((d) => branchOf(d.name)))]) {
+      const names = joining.filter((d) => branchOf(d.name) === b).map((d) => d.name);
+      const r = addToSet(inSet, { repos: names, branch: b, from: o.from, existing: o.existing, discardLocalWork: o.discardLocalWork, again: o.again });
+      joined = joined ? { ...r, repos: [...joined.repos, ...r.repos] } : r;
+    }
+    return { ...joined!, stays: `${joined!.stays ?? ""}; joined the set of story ${storyId} (${storyHome.folder}) and its window: one story, one set (a set of its own is --new-set)` };
+  }
   // a story's worktrees go to <root>/<id>-<slug>/<repo>[--variant]; other branches keep one folder per branch
   const storyFolders = storyId && existsSync(setsRoot) ? readdirSync(setsRoot) : [];
   // a free task (a set without a story): its own folder task-<slug>, its instructions in the set folder
@@ -815,6 +830,22 @@ export function listBranches(dirs: RepoDir[], limit = 60): BranchRow[] {
 /** The branch each clone is on now ("" when detached): the picker offers it first. */
 export function currentBranches(dirs: RepoDir[]): Record<string, string> {
   return Object.fromEntries(dirs.map((d) => [d.name, tryGit(d.dir, ["branch", "--show-current"]).out.trim()]));
+}
+
+/**
+ * The set of a story under the sets root (a folder whose set file names the story), the most recently changed one when there
+ * are several.
+ * @example storySetIn("C:/work/sets", 1059024) // { folder: "C:/work/sets/1059024-migreren", meta: { story: 1059024, ... } }
+ */
+export function storySetIn(setsRoot: string, storyId: number): { folder: string; meta: SetMeta } | undefined {
+  if (!existsSync(setsRoot)) return undefined;
+  const found: { folder: string; meta: SetMeta; at: number }[] = [];
+  for (const name of readdirSync(setsRoot)) {
+    const folder = join(setsRoot, name);
+    const meta = readSetMeta(folder);
+    if (meta?.story === storyId) found.push({ folder, meta, at: statSync(folder).mtimeMs });
+  }
+  return found.sort((a, b) => b.at - a.at)[0];
 }
 
 /** The set file of a folder (`.aihub-set.json`, else the extension's `.worktree-set.json`). */

@@ -17,6 +17,12 @@ Read the sources yourself, side by side in one message (one run: no subagent, th
 | Fabric or Spark | `aihub fabric failures --item <item>` |
 | since the last green run | `aihub pipeline since-green --run <id>` (a pipeline, every repository it checked out); Fabric: `aihub fabric failures --item <item> --since-green` |
 
+Compare with a green run that already exists, never by running the red run again (that only shows flakiness, after an hour).
+`since-green` takes a like-for-like green run first: the same parameters (workspace) and the same branch of every other
+repository. A `NOT like for like` line names what differs besides the code: say it before blaming a change; it can be the
+cause itself (a shared workspace, another branch of a repository). A green run without the failing tests (a smaller test set) proves nothing for them: `since-green` then
+also compares with the last green run in which those tests did pass, on any branch or workspace; use both.
+
 A subagent answers in at most 5 lines: cause, one evidence line copied literally from the log (run, step, line), certainty (zeker, waarschijnlijk, gok). Its notes stay beside the job (`aihub jobs done --details "<notes>"`, no file outside the project). Reading jobs may share a `--key`. Compare the reports; do not open the logs or the notes yourself. Two reports that disagree: ask the subagent that has the detail, in its own session.
 
 ## 2. Hypotheses side by side

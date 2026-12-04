@@ -4,10 +4,11 @@ import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
-import { currentBranch, workItemFromBranch } from "./git.js";
+import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
 import { boardFor } from "./jobs.js";
 import { readSetFile } from "./setFile.js";
+import { folderKey } from "./folderKey.js";
 
 /**
  * The goal of a run: the user sets it (or Run End to End does) and the agent goes on until it is reached. A goal belongs to a
@@ -29,6 +30,8 @@ export interface Goal {
   by?: "user" | "run";
   /** a free task's own criteria (a story's criteria live in the story) */
   criteria?: GoalCriterion[];
+  /** paused by `aihub handoff --new-chat`: `aihub resume` in the new chat switches it on again */
+  pausedForNewChat?: boolean;
 }
 
 /** A story id (a number) or a free task's id (`task-<slug>`). */
@@ -148,11 +151,33 @@ export function writeGoal(ctx: Ctx, id: GoalId, change: (g: Goal | undefined) =>
   return next;
 }
 
-/** Autopilot: AIHUB_AUTOPILOT=1 (0 switches it off), else an active goal here (a story's or a free task's). */
+/** Autopilot: AIHUB_AUTOPILOT=1 (0 switches it off), else an active goal here (a story's, a free task's, or the chat's own opencode /goal). */
 export function autopilotOn(ctx: Ctx): boolean {
   const v = ctx.env.AIHUB_AUTOPILOT;
   if (v !== undefined && v !== "") return v !== "0";
-  return goalFilesHere(ctx).some((x) => readGoalFile(x.file)?.state === "active");
+  if (goalFilesHere(ctx).some((x) => readGoalFile(x.file)?.state === "active")) return true;
+  const oc = opencodeGoal(ctx);
+  return !!oc && (oc.status ?? "active") === "active";
+}
+
+/** The opencode goal (`/goal`) of the chat in this folder, as the opencode 2.0 plugin notes it in the folder's agent status. */
+export type OpencodeGoal = { id?: string; text: string; setAt: string; lastFollowUpAt?: string; status?: "active" | "paused" | "reached"; reachedAt?: string; reason?: string };
+export function opencodeGoal(ctx: Ctx): OpencodeGoal | undefined {
+  const folders = [ctx.cwd];
+  try {
+    folders.unshift(repoRoot(ctx.cwd));
+  } catch {
+    /* not in a repository: this folder only */
+  }
+  for (const f of folders) {
+    try {
+      const s = JSON.parse(readFileSync(join(configHome(ctx.env), "sessions", `${folderKey(f)}.agent.json`), "utf8").replace(/^﻿/, "")) as { goal?: OpencodeGoal };
+      if (s.goal?.setAt) return s.goal;
+    } catch {
+      /* no status for this folder */
+    }
+  }
+  return undefined;
 }
 
 /** Open on the job board (`aihub jobs`): queued, running, stale, waiting (the user), and failed until it is started again. */
