@@ -23,7 +23,7 @@ Only branch, link and state, never implement: `aihub story start --id 123` (`--r
 Not merged: `aihub pr checks --pr 42`; merge on request: `aihub pr complete --pr 42 --auto --squash` (`--keep-branch` on request). Then `aihub story finish --id 123 --dry-run`, then without it (`--repos a,b`). Report per repository what was removed and kept, and the state. A kept branch keeps its reason: never force or delete by hand, never discard local changes.
 
 ### Run end to end ("pak story 123 op")
-First the [intake and goal](references/run.md). Resuming: `aihub status` once; only the id: `aihub story recall --id N`. Then `aihub prompt render story-run --id 123`: its steps are the story's to-do list; work it down. Then ask only a genuinely ambiguous choice; no destructive git, merges or pipeline changes; never complete the PR.
+First the [intake](references/run.md). Resuming: `aihub status` once; only the id: `aihub story recall --id N`. Then `aihub prompt render story-run --id 123`: its steps are the story's to-do list; work it down. Then ask only a genuinely ambiguous choice; no destructive git, merges or pipeline changes; never complete the PR.
 
 ### Transcripts, notes
 [voice-notes](references/voice-notes.md)
