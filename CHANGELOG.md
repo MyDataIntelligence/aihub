@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.32
+
+- `aihub test skip-here add <module|path glob> --reason "..."`: tests that cannot run on this PC (a package that needs another Python version, fabric_cicd) are left out of local runs with one line; only on this PC, the pipeline runs them (#830).
+
 ## 2.0.31
 
 - A test is updated when the behaviour changes on purpose or the user asks for it; only switching a test off to get green stays forbidden (testing guideline, fix prompt, CLI notes) (#826).
