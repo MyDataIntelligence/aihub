@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { main } from "../src/router.js";
 import { commandsFor, missingModuleErrors, planTests, testChanged } from "../src/lib/testChanged.js";
+import { skipFor } from "../src/lib/testSkipHere.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
 const ALL = [
@@ -131,8 +132,38 @@ describe("a test file that needs a package this PC does not have", () => {
         : { code: 2, output: COLLECT };
     });
     expect(ran[1]).toContain("--continue-on-collection-errors");
-    expect(out).toContain("not run here: tests/unit/test_discount.py: module fabric_cicd is not installed on this PC (pip install fabric-cicd to run it); the other tests ran");
+    expect(out).toContain("not run here: tests/unit/test_discount.py: module fabric_cicd is not installed on this PC (pip install fabric-cicd to run it; it cannot be installed here, another Python: aihub test skip-here add fabric_cicd --reason \"<why>\"); the other tests ran");
     expect(out).toContain("changed tests passed");
+  });
+});
+
+describe("aihub test skip-here: tests that cannot run on this PC", () => {
+  it("a module the test imports, or a path, is left out of the local run with one line; the rest runs; remove brings it back", async () => {
+    const dir = repo();
+    write(dir, "tests/unit/test_discount.py", "from fabric_cicd import publish_all_items\nfrom src.orders import discount\n");
+    write(dir, "tests/unit/test_discount_more.py", "from src.orders import discount\n");
+    write(dir, "src/orders/discount.py", "def d(): return 2\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: change discount"]);
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["test", "skip-here", "add", "fabric_cicd", "--reason", "fabric_cicd needs another Python here"], ctx)).toBe(0);
+    expect(lines.at(-1)).toContain("fabric_cicd  (fabric_cicd needs another Python here)");
+    lines.length = 0;
+    expect(await main(["test", "changed"], ctx)).toBe(0);
+    const out = lines.join("\n");
+    expect(out).toContain("skipped on this PC (aihub test skip-here; the pipeline runs them): tests/unit/test_discount.py (fabric_cicd needs another Python here)");
+    expect(out).toContain("command: python -m pytest tests/unit/test_discount_more.py");
+    expect(out).not.toMatch(/command: .*tests\/unit\/test_discount\.py/);
+    lines.length = 0;
+    expect(await main(["test", "skip-here", "remove", "fabric_cicd"], ctx)).toBe(0);
+    expect(lines.at(-1)).toBe("nothing is skipped on this PC");
+  });
+
+  it("a path or glob matches test files; a module matches only real imports", () => {
+    const rules = [{ pattern: "tests/unit/test_deploy*.py", reason: "" }, { pattern: "fabric_cicd", reason: "py" }];
+    expect(skipFor("tests/unit/test_deploy_all.py", "", rules)?.pattern).toBe("tests/unit/test_deploy*.py");
+    expect(skipFor("tests/unit/test_x.py", "import fabric_cicd.constants\n", rules)?.pattern).toBe("fabric_cicd");
+    expect(skipFor("tests/unit/test_x.py", "# no fabric_cicd here\nimport os\n", rules)).toBeUndefined();
   });
 });
 
