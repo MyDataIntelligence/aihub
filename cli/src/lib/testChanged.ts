@@ -1,4 +1,5 @@
 import { countsOf, localRuns, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
+import { readSkipHere, skipFor } from "./testSkipHere.js";
 import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync, withoutShell } from "./proc.js";
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
@@ -607,12 +608,23 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const diff = diffOfWork(root, base);
   const changed = changedFiles(root, base, listed.filter((l) => l.isNew).map((l) => l.file), diff.names);
   const all = listed.map((l) => l.file);
-  const plan = planTests(root, changed, all, cfg, undefined, o.wide ? undefined : diff.lines);
+  const planned = planTests(root, changed, all, cfg, undefined, o.wide ? undefined : diff.lines);
+  // tests the user said cannot run on this PC (aihub test skip-here): out of the local run, one line says so
+  const skipRules = readSkipHere(ctx.env);
+  const skippedHere = skipRules.length ? planned.tests.flatMap((t) => (skipFor(t.file, readSome(root, t.file), skipRules) ? [{ file: t.file, rule: skipFor(t.file, readSome(root, t.file), skipRules)! }] : [])) : [];
+  const plan = skippedHere.length
+    ? (() => {
+        const tests = planned.tests.filter((t) => !skippedHere.some((s) => s.file === t.file));
+        return { ...planned, tests, commands: commandsFor(tests.flatMap((t) => t.only ?? [t.file]), cfg.command, (f) => /['"]node:test['"]/.test(readSome(root, f))) };
+      })()
+    : planned;
+  const skipLine = skippedHere.length ? `skipped on this PC (aihub test skip-here; the pipeline runs them): ${skippedHere.map((x) => `${x.file} (${x.rule.reason || x.rule.pattern})`).join(", ")}` : "";
   const dbt = dbtPlans(ctx, root, changed, base, target, cfg.dbt ?? {});
   const result: TestPlan = { base: base.slice(0, 7), baseRef: target, changed, ...plan, dbt };
 
   const lines: string[] = [];
   if (!o.json) {
+    if (skipLine) lines.push(skipLine);
     lines.push(`changed vs ${target} (merge base ${mergeBaseSha.slice(0, 7)}): ${changed.length} file(s)`);
     if (targetNote) lines.push(targetNote);
     if (foreign) lines.push(foreign.note);
@@ -649,7 +661,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const hook = testsInCommitHook(root);
   if (hook && !o.json) lines.push(`note: the repository's pre-commit hook runs tests itself (${hook}); aihub commit starts it, so do not run them again by hand`);
   const runs: LocalRun[] = [];
-  const notRunHere: string[] = [];
+  const notRunHere: string[] = skipLine ? [skipLine] : [];
   // the same tests passed before and since then only docs changed (markdown, text): not again
   if (o.run && runnable.length) {
     const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
@@ -722,7 +734,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
         if (still) {
           code = 0;
           output = out2;
-          notRunHere.push(`not run here: ${still.files.join(", ") || "a test file"}: module ${still.modules.join(", ")} is not installed on this PC (pip install ${still.modules.map((m) => m.replace(/_/g, "-")).join(" ")} to run it); the other tests ran`);
+          notRunHere.push(`not run here: ${still.files.join(", ") || "a test file"}: module ${still.modules.join(", ")} is not installed on this PC (pip install ${still.modules.map((m) => m.replace(/_/g, "-")).join(" ")} to run it; it cannot be installed here, another Python: aihub test skip-here add ${still.modules[0]} --reason \"<why>\"); the other tests ran`);
           lines.push(notRunHere[notRunHere.length - 1]);
         }
       }
