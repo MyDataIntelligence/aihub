@@ -20,7 +20,7 @@ describe("a failing test is fixed in the code, never switched off: the change na
       "pytest.ini: left out of the run",
       "src/app.spec.ts: .skip test",
     ]);
-    expect(switchedOffNote(switchedOff(d))).toMatch(/^note: 5 test change\(s\) that switch tests off: .* never skipped, deselected, removed or weakened; if it really must go, ask the user\.$/);
+    expect(switchedOffNote(switchedOff(d))).toMatch(/^note: 5 test change\(s\) that switch tests off: .* never skipped, deselected, removed or weakened to get green; behaviour that changes on purpose \(or the user asks\) is an updated test, said in the PR; a test that must go entirely: ask the user\.$/);
     expect(switchedOffNote([])).toBeUndefined();
   });
 

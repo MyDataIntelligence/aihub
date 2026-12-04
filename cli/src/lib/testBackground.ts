@@ -301,7 +301,7 @@ export function backgroundStatus(root: string, now: number): { text: string; sta
       `tests failed in the background (exit ${r.exit}: ${r.outcome}, ended ${hhmm(r.endedAt ?? r.startedAt)} UTC)`,
       ...(f.failing.length ? ["failing:", ...f.failing.map((x) => `  ${x}`)] : []),
       ...(f.trace.length ? ["end of the stack trace:", ...f.trace.map((x) => `  ${x}`)] : []),
-      `whole output: ${r.log}. Fix the cause, then aihub test changed --run again; never skip, delete or weaken a test.`,
+      `whole output: ${r.log}. Fix the cause, then aihub test changed --run again; never skip, delete or weaken a test to get green (behaviour that changes on purpose, or the user asks: update the test to it).`,
     ].join("\n"),
   };
 }

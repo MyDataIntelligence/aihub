@@ -86,5 +86,5 @@ export function switchedOffInDiff(d: { patch: string; nameStatus: string }): Swi
 export function switchedOffNote(list: SwitchedOff[]): string | undefined {
   if (!list.length) return undefined;
   const shown = list.slice(0, 5).map((x) => `${x.file}: ${x.what}`).join("; ");
-  return `note: ${list.length} test change(s) that switch tests off: ${shown}${list.length > 5 ? "; …" : ""}. A failing test is fixed in the code, never skipped, deselected, removed or weakened; if it really must go, ask the user.`;
+  return `note: ${list.length} test change(s) that switch tests off: ${shown}${list.length > 5 ? "; …" : ""}. A failing test is fixed in the code, never skipped, deselected, removed or weakened to get green; behaviour that changes on purpose (or the user asks) is an updated test, said in the PR; a test that must go entirely: ask the user.`;
 }
