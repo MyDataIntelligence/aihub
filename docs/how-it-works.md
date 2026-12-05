@@ -64,7 +64,9 @@ It is never a stop: who goes on, goes on. With an active goal (`aihub goal`) the
   folder (subagents do not count) and writes one small file `<config home>/sessions/<folder key>.json` when a turn ends (and within a long
   turn each time the context passed another 10K tokens); never in a work folder. Other clients (GitHub Copilot, Codex, Claude Code, opencode 1.x) have no size: there `start-here` gives the line
   of `aihub handoff --new-chat` only when the user says "nieuw gesprek" (not measured). With an active goal nothing stops the
-  run for a new chat: the size, the budget and a restart of opencode are said, and the goal goes on.
+  run for a new chat: the size, the budget and a restart of opencode are said, and the goal goes on. When the model's window
+  runs full anyway (opencode stops with "Context overflow ... Please start a new session"), the plugin has the chat summarised
+  (`opencode api POST /api/session/<id>/compact`) and the goal goes on in the same chat.
 - **The handoff**: `aihub handoff --new-chat [--id <story>] [--text "open questions, decisions" | --text-file f]` writes it (goal,
   last step, plan done and left, next step, branch state, PR, open jobs of the board, the agent's own words) next to the story's run
   state (`<set folder>/.aihub-handoff-<id>.md` or `<git common dir>/aihub/handoff-<id>.md`), else per branch, else per folder in the
