@@ -10,7 +10,7 @@ import { gitRawAsync, parallelRepos, pool, repoKey } from "./parallel.js";
 import { resolveRepos } from "./repoGroups.js";
 import { clientForDir } from "./repos.js";
 import { findSet } from "./setInfo.js";
-import { defaultTargetFor, isProtected, loadTeam, type TeamConfig } from "./team.js";
+import { branchTargetFor, defaultTargetFor, isProtected, loadTeam, type TeamConfig } from "./team.js";
 import { trace } from "./trace.js";
 import { findPullRequestsFull, type BranchPr } from "./worktreeCleanupAdo.js";
 
@@ -231,7 +231,8 @@ async function cleanupRepo(ctx: Ctx, repo: { name: string; dir: string; worktree
       remote: remote?.sha,
       online: live,
       pr: pr ? { id: pr.id, status: pr.status, mine: !!me && pr.createdBy === me, sourceCommit: pr.sourceCommit } : undefined,
-      target,
+      // where this branch goes: its branches.targets rule, else the repository's target
+      target: branchTargetFor(team, branch)?.target ?? target,
       checkedOut: wt ? { path: wt.path, main: wt.main } : undefined,
     };
     const done = facts.pr && /^(completed|abandoned)$/i.test(facts.pr.status);

@@ -143,6 +143,38 @@ describe("going on in a new chat stops the old chat softly", () => {
     m.onEvent(dir, seen, { type: "session.execution.started", data: { sessionID: "ses_new" } }, act);
     expect(stopped).toEqual(["ses_old", "ses_old", "ses_old"]);
   });
+
+  it("the hint's line pasted in a new chat: aihub resume hands the chat that wrote it over, so the two do not both work on (analysis 4-12)", async () => {
+    const dir = storyRepo();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]));
+    const home = ctx.env.AIHUB_CONFIG_HOME!;
+    // the old chat is big: the hint writes the handoff, nothing is handed over yet
+    size(home, dir, { sessionID: "ses_old", contextTokens: 350_000 });
+    const hint = newChatHint(ctx);
+    expect(hint[0]).toMatch(/^Nieuw gesprek: dit gesprek is groot/);
+    // the path is shown with forward slashes: a chat renders markdown, and "\." there loses its backslash
+    expect(hint.find((l) => l.startsWith("Overdracht: "))).not.toContain("\\");
+    expect(existsSync(join(home, "sessions", "handed-off-ses_old.json"))).toBe(false);
+    // the new chat runs the pasted aihub resume
+    lines.length = 0;
+    expect(await main(["resume", "--id", "4711"], { ...ctx, env: { ...ctx.env, OPENCODE_SESSION_ID: "ses_new" } })).toBe(0);
+    expect(lines.join("\n")).toContain("De vorige chat (ses_old) gaat niet meer vanzelf door (doel, herstart, achtergrondresultaten); typen daar kan nog.");
+    expect(existsSync(join(home, "sessions", "handed-off-ses_old.json"))).toBe(true);
+    // said once: a second resume says nothing more about it
+    lines.length = 0;
+    await main(["resume", "--id", "4711"], { ...ctx, env: { ...ctx.env, OPENCODE_SESSION_ID: "ses_new" } });
+    expect(lines.join("\n")).not.toContain("De vorige chat");
+    // the old chat's background result no longer wakes it; the new chat's does; the user's own message in the old chat is not touched
+    const m = (await import(pathToFileURL(join(repo, "plugins", "opencode2", "aihub-run-state.js")).href)) as { onEvent: (d: string, s: Set<string>, e: unknown, a: unknown) => void };
+    const stopped: string[] = [];
+    const act = { send: () => {}, later: () => {}, interrupt: (id: string) => void stopped.push(id), env: ctx.env };
+    const seen = new Set(["ses_old", "ses_new"]);
+    const shellDone = (sessionID: string) => ({ type: "session.synthetic", data: { sessionID, text: '<background-result kind="shell" state="completed">run 12 failed</background-result>', metadata: { source: "shell", state: "completed" } } });
+    m.onEvent(dir, seen, shellDone("ses_old"), act);
+    m.onEvent(dir, seen, shellDone("ses_new"), act);
+    m.onEvent(dir, seen, { type: "session.execution.started", data: { sessionID: "ses_new" } }, act);
+    expect(stopped).toEqual(["ses_old"]);
+  });
 });
 
 describe("the suggestion at a natural point", () => {

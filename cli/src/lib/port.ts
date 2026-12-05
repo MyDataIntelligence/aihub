@@ -11,7 +11,7 @@ import { AihubError } from "./errors.js";
 import { fetchBranch, git, gitRaw, originDefaultBranch, withTempWorktree } from "./git.js";
 import { commitList } from "./pr.js";
 import { compose, DEFAULT_EMPTY, emptyFor, resolveTemplate } from "./templates.js";
-import { defaultTargetFor, loadTeam, readUtf8, type TeamConfig } from "./team.js";
+import { loadTeam, readUtf8, teamTargetFor, type TeamConfig } from "./team.js";
 import { prefixFor } from "./branchPrefix.js";
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -135,11 +135,12 @@ export async function port(ctx: Ctx, o: PortOpts): Promise<PortResult> {
   const b = resolveRepo(ctx, team, o.toRepo);
   try {
     if (a.root === b.root) throw new AihubError("--from-repo and --to-repo are the same repository; use aihub cherry-pick for branches");
-    const target = o.toBranch ?? defaultTargetFor(team, b.name) ?? (originDefaultBranch(b.root) || "main");
     const sources = await expandStories(client, a.name, parseSources(o.from));
     const src = await resolveSources(a.client, a.root, sources);
     if (!src.commits.length) throw new AihubError("nothing to port: the source has no commits");
     const label = src.label;
+    // --to-branch, else team.yaml (the branches.targets rule for the port branch, then defaultTarget), else the default branch
+    const target = o.toBranch ?? teamTargetFor(team, b.name, portBranchName(label, a.name, team, src.sourceBranch)) ?? (originDefaultBranch(b.root) || "main");
     const res = await portInto(a, b, team, src.commits, label, target, maps, o, src.sourceBranch);
     if (res.result === "ok" && o.pr) {
       const prIds = sources.filter((s): s is { kind: "pr"; id: number } => s.kind === "pr").map((s) => s.id);

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Ctx } from "./lib/context.js";
 import { findSet } from "./lib/setInfo.js";
-import { AihubError } from "./lib/errors.js";
+import { AihubError, WAIT_AGAIN_EXIT } from "./lib/errors.js";
 import { cliVersion } from "./lib/pack.js";
 import { agentOf, setTrace } from "./lib/trace.js";
 import { setAdoCacheMode } from "./lib/adoCache.js";
@@ -260,6 +260,8 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
   try {
     const rh = await import("./lib/repoHere.js");
     ctx = rh.readOutsideRepo(name, rest, ctx);
+    // a bare number and clones in several projects: aihub looks up where the pull request or run is
+    ctx = await rh.findOutsideRepo(name, rest, ctx);
     const here = await rh.repoHere(name, rest, ctx);
     ctx = here.ctx;
     rest.splice(0, rest.length, ...here.args);
@@ -318,7 +320,9 @@ async function runCommand(argv: string[], ctx: Ctx, registry: Record<string, Com
     }
     if (e instanceof AihubError) {
       const msg = name === "fabric" ? e.message : await (await import("./lib/help.js")).shortenUsageError(name, args, e.message);
-      ctx.err(`aihub: ${(await import("./lib/errors.js")).repeatedError(ctx.cwd, [name, args[0] && !args[0].startsWith("-") ? args[0] : ""].join(" ").trim(), msg, (ctx.now ?? Date.now)(), ctx.env.AIHUB_REPEAT_FILE)}`);
+      // "still running" (exit 6) is an answer the agent acts on by waiting again: never "the same answer, change the cause"
+      const waiting = (e as { exitCode?: number }).exitCode === WAIT_AGAIN_EXIT;
+      ctx.err(`aihub: ${waiting ? msg : (await import("./lib/errors.js")).repeatedError(ctx.cwd, [name, args[0] && !args[0].startsWith("-") ? args[0] : ""].join(" ").trim(), msg, (ctx.now ?? Date.now)(), ctx.env.AIHUB_REPEAT_FILE)}`);
     }
     else ctx.err(`aihub: unexpected error: ${(e as Error).message}`);
     // a failed command is a natural point too: the proposal does not wait for the next command that works
@@ -348,6 +352,8 @@ const SET_READS: Record<string, string[] | "all"> = {
 function setFolderCtx(name: string, args: string[], ctx: Ctx): Ctx {
   const subs = SET_READS[name];
   if (!subs || (subs !== "all" && !subs.includes(args[0] ?? ""))) return ctx;
+  // robot logs --file reads a file on this PC: no repository needed (the same rule as readsAFile in lib/repoHere.ts)
+  if (name === "robot" && args.some((a) => a === "--file" || a.startsWith("--file="))) return ctx;
   if (existsSync(join(ctx.cwd, ".git"))) return ctx;
   const set = findSet(ctx.cwd);
   if (!set?.repos.length || set.repos.some((r) => isInside(ctx.cwd, r.path))) return ctx;

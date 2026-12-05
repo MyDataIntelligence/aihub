@@ -1,13 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync, withoutShell } from "./proc.js";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, originDefaultBranch, originSha, repoRoot, workItemFromBranch } from "./git.js";
+import { gitFolders } from "./gitFiles.js";
 import { gitAsync, gitRawAsync } from "./parallel.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
 import { ARTIFACT_EXCLUDES, diffWithStatus, excludeAihubFiles } from "./gitx.js";
-import { defaultTargetFor, isProtected, loadTeam } from "./team.js";
+import { branchTargetFor, defaultTargetFor, isProtected, loadTeam } from "./team.js";
 
 export interface CommitOpts {
   type?: string;
@@ -122,7 +123,9 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   // pre-commit (the framework) skips the hook ids in SKIP; other hook runners ignore it
   const skip = (o.skipHooks ?? []).filter(Boolean);
   const env = hookEnv(root, skip.length ? { SKIP: skip.join(",") } : {});
-  const skipNote = o.noVerify ? " (hooks skipped at the user's request)" : skip.length ? ` (skipped at the user's request: ${skip.join(", ")})` : "";
+  // the CLI cannot know who asked: it says what was skipped and that the user must hear it (an agent once skipped ruff on
+  // its own three times, and the line then said "at the user's request")
+  const skipNote = o.noVerify ? " (all hooks skipped with --no-verify: tell the user; only theirs to ask for)" : skip.length ? ` (skipped: ${skip.join(", ")}: tell the user; only theirs to ask for)` : "";
 
   if (!o.noAdd) {
     // a set made before aihub wrote info/exclude still has its workspace file untracked in the worktree
@@ -400,11 +403,43 @@ function inheritedFailure(root: string, digest: ReturnType<typeof digestHookOutp
  */
 export function hookEnv(root: string, extra: Record<string, string>, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> | undefined {
   const bin = platform === "win32" ? "Scripts" : "bin";
-  const venv = [".venv", "venv"].map((v) => join(root, v)).find((v) => existsSync(join(v, bin)));
+  const venv = projectVenv(root, platform)?.venv;
   if (!venv) return Object.keys(extra).length ? extra : undefined;
   // Windows keeps "Path": set the key the process already has, never a second one
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   return { ...extra, VIRTUAL_ENV: venv, [key]: [join(venv, bin), env[key]].filter(Boolean).join(delimiter) };
+}
+
+/**
+ * The project's virtual environment: the one in `root`, else, for a linked worktree, the one of the main checkout (a
+ * worktree is made without one, and the shell's own Python seldom has the project's packages). Files only, no process.
+ */
+export function projectVenv(root: string, platform: NodeJS.Platform = process.platform): { venv: string; borrowedFrom?: string } | undefined {
+  const bin = platform === "win32" ? "Scripts" : "bin";
+  const venvIn = (dir: string) => [".venv", "venv"].map((v) => join(dir, v)).find((v) => existsSync(join(v, bin)));
+  const own = venvIn(root);
+  if (own) return { venv: own };
+  const g = gitFolders(root, {});
+  if (!g || g.commonDir === g.gitDir || basename(g.commonDir) !== ".git") return undefined;
+  const main = dirname(g.commonDir);
+  const theirs = resolve(main) === resolve(root) ? undefined : venvIn(main);
+  return theirs ? { venv: theirs, borrowedFrom: main } : undefined;
+}
+
+/**
+ * The environment of a test run: the project's virtual environment first on PATH, for every run. With a borrowed one
+ * (projectVenv) this worktree's own code comes first on PYTHONPATH: the main checkout may be installed there as an
+ * editable package, and the tests must import the code of this worktree, not that one. `note` says so in one line.
+ */
+export function testEnv(root: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { env: Record<string, string>; note?: string } | undefined {
+  const base = hookEnv(root, {}, env, platform);
+  const from = base && projectVenv(root, platform)?.borrowedFrom;
+  if (!base || !from) return base ? { env: base } : undefined;
+  const own = [root, join(root, "src")].filter((d) => existsSync(d));
+  return {
+    env: { ...base, PYTHONPATH: [...own, env.PYTHONPATH].filter(Boolean).join(delimiter) },
+    note: `python: the virtual environment of ${from} (this worktree has none); this worktree's code comes first`,
+  };
 }
 
 export interface CommitToPrOpts extends CommitOpts {
@@ -432,18 +467,27 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   let branch = currentBranch(root);
   let target = o.target;
   const said: string[] = [];
+  let note = "";
   if (isTargetBranch(root, team, branch)) {
     // nothing changed on the target: no branch is made for nothing
     if (!git(root, ["status", "--porcelain", "--untracked-files=normal"], { allowFail: true }).trim()) throw new AihubError(`nothing to commit on ${branch}: make the fix first, then aihub commit --pr`);
     // the fix starts on the target itself: a feature branch from here, the uncommitted changes come along
     const { repoNameOf } = await import("./branch.js");
-    target ??= defaultTargetFor(team, repoNameOf(root)) ?? branch;
     const { slugify } = await import("./slug.js");
     const base = `feature/${slugify(o.subject ?? "fix", 40)}`;
     let name = base;
     for (let i = 2; git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`], { allowFail: true }).trim(); i++) name = `${base}-${i}`;
+    // --target, else team.yaml (the branches.targets rule for the new branch, then defaultTarget), else the branch the fix was made on
+    const rule = target ? undefined : branchTargetFor(team, name);
+    target ??= rule?.target ?? defaultTargetFor(team, repoNameOf(root)) ?? branch;
     git(root, ["switch", "-q", "-c", name]);
     said.push(`on ${branch}: made ${name} for this fix (PR to ${target})`);
+    // the rule sends the new branch somewhere else than where the fix was made: said once, the PR is made all the same
+    if (rule && rule.target !== branch) {
+      const { cutElsewhereText } = await import("./baseBranch.js");
+      note = cutElsewhereText(name, branch, rule.pattern, rule.target);
+      said.push(`note: ${note}`);
+    }
     branch = name;
   }
   for (const l of said) if (!o.json) ctx.out(l);
@@ -464,18 +508,23 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
     if (committed.sha) ctx.out(committed.files ? `committed ${committed.sha} on ${branch} and pushed` : `pushed ${committed.sha} on ${branch} (nothing new to commit)`);
   }
   const { createPr } = await import("./pr.js");
-  const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText ?? o.subject, target, anyway: true, json: true, ...(type ? { kind: type } : {}) })) as { id: number; url: string; action: string; requiredEmpty?: string[] };
-  const tested = committed.tested ?? "none: tests skipped at the user's request";
+  const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText ?? o.subject, target, anyway: true, json: true, ...(type ? { kind: type } : {}) })) as { id: number; url: string; action: string; requiredEmpty?: string[]; note?: string };
+  // on a branch that was there already: createPr says when its branches.targets rule and its branch point differ
+  if (pr.note && !note && !o.json) ctx.out(`note: ${pr.note}`);
+  note ||= pr.note ?? "";
+  const tested = committed.tested ?? "none: the tests were skipped (tell the user)";
   // the team's integration test for this branch (Robot or a functional pipeline in team.yaml): the agent offers it after the PR
   const { pendingFunctionalTest } = await import("./prPendingTest.js");
-  const files = git(root, ["diff", "--name-only", `origin/${target ?? (originDefaultBranch(root) || "main")}...HEAD`], { allowFail: true }).split("\n").filter(Boolean);
+  // what the PR is compared with: the target of this call, else the branch's branches.targets rule, else the default branch
+  const versus = target ?? branchTargetFor(team, branch)?.target ?? (originDefaultBranch(root) || "main");
+  const files = git(root, ["diff", "--name-only", `origin/${versus}...HEAD`], { allowFail: true }).split("\n").filter(Boolean);
   // the size of the PR's diff and its whitespace-only lines: the agent takes those out, the reviewer reads less
   const { diffSize, diffSizeLine } = await import("./diffSize.js");
-  const mb = git(root, ["merge-base", `origin/${target ?? (originDefaultBranch(root) || "main")}`, "HEAD"], { allowFail: true }).trim();
+  const mb = git(root, ["merge-base", `origin/${versus}`, "HEAD"], { allowFail: true }).trim();
   const size = mb ? diffSize(root, mb) : undefined;
   const integration = pendingFunctionalTest(root, team, { files, branch, nl: team.language === "nl" });
   const notTested = ["the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (aihub pr fill)`] : [])].join("; ");
   const integrationPart = integration?.command ? `integration test: ${integration.command}` : "integration test: none set for this repository (team.yaml robot or pipelines)";
-  if (o.json) return JSON.stringify({ ...pr, branch, sha: committed.sha, tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}), ...(size ? { diff: size } : {}) });
+  if (o.json) return JSON.stringify({ ...pr, ...(note ? { note } : {}), branch, sha: committed.sha, tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}), ...(size ? { diff: size } : {}) });
   return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}${size ? ` | ${diffSizeLine(size)}` : ""}`;
 }

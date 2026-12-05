@@ -9,7 +9,7 @@ import { gitRaw, mergeBase, originDefaultBranch, remoteUrl } from "../git.js";
 import { globMatch } from "../glob.js";
 import { spawnSync } from "../proc.js";
 import { repoNameOfUrl } from "../repoName.js";
-import { defaultTargetFor, loadTeam, type TeamConfig } from "../team.js";
+import { loadTeam, teamTargetFor, type TeamConfig } from "../team.js";
 import { trace } from "../trace.js";
 import { hasPreflight, LEVELS, levelOf, norm, preflightConfig, TOKEN_AUDIENCES, type Level, type PreflightConfig } from "./config.js";
 import { driftOf, fingerprint, isRunnable, readState, rememberSteps, writeCalls, writeState, type Drift, type Fingerprint, type State } from "./drift.js";
@@ -168,7 +168,7 @@ function placeholders(p: Prepared, ws: () => Workspace | undefined): (text: stri
     lastPushed: () => {
       if (lastPushed === undefined) {
         lastPushed = gitRaw(p.root, ["rev-parse", "--verify", "--quiet", "@{u}"]).stdout.trim();
-        if (!lastPushed) lastPushed = mergeBase(p.root, defaultTargetFor(p.team, p.repoName) ?? (originDefaultBranch(p.root) || "main"));
+        if (!lastPushed) lastPushed = mergeBase(p.root, teamTargetFor(p.team, p.repoName, p.branch) ?? (originDefaultBranch(p.root) || "main"));
       }
       return lastPushed || undefined;
     },

@@ -3,7 +3,7 @@ export const EXPLAIN: Record<string, string[]> = {
   pr: [
     "aihub pr create --body-file pr.md",
     "1. git: current branch, merge-base with the target, commits since then (read only).",
-    "2. Target = --target, else team.yaml defaultTarget, else the remote default branch.",
+    "2. Target = --target, else team.yaml (branches.targets: the first pattern that fits the branch name; then defaultTarget), else the branch it was cut from, else the remote default branch.",
     "3. Reads the PR template from origin/<target> (.azuredevops, .vsts, docs, root), falls back to the working tree.",
     "4. Fills the template: your body file by heading, story link and commit list by code, empty sections get team.yaml emptySection.",
     "5. git push of the branch when origin is behind; REST POST .../pullrequests (or PATCH when an active PR exists).",
@@ -43,7 +43,7 @@ export const EXPLAIN: Record<string, string[]> = {
   workitem: ["aihub workitem state --id n --to state: changes the state of a work item (REST PATCH)."],
   evidence: ["aihub evidence add --pr n --file image: uploads the image as an attachment and adds it to the PR as a comment."],
   fabric: ["aihub fabric plan|run|status: plans and runs Fabric deployments for the workspaces in team.yaml."],
-  robot: ["aihub robot needed|run|targets: decides which Robot suites are needed, merges the feature into the integration branch in a temporary worktree, pushes and queues the run.", "aihub robot logs --run N: the failing Robot tests of a pipeline run with their messages (published test results, else output.xml from an artifact)."],
+  robot: ["aihub robot needed|run|targets: decides which Robot suites are needed, merges the feature into the integration branch in a temporary worktree, pushes and queues the run.", "aihub robot logs --run N | --file <output.xml>: the failing Robot tests of a pipeline run (published test results, else output.xml from an artifact) or of a local result, each with the failing keywords down to the deepest one, its FAIL message and the log lines before it; --keywords lists the keywords of every test with their status."],
 };
 
 export function explain(name: string | undefined): string[] {

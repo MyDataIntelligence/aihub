@@ -47,8 +47,8 @@ export function normaliseStoryArgs(name: string, args: string[]): { args: string
   return { args: out, ref };
 }
 
-const clientFor = (ctx: Ctx, org: string) =>
-  new AdoClient({ org, project: "", repo: "", orgUrl: `https://dev.azure.com/${encodeURIComponent(org)}` }, makeAuth({ env: ctx.env, exec: ctx.exec, cacheFile: ctx.tokenCache }), ctx.fetch);
+const clientFor = (ctx: Ctx, org: string, project = "") =>
+  new AdoClient({ org, project, repo: "", orgUrl: `https://dev.azure.com/${encodeURIComponent(org)}` }, makeAuth({ env: ctx.env, exec: ctx.exec, cacheFile: ctx.tokenCache }), ctx.fetch);
 
 /** The repositories a work item is linked to (branches and pull requests), by name, and the organisation it is in. */
 export async function storyRepoNames(ctx: Ctx, ref: { id: number; org?: string }): Promise<{ org: string; names: string[] }> {
@@ -113,13 +113,18 @@ export function placeInArgs(args: string[]): { org: string; project: string } | 
 
 /** Reads that need a repository only for its organisation and project; outside one they run in a clone (readOutsideRepo). */
 const NEEDS_A_CLONE: Record<string, string[]> = {
-  pr: ["explain"],
+  pr: ["explain", "checks", "show"],
+  review: ["show"],
+  comments: ["get"],
   robot: ["logs"],
-  pipeline: ["logs", "log", "status", "runs", "show", "follow", "poll", "def"],
+  pipeline: ["logs", "log", "status", "runs", "show", "follow", "poll", "def", "since-green", "timeline", "tests", "coverage", "vars", "compare", "artifacts"],
   story: ["recall", "context"],
 };
 
 const projectOf = (c: { key?: string }) => (c.key ?? "").split("/").slice(0, 2).join("/");
+
+/** `robot logs --file <output.xml>` reads a file on this PC: it needs no repository and runs where it was started. */
+export const readsAFile = (name: string, args: string[]): boolean => name === "robot" && args[0] === "logs" && args.some((a) => a === "--file" || a.startsWith("--file="));
 
 /**
  * A read that needs a repository only for its organisation and project (`pr explain --pr 12`, `pipeline logs --run 812`,
@@ -129,7 +134,7 @@ const projectOf = (c: { key?: string }) => (c.key ?? "").split("/").slice(0, 2).
  * repository", noRepoLine says what to pass. Files only, no process.
  */
 export function readOutsideRepo(name: string, args: string[], ctx: Ctx): Ctx {
-  if (!NEEDS_A_CLONE[name]?.includes(args[0] ?? "") || args.includes("--project")) return ctx;
+  if (!NEEDS_A_CLONE[name]?.includes(args[0] ?? "") || args.includes("--project") || readsAFile(name, args)) return ctx;
   if (placeOf(ctx.cwd).kind !== "none" || findSet(ctx.cwd)) return ctx;
   const link = placeInArgs(args);
   const clones = clonesOnThisPc(ctx).filter((c) => c.key && existsSync(join(c.path, ".git")));
@@ -137,6 +142,62 @@ export function readOutsideRepo(name: string, args: string[], ctx: Ctx): Ctx {
   if (new Set(match.map(projectOf)).size !== 1) return ctx;
   const c = match[0];
   ctx.err(`note: not in a repository: ran in ${c.path} (project ${c.key!.split("/")[1]})`);
+  return { ...ctx, cwd: c.path };
+}
+
+const numberAfter = (args: string[], name: string): number | undefined => {
+  const i = args.indexOf(name);
+  const v = i >= 0 ? args[i + 1] : args.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
+  return v && /^!?\d+$/.test(v) ? Number(v.replace("!", "")) : undefined;
+};
+
+/**
+ * The same read with a bare number (`pr explain --pr 12`, `pipeline logs --run 812`) when the clones on this PC are in
+ * several projects: a number does not name its project, so aihub asks Azure DevOps where it is (a pull request: one request
+ * per organisation; a run: one per project, side by side) and runs in a clone of that project, of the pull request's own
+ * repository when it is here. Nothing found, or no sign-in: the context stays as it is and noRepoLine says what to pass.
+ */
+export async function findOutsideRepo(name: string, args: string[], ctx: Ctx): Promise<Ctx> {
+  if (!NEEDS_A_CLONE[name]?.includes(args[0] ?? "") || args.includes("--project") || placeInArgs(args)) return ctx;
+  if (placeOf(ctx.cwd).kind !== "none" || findSet(ctx.cwd)) return ctx;
+  const pr = numberAfter(args, "--pr");
+  const run = pr === undefined ? numberAfter(args, "--run") : undefined;
+  if (pr === undefined && run === undefined) return ctx;
+  const clones = clonesOnThisPc(ctx).filter((c) => c.key && existsSync(join(c.path, ".git")));
+  const projects = [...new Set(clones.map(projectOf))];
+  if (projects.length < 2) return ctx;
+  let project: string | undefined;
+  let repo: string | undefined;
+  if (pr !== undefined) {
+    for (const org of [...new Set(projects.map((p) => p.split("/")[0]))]) {
+      try {
+        const found = await clientFor(ctx, org).getOrg<{ repository?: { name?: string; project?: { name?: string } } }>(`git/pullrequests/${pr}`, { "api-version": "7.1" });
+        if (!found.repository?.project?.name) continue;
+        project = `${org}/${found.repository.project.name}`.toLowerCase();
+        repo = found.repository.name?.toLowerCase();
+        break;
+      } catch {
+        /* not in this organisation, or not readable: the next one */
+      }
+    }
+  } else {
+    const hits = await Promise.all(
+      projects.map(async (p) => {
+        const [org, proj] = p.split("/");
+        try {
+          await clientFor(ctx, org, proj).get(`build/builds/${run}`);
+          return p;
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    project = hits.find(Boolean);
+  }
+  const inProject = clones.filter((c) => projectOf(c) === project);
+  const c = inProject.find((x) => repo && x.key!.split("/")[2] === repo) ?? inProject[0];
+  if (!c) return ctx;
+  ctx.err(`note: not in a repository: ${pr !== undefined ? `pull request ${pr}` : `run ${run}`} is in project ${c.key!.split("/")[1]}; ran in ${c.path}`);
   return { ...ctx, cwd: c.path };
 }
 

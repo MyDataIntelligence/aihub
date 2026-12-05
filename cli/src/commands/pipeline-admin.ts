@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { readUtf8, TEAM_FILE, type TeamConfig } from "../lib/team.js";
 import { authorize, compare, coverage, scheduleList, tests, timeline, triggerShow, vars } from "../lib/pipelineInsight.js";
 import { AihubError } from "../lib/errors.js";
+import { parseRunRef } from "../lib/pipeline.js";
 import { permissionsSet, permissionsShow } from "../lib/pipelinePermissions.js";
 import { confirmDelete, devopsClient, flags, requireFlag } from "../lib/devops.js";
 import { posInt } from "../lib/cliargs.js";
@@ -58,6 +59,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     why: { type: "string" },
     copy: { type: "boolean" },
   });
+  // a run link is as good as its number here too (`pipeline logs --run <link>` took one already)
+  for (const k of ["run", "with"] as const) if (typeof v[k] === "string" && v[k] && !/^\d+$/.test(v[k] as string)) v[k] = String(parseRunRef(v[k] as string));
   const { client, root } = devopsClient(ctx, v);
   const pipelineRef = () => requireFlag(v, "pipeline", "a pipeline name or id");
   const envRef = () => requireFlag(v, "env", "an environment name or id");

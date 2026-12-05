@@ -5,6 +5,7 @@ import { parse } from "yaml";
 import { main, type CommandFn } from "../src/router.js";
 import { detectPolicies, featurePattern } from "../src/lib/team-detect.js";
 import { MISSING_SETTING_EXIT, missingSetting, teamSetting } from "../src/lib/team-guide.js";
+import { validateTeamText } from "../src/lib/teamValidate.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write, type Route } from "./helpers.js";
 
 /** ctxFor without the Fabric token cache of this machine */
@@ -128,6 +129,25 @@ describe("aihub team set / show", () => {
     expect(r.errs.join("\n")).toContain("secrets never go into team.yaml");
     expect(await main(["team", "set", "azureDevOps", "x"], r.ctx)).toBe(1);
     expect(r.errs.at(-1)).toContain("not set: missing azureDevOps.organization");
+  });
+
+  it("sets a branches.targets rule by its pattern, and the whole map at once; the file order is kept", async () => {
+    const { dir } = repo();
+    const { ctx } = cx(dir, fakeFetch([]).fn);
+    await main(["init", "--no-pr", "--language", "en"], ctx);
+    const r = cx(dir, fakeFetch([]).fn);
+    expect(await main(["team", "set", "branches.targets.feature/*", "staging"], r.ctx)).toBe(0);
+    expect(r.lines.at(-1)).toBe(`branches.targets.feature/*: (not set) -> staging (${TEAM}; propose it with 'aihub init' or a pull request)`);
+    expect(await main(["team", "set", "branches.targets.hotfix/*", "main"], r.ctx)).toBe(0);
+    const read = () => parse(readFileSync(join(dir, TEAM), "utf8")).branches;
+    expect(Object.entries(read().targets)).toEqual([["feature/*", "staging"], ["hotfix/*", "main"]]);
+    expect(read().feature).toBe("feature/{storyId}-{slug}"); // the other keys of branches stay
+    expect(await main(["team", "set", "branches.targets", '{"hotfix/*": main, "feature/*": staging}'], r.ctx)).toBe(0);
+    expect(r.lines.at(-1)).toContain("branches.targets: feature/*: staging, hotfix/*: main -> hotfix/*: main, feature/*: staging");
+    expect(Object.entries(read().targets)).toEqual([["hotfix/*", "main"], ["feature/*", "staging"]]);
+    expect(r.errs).toEqual([]);
+    // the file aihub wrote has no unknown key or wrong value
+    expect(validateTeamText(readFileSync(join(dir, TEAM), "utf8")).errors).toBe(0);
   });
 
   it("--dry-run checks the change and leaves team.yaml as it is", async () => {

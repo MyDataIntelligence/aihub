@@ -83,12 +83,25 @@ export async function connectionsCmd(s: Setup, what: "connections" | "gateways")
 
 // ---- schedules, shortcuts ---------------------------------------------------------------
 
+const SCHEDULE_JOB_TYPES = ["Pipeline", "DefaultJob", "Execute", "RunNotebook"];
+
+/** The job type Fabric keeps an item's schedules under: a pipeline `Pipeline`, a user data function `Execute`, else `DefaultJob`. */
+export const scheduleJobType = (itemType: string): string => (jobTypeFor(itemType) === "Pipeline" ? "Pipeline" : itemType === "UserDataFunction" ? "Execute" : "DefaultJob");
+
 export async function schedulesCmd(s: Setup): Promise<void> {
   const client = makeClient(s.ctx, s.v);
   const t = await target(s, client, false);
   const it = await itemArg(s, client, t.id);
-  const jobType = (s.v["job-type"] as string | undefined) ?? (jobTypeFor(it.type) === "Pipeline" ? "Pipeline" : "DefaultJob");
-  const sch = await client.list<{ id: string; enabled?: boolean; configuration?: { type?: string; times?: string[]; interval?: number; weekdays?: string[]; startDateTime?: string; endDateTime?: string } }>(`/workspaces/${t.id}/items/${it.id}/jobs/${jobType}/schedules`);
+  const jobType = (s.v["job-type"] as string | undefined) ?? scheduleJobType(it.type);
+  type Schedule = { id: string; enabled?: boolean; configuration?: { type?: string; times?: string[]; interval?: number; weekdays?: string[]; startDateTime?: string; endDateTime?: string } };
+  let sch: Schedule[];
+  try {
+    sch = await client.list<Schedule>(`/workspaces/${t.id}/items/${it.id}/jobs/${jobType}/schedules`);
+  } catch (e) {
+    // Fabric names the job type per item type; a wrong one is a 400, not an empty list
+    if (e instanceof FabricHttpError && e.status === 400 && /InvalidJobType/i.test(e.message)) throw new AihubError(`${it.type} ${it.displayName} has no job type '${jobType}' (Fabric: InvalidJobType): pass --job-type <type> (${SCHEDULE_JOB_TYPES.join(", ")})`);
+    throw e;
+  }
   const rows = sch.map((x) => [x.id, x.enabled ? "enabled" : "disabled", x.configuration?.type ?? "-", [x.configuration?.times?.join(","), x.configuration?.interval ? `every ${x.configuration.interval} min` : "", x.configuration?.weekdays?.join(",")].filter(Boolean).join(" ") || "-"]);
   emit(s, sch, sch.length ? [`${sch.length} schedule(s) of ${it.type} ${it.displayName} (${jobType})`, toTable([["id", "state", "type", "when"], ...rows])].join("\n") : `no schedules for ${it.displayName} (${jobType})`);
 }

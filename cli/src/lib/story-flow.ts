@@ -6,7 +6,7 @@ import { currentBranch, originDefaultBranch } from "./git.js";
 import { hasTrackedChanges, isAncestor, isDirty, listWorktrees, mustGit, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
 import { clientForDir, resolveRepoDirs, type RepoDir } from "./repos.js";
 import { fetchOrigins } from "./parallel.js";
-import { defaultTargetFor, loadTeam, type TeamConfig } from "./team.js";
+import { branchTargetFor, loadTeam, teamTargetFor, type TeamConfig } from "./team.js";
 import { detectGroup, pickState, type Detection } from "./team-detect.js";
 import { missingSetting } from "./team-guide.js";
 import { linkBranch, storyWorktreesFileFor, updateStoryWorktrees } from "./storyWorktrees.js";
@@ -25,8 +25,9 @@ import {
   type WorkItem,
 } from "./workitems.js";
 
-export async function baseFor(dir: string, client: AdoClient, team: TeamConfig, override?: string): Promise<string> {
-  return override ?? defaultTargetFor(team, client.remote.repo) ?? (originDefaultBranch(dir) || undefined) ?? (await repoDefaultBranch(client)) ?? "main";
+/** The base of a branch: the given one, else team.yaml (the `branches.targets` rule for `branch`, then the repository's defaultTarget), else the default branch. */
+export async function baseFor(dir: string, client: AdoClient, team: TeamConfig, override?: string, branch?: string): Promise<string> {
+  return override ?? teamTargetFor(team, client.remote.repo, branch) ?? (originDefaultBranch(dir) || undefined) ?? (await repoDefaultBranch(client)) ?? "main";
 }
 
 function targets(ctx: Ctx, repos: string[] | undefined, root: string, team: TeamConfig, extraRoot?: string): RepoDir[] {
@@ -150,8 +151,8 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   // the branches and the links on the one work item stay one after the other
   for (const [i, r] of repos.entries()) {
     const client = clientForDir(ctx, r.dir);
-    const base = await baseFor(r.dir, client, team, o.base);
     const branch = findStoryBranchName(r.dir, o.id, storyBranchName(team, o.id, wi.title)) ?? storyBranchName(team, o.id, wi.title);
+    const base = await baseFor(r.dir, client, team, o.base, branch);
     const e = ensureBranch(r.dir, branch, base);
     const info = await infos[i];
     const linked = await addArtifactLink(mainClient, wi, branchArtifact(info, branch), "Branch");
@@ -245,13 +246,15 @@ export async function finishStory(ctx: Ctx, o: FinishOpts): Promise<string> {
   await fetchOrigins(repos.map((r) => r.dir), ctx.env);
   for (const r of repos) {
     const client = clientForDir(ctx, r.dir);
-    const base = await baseFor(r.dir, client, team);
+    const repoBase = await baseFor(r.dir, client, team);
     const names = findStoryBranchNames(r.dir, o.id).filter((n) => !isProtected(team, n));
     if (!names.length) {
       lines.push(`${r.name}: no branch for story ${o.id}`);
       continue;
     }
     for (const branch of names) {
+      // where this branch went: its branches.targets rule, else the repository's target
+      const base = branchTargetFor(team, branch)?.target ?? repoBase;
       anyBranch = true;
       const tag = `${r.name}/${branch}`;
       const active = await findActivePr(client, branch);

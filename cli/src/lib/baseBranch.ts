@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { git, hasRef, originDefaultBranch } from "./git.js";
-import { defaultTargetFor, type TeamConfig } from "./team.js";
+import { branchTargetFor, defaultTargetFor, type TeamConfig } from "./team.js";
 import { missingSetting } from "./team-guide.js";
 
 /**
@@ -70,23 +70,30 @@ function distance(root: string, ref: string): [number, number] | undefined {
 }
 
 /**
- * The target of `branch` (checked out in `root`): team.yaml when it names one (no git call), else derived.
+ * The target of `branch` (checked out in `root`): team.yaml when it names one (no git call), else derived. In team.yaml
+ * the `branches.targets` rule for the branch name comes first (`rule` is its pattern), then the repository's defaultTarget.
  * undefined: no local candidate at all (the caller falls back to the remote default).
  */
-export function targetFor(ctx: { env: NodeJS.ProcessEnv }, root: string, branch: string, team: TeamConfig, repo: string): DerivedTarget | { target: string; how: "team.yaml" } | undefined {
+export function targetFor(ctx: { env: NodeJS.ProcessEnv }, root: string, branch: string, team: TeamConfig, repo: string): DerivedTarget | { target: string; how: "team.yaml"; rule?: string } | undefined {
+  const rule = branchTargetFor(team, branch);
+  if (rule) return { target: rule.target, how: "team.yaml", rule: rule.pattern };
   const set = defaultTargetFor(team, repo);
   if (set) return { target: set, how: "team.yaml" };
   return deriveTarget(ctx, root, branch, team);
 }
 
-export function deriveTarget(ctx: { env: NodeJS.ProcessEnv }, root: string, branch: string, team: TeamConfig): DerivedTarget | undefined {
+/**
+ * `also`: one more candidate (the target a `branches.targets` rule names). Among equally close candidates it wins unless
+ * the branch itself names another one, so only a branch that really started elsewhere is derived as cut from elsewhere.
+ */
+export function deriveTarget(ctx: { env: NodeJS.ProcessEnv }, root: string, branch: string, team: TeamConfig, also?: string): DerivedTarget | undefined {
   const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
-  const id = `${root}#${branch}#${head}`;
+  const id = `${root}#${branch}#${head}${also ? `#${also}` : ""}`;
   const cached = readCache(ctx.env)[id];
   if (cached) return cached;
   const def = originDefaultBranch(root);
   const local = localOrigins(root, branch);
-  const names = [...new Set([def, ...(team.branches?.protected ?? []).filter((p) => !/[*?]/.test(p)), ...local].filter((b) => b && b !== branch))];
+  const names = [...new Set([def, ...(team.branches?.protected ?? []).filter((p) => !/[*?]/.test(p)), ...local, ...(also ? [also] : [])].filter((b) => b && b !== branch))];
   const refs = names.map((name) => ({ name, ref: hasRef(root, `origin/${name}`) ? `origin/${name}` : hasRef(root, name) ? name : undefined }));
   // one candidate: no distances to compare; the merge-base check below decides (two git processes less)
   const alone = refs.filter((r) => r.ref).length === 1;
@@ -104,7 +111,7 @@ export function deriveTarget(ctx: { env: NodeJS.ProcessEnv }, root: string, bran
   const closest = scored.filter((s) => s.ahead === scored[0].ahead);
   const said = closest.filter((s) => s.local);
   const pool = said.length ? said : closest;
-  const staging = said.length ? undefined : closest.find((s) => s.name === "staging");
+  const staging = said.length ? undefined : ((also && closest.find((s) => s.name === also)) || closest.find((s) => s.name === "staging"));
   const leastMoved = pool.filter((s) => s.behind === Math.min(...pool.map((p) => p.behind)));
   const win = said.length === 1 ? said[0] : staging ?? (leastMoved.length === 1 ? leastMoved[0] : undefined);
   if (!win) throw missingSetting(KEY, leastMoved.map((s) => s.name), HINT);
@@ -124,3 +131,25 @@ export function deriveTarget(ctx: { env: NodeJS.ProcessEnv }, root: string, bran
 
 /** The note on a result line, when the target was not given and not in team.yaml. */
 export const derivedNote = (t: { target: string; how: string } | undefined): string => (t && t.how === "branch point" ? `target: ${t.target} (derived from the branch point)` : "");
+
+/** The text of a `note:` line: a `branches.targets` rule chose the target while the branch was cut from another branch. */
+export const cutElsewhereText = (branch: string, from: string, rule: string, target: string): string =>
+  `${branch} was cut from ${from}, but team.yaml branches.targets sends "${rule}" to ${target}: the pull request goes to ${target} (another target for this one call: --target <branch>)`;
+
+/**
+ * The note for a pull request whose target a `branches.targets` rule chose while the branch was cut from another branch (a
+ * feature/x made from main, feature/* goes to staging). Never a stop or a question: "" without a rule, when the branch
+ * point is the rule's target, when the branch point is not clear, or when the rule's target is not in this clone.
+ */
+export function cutElsewhereNote(ctx: { env: NodeJS.ProcessEnv }, root: string, branch: string, team: TeamConfig, t: { target: string; rule?: string } | undefined): string {
+  if (!t?.rule) return "";
+  try {
+    const from = deriveTarget(ctx, root, branch, team, t.target)?.target;
+    if (!from || from === t.target) return "";
+    // the rule's target is unknown here (not fetched): nothing to compare the branch point with
+    if (!hasRef(root, `origin/${t.target}`) && !hasRef(root, t.target)) return "";
+    return cutElsewhereText(branch, from, t.rule, t.target);
+  } catch {
+    return "";
+  }
+}

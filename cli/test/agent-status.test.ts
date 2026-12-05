@@ -334,6 +334,16 @@ describe("a chat that waited for the user's answer when the opencode server rest
     expect(m.stopResumeAtContext(mem, "ses_big", [working(60_000, 420_000), restart], act, at)).toBe(true);
     expect(said[2]).toMatch(/not continued by itself: it holds 420K tokens/);
     expect(stopped).toEqual(["ses_left", "ses_old", "ses_big"]);
+    // 5. a big chat that its goal pushed on: the run goes on after the restart (a new chat is the user's choice, never aihub's)
+    const goalPush = { type: "synthetic", text: "Continue toward the goal.", metadata: { source: "goal" }, time: { created: at - 120_000 } };
+    const stopped2: string[] = [];
+    const act2 = { interrupt: (s: string) => void stopped2.push(s), say: () => undefined };
+    const mem2 = newMem();
+    expect(m.stopResumeAtContext(mem2, "ses_goal", [{ type: "user", text: "ga E2E door" }, goalPush, working(60_000, 420_000), restart], act2, at)).toBe(false);
+    expect(m.stopResumeAtContext(mem2, "ses_goal_old", [{ type: "user", text: "ga E2E door" }, goalPush, working(5 * 3600_000, 90_000), restart], act2, at)).toBe(false);
+    // a goal follow-up before the user's last message is no running goal of that message
+    expect(m.stopResumeAtContext(mem2, "ses_goal_done", [goalPush, { type: "user", text: "iets anders" }, working(60_000, 420_000), restart], act2, at)).toBe(true);
+    expect(stopped2).toEqual(["ses_goal_done"]);
 
     // the status file: the folder's chat as it was, plus one line per chat that was not continued
     expect(file).toMatchObject({ session: "ses_new", state: "done", last: "ok" });

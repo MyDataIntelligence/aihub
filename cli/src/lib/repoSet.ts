@@ -10,7 +10,7 @@ import { excludeAihubFiles, hasTrackedChanges, isInside as cwdInside, listWorktr
 import { checkExisting, moveAside, moveExisting, readWhenExists, recreateExisting, type WhenExists } from "./existingWorktree.js";
 import { findGroup, groupDirs, resolveRepos } from "./repoGroups.js";
 import { fetchOrigin, type RepoDir } from "./repos.js";
-import { defaultTargetFor, loadTeam, type TeamConfig } from "./team.js";
+import { loadTeam, teamTargetFor, type TeamConfig } from "./team.js";
 import { readUserSettings } from "./configHome.js";
 import { findSet } from "./setInfo.js";
 import { linkBranch, currentOf, readStoryWorktrees, storyFolderFor, storyIdFromBranch, storyWorktreesFileFor, updateStoryWorktrees, variantOf, worktreePathFor } from "./storyWorktrees.js";
@@ -90,9 +90,12 @@ export const slug = slugOfBranch;
 
 const hasBranch = (dir: string, b: string) => !!refSha(dir, `refs/heads/${b}`) || !!refSha(dir, `refs/remotes/origin/${b}`);
 
-/** --from, else the repository's own team.yaml target, else the one of the repository you run this in, else origin's default branch. */
-function baseOf(dir: string, name: string, from: string | undefined, team: TeamConfig): string {
-  return from ?? defaultTargetFor(loadTeam(dir), name) ?? defaultTargetFor(team, name) ?? (originDefaultBranch(dir) || undefined) ?? "main";
+/**
+ * --from, else the repository's own team.yaml target, else the one of the repository you run this in, else origin's default
+ * branch. A team.yaml target is the `branches.targets` rule for the new branch's name, then the repository's defaultTarget.
+ */
+function baseOf(dir: string, name: string, branch: string, from: string | undefined, team: TeamConfig): string {
+  return from ?? teamTargetFor(loadTeam(dir), name, branch) ?? teamTargetFor(team, name, branch) ?? (originDefaultBranch(dir) || undefined) ?? "main";
 }
 
 /** One repository on the branch. Never throws: a failure is one row, the others continue. */
@@ -125,7 +128,7 @@ export function openRepo(
     if (!hasBranch(r.dir, o.branch)) {
       // never create a branch and then refuse the switch: nothing half done
       if (o.mode === "switch" && hasTrackedChanges(r.dir)) return out("skipped", false, "uncommitted changes; commit or stash them, nothing was changed");
-      const base = baseOf(r.dir, r.name, o.from, o.team);
+      const base = baseOf(r.dir, r.name, o.branch, o.from, o.team);
       const e = ensureBranch(r.dir, o.branch, base, false);
       created = e.created;
       from = e.from;

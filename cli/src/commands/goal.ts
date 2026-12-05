@@ -114,7 +114,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 async function suggest(ctx: Ctx, id: string | undefined, json: boolean): Promise<string> {
   const { basename } = await import("node:path");
   const { currentBranch, git, originDefaultBranch, workItemFromBranch } = await import("../lib/git.js");
-  const { defaultTargetFor, loadTeam } = await import("../lib/team.js");
+  const { loadTeam, teamTargetFor } = await import("../lib/team.js");
   const { teamLanguage } = await import("../lib/language.js");
   const { pendingFunctionalTest } = await import("../lib/prPendingTest.js");
   const { suggestGoal, formatGoalSuggestion } = await import("../lib/goalSuggest.js");
@@ -122,7 +122,7 @@ async function suggest(ctx: Ctx, id: string | undefined, json: boolean): Promise
   const team = loadTeam(root);
   const branch = currentBranch(root);
   const story = id ? Number(id) || undefined : workItemFromBranch(branch);
-  const target = defaultTargetFor(team, basename(root)) ?? (originDefaultBranch(root) || "staging");
+  const target = teamTargetFor(team, basename(root), branch) ?? (originDefaultBranch(root) || "staging");
   let files: string[] = [];
   const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
   try {

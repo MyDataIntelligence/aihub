@@ -11,7 +11,7 @@ import { listGroups, resolveRepos } from "./repoGroups.js";
 import { clientForDir } from "./repos.js";
 import { dirSize, findDirLinks, removeWorktreeSafely } from "./safeWorktree.js";
 import { readStoryWorktrees, storyIdFromBranch, storyWorktreesFileFor } from "./storyWorktrees.js";
-import { defaultTargetFor, loadTeam } from "./team.js";
+import { branchTargetFor, defaultTargetFor, loadTeam } from "./team.js";
 import { gitRawAsync, parallelRepos, pool } from "./parallel.js";
 
 /**
@@ -207,7 +207,9 @@ export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boole
         return {} as ReturnType<typeof loadTeam>;
       }
     })();
-    const target = defaultTargetFor(team, repo.name) || originDefaultBranch(repo.dir) || "main";
+    const repoTarget = defaultTargetFor(team, repo.name) || originDefaultBranch(repo.dir) || "main";
+    // where a branch goes: its branches.targets rule, else the repository's target
+    const targetOf = (branch: string) => branchTargetFor(team, branch)?.target ?? repoTarget;
     const file = storyWorktreesFileFor(repo.dir);
     const links = file && existsSync(file) ? readStoryWorktrees(file).branches : {};
     const pattern = (team.worktrees as { storyPattern?: string } | undefined)?.storyPattern;
@@ -235,7 +237,7 @@ export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boole
         const uncommitted = st.stdout.split("\n").filter(Boolean).filter((l) => !linkFiles.has(l.slice(3).replace(/\/$/, ""))).length;
         const up = await gitRawAsync(w.path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]);
         const unpushed = up.status === 0 ? Number(up.stdout.trim()) || 0 : 0;
-        const merged = (await gitRawAsync(repo.dir, ["merge-base", "--is-ancestor", `refs/heads/${w.branch}`, `refs/remotes/origin/${target}`])).status === 0;
+        const merged = (await gitRawAsync(repo.dir, ["merge-base", "--is-ancestor", `refs/heads/${w.branch}`, `refs/remotes/origin/${targetOf(w.branch!)}`])).status === 0;
         return { uncommitted, unpushed, merged };
       }),
     ]);
@@ -254,7 +256,7 @@ export async function listCleanup(ctx: Ctx, o: { repos?: string[]; sizes?: boole
         ...(lastUsed !== undefined ? { lastUsed, unusedDays: Math.max(0, Math.floor((now - lastUsed) / DAY)) } : {}),
         ...(set ? { set: { folder: set.folder, branch: set.branch, label: set.label, total: set.total } } : {}),
         ...local[i],
-        target,
+        target: targetOf(branch),
         pr: prs.get(branch),
         story: storyId ? { id: storyId, state: s?.state, title: s?.title, done: !!s?.state && DONE_STATES.test(s.state) } : undefined,
         remote: signedIn,

@@ -40,8 +40,11 @@ export interface TeamConfig {
     iterationPath?: string;
     tags?: string[];
   };
-  /** `allowedPrefixes`: the only prefixes of branches aihub makes (default feature/, hotfix/, release/; lib/branchPrefix.ts) */
-  branches?: { feature?: string; bugfix?: string; allowedPrefixes?: string[]; protected?: string[] };
+  /**
+   * `allowedPrefixes`: the only prefixes of branches aihub makes (default feature/, hotfix/, release/; lib/branchPrefix.ts).
+   * `targets`: branch-name pattern -> the branch it goes to (branchTargetFor).
+   */
+  branches?: { feature?: string; bugfix?: string; allowedPrefixes?: string[]; protected?: string[]; targets?: Record<string, string> };
   commits?: { format?: string; types?: string[]; scope?: string };
   tests?: { command?: string; /** run once in the temporary copy of `browse change verify` before the tests (a venv, pip install -r requirements.txt) */ setup?: string; map?: { source: string | string[]; tests: string | string[] }[]; /** the whole suite, once per commit, only before a PR to these branches */ wholeSuite?: { command: string; beforePrTo?: string[] } };
   cherryPick?: { groups?: Record<string, string[]> };
@@ -123,6 +126,27 @@ export function defaultTargetFor(team: TeamConfig, repoName: string): string | u
   const repos = team.repositories ?? [];
   const r = repos.find((x) => x.name?.toLowerCase() === repoName.toLowerCase()) ?? (repos.length === 1 && !repos[0].name ? repos[0] : undefined);
   return r?.defaultTarget;
+}
+
+/**
+ * team.yaml `branches.targets`: the first pattern, in file order, that fits the whole branch name, with its target. In a
+ * pattern `*` is any text (also across `/`); everything else is literal.
+ * @example branchTargetFor({ branches: { targets: { "feature/*": "staging", "hotfix/*": "main" } } }, "hotfix/7-x") // { pattern: "hotfix/*", target: "main" }
+ */
+export function branchTargetFor(team: TeamConfig, branch: string | undefined): { pattern: string; target: string } | undefined {
+  const rules = team.branches?.targets;
+  if (!branch || !rules || typeof rules !== "object" || Array.isArray(rules)) return undefined;
+  for (const [pattern, target] of Object.entries(rules)) {
+    if (typeof target !== "string" || !target.trim()) continue;
+    const literal = pattern.split(/\*+/).map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+    if (new RegExp(`^${literal.join(".*")}$`).test(branch)) return { pattern, target: target.trim() };
+  }
+  return undefined;
+}
+
+/** Where `branch` goes by team.yaml: its `branches.targets` rule, else the repository's `defaultTarget`. */
+export function teamTargetFor(team: TeamConfig, repoName: string, branch?: string): string | undefined {
+  return branchTargetFor(team, branch)?.target ?? defaultTargetFor(team, repoName);
 }
 
 /** The options of a new clone made from `dir` (in or outside a repository): a partial clone (partialClone.ts) unless the team switched it off. */
