@@ -259,6 +259,19 @@ describe("aihub budget: one chat at most N% of the month", () => {
     expect(dir).toBeTruthy();
   });
 
+  it("with an active goal the budget is said and the goal goes on: no question, no stop, no new chat", async () => {
+    const { ctx, lines, state, later } = world();
+    ctx.env.AIHUB_AUTOPILOT = "1";
+    await main(["budget", "set", "5%"], ctx);
+    state.used = 152;
+    later();
+    await main(["note", "add", "stap"], ctx);
+    const said = lines.find((l) => /^Budget bereikt/.test(l))!;
+    expect(said).toMatch(/^Budget bereikt: deze chat heeft 5,2% van je maandelijkse Copilot-tegoed gebruikt \(grens 5,0%\)\. Het doel loopt door\. Stoppen of een nieuw gesprek is jouw keuze: Ga verder met story 4711/);
+    expect(said).not.toMatch(/Mag ik hier doorgaan/);
+    expect(lines[lines.indexOf(said) + 1]).toBe("(agent: the goal is active: give the line above in your next report and go on with the goal; no question, no stop, no new chat)");
+  });
+
   it("the folder's budget file for the bar; aihub session status --folder shows it (no request)", async () => {
     const { ctx, lines, state, later, dir, calls } = world();
     await main(["budget", "set", "5%"], ctx);

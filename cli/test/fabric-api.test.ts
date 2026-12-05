@@ -492,6 +492,15 @@ describe("workspace, capacity, schedules, shortcuts, connections", () => {
   it("schedules and shortcuts", async () => {
     const a = await go([itemsRoute, get(/items\/pl-1\/jobs\/Pipeline\/schedules$/, { value: [{ id: "s1", enabled: true, configuration: { type: "Daily", times: ["06:00"] } }] })], ["schedules", "--workspace", "DEV-test-project", "--item", "pl_main"]);
     expect(a.out).toContain("s1 | enabled | Daily | 06:00");
+    // a user data function keeps its schedules under the job type Execute (DefaultJob answered 400 InvalidJobType)
+    const udfItems = get(new RegExp(`/workspaces/${WS}/items$`), { value: [...ITEMS, { id: "udf-1", displayName: "udf_orders", type: "UserDataFunction" }] });
+    const u = await go([udfItems, get(/items\/udf-1\/jobs\/Execute\/schedules$/, { value: [{ id: "s2", enabled: false, configuration: { type: "Cron", interval: 15 } }] })], ["schedules", "--workspace", "DEV-test-project", "--item", "udf_orders"]);
+    expect(u.out).toContain("1 schedule(s) of UserDataFunction udf_orders (Execute)");
+    expect(u.out).toContain("s2 | disabled | Cron | every 15 min");
+    // a job type Fabric does not know for the item: what to pass, not a bare 400
+    const bad = await go([itemsRoute, { match: /items\/lh-1\/jobs\/DefaultJob\/schedules$/, respond: () => ({ status: 400, body: { errorCode: "InvalidJobType", message: "The requested job type is invalid" } }) } as Route], ["schedules", "--workspace", "DEV-test-project", "--item", "lh_test"]);
+    expect(bad.code).toBe(1);
+    expect(bad.errs.join(" ")).toContain("Lakehouse lh_test has no job type 'DefaultJob' (Fabric: InvalidJobType): pass --job-type <type> (Pipeline, DefaultJob, Execute, RunNotebook)");
     const b = await go([itemsRoute, get(/items\/lh-1\/shortcuts$/, { value: [{ name: "ext", path: "Tables", target: { type: "AdlsGen2" } }] })], ["shortcuts", "--workspace", "DEV-test-project", "--lakehouse", "lh_test"]);
     expect(b.out).toContain("Tables | ext | AdlsGen2");
   });
@@ -743,6 +752,25 @@ describe("zoneless UTC job times and the cause of a failure chain (found by the 
     expect(causeOfChain(chain).kind).toBe("capacity");
     expect(causeOfChain([{ error: "no Spark session found for this run" }]).kind).toBe("unknown");
     expect(causeOfChain([{ error: "cell 2: x -> Table or view not found" }, { error: "no Spark session found" }]).kind).toBe("missing-table-or-path");
+  });
+  it("an id is no evidence: a run id with 430 in it is not 'the capacity is full' (analysis 4-12: a run without detail got that cause, and the agent passed it on)", async () => {
+    const { causeOfChain, classifyError } = await import("../src/lib/fabric-diag.js");
+    const { formatChain } = await import("../src/commands/fabric-deep.js");
+    const link = { level: 0, kind: "UserDataFunction", name: "udf_poll", status: "Failed", error: "Job instance failed without detail error", detail: "UserDataFunction udf_poll run 11111111-2222-3333-4444-443055556666" };
+    expect(causeOfChain([link]).kind).toBe("unknown");
+    expect(classifyError(link.detail).kind).toBe("unknown");
+    const lines = formatChain([link]);
+    expect(lines.join("\n")).not.toContain("likely cause");
+    expect(lines[lines.length - 1]).toBe("cause: unknown: Fabric gave no error detail for this run (say so; do not guess a cause)");
+    // a status still counts where the text says it is one
+    expect(classifyError("HTTP Response code 430: This Spark job can't be run").kind).toBe("capacity");
+    expect(classifyError("430: [TooManyRequestsForCapacity]").kind).toBe("capacity");
+    expect(classifyError("Fabric GET /workspaces/x failed (403)").kind).toBe("permission");
+    expect(classifyError("status code 401").kind).toBe("permission");
+    // not inside an id, a count or a time
+    expect(classifyError("run 4031 of item 14301 started 12:04:30, job 0a4030bc").kind).toBe("unknown");
+    // the cause a Spark link found in its own driver log still decides the chain
+    expect(causeOfChain([{ error: "x" }, { error: "a stack excerpt", cause: { kind: "capacity", hint: "h" } }]).kind).toBe("capacity");
   });
 });
 
