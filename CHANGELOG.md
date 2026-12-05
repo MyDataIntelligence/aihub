@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.33
+
+- Every task starts with the intake, also a loose request ("rond af", "ga E2E door", a fix): `aihub goal suggest` prints the message to send (what will happen, at most 3 questions, a short `/goal` line) and the `aihub goal set` line for after "ja"; the aihub agent, start-here, the pipeline skill and `/story-run` start with it. The agent updates a test when the behaviour changes on purpose or the user asks (#833).
+
 ## 2.0.32
 
 - `aihub test skip-here add <module|path glob> --reason "..."`: tests that cannot run on this PC (a package that needs another Python version, fabric_cicd) are left out of local runs with one line; only on this PC, the pipeline runs them (#830).
