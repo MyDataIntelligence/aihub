@@ -5,7 +5,7 @@ description: "Routes an Azure DevOps team task, resumes earlier work, gives a st
 # Start here
 
 ## When
-Any Azure DevOps team request: route it at once. A question or small change: own tools, no skill chain.
+Any Azure DevOps team request: route it at once. A question or small change: own tools, no skill chain. A task (finish, fix, E2E): first `aihub goal suggest` (its intake).
 
 ## Steps
 A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-text "..."`; "voeg onder <sectie> toe" with a PR link -> `aihub pr update --pr <url> --section "<heading>" --append-file add.md`. Otherwise map the intent:
@@ -27,7 +27,7 @@ A direct command needs no routing: "maak een PR" -> `aihub pr create --summary-t
 | "kan dit?", Terraform | research |
 
 ## Where was I (new chat, compaction, "ga verder")
-One call: `aihub status` (story, PR, pipeline, threads, working tree, `Last time:` = the last aihub step on THIS branch, private note, `Next step:`). Not also `status --resume` or `pipeline status`; no files or `team.yaml` first. Answer in 2-3 lines: where it stands, the next step. Then stop, unless asked to go on.
+One call: `aihub status` (story, PR, pipeline, threads, working tree, `Last time:` = the last aihub step on THIS branch, note, `Next step:`). Nothing else first. Answer in 2-3 lines: where it stands, the next step. Then stop, unless asked to go on.
 - Pasted `aihub resume --id N`: run that. "Nieuw gesprek", or summarised twice: `aihub handoff --new-chat`, give its line. "budget 5%" (of my Copilot month): `aihub budget set 5%`; its "Budget bereikt" question: ask it, "ga door" = `aihub budget raise`, "zonder grens" = `aihub budget off`.
 - Offline or not signed in: `aihub status --resume` (local journal). A worktree set: `aihub status --all-repos`.
 - Only the story id: `aihub story recall --id 123`; only words: `aihub story search "<words>"`, then recall the fitting one.
