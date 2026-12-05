@@ -2,6 +2,17 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.34
+
+- With an active goal nothing stops the run for a new chat. A reached budget is said and the goal goes on. After an opencode restart a chat that its goal pushed on goes on, also when big or idle. `aihub handoff --new-chat` only on the user's "nieuw gesprek" (#836).
+- One chat per branch: `aihub resume` in a new chat stops the automatic continuations of the chat that wrote the handoff (goal, restart, background results); typing there still works. Handoff paths are shown with forward slashes (#836).
+- `aihub fabric failures` reads no cause from an id ("430" in a job id said "capacity is full"); no detail from Fabric says "cause: unknown". `aihub fabric schedules` works for a user data function (#836).
+- `aihub pipeline follow` waits 85 minutes by default; a run that outlasts the limit is "still running" (exit 6), never a repeated error. A second red round on a pull request gets one note: the cheapest check first. In opencode the shell tool says that a wait goes to the background at once (#836).
+- `aihub test changed --run` uses the project's `.venv` for every run; a worktree without one borrows the main checkout's. A skipped hook says "tell the user" instead of "at the user's request". Outside a repository a bare pull request or run number finds its project. A sentence of the agent that the user pastes back is no rule of the user (#836).
+- `team.yaml` `branches.targets`: a branch-name pattern names its target (`feature/*: staging`, `hotfix/*: main`), before `defaultTarget`; a branch cut from another base gets one note (#837).
+- `aihub pipeline logs`: several `--search` texts in one call, `--context N`, an output budget of about 8 KB and `--out <file>`. `aihub robot logs`: the path of failing keywords, `--keywords`, `--file <output.xml>` (#838).
+- `aihub insights`: steps with one tool call, step time by context size, failed aihub calls by cause, waits that blocked the chat, wake-ups without news, two chats in one folder, pipeline rounds per pull request (#839).
+
 ## 2.0.33
 
 - Every task starts with the intake, also a loose request ("rond af", "ga E2E door", a fix): `aihub goal suggest` prints the message to send (what will happen, at most 3 questions, a short `/goal` line) and the `aihub goal set` line for after "ja"; the aihub agent, start-here, the pipeline skill and `/story-run` start with it. The agent updates a test when the behaviour changes on purpose or the user asks (#833).
