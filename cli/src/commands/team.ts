@@ -28,6 +28,8 @@ export const TEAM_USAGE = [
 const short = (v: unknown): string => {
   if (v === undefined) return "-";
   if (Array.isArray(v)) return v.map((x) => (x && typeof x === "object" ? (x as { name?: string }).name ?? "?" : String(x))).join(",");
+  // a map (branches.targets): its entries, not "[object Object]"
+  if (v && typeof v === "object") return Object.entries(v).map(([k, x]) => `${k}: ${x && typeof x === "object" ? "..." : String(x)}`).join(", ");
   return String(v);
 };
 

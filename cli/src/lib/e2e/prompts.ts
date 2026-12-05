@@ -11,7 +11,7 @@ import { readSetFile, repoBranch } from "../setFile.js";
 import { me, type Stories } from "../stories/core.js";
 import { readItem } from "../stories/read.js";
 import { fixBranchName } from "../stories/start.js";
-import { defaultTargetFor } from "../team.js";
+import { defaultTargetFor, teamTargetFor } from "../team.js";
 import { howKind, renderCriteria } from "./criteria.js";
 import { langOf, readCriteria } from "./workitem.js";
 import { setFolderOf, storySetFolder } from "./state.js";
@@ -194,7 +194,8 @@ export async function valuesFor(ctx: Ctx, s: Stories, id: number): Promise<Recor
   const branch = top && top.story === id ? top.branch : (item.local.branches[0]?.branch ?? (/^bug$/i.test(item.type) ? fixBranchName(s, id, item.title) : `feature/${id}-...`));
   const repos = top && top.story === id ? top.repos.map((r) => `${r.name} (${repoBranch(top, r)}) in ${r.path}`).join(", ") : [...new Set(item.local.branches.map((b) => b.repo))].join(", ");
   const firstRepo = top?.repos[0]?.name ?? s.root?.split(/[\\/]/).pop() ?? "";
-  const target = defaultTargetFor(s.teamCfg, firstRepo) ?? (s.root ? originDefaultBranch(s.root) : "") ?? "";
+  // where the story's branch goes: its branches.targets rule, then the repository's defaultTarget, then the default branch
+  const target = teamTargetFor(s.teamCfg, firstRepo, branch) ?? (s.root ? originDefaultBranch(s.root) : "") ?? "";
   const ws = chooseWorkspace(fabricWorkspaces(s.teamCfg).filter((w) => w.environment !== "acc" && w.environment !== "prd" && !isNeverTouchWorkspace(w)), { branch, noWorkspaceBranch: branchWhenNoWorkspaceLinked(s.teamCfg) });
   // without a workspace in team.yaml a plain phrase, so a sentence around it still reads well
   const workspace =

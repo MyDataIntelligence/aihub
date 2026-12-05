@@ -95,6 +95,26 @@ describe("aihub worktree open", () => {
     expect(sh(repos[1].dir, ["ls-remote", "--heads", "origin", "feature/new-story"])).toBe("");
   });
 
+  it("a new branch starts from its branches.targets rule (feature from staging, hotfix from main); --from wins; the first pattern that fits wins", async () => {
+    const parent = newParent();
+    const a = makeNamedRepo(parent, "repo-a");
+    sh(a.dir, ["push", "origin", "main:refs/heads/staging"]);
+    sh(a.dir, ["push", "origin", "main:refs/heads/develop"]);
+    // defaultTarget says main: the rule for the branch name goes before it
+    write(a.dir, ".agents/skills/_shared/references/team.yaml", 'repositories:\n  - name: repo-a\n    defaultTarget: main\nbranches:\n  targets:\n    "feature/special-*": develop\n    "feature/*": staging\n    "hotfix/*": main\n');
+    const open = async (branch: string, ...more: string[]) => {
+      const r = await run(a.dir, ["worktree", "open", "--repos", "repo-a", "--branch", branch, "--window", "none", "--json", ...more]);
+      expect(r.err).toBe("");
+      return JSON.parse(r.out).repos[0] as { state: string; from?: string };
+    };
+    expect(await open("feature/new-x")).toMatchObject({ state: "created", from: "origin/staging" });
+    expect(await open("hotfix/new-y")).toMatchObject({ state: "created", from: "origin/main" });
+    expect(await open("feature/special-z")).toMatchObject({ state: "created", from: "origin/develop" });
+    expect(await open("feature/from-main", "--from", "main")).toMatchObject({ state: "created", from: "origin/main" });
+    // no rule fits: the repository's defaultTarget, as before
+    expect(await open("topic/other")).toMatchObject({ state: "created", from: "origin/main" });
+  });
+
   it("switch mode switches clean checkouts and refuses a dirty one, the others continue", async () => {
     const { parent } = world();
     write(join(parent, "repo-b"), "README.md", "changed\n");

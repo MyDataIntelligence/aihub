@@ -92,7 +92,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       anyway: { type: "boolean" },
       json: { type: "boolean" },
     }).values;
+    const notes: string[] = [];
     const created = await createPr(ctx, {
+        notes,
         summaryText: v["summary-text"] as string | undefined,
         title: v.title as string | undefined,
         bodyFile: v["body-file"] as string | undefined,
@@ -106,6 +108,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         json: v.json as boolean | undefined,
       });
     ctx.out(created);
+    for (const n of notes) ctx.out(n);
     const hint = v.json || v["dry-run"] ? "" : setHint(ctx.cwd, "pr create");
     if (hint) ctx.out(hint);
     const offer = v.json || v["dry-run"] ? "" : afterPrOffer(ctx);

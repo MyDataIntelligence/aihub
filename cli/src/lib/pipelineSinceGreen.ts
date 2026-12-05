@@ -7,7 +7,7 @@ import { shortBranch, type AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { errorLines, parseRunRef, pipelineLogs, runClientFor, type Build } from "./pipeline.js";
 import { commitsBetween, groupChanges, pullRequestsOf, short, storyText, type Change } from "./sinceGreen.js";
-import { defaultTargetFor, loadTeamNear } from "./team.js";
+import { loadTeamNear, teamTargetFor } from "./team.js";
 
 /** How many succeeded runs per branch are read to find the last one before the failed run. */
 const LOOK_BACK = 20;
@@ -223,7 +223,7 @@ export async function pipelineSinceGreen(ctx: Ctx, o: { run: string; project?: s
   if (!run.definition?.id) return { ...data, notes: [`run ${run.id} has no pipeline definition: nothing to compare`] };
 
   // like for like first: the same parameters and repository branches (a run in another workspace is apples and pears)
-  const target = o.target ?? defaultTargetFor(loadTeamNear(ctx.cwd), run.repository?.name ?? client.remote.repo) ?? "staging";
+  const target = o.target ?? teamTargetFor(loadTeamNear(ctx.cwd), run.repository?.name ?? client.remote.repo, branch) ?? "staging";
   const after = await runRepos(client, run);
   const picked = await pickGreen(client, run, after, target);
   if (!picked) return { ...data, notes: [`no green run of ${pipeline} on ${branch}${branch !== target ? ` or ${target}` : ""} in the last ${LOOK_BACK}: nothing to compare`] };

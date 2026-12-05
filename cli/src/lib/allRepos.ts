@@ -10,7 +10,7 @@ import { appendJournal } from "./journal.js";
 import { parallelRepos, perRepository } from "./parallel.js";
 import { findSet, reposWithBranch, type SetInfo } from "./setInfo.js";
 import { getStatus, type Status } from "./status.js";
-import { defaultTargetFor, loadTeam } from "./team.js";
+import { loadTeam, teamTargetFor } from "./team.js";
 
 /** `--all-repos` is understood by these commands only (`search --all-repos` means something else). */
 export function wantsAllRepos(name: string, args: string[]): boolean {
@@ -56,7 +56,9 @@ const changedFiles = (dir: string): number => mustGit(dir, ["status", "--porcela
 
 function aheadOfTarget(dir: string, ctx: Ctx): number {
   const team = loadTeam(dir);
-  const target = defaultTargetFor(team, basename(dir)) ?? (originDefaultBranch(dir) || "main");
+  // the branch is read only for a team with branches.targets (its rule for this branch goes before defaultTarget)
+  const branch = team.branches?.targets ? tryGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"]).out.trim() : undefined;
+  const target = teamTargetFor(team, basename(dir), branch) ?? (originDefaultBranch(dir) || "main");
   const n = Number(tryGit(dir, ["rev-list", "--count", `origin/${target}..HEAD`]).out);
   return Number.isFinite(n) ? n : 1;
 }
@@ -142,9 +144,9 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   ctx.out(`${name}${sub ? ` ${sub}` : ""} --all-repos${set ? ` (set story-${set.story})` : ""}: ${rows.map((r) => `${r.repo} ${short(r.result) || "done"}`).join("; ")}`);
   for (const l of table(rows, name === "status")) ctx.out(l);
   // under the table in full: each failure (which check, its lines, the choices, the file with the whole output) and the notes
-  // about switched-off tests, which a short table cell would cut off
+  // about switched-off tests and about a branch cut from another branch than its target, which a short table cell would cut off
   for (const r of rows) {
-    for (const n of r.said.filter((l) => /^note: .*switch tests off/.test(l))) ctx.out(`${r.repo}: ${n}`);
+    for (const n of r.said.filter((l) => /^note: .*(switch tests off|was cut from)/.test(l))) ctx.out(`${r.repo}: ${n}`);
     if (r.error) ctx.out([`${r.repo}:`, ...r.error.split("\n").map((l) => `  ${l}`)].join("\n"));
   }
   // aihub commit --pr in several repositories: the PRs list each other, and one line holds every link

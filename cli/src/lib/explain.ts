@@ -3,7 +3,7 @@ export const EXPLAIN: Record<string, string[]> = {
   pr: [
     "aihub pr create --body-file pr.md",
     "1. git: current branch, merge-base with the target, commits since then (read only).",
-    "2. Target = --target, else team.yaml defaultTarget, else the remote default branch.",
+    "2. Target = --target, else team.yaml (branches.targets: the first pattern that fits the branch name; then defaultTarget), else the branch it was cut from, else the remote default branch.",
     "3. Reads the PR template from origin/<target> (.azuredevops, .vsts, docs, root), falls back to the working tree.",
     "4. Fills the template: your body file by heading, story link and commit list by code, empty sections get team.yaml emptySection.",
     "5. git push of the branch when origin is behind; REST POST .../pullrequests (or PATCH when an active PR exists).",

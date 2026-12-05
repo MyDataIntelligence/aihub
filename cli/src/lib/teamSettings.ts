@@ -133,6 +133,8 @@ export function display(v: unknown, key = ""): string {
   }
   if (isObj(v)) {
     const entries = Object.entries(v);
+    // pattern -> target: the pattern is half of the rule
+    if (key === "branches.targets") return entries.map(([k, x]) => `${k} -> ${String(x)}`).join(", ");
     if (entries.every(([, x]) => Array.isArray(x))) return entries.map(([k, x]) => `${k} (${(x as unknown[]).length})`).join(", ");
     if (entries.every(([, x]) => scalar(x)))
       return entries
