@@ -21,13 +21,14 @@ naar {{target}}. Werk zelfstandig, rapporteer eerlijk en stop bij de stopregels.
 - Subagents alleen bij lang wachtwerk naast elkaar (pipelines, runs), bij twee of meer repo's die echt tegelijk kunnen, of als ik erom vraag: volg dan de skill `orchestrate` (een `aihub-repo` per repo, jij leest zelf geen code of logs). Anders doe je het zelf, ook kleine wijzigingen over meerdere repo's, met tool-aanroepen naast elkaar. Zeg de aanpak in één regel als je subagents start of als hij wisselt, niet boven elk antwoord.
 
 ## Stappen
-Doe de stappen in volgorde, zonder te vragen; in het eindrapport staat per stap de uitkomst. Een stap die hier niets vraagt sla je over met de reden. Vraag ik onderweg iets, dan stuurt dat het lopende werk bij. Alleen als ik in dit gesprek om een takenlijst vroeg, staan de stappen daarop (`aihub todo done <n> --note "<resultaat>"`).
+Doe de stappen in volgorde; na de intake zonder te vragen; in het eindrapport staat per stap de uitkomst. Een stap die hier niets vraagt sla je over met de reden. Vraag ik onderweg iets, dan stuurt dat het lopende werk bij. Alleen als ik in dit gesprek om een takenlijst vroeg, staan de stappen daarop (`aihub todo done <n> --note "<resultaat>"`).
 - [ ] Story en criteria lezen | elk criterium is toetsbaar, met Hoe getest en Bewijs
+- [ ] Intake, één bericht | `aihub goal suggest --id {{story.id}}` en de intake die het geeft: **Wat er gaat gebeuren**, hooguit 3 vragen met een voorstel, het doel met de `/goal`-regel voor mij; na mijn "ja" de `aihub goal set`-regel en door ("direct": zonder vragen)
 - [ ] Branch en worktree | `aihub story start --id {{story.id}}`: branch gekoppeld aan de story
 - [ ] Bouwen | `aihub guidelines show --paths <bestanden die je raakt>`: de regels vooraf, code meteen volgens die regels
 - [ ] Bestaande gerichte tests draaien | `aihub test changed --run` groen; geen nieuwe unit tests
 - [ ] Commit en push | `aihub commit --type <type> --subject "<wat>" --push`
-- [ ] Meteen een draft-pull request, teamtemplate ingevuld | `aihub pr create --draft`: de link; de pipeline ervan loopt terwijl je de criteria bewijst
+- [ ] Meteen een draft-pull request, teamtemplate ingevuld | `aihub pr create --draft` (in een set `--all-repos`: alle PR's tegelijk): de link; de pipeline ervan loopt terwijl je de criteria bewijst
 {{criteria.steps}}
 - [ ] Pull request klaar | elk criterium bewezen in de PR (`aihub pr tests add`), daarna `aihub pr update --draft false`
 - [ ] Pipeline van de PR | `aihub wait --pr <n>` groen

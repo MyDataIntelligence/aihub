@@ -21,13 +21,14 @@ to {{target}}. Work on your own, report honestly and stop at the stop rules.
 - Subagents only for long waits side by side (pipelines, runs), for two or more repositories that can really go on at the same time, or when I ask for them: then follow the skill `orchestrate` (one `aihub-repo` per repository, you read no code or logs yourself). Otherwise do it yourself, also small changes over several repositories, tool calls side by side. Say the approach in one line when you start subagents or when it changes, not above every answer.
 
 ## Steps
-Do the steps in order, without asking; the final report has the outcome per step. A step that asks nothing here is skipped with the reason. What I ask on the way steers the running work. Only when I asked for a to-do list in this chat are the steps on it (`aihub todo done <n> --note "<result>"`).
+Do the steps in order; after the intake without asking; the final report has the outcome per step. A step that asks nothing here is skipped with the reason. What I ask on the way steers the running work. Only when I asked for a to-do list in this chat are the steps on it (`aihub todo done <n> --note "<result>"`).
 - [ ] Read the story and its criteria | every criterion is testable, with How tested and Proof
+- [ ] Intake, one message | `aihub goal suggest --id {{story.id}}` and the intake it prints: **What will happen**, at most 3 questions with a proposal, the goal with its `/goal` line for me; after my "yes" its `aihub goal set` line and go on ("direct": no questions)
 - [ ] Branch and worktree | `aihub story start --id {{story.id}}`: branch linked to the story
 - [ ] Build | `aihub guidelines show --paths <files you change>`: the rules first, code by them from the start
 - [ ] Run the existing targeted tests | `aihub test changed --run` green; no new unit tests
 - [ ] Commit and push | `aihub commit --type <type> --subject "<what>" --push`
-- [ ] Draft pull request at once, team template filled in | `aihub pr create --draft`: the link; its pipeline runs while you prove the criteria
+- [ ] Draft pull request at once, team template filled in | `aihub pr create --draft` (in a set `--all-repos`: every PR at once): the link; its pipeline runs while you prove the criteria
 {{criteria.steps}}
 - [ ] Pull request ready | every criterion proven in the PR (`aihub pr tests add`), then `aihub pr update --draft false`
 - [ ] Pipeline of the PR | `aihub wait --pr <n>` green

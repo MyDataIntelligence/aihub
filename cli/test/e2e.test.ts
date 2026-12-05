@@ -554,15 +554,15 @@ describe("a story run and the to-do list", () => {
     await go("todo", "add", "story 101 afmaken");
     await go("todo", "done", "1");
     const first = await go("prompt", "render", "story-run", "--id", "101");
-    expect(first).toContain("to-do: 1/14 done, 13 open");
+    expect(first).toContain("to-do: 1/15 done, 14 open");
     expect(first).toContain("[ ] 2 Read the story and its criteria (check: every criterion is testable, with How tested and Proof)");
-    expect(first).toContain("[ ] 10 Prove criterion 3: Testorders (is_test_order) staan er niet in. (check: Data-check: count(is_test_order = 1) = 0)");
-    expect(first).toContain("[ ] 14 Final report");
+    expect(first).toContain("[ ] 11 Prove criterion 3: Testorders (is_test_order) staan er niet in. (check: Data-check: count(is_test_order = 1) = 0)");
+    expect(first).toContain("[ ] 15 Final report");
     expect(first).not.toContain("- [ ]");
     await go("todo", "done", "2", "--note", "3 criteria, each with How tested and Proof");
     // rendered again (after a summary): nothing is added, the closed step stays closed
-    expect(await go("prompt", "render", "story-run", "--id", "101")).toContain("to-do: 2/14 done, 12 open");
+    expect(await go("prompt", "render", "story-run", "--id", "101")).toContain("to-do: 2/15 done, 13 open");
     await go("story", "progress", "--id", "101", "--session", "ses_run");
-    expect(JSON.parse(await go("story", "progress", "--id", "101", "--json"))).toMatchObject({ running: true, step: 3, total: 14, label: "Branch and worktree" });
+    expect(JSON.parse(await go("story", "progress", "--id", "101", "--json"))).toMatchObject({ running: true, step: 3, total: 15, label: "Intake, one message" });
   });
 });

@@ -131,7 +131,11 @@ async function suggest(ctx: Ctx, id: string | undefined, json: boolean): Promise
     /* no origin/<target> here: the integration test without the changed files */
   }
   const nl = teamLanguage(team) !== "en";
-  const g = suggestGoal({ story, branch, target, nl, integration: pendingFunctionalTest(root, team, { files, branch, storyId: story, nl }) });
-  return json ? JSON.stringify({ story: story ?? null, branch, target, ...g }) : formatGoalSuggestion(g, nl);
+  // the PR this branch has already (aihub's own journal, local): the goal updates that one, it makes no second
+  const { readJournal } = await import("../lib/journal.js");
+  const made = readJournal(root).filter((e) => e.branch === branch && e.status === "ok" && /^aihub pr create/.test(e.command)).pop();
+  const pr = made ? (/https?:\/\/\S+/.exec(made.result)?.[0] ?? made.result) : undefined;
+  const g = suggestGoal({ story, branch, target, nl, pr, integration: pendingFunctionalTest(root, team, { files, branch, storyId: story, nl }) });
+  return json ? JSON.stringify({ story: story ?? null, branch, target, pr: pr ?? null, ...g }) : formatGoalSuggestion(g, nl, pr);
 }
 
