@@ -84,6 +84,72 @@ describe("aihub commit --pr: from a fix to a filled PR in one call", { timeout: 
   });
 });
 
+// defaultTarget main, but a feature branch goes to staging and a hotfix to main
+const RULES = TEAM.replace("defaultTarget: staging", "defaultTarget: main").replace("branches:\n", 'branches:\n  targets:\n    "feature/*": staging\n    "hotfix/*": main\n');
+
+/** setup() with the rules in team.yaml on main and staging (the same commit); main is checked out. */
+function setupRules() {
+  const r = setup();
+  write(r.dir, ".agents/skills/_shared/references/team.yaml", RULES);
+  sh(r.dir, ["commit", "-qam", "chore: branch targets"]);
+  sh(r.dir, ["push", "-q", "origin", "staging"]);
+  sh(r.dir, ["checkout", "-q", "main"]);
+  sh(r.dir, ["merge", "-q", "--ff-only", "staging"]);
+  sh(r.dir, ["push", "-q", "origin", "main"]);
+  return r;
+}
+
+describe("aihub commit --pr: branches.targets", { timeout: 60_000 }, () => {
+  const FIX = "def per_day(rows):\n    return [r for r in rows if r]\n\n\ndef total(rows):\n    return len(rows)\n";
+  const NOTE = 'feature/lege-rijen-overslaan was cut from main, but team.yaml branches.targets sends "feature/*" to staging: the pull request goes to staging (another target for this one call: --target <branch>)';
+
+  it("a fix on main: the new feature branch goes to staging by its rule, not to defaultTarget, with one note line", async () => {
+    const { dir } = setupRules();
+    write(dir, "src/export.py", FIX);
+    const posted: any[] = [];
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+    expect(await main(["commit", "--pr", "--subject", "lege rijen overslaan"], ctx, commands)).toBe(0);
+    expect(errs).toEqual([]);
+    expect(lines).toContain("on main: made feature/lege-rijen-overslaan for this fix (PR to staging)");
+    expect(lines.filter((l) => l.startsWith("note: ") && l.includes("was cut from"))).toEqual([`note: ${NOTE}`]);
+    expect(posted.find((p) => p.sourceRefName).targetRefName).toBe("refs/heads/staging");
+    expect(lines[lines.length - 1]).toMatch(/^PR !43 created: /);
+  });
+
+  it("--target of the user wins over the rule, without a note", async () => {
+    const { dir } = setupRules();
+    write(dir, "src/export.py", FIX);
+    const posted: any[] = [];
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+    expect(await main(["commit", "--pr", "--subject", "lege rijen overslaan", "--target", "main"], ctx, commands)).toBe(0);
+    expect(errs).toEqual([]);
+    expect(lines).toContain("on main: made feature/lege-rijen-overslaan for this fix (PR to main)");
+    expect(lines.join("\n")).not.toContain("was cut from");
+    expect(posted.find((p) => p.sourceRefName).targetRefName).toBe("refs/heads/main");
+  });
+
+  it("on a feature branch that was cut from main: the PR goes to staging and the note says where it was cut; --json carries it as a field", async () => {
+    const { dir } = setupRules();
+    sh(dir, ["checkout", "-q", "-b", "feature/lege-rijen-overslaan", "origin/main"]);
+    write(dir, "src/export.py", FIX);
+    const posted: any[] = [];
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+    expect(await main(["commit", "--pr", "--subject", "lege rijen overslaan"], ctx, commands)).toBe(0);
+    expect(errs).toEqual([]);
+    expect(lines.join("\n")).not.toContain("made feature/");
+    expect(lines.filter((l) => l.includes("was cut from"))).toEqual([`note: ${NOTE}`]);
+    expect(posted.find((p) => p.sourceRefName).targetRefName).toBe("refs/heads/staging");
+    expect(lines[lines.length - 1]).toMatch(/^PR !43 created: /);
+    // again with --json (the open PR is updated): one JSON line, the note in it
+    write(dir, "README.md", "# export\n");
+    const existing = { pullRequestId: 43, title: "[Release patch] Lege rijen", sourceRefName: "refs/heads/feature/lege-rijen-overslaan", targetRefName: "refs/heads/staging", status: "active" };
+    const again = ctxFor(dir, fakeFetch(routes([], existing)).fn);
+    expect(await main(["commit", "--pr", "--subject", "readme", "--type", "docs", "--json"], again.ctx, commands)).toBe(0);
+    expect(JSON.parse(again.lines[again.lines.length - 1])).toMatchObject({ id: 43, action: "updated", note: NOTE });
+    expect(again.lines.filter((l) => l.startsWith("note: "))).toEqual([]);
+  });
+});
+
 describe("aihub commit --pr: a push without a sign-in", { timeout: 60_000 }, () => {
   it("is no hook failure: the commit stays, one line says to sign in and gives the same --pr command again", async () => {
     const { dir } = setup();

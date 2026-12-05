@@ -47,6 +47,30 @@ describe("aihub story start", () => {
     expect(again.lines.join("\n")).toContain("state stays In Progress");
   });
 
+  it("starts the story branch from its branches.targets rule, before defaultTarget; --base wins", async () => {
+    const parent = newParent();
+    const { dir } = makeNamedRepo(parent, "test-repo");
+    write(dir, ".agents/skills/_shared/references/team.yaml", 'repositories:\n  - name: test-repo\n    defaultTarget: main\nbranches:\n  targets:\n    "feature/*": staging\n    "hotfix/*": main\n');
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "team"]);
+    sh(dir, ["push", "origin", "main"]);
+    // staging is one commit ahead of main
+    sh(dir, ["switch", "-c", "staging"]);
+    write(dir, "staging.txt", "only on staging\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "staging work"]);
+    sh(dir, ["push", "origin", "staging"]);
+    sh(dir, ["switch", "main"]);
+    const r = await run(dir, storyRoutes(51, { title: "Naar staging" }, []), ["story", "start", "--id", "51", "--no-checkout"]);
+    expect(r.errs).toEqual([]);
+    expect(r.lines.join("\n")).toContain("created 'feature/51-naar-staging' from staging");
+    expect(sh(dir, ["rev-parse", "feature/51-naar-staging"])).toBe(sh(dir, ["rev-parse", "origin/staging"]));
+    const b = await run(dir, storyRoutes(52, { title: "Toch main" }, []), ["story", "start", "--id", "52", "--no-checkout", "--base", "main"]);
+    expect(b.errs).toEqual([]);
+    expect(b.lines.join("\n")).toContain("created 'feature/52-toch-main' from main");
+    expect(sh(dir, ["rev-parse", "feature/52-toch-main"])).toBe(sh(dir, ["rev-parse", "origin/main"]));
+  });
+
   it("takes the active state from the process when team.yaml names none, and accepts a positional id", async () => {
     const parent = newParent();
     const { dir } = makeNamedRepo(parent, "test-repo");

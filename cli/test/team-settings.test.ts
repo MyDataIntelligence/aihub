@@ -8,7 +8,7 @@ import { validateTeamText } from "../src/lib/teamValidate.js";
 import { display, flatten, teamShow } from "../src/lib/teamSettings.js";
 import { parseTeamRepo, setTeamRepo, teamRepoFor, writeCopy } from "../src/lib/teamSource.js";
 import { fillTitle } from "../src/lib/teamPreview.js";
-import { loadTeam, TEAM_FILE } from "../src/lib/team.js";
+import { branchTargetFor, loadTeam, TEAM_FILE, teamTargetFor, type TeamConfig } from "../src/lib/team.js";
 import type { Ctx } from "../src/lib/context.js";
 
 const TEAM = `version: 1
@@ -100,6 +100,33 @@ describe("team schema", () => {
   });
 });
 
+describe("branches.targets: the rule for a branch name", () => {
+  const team = (targets: unknown) => ({ repositories: [{ name: "repo-a", defaultTarget: "main" }], branches: { targets } }) as TeamConfig;
+
+  it("the first pattern that fits wins, in file order; * is any text, the rest is literal", () => {
+    const t = team({ "feature/special-*": "develop", "feature/*": "staging", "hotfix/*": "main", "release/1.*": "release" });
+    expect(branchTargetFor(t, "feature/12-x")).toEqual({ pattern: "feature/*", target: "staging" });
+    expect(branchTargetFor(t, "feature/special-12")).toEqual({ pattern: "feature/special-*", target: "develop" });
+    expect(branchTargetFor(t, "feature/team/12-x")?.target).toBe("staging"); // * also crosses a slash
+    expect(branchTargetFor(t, "hotfix/7")?.target).toBe("main");
+    expect(branchTargetFor(t, "release/1.2")?.target).toBe("release");
+    expect(branchTargetFor(t, "release/1x2")).toBeUndefined(); // a dot is a dot
+    expect(branchTargetFor(t, "my-feature/12")).toBeUndefined(); // the whole name must fit
+    // the order of the file decides, not the most specific pattern
+    expect(branchTargetFor(team({ "feature/*": "staging", "feature/special-*": "develop" }), "feature/special-12")?.target).toBe("staging");
+  });
+
+  it("the rule goes before defaultTarget; no rule that fits, or no usable rules, keeps defaultTarget", () => {
+    expect(teamTargetFor(team({ "feature/*": "staging" }), "repo-a", "feature/1")).toBe("staging");
+    expect(teamTargetFor(team({ "feature/*": "staging" }), "repo-a", "spike")).toBe("main");
+    expect(teamTargetFor(team({ "feature/*": "staging" }), "repo-a")).toBe("main"); // the branch is not known
+    expect(teamTargetFor(team(undefined), "repo-a", "feature/1")).toBe("main");
+    expect(teamTargetFor(team(["feature/*"]), "repo-a", "feature/1")).toBe("main"); // a list is no rule
+    expect(teamTargetFor(team({ "feature/*": ["staging"], "feature/1": "" }), "repo-a", "feature/1")).toBe("main"); // a rule without a branch name is skipped
+    expect(teamTargetFor({ branches: { targets: { "feature/*": "staging" } } }, "repo-a", "spike")).toBeUndefined();
+  });
+});
+
 describe("team validate", () => {
   it("accepts the team pack and the synthetic file", () => {
     expect(validateTeamText(TEAM).errors).toBe(0);
@@ -125,6 +152,15 @@ describe("team validate", () => {
     expect(warn.fix?.createFromPack).toContain("bug-template.md");
   });
 
+  it("accepts branches.targets with any pattern as a key, and explains it from the schema", () => {
+    const text = TEAM.replace("  protected: [main", '  targets:\n    "feature/*": staging\n    "hotfix/*": main\n  protected: [main');
+    expect(validateTeamText(text).errors).toBe(0);
+    expect(explainOf(teamSchema(), "branches.targets")).toMatch(/^Where a branch goes by its name/);
+    expect(explainOf(teamSchema(), "branches.targets.feature/*")).toMatch(/^Branch-name pattern/);
+    // a typo next to it is still found
+    expect(validateTeamText(text.replace("  targets:", "  targetz:")).problems[0]).toMatchObject({ code: "unknownKey", closest: "targets" });
+  });
+
   it("reports YAML syntax errors with a line", () => {
     const r = validateTeamText("version: 1\nbranches:\n  feature: [a\n");
     expect(r.ok).toBe(false);
@@ -139,6 +175,7 @@ describe("team show", () => {
     expect(display({ supported: ["a", "b"] })).toBe("supported (2)");
     expect(display({ active: "Active", finished: "Done" })).toBe("Active, Done");
     expect(display([{ repository: "r", name: "r-ci", required: true }], "pipelines")).toBe("r-ci, required");
+    expect(display({ "feature/*": "staging", "hotfix/*": "main" }, "branches.targets")).toBe("feature/* -> staging, hotfix/* -> main");
   });
 
   it("flattens per repository with the repository's own values marked", async () => {

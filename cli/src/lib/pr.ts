@@ -31,7 +31,7 @@ import { devOnlyUserActions } from "./prUserActions.js";
 import { describePr } from "./prDescription.js";
 import { teamLanguage } from "./language.js";
 import { impactWarning } from "./prImpact.js";
-import { derivedNote, targetFor } from "./baseBranch.js";
+import { cutElsewhereNote, derivedNote, targetFor } from "./baseBranch.js";
 
 export interface CreateOpts {
   title?: string;
@@ -50,6 +50,8 @@ export interface CreateOpts {
   json?: boolean;
   /** what the change is (fix, feat, docs): for the change type and release level of the template */
   kind?: string;
+  /** filled here: `note:` lines the caller prints under the result (with --json the result carries them as `note`) */
+  notes?: string[];
 }
 
 export function parsePrRef(ref: string): number {
@@ -80,10 +82,14 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const branch = currentBranch(root);
   const team = loadTeam(root);
 
-  // --target, else team.yaml, else the branch this one was cut from (local git; unsure = one question before anything is made)
+  // --target, else team.yaml (the branches.targets rule for this branch, then defaultTarget), else the branch this one was
+  // cut from (local git; unsure = one question before anything is made)
   const derived = o.target ? undefined : targetFor(ctx, root, branch, team, client.remote.repo);
   const target = o.target ?? derived?.target ?? (await repoDefaultBranch(client)) ?? "main";
   if (target === branch) throw new AihubError(`you are on the target branch '${branch}'; check out a feature branch first`);
+  // a rule chose the target while the branch was cut from another branch: one note, the pull request is made all the same
+  const elsewhere = cutElsewhereNote(ctx, root, branch, team, derived);
+  if (elsewhere && !o.json) o.notes?.push(`note: ${elsewhere}`);
 
   const wi = o.workItem ?? workItemFromBranch(branch);
   // the story and the branch's open pull request side by side (two round trips became one)
@@ -199,7 +205,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
 
   if (o.dryRun) {
     return o.json
-      ? JSON.stringify({ dryRun: true, title, target, source: branch, workItem: wi, workItemTitle: wiTitle, template: tpl?.path, templateSource: tpl?.source, description, filled, emptyText, requiredEmpty, commits: commits.length })
+      ? JSON.stringify({ dryRun: true, title, target, source: branch, workItem: wi, workItemTitle: wiTitle, template: tpl?.path, templateSource: tpl?.source, description, filled, emptyText, requiredEmpty, commits: commits.length, ...(elsewhere ? { note: elsewhere } : {}) })
       : `dry-run: '${title}' ${branch} -> ${target} (${summary})\n${description}`;
   }
 
@@ -210,7 +216,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     await client.patch(`${client.repoPath()}/pullrequests/${existing.pullRequestId}`, upd);
     const rest = await postRest(existing.pullRequestId);
     if (rest) summary = [summary, rest].join("; ");
-    return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", summary, requiredEmpty }, `PR !${existing.pullRequestId} updated`, client, summary);
+    return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", summary, requiredEmpty, ...(elsewhere ? { note: elsewhere } : {}) }, `PR !${existing.pullRequestId} updated`, client, summary);
   }
 
   await pushIfNeededAsync(root, branch);
@@ -231,7 +237,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   // the size of the diff and its whitespace-only lines, so the agent takes those out (commit --pr says it in its own line)
   const { diffSize, diffSizeLine } = await import("./diffSize.js");
   const size = o.json ? "" : `; ${diffSizeLine(diffSize(root, base))}`;
-  return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after, requiredEmpty }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : "") + size);
+  return line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", summary, afterCreate: after, requiredEmpty, ...(elsewhere ? { note: elsewhere } : {}) }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : "") + size);
 }
 
 /**
@@ -263,7 +269,7 @@ export async function ensureStoryLink(client: AdoClient, pr: PullRequest, story:
   return `story AB#${story} not linked after 3 tries; link it with aihub story link --id ${story}`;
 }
 
-function line(o: { json?: boolean }, j: { id: number; url: string; action: string; summary: string; afterCreate?: string[]; requiredEmpty?: string[] }, text: string, c: AdoClient, summary: string): string {
+function line(o: { json?: boolean }, j: { id: number; url: string; action: string; summary: string; afterCreate?: string[]; requiredEmpty?: string[]; note?: string }, text: string, c: AdoClient, summary: string): string {
   return o.json ? JSON.stringify(j) : `${text}: ${c.prUrl(j.id)} (${summary})`;
 }
 

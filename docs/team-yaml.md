@@ -22,11 +22,13 @@ InProgress states, for example) it stops before it creates or changes anything, 
 `missing team setting workItems.states.active (found: Doing, Review): ask the user, then run: aihub team set workItems.states.active "<value>"`.
 Detections are cached for a day in the aihub home (`team-detect.json`); a key that is in `team.yaml` costs no detection at all.
 
-Without `repositories[].defaultTarget`, `aihub pr create` and `aihub branch update` target the branch the feature branch was
-cut from (local git only, no fetch): of `origin/HEAD`, the protected branches and what the upstream and reflogs name, the one
-whose merge-base is closest to HEAD. The result line says `target: <branch> (derived from the branch point)`. A tie or no
-shared history stops with exit code 3 and the `aihub team set repositories[0].defaultTarget` line; `--target` overrules it
-for one call. `aihub team set` also works before there is a `team.yaml`: it writes the proposal first.
+Where a branch goes, in this order: `--target` (for a new branch `--from` or `--base`) of the call; the `branches.targets`
+pattern that fits the branch name; `repositories[].defaultTarget`. Without any of these, `aihub pr create` and
+`aihub branch update` target the branch the feature branch was cut from (local git only, no fetch): of `origin/HEAD`, the
+protected branches and what the upstream and reflogs name, the one whose merge-base is closest to HEAD. The result line says
+`target: <branch> (derived from the branch point)`. A tie or no shared history stops with exit code 3 and the
+`aihub team set repositories[0].defaultTarget` line; `--target` overrules it for one call. `aihub team set` also works
+before there is a `team.yaml`: it writes the proposal first.
 
 The documented schema is [`skills/_shared/references/team.schema.yaml`](../skills/_shared/references/team.schema.yaml).
 Templates are separate files next to it (stories, commits) or in the repo (`.azuredevops/pull_request_template.md`).
@@ -75,6 +77,9 @@ workItems:                                                      # work item sett
 
 branches:                                                       # branch rules
   feature: "feature/{storyId}-{slug}"                           # feature branch pattern
+  targets:                                                      # optional: where a branch goes by its name; the first pattern that fits wins
+    "feature/*": staging                                        # a feature branch starts from staging and its PR goes there
+    "hotfix/*": main                                            # a hotfix branch starts from main and its PR goes there
   protected: [main, "release/*"]                                # branches the CLI never pushes to
 
 cherryPick:                                                     # cherry-pick settings
@@ -98,6 +103,7 @@ pipelines:                                                      # pipelines to f
 | `workItems` | Story type, story template and the states `aihub story start` (`states.active`, default Active) and `aihub story finish` (`states.finished`, default Done) set. |
 | `branches` | Feature branch pattern and protected branches. |
 | `branches.allowedPrefixes` | The only prefixes of the branches aihub makes in the team's repositories: story and fix branches, port and cherry-pick branches, team-pack and team-rule PRs. Default `[feature/, hotfix/, release/]`. A port or cherry-pick branch is `feature/...`, or the type of its source branch (`hotfix/` stays `hotfix/`); never `port/`, `cherry-pick/`, `bugfix/`, `chore/` or `aihub/`. `aihub doctor` reports a `branches.feature` or `branches.bugfix` pattern outside the list. |
+| `branches.targets` | Where a branch goes by its name, for a team whose branch types go to different branches: a map of pattern to target, such as `"feature/*": staging` and `"hotfix/*": main`. In a pattern `*` is any text; the first pattern that fits (in file order) wins. It goes before `repositories[].defaultTarget` and holds for every repository of the team. It is the target of the pull request (`aihub pr create`, `aihub commit --pr`), what `aihub branch update` merges in, and the base of a new branch (`aihub worktree open --branch <new>`, `aihub worktree create`, `aihub story start`): a new `feature/x` starts from `staging`, a new `hotfix/x` from `main`. A branch that was cut from another branch than its target still gets its pull request, with one `note:` line that says so. `--target`, `--from` and `--base` win for one call. One rule: `aihub team set "branches.targets.feature/*" staging`; all at once: `aihub team set branches.targets '{"feature/*": staging, "hotfix/*": main}'`. |
 | `cherryPick.groups` | Named sets of target branches for `aihub cherry-pick --to <group>`. |
 | `pipelines` | Pipelines to follow per repository. |
 | `guidelines` | Optional list of repository files (for example `docs/CONTRIBUTING.md`) the generic skills tell the agent to read first; `aihub doctor` checks they exist. As a map: `files`, `linters`, and the error handling, logging and reuse standard below. |

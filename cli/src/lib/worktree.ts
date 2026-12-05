@@ -158,7 +158,7 @@ export async function createSet(ctx: Ctx, o: CreateSetOpts): Promise<string> {
       save();
       continue;
     }
-    const base = await baseFor(d.dir, clientForDir(ctx, d.dir), team, o.base);
+    const base = await baseFor(d.dir, clientForDir(ctx, d.dir), team, o.base, own);
     const e = ensureBranch(d.dir, own, base);
     mustGit(d.dir, ["worktree", "add", path, own]);
     excludeAihubFiles(d.dir);
