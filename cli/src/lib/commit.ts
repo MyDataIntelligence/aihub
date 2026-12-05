@@ -152,6 +152,9 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
     const { switchedOffInDiff, switchedOffNote } = await import("./testGuard.js");
     const off = switchedOffNote(switchedOffInDiff(stagedDiff));
     if (off) ctx.out(off);
+    // the user's own rule against comments: the comment lines this commit adds, in one note (the commit goes on)
+    const comments = (await import("./commentNote.js")).commentNote(ctx.env, stagedDiff);
+    if (comments && !o.json) ctx.out(comments);
   }
   // the guidelines on the lines of this commit: the safety net after writing, so no separate guidelines check after every step
   if (staged.length && !o.noVerify && !skip.includes("guidelines")) {
