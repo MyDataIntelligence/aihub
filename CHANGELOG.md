@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.35
+
+- `aihub commit`: with the user's own rule against comments (prefs.json), the comment lines a commit adds are named with file and line in one note; the commit goes on (#842).
+
 ## 2.0.34
 
 - With an active goal nothing stops the run for a new chat. A reached budget is said and the goal goes on. After an opencode restart a chat that its goal pushed on goes on, also when big or idle. `aihub handoff --new-chat` only on the user's "nieuw gesprek" (#836).
