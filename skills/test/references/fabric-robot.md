@@ -12,6 +12,7 @@
 | `aihub robot needed [--branch B]` | Which suites cover a changed flow, and whether a test changed with it. |
 | `aihub robot run [--on target\|branch] [--suite S] [--include tag] [--pipeline P] [--no-merge] [--no-wait]` | With a merge target: merges the current branch (and `mustAlreadyContain` branches that are behind) into the target branch in a temporary worktree, pushes it and lists the commits that went in; a conflict stops with the files and pushes nothing. Then queues the team Robot pipeline on that branch and prints the results summary. |
 | `aihub robot targets` | Lists the named targets and the default. |
+| `aihub robot logs --run <id\|link> \| --file <output.xml> [--keywords] [--out <file>]` | The failed tests of a run or of a local result, each with the failing keywords down to the deepest, its FAIL message and the log lines before it; `--keywords`: the keywords of every test with their status (a test that runs many scenarios: which passed, which failed). |
 
 ## Environments
 
