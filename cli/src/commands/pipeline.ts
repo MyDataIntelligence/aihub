@@ -4,7 +4,7 @@ import type { Ctx } from "../lib/context.js";
 import { AihubError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { loadTeam } from "../lib/team.js";
-import { parseRunRef, runLinkPlace, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRunMany, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
+import { LOGS_BYTES, parseRunRef, runLinkPlace, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRunMany, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
 import { ensureProtocol } from "../lib/open.js";
 import { startWatch } from "../lib/watch.js";
 import { pipelineList, pipelineLog, pipelinePoll, pipelineRunAgain, pipelineShow } from "../lib/pipelineView.js";
@@ -23,7 +23,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     timeout: { type: "string" },
     step: { type: "string" },
     stage: { type: "string" },
-    search: { type: "string" },
+    search: { type: "string", multiple: true },
+    context: { type: "string" },
+    out: { type: "string" },
     tail: { type: "string" },
     "params-file": { type: "string" },
     failed: { type: "boolean" },
@@ -65,10 +67,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "follow") return pipelineFollow(ctx, { ...sel, timeout: v.timeout });
   if (sub === "status") return void ctx.out(await pipelineStatus(ctx, { ...sel, json: v.json }));
   if (sub === "runs") return void ctx.out(await pipelineRuns(ctx, { ...sel, json: v.json }));
-  if (sub === "logs" && v.failed) return void ctx.out(await pipelineFailed(ctx, { run: v.run, tail: num(v.tail, "--tail"), json: v.json, project: place.project, org: place.org }, protectedOfTeam(ctx.cwd)));
+  // logs on the terminal stay under LOGS_BYTES; --out <file> writes everything, an explicit --tail N is printed as asked
+  if (sub === "logs" && v.failed) return void ctx.out(await pipelineFailed(ctx, { run: v.run, tail: num(v.tail, "--tail"), json: v.json, out: v.out, budget: LOGS_BYTES, project: place.project, org: place.org }, protectedOfTeam(ctx.cwd)));
   if (sub === "logs") {
     if (!sel.run) throw new AihubError("aihub pipeline logs needs --run <id> (see 'aihub pipeline runs')");
-    return void ctx.out(await pipelineLogs(ctx, { run: sel.run, step: v.step, search: v.search, tail: num(v.tail, "--tail"), json: v.json, project: place.project, org: place.org }));
+    if (v.context !== undefined && !/^\d+$/.test(v.context)) throw new AihubError("--context must be a number of lines (0 or more)");
+    const context = Number(v.context ?? 0);
+    return void ctx.out(await pipelineLogs(ctx, { run: sel.run, step: v.step, search: v.search, context, tail: num(v.tail, "--tail"), json: v.json, out: v.out, budget: LOGS_BYTES, project: place.project, org: place.org }));
   }
   if (sub === "run" && (v.name?.length ?? 0) > 1) return void ctx.out(await pipelineRunMany(ctx, { names: v.name!, branch: v.branch, paramsFile: v["params-file"], json: v.json }));
   if (sub === "run") return void ctx.out(await pipelineRun(ctx, { name: v.name?.[0], branch: v.branch, paramsFile: v["params-file"], json: v.json }));

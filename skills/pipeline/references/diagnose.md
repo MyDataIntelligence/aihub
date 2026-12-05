@@ -12,8 +12,8 @@ Read the sources yourself, side by side in one message (one run: no subagent, th
 
 | Source | The subagent reads |
 |---|---|
-| pipeline | `aihub pipeline logs --failed --run <id>`, then `--search "<error>"` |
-| Robot | `aihub robot logs --run <id>` (published test results, else `output.xml` from an artifact) |
+| pipeline | `aihub pipeline logs --failed --run <id>`, then every text in ONE call: `--search "<a>" --search "<b>" --context 3` (text, not a regex; a text without a match is one line). Output stays under 8 KB: `--out <file>` writes all of it |
+| Robot | `aihub robot logs --run <id>` (or `--file <output.xml>`): per failed test the failing keywords down to the deepest, its FAIL message and the log lines before it; `--keywords` lists a test's keywords with their status. Never unzip the artifact yourself |
 | Fabric or Spark | `aihub fabric failures --item <item>` |
 | since the last green run | `aihub pipeline since-green --run <id>` (a pipeline, every repository it checked out); Fabric: `aihub fabric failures --item <item> --since-green` |
 

@@ -123,6 +123,9 @@ const NEEDS_A_CLONE: Record<string, string[]> = {
 
 const projectOf = (c: { key?: string }) => (c.key ?? "").split("/").slice(0, 2).join("/");
 
+/** `robot logs --file <output.xml>` reads a file on this PC: it needs no repository and runs where it was started. */
+export const readsAFile = (name: string, args: string[]): boolean => name === "robot" && args[0] === "logs" && args.some((a) => a === "--file" || a.startsWith("--file="));
+
 /**
  * A read that needs a repository only for its organisation and project (`pr explain --pr 12`, `pipeline logs --run 812`,
  * `robot logs --run <link>`, `story recall`), started outside any repository (most chats start in the home folder): it runs
@@ -131,7 +134,7 @@ const projectOf = (c: { key?: string }) => (c.key ?? "").split("/").slice(0, 2).
  * repository", noRepoLine says what to pass. Files only, no process.
  */
 export function readOutsideRepo(name: string, args: string[], ctx: Ctx): Ctx {
-  if (!NEEDS_A_CLONE[name]?.includes(args[0] ?? "") || args.includes("--project")) return ctx;
+  if (!NEEDS_A_CLONE[name]?.includes(args[0] ?? "") || args.includes("--project") || readsAFile(name, args)) return ctx;
   if (placeOf(ctx.cwd).kind !== "none" || findSet(ctx.cwd)) return ctx;
   const link = placeInArgs(args);
   const clones = clonesOnThisPc(ctx).filter((c) => c.key && existsSync(join(c.path, ".git")));

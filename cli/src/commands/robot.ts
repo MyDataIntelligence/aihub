@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { changedFiles } from "../lib/changes.js";
 import { repoClient, type Ctx } from "../lib/context.js";
@@ -45,21 +47,33 @@ async function local(sub: string, argv: string[], ctx: Ctx): Promise<void> {
   for (const s of suites) ctx.out(`${s.rel}: ${s.tests.map((t) => t.name).join("; ") || "no test cases"}`);
 }
 
-/** aihub robot logs --run <id|link> [--json]: the failing Robot tests of a pipeline run with their messages (test results, else output.xml). */
+/**
+ * aihub robot logs --run <id|link> | --file <output.xml|folder> [--keywords] [--out <file>] [--json]: the failing Robot tests of a
+ * pipeline run (test results, else output.xml) or of a local result, each with the path to its failing keyword; --keywords
+ * lists the top-level keywords of every test with their status. The terminal gets at most 10 failing keywords and 60 keyword
+ * rows; --out writes all of them to a file.
+ */
 async function logs(argv: string[], ctx: Ctx): Promise<void> {
   let v: Record<string, string | boolean | undefined>;
   try {
-    v = parseArgs({ args: argv, options: { run: { type: "string" }, json: { type: "boolean" } } }).values;
+    v = parseArgs({ args: argv, options: { run: { type: "string" }, file: { type: "string" }, keywords: { type: "boolean" }, out: { type: "string" }, json: { type: "boolean" } } }).values;
   } catch (e) {
     throw new AihubError((e as Error).message);
   }
-  if (!v.run) throw new AihubError("usage: aihub robot logs --run <id|link> [--json]");
-  const { parseRunRef } = await import("../lib/pipeline.js");
-  const { robotRunLog, formatRobotRunLog } = await import("../lib/robotLogs.js");
-  const r = await robotRunLog(repoClient(ctx).client, parseRunRef(v.run as string));
+  if (!v.run && !v.file) throw new AihubError("usage: aihub robot logs --run <id|link> | --file <output.xml|folder> [--keywords] [--out <file>] [--json]");
+  const { robotRunLog, robotFileLog, formatRobotRunLog, capRobotLog } = await import("../lib/robotLogs.js");
+  const o = { keywords: !!v.keywords };
+  const r = v.file ? robotFileLog(v.file as string, o) : await robotRunLog(repoClient(ctx).client, (await import("../lib/pipeline.js")).parseRunRef(v.run as string), o);
   // the work error log: a failing test whose message came by before gets its known cause and fix
-  const known = r.failed.length ? await (await import("../lib/workErrors.js")).noteWorkErrors(ctx, r.failed.map((f) => ({ source: "robot" as const, message: f.message, ref: `run ${r.run} ${f.name}` }))) : [];
-  ctx.out(v.json ? JSON.stringify(known.length ? { ...r, known } : r) : [formatRobotRunLog(r), ...known].join("\n"));
+  const ref = r.file ? `output.xml ${r.file}` : `run ${r.run}`;
+  const known = r.failed.length ? await (await import("../lib/workErrors.js")).noteWorkErrors(ctx, r.failed.map((f) => ({ source: "robot" as const, message: f.message, ref: `${ref} ${f.name}` }))) : [];
+  let whole: string | undefined;
+  if (v.out) {
+    whole = resolve(v.out as string);
+    writeFileSync(whole, `${[formatRobotRunLog(r), ...known].join("\n")}\n`, "utf8");
+  }
+  const shown = capRobotLog(r);
+  ctx.out(v.json ? JSON.stringify({ ...shown, ...(known.length ? { known } : {}), ...(whole ? { out: whole } : {}) }) : [formatRobotRunLog(shown), ...known, ...(whole ? [`whole result: ${whole}`] : [])].join("\n"));
 }
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -84,7 +98,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   } catch (e) {
     throw new AihubError((e as Error).message);
   }
-  if (sub !== "needed" && sub !== "run" && sub !== "targets") throw new AihubError("usage: aihub robot needed|run|targets [flags] | robot logs --run <id|link> [--json] | robot local [--json] [--command --file f --test t --env e] | robot result [--since <epoch ms>] [--dir d] [--json]");
+  if (sub !== "needed" && sub !== "run" && sub !== "targets") throw new AihubError("usage: aihub robot needed|run|targets [flags] | robot logs --run <id|link> | --file <output.xml|folder> [--keywords] [--out <file>] [--json] | robot local [--json] [--command --file f --test t --env e] | robot result [--since <epoch ms>] [--dir d] [--json]");
 
   const { root, client } = repoClient(ctx);
   const team = loadTeam(root);

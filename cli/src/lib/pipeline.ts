@@ -1,5 +1,8 @@
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { GENERIC_ERROR } from "./errorSignature.js";
+import { clampLines, WINDOW_BYTES } from "./fabric-digest.js";
 import { parse } from "yaml";
 import { branchRef, findActivePr, getPr, shortBranch, type AdoClient } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -258,34 +261,178 @@ export async function pipelineRuns(ctx: Ctx, o: SelectOpts & { json?: boolean })
   ].join("\n");
 }
 
-export async function pipelineLogs(ctx: Ctx, o: { run: number; step?: string; search?: string; tail?: number; json?: boolean; project?: string; org?: string }): Promise<string> {
+/**
+ * What `aihub pipeline logs` prints by default: half a Fabric log window. An agent's shell tool cuts output at about 50 KB and
+ * reads every byte again each round; a handful of calls in one shell command stay under that. Never a wall: `--out <file>`
+ * writes everything, an explicit `--tail N` prints what it asks for.
+ */
+export const LOGS_BYTES = WINDOW_BYTES / 2;
+/** Lines (or, with --search, matches) per step when `--tail` is not given. */
+const LOGS_TAIL = 40;
+
+/** One step of a run with its whole log. */
+export interface StepLog {
+  step: string;
+  result: string;
+  lines: string[];
+}
+
+/** The matches of one `--search` text, per step. */
+export interface LogSearch {
+  pattern: string;
+  matches: number;
+  steps: { step: string; result: string; matches: number; lines: { n: number; text: string; match: boolean }[] }[];
+}
+
+const bytesOf = (lines: string[]) => lines.reduce((n, l) => n + Buffer.byteLength(l) + 1, 0);
+
+/** The bytes each part gets when together they are over `bytes`: the small ones whole, the others share what is left. */
+function shares(sizes: number[], bytes: number): number[] {
+  const out = sizes.map(() => 0);
+  let left = bytes;
+  const order = sizes.map((_, i) => i).sort((a, b) => sizes[a] - sizes[b]);
+  order.forEach((i, k) => {
+    out[i] = Math.min(sizes[i], Math.floor(left / (order.length - k)));
+    left -= out[i];
+  });
+  return out;
+}
+
+/** The steps of a run whose logs are asked for, failed ones first, with their logs; `none` says why there are none. */
+async function readSteps(ctx: Ctx, o: { run: number; step?: string; all?: boolean; project?: string; org?: string }): Promise<{ steps: StepLog[]; none?: string }> {
   const { client } = await runClientFor(ctx, o);
   const t = await client.get<{ records?: TimelineRecord[] }>(`build/builds/${o.run}/timeline`);
   const tasks = (t.records ?? []).filter((r) => r.type === "Task" && r.log?.id);
   const rank = (r: TimelineRecord) => (r.result === "failed" ? 0 : r.result === "canceled" ? 1 : 2);
   let sel = tasks.sort((a, b) => rank(a) - rank(b) || (a.order ?? 0) - (b.order ?? 0));
   if (o.step) sel = sel.filter((r) => r.name.toLowerCase().includes(o.step!.toLowerCase()));
-  else if (!o.search) sel = sel.filter((r) => r.result === "failed");
-  if (!sel.length) return o.step ? `run ${o.run}: no step matches '${o.step}'` : `run ${o.run}: no failed steps (use --step or --search)`;
-  const out: string[] = [];
-  const tail = o.tail ?? 40;
+  else if (!o.all) sel = sel.filter((r) => r.result === "failed");
+  if (!sel.length) return { steps: [], none: o.step ? `run ${o.run}: no step matches '${o.step}'` : `run ${o.run}: no failed steps (use --step or --search)` };
   // the logs of the steps ADO_PARALLEL at a time; the output keeps the order of the steps
   const logs = await pool(sel, ADO_PARALLEL, (r) => stepLog(client, o.run, r.log!.id));
-  for (const [i, r] of sel.entries()) {
-    const lines = logs[i];
-    if (o.search) {
-      const needle = o.search.toLowerCase();
-      const hits = lines.map((l, i) => ({ l, i })).filter((x) => x.l.toLowerCase().includes(needle));
-      if (!hits.length) continue;
-      out.push(`== ${r.name} [${r.result ?? r.state}] ${hits.length} match(es)`);
-      for (const h of hits.slice(0, tail)) out.push(`${String(h.i + 1).padStart(5)}: ${h.l}`);
-    } else {
-      out.push(`== ${r.name} [${r.result ?? r.state}] last ${Math.min(tail, lines.length)} lines`);
-      out.push(...excerpt(lines, tail));
+  // a log ends with a line end: that is no line of its own
+  return { steps: sel.map((r, i) => ({ step: r.name, result: r.result ?? r.state ?? "", lines: logs[i][logs[i].length - 1] === "" ? logs[i].slice(0, -1) : logs[i] })) };
+}
+
+/**
+ * The last `tail` lines of each step, error lines marked. With `budget` (bytes) a step that does not fit keeps its last
+ * lines (the error of a step is at its end) and one closing line says how many were left out and how to get them.
+ */
+export function tailLogs(steps: StepLog[], tail: number, budget?: number): string[] {
+  const blocks = steps.map((s) => excerpt(s.lines, tail));
+  const room = budget === undefined ? undefined : shares(blocks.map(bytesOf), budget);
+  let cut = 0;
+  const out = steps.flatMap((s, i) => {
+    let body = blocks[i];
+    if (room && bytesOf(body) > room[i]) {
+      let keep = 1;
+      for (let used = Buffer.byteLength(body[body.length - 1]) + 1; keep < body.length; keep++) {
+        used += Buffer.byteLength(body[body.length - 1 - keep]) + 1;
+        if (used > room[i]) break;
+      }
+      cut += body.length - keep;
+      body = body.slice(-keep);
+      return [`== ${s.step} [${s.result}] last ${keep} lines`, ...body];
     }
+    return [`== ${s.step} [${s.result}] last ${Math.min(tail, s.lines.length)} lines`, ...body];
+  });
+  return cut ? [...out, `... ${cut} earlier line(s) left out to stay under ${Math.round(budget! / 1000)} KB; all of it: add --out <file> (or --tail N)`] : out;
+}
+
+/**
+ * The lines of a step log that contain `pattern` (any case; text, not a regex), the first `max` of them, each with `context`
+ * lines before and after it. Windows that overlap or touch are one block.
+ */
+export function searchLog(lines: string[], pattern: string, context = 0, max = Infinity): { matches: number; lines: { n: number; text: string; match: boolean }[] } {
+  const needle = pattern.toLowerCase();
+  const hits = lines.flatMap((l, i) => (l.toLowerCase().includes(needle) ? [i] : []));
+  const hit = new Set(hits);
+  const show = new Set<number>();
+  for (const i of hits.slice(0, max)) for (let k = Math.max(0, i - context); k <= Math.min(lines.length - 1, i + context); k++) show.add(k);
+  return { matches: hits.length, lines: [...show].sort((a, b) => a - b).map((k) => ({ n: k + 1, text: lines[k], match: hit.has(k) })) };
+}
+
+/** Every `--search` text over the same step logs: one read of the run for all of them. */
+export function searchLogs(steps: StepLog[], patterns: string[], context = 0, max = Infinity): LogSearch[] {
+  return patterns.map((pattern) => {
+    const found = steps.map((s) => ({ step: s.step, result: s.result, ...searchLog(s.lines, pattern, context, max) })).filter((s) => s.matches);
+    return { pattern, matches: found.reduce((n, s) => n + s.matches, 0), steps: found };
+  });
+}
+
+/** One line per search text: how often it was found, or that it was not. */
+const searchHead = (s: LogSearch) => (s.matches ? `'${s.pattern}': ${s.matches} match(es) in ${s.steps.length} step(s)` : `'${s.pattern}': no log line contains it`);
+
+/** The lines of one search: per step its matches as `line: text`, context lines as `line- text`, `--` between blocks. */
+function searchLines(s: LogSearch, context: number): string[] {
+  return s.steps.flatMap((st) => {
+    const shown = st.lines.filter((l) => l.match).length;
+    const out = [`== ${st.step} [${st.result}] ${st.matches} match(es)${shown < st.matches ? `, first ${shown} shown` : ""}`];
+    let prev = 0;
+    for (const l of st.lines) {
+      if (context && prev && l.n > prev + 1) out.push("   --");
+      out.push(`${String(l.n).padStart(5)}${l.match ? ":" : "-"} ${l.text}`);
+      prev = l.n;
+    }
+    return out;
+  });
+}
+
+/** Writes the whole result to `--out` and says where it is. */
+function writeWhole(out: string, lines: string[]): { file: string; lines: number; bytes: number; line: string } {
+  const file = resolve(out);
+  const text = `${lines.join("\n")}\n`;
+  writeFileSync(file, text, "utf8");
+  const bytes = Buffer.byteLength(text);
+  const count = text.split("\n").length - 1;
+  return { file, lines: count, bytes, line: `whole result: ${file} (${count} lines, ${Math.max(1, Math.round(bytes / 1024))} KB)` };
+}
+
+export interface LogsOptions {
+  run: number;
+  step?: string;
+  /** one text, or several: one section per text */
+  search?: string | string[];
+  /** lines before and after each match */
+  context?: number;
+  /** lines per step (with search: matches per step); given, it is printed as asked, whatever the size */
+  tail?: number;
+  json?: boolean;
+  /** write the whole result (every line of the steps, every match) to this file and print the summary and the path */
+  out?: string;
+  /** bytes of text to print at most when neither `tail` nor `out` is given; without it everything is printed */
+  budget?: number;
+  project?: string;
+  org?: string;
+}
+
+/**
+ * `aihub pipeline logs --run N`: the failed steps (or `--step`) with their last lines, or `--search` (may repeat): the lines
+ * that contain a text, in every step, one section per text. All texts are searched in one read of the run.
+ */
+export async function pipelineLogs(ctx: Ctx, o: LogsOptions): Promise<string> {
+  const patterns = [o.search ?? []].flat().filter((p) => p !== "");
+  const { steps, none } = await readSteps(ctx, { ...o, all: patterns.length > 0 });
+  if (none) return o.json ? JSON.stringify({ run: o.run, steps: [], note: none }) : none;
+  const cap = o.tail ?? (o.out ? Infinity : LOGS_TAIL);
+  const budget = o.tail === undefined && !o.out ? o.budget : undefined;
+  if (!patterns.length) {
+    const whole = o.out ? writeWhole(o.out, tailLogs(steps, cap)) : undefined;
+    if (o.json) return JSON.stringify({ run: o.run, steps: steps.map((s) => ({ step: s.step, result: s.result, totalLines: s.lines.length, ...(whole ? {} : { lines: s.lines.slice(-cap) }) })), ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
+    if (whole) return [...steps.map((s) => `== ${s.step} [${s.result}] ${s.lines.length} lines`), ...errorLines(steps.flatMap((s) => s.lines).join("\n")).map((e) => `error: ${e}`), whole.line].join("\n");
+    return tailLogs(steps, cap, budget).join("\n");
   }
-  if (!out.length) return `run ${o.run}: no log line contains '${o.search}'`;
-  return out.join("\n");
+  const context = o.context ?? 0;
+  const found = searchLogs(steps, patterns, context, cap);
+  // one text: as it always was (no line of its own); several: each starts with its line, also when nothing matched
+  const one = found.length === 1;
+  const sections = found.map((s) => (one ? (s.matches ? searchLines(s, context) : [`run ${o.run}: no log line contains '${s.pattern}'`]) : [searchHead(s), ...searchLines(s, context)]));
+  const whole = o.out ? writeWhole(o.out, sections.flat()) : undefined;
+  if (o.json) return JSON.stringify({ run: o.run, searches: whole ? found.map((s) => ({ ...s, steps: s.steps.map((st) => ({ step: st.step, result: st.result, matches: st.matches })) })) : found, ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
+  if (whole) return [...found.map(searchHead), whole.line].join("\n");
+  if (budget === undefined) return sections.flat().join("\n");
+  const room = shares(sections.map(bytesOf), budget);
+  return sections.flatMap((s, i) => clampLines(s, Math.max(room[i], 1), "narrow the search (--step, another text) or add --out <file> for all of it")).join("\n");
 }
 
 /** A run id from a number or a build link (`...?buildId=123`, `.../results?buildId=123&view=logs`). */
@@ -340,7 +487,7 @@ export function errorLines(log: string, max = 3): string[] {
  * the branch, whether it is protected and how many runs in a row are red. These are facts for the reader, never an order to
  * stop: the user decides whether the work goes on.
  */
-export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number; json?: boolean; project?: string; org?: string }, protectedPatterns: string[] = []): Promise<string> {
+export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number; json?: boolean; out?: string; budget?: number; project?: string; org?: string }, protectedPatterns: string[] = []): Promise<string> {
   const { client, root } = o.run ? await runClientFor(ctx, o) : repoClient(ctx);
   let build: Build | undefined;
   if (o.run) build = await client.get<Build>(`build/builds/${parseRunRef(o.run)}`);
@@ -361,7 +508,8 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   const rounds = red || 1;
   const head = `run ${build.id} ${stateOf(build)} on ${branch || "(unknown branch)"}; protected: ${isProt ? "yes" : "no"}; red runs in a row: ${rounds}`;
   const note = isProt ? "note: protected branch; a fix goes through a pull request from a topic branch." : "";
-  const logs = await pipelineLogs(ctx, { run: build.id, tail: o.tail, project: o.project, org: o.org });
+  const { steps, none } = await readSteps(ctx, { run: build.id, project: o.project, org: o.org });
+  const logs = none ?? tailLogs(steps, o.tail ?? LOGS_TAIL).join("\n");
   // the cause in the words of the log, first: quote it, do not paraphrase it
   const errors = errorLines(logs);
   // the work error log: seen before? then its known cause and fix come right under the error
@@ -369,9 +517,15 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   const known = errors.length ? await (await import("./workErrors.js")).noteWorkErrors(ctx, errors.map((message) => ({ source: "pipeline" as const, message, repo: client.remote.repo || undefined, branch: branch || undefined, ref: failedRun }))) : [];
   // the first step of a fix: what changed since the last green run (an integration test: read now; another pipeline: the command)
   const sinceGreen = await sinceGreenPart(ctx, build, o);
-  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, errors, ...(known.length ? { known } : {}), ...(sinceGreen.data ? { sinceGreen: sinceGreen.data } : {}), logs });
   const cause = errors.length ? `error (quote it as is): ${errors.join(" | ")}` : "";
-  return [head, cause, ...known, note, sinceGreen.text, logs].filter(Boolean).join("\n");
+  const top = [head, cause, ...known, note, sinceGreen.text].filter(Boolean);
+  // --out: the facts and every line of the failed steps (or the last --tail N) go to the file
+  const whole = o.out ? writeWhole(o.out, [...top, ...(none ? [none] : tailLogs(steps, o.tail ?? Infinity))]) : undefined;
+  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, errors, ...(known.length ? { known } : {}), ...(sinceGreen.data ? { sinceGreen: sinceGreen.data } : {}), logs, ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
+  if (whole) return [...top, whole.line].join("\n");
+  // the facts are always whole; the step logs get the rest of the budget, at least a quarter of it
+  const fits = none || o.budget === undefined || o.tail !== undefined;
+  return [...top, fits ? logs : tailLogs(steps, LOGS_TAIL, Math.max(o.budget! / 4, o.budget! - bytesOf(top))).join("\n")].join("\n");
 }
 
 /** A pipeline whose name says it is an integration test (Robot, e2e, acceptance, regression). */

@@ -352,6 +352,8 @@ const SET_READS: Record<string, string[] | "all"> = {
 function setFolderCtx(name: string, args: string[], ctx: Ctx): Ctx {
   const subs = SET_READS[name];
   if (!subs || (subs !== "all" && !subs.includes(args[0] ?? ""))) return ctx;
+  // robot logs --file reads a file on this PC: no repository needed (the same rule as readsAFile in lib/repoHere.ts)
+  if (name === "robot" && args.some((a) => a === "--file" || a.startsWith("--file="))) return ctx;
   if (existsSync(join(ctx.cwd, ".git"))) return ctx;
   const set = findSet(ctx.cwd);
   if (!set?.repos.length || set.repos.some((r) => isInside(ctx.cwd, r.path))) return ctx;
