@@ -173,7 +173,9 @@ describe("aihub commit: a hook that stops the commit or the push", () => {
     write(dir, "src/a.py", "x = 1\n");
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
     expect(await main([...COMMIT, "--skip-hooks", "ruff,mypy"], ctx)).toBe(0);
-    expect(lines[lines.length - 1]).toContain("(skipped at the user's request: ruff, mypy)");
+    // who asked is not the CLI's to say: it names what was skipped and that the user must hear it
+    expect(lines[lines.length - 1]).toContain("(skipped: ruff, mypy: tell the user; only theirs to ask for)");
+    expect(lines.join("\n")).not.toContain("at the user's request");
   });
 
   it("a pre-push hook: the commit stays, the message says so, and the same command again only pushes", async () => {
@@ -203,7 +205,7 @@ describe("aihub commit: a hook that stops the commit or the push", () => {
     expect(await main([...COMMIT, "--push"], ctxFor(dir, fakeFetch([]).fn).ctx)).toBe(1);
     const b = ctxFor(dir, fakeFetch([]).fn);
     expect(await main([...COMMIT, "--push", "--no-verify"], b.ctx)).toBe(0);
-    expect(b.lines[b.lines.length - 1]).toContain("(hooks skipped at the user's request)");
+    expect(b.lines[b.lines.length - 1]).toContain("(all hooks skipped with --no-verify: tell the user; only theirs to ask for)");
     expect(sh(bare, ["branch", "--list", "feature/77-export"])).toContain("feature/77-export");
   });
 });

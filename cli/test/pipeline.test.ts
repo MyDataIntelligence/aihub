@@ -68,13 +68,17 @@ describe("pipeline follow/status", () => {
     expect(errs.join("\n")).toContain("1 of 1 pipeline run(s) did not succeed");
   });
 
-  it("green run ends with code 0; timeout is reported", async () => {
+  it("green run ends with code 0; a run that outlasts the limit is 'still running' (exit 6), not a failure", async () => {
     const ok = ctxWith(routes([[build(13, "completed", "succeeded")]]).routes);
     expect(await main(["pipeline", "follow", "--pr", "5"], ok.ctx, commands)).toBe(0);
     expect(ok.lines.join("\n")).toContain("all 1 pipeline run(s) finished green");
     const slow = ctxWith(routes([[build(14, "inProgress")]]).routes);
-    expect(await main(["pipeline", "follow", "--pr", "5", "--timeout", "5s"], slow.ctx, commands)).toBe(1);
-    expect(slow.errs.join("\n")).toContain("timeout after 5s");
+    expect(await main(["pipeline", "follow", "--pr", "5", "--timeout", "5s"], slow.ctx, commands)).toBe(6);
+    expect(slow.errs.join("\n")).toMatch(/still running after 5s: test-project-ci #20260101\.14 \(run 14\): inProgress; no failure: run the same aihub pipeline follow again/);
+    // the second wait on the same run says the same, and is never called "the same answer: change the cause first"
+    const again = ctxWith(routes([[build(14, "inProgress")]]).routes);
+    expect(await main(["pipeline", "follow", "--pr", "5", "--timeout", "5s"], again.ctx, commands)).toBe(6);
+    expect(again.errs.join("\n")).not.toContain("the same answer");
   });
 
   it("status is a one-shot snapshot with the failed step", async () => {

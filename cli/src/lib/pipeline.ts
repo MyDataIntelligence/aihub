@@ -3,7 +3,7 @@ import { GENERIC_ERROR } from "./errorSignature.js";
 import { parse } from "yaml";
 import { branchRef, findActivePr, getPr, shortBranch, type AdoClient } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
-import { AihubError } from "./errors.js";
+import { AihubError, WaitAgain } from "./errors.js";
 import { currentBranch, git } from "./git.js";
 import { parsePrRef } from "./pr.js";
 import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
@@ -189,11 +189,19 @@ export async function pipelineStatus(ctx: Ctx, o: SelectOpts & { json?: boolean 
   return out.join("\n");
 }
 
+/**
+ * How long `pipeline follow` waits without --timeout: just under the 90 minutes the skills name for a wait in the
+ * background. It was 30 minutes, and an integration test of one to two hours then woke the agent with a timeout several
+ * times per run.
+ */
+const FOLLOW_DEFAULT = "85m";
+const FOLLOW_DEFAULT_MS = 85 * 60_000;
+
 export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: string; interval?: number }): Promise<void> {
   const { root, client } = repoClient(ctx);
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = ctx.now ?? Date.now;
-  const timeout = parseDuration(o.timeout, 30 * 60_000);
+  const timeout = parseDuration(o.timeout, FOLLOW_DEFAULT_MS);
   const interval = o.interval ?? 15_000;
   const start = now();
   const shown = new Map<number, string>();
@@ -225,7 +233,11 @@ export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: strin
         return;
       }
     }
-    if (now() - start >= timeout) throw new AihubError(`timeout after ${o.timeout ?? "30m"}: still ${latest.map(stateOf).join(", ") || "no run"}`);
+    if (now() - start >= timeout) {
+      // a run that outlasts the limit is no failure: exit 6, and the agent waits again
+      const open = latest.filter((b) => !isDone(b)).map(line);
+      throw new WaitAgain(`still running after ${o.timeout ?? FOLLOW_DEFAULT}: ${open.join("; ") || "no run yet"}; no failure: run the same aihub pipeline follow again`);
+    }
     await sleep(interval);
   }
 }

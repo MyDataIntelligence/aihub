@@ -88,14 +88,18 @@ export interface Cause {
   kind: string;
   hint: string;
 }
+// An HTTP status counts only where the text says it is one ("HTTP 430", "Response code 430", "(403)"): a bare number also
+// sits inside run ids, GUIDs and timestamps, and a job id with "430" in it once made "the capacity is full" the likely cause.
+const http = (codes: string) => String.raw`\b(?:HTTP|status|code|error)\b\D{0,12}(?:${codes})\b|\((?:${codes})\)|^(?:${codes})\b`;
+
 const CAUSES: [RegExp, Cause][] = [
   [/OutOfMemoryError|Container killed by YARN for exceeding memory|java heap space/i, { kind: "out-of-memory", hint: "raise the Spark pool or environment memory, reduce partitions or shuffles, avoid collect()" }],
   [/AnalysisException.*(cannot resolve|column .* not found|UNRESOLVED_COLUMN)|UNRESOLVED_COLUMN/i, { kind: "missing-column", hint: "a column was renamed or dropped upstream: compare the source schema with the query" }],
   [/Table or view not found|TABLE_OR_VIEW_NOT_FOUND|Path does not exist|is not a Delta table|doesn't exist/i, { kind: "missing-table-or-path", hint: "check the lakehouse attached to the notebook and whether the upstream step ran first" }],
   [/ModuleNotFoundError|ImportError|No module named/i, { kind: "missing-library", hint: "add the library to the Fabric environment and publish it, or %pip install it in the notebook" }],
-  [/Forbidden|403|Unauthorized|401|PermissionDenied|AuthorizationFailed|does not have (?:permission|access)/i, { kind: "permission", hint: "the running identity lacks access to the workspace, lakehouse, connection or storage path" }],
+  [new RegExp(`Forbidden|Unauthorized|PermissionDenied|AuthorizationFailed|does not have (?:permission|access)|${http("401|403")}`, "i"), { kind: "permission", hint: "the running identity lacks access to the workspace, lakehouse, connection or storage path" }],
   [/Timeout|timed out|TimeoutException/i, { kind: "timeout", hint: "look for a stuck dependency or a long shuffle; retry once, then check capacity throttling" }],
-  [/430|TooManyRequestsForCapacity|capacity.*(throttl|exceeded)/i, { kind: "capacity", hint: "the capacity is full: wait, cancel idle Spark sessions, or use a bigger capacity" }],
+  [new RegExp(`TooManyRequestsForCapacity|capacity.*(throttl|exceeded)|${http("430")}`, "i"), { kind: "capacity", hint: "the capacity is full: wait, cancel idle Spark sessions, or use a bigger capacity" }],
   [/ConcurrentAppendException|ConcurrentDeleteReadException|MetadataChangedException|ProtocolChangedException|conflict/i, { kind: "delta-conflict", hint: "two writers touched the same Delta table: serialise the runs or retry" }],
   [/Connection (?:refused|reset)|UnknownHost|SSLHandshake|Could not connect/i, { kind: "connection", hint: "a source or sink endpoint is unreachable: check the connection, gateway and firewall" }],
   [/SyntaxError|ParseException|IndentationError/i, { kind: "syntax", hint: "the code or SQL does not parse: open the failing cell or statement" }],
@@ -103,15 +107,22 @@ const CAUSES: [RegExp, Cause][] = [
   [/Spark session .*(dead|killed|failed to start)|SessionFailed|LIVY_SESSION/i, { kind: "spark-session", hint: "the Spark session ended: check the Livy log and capacity, then rerun" }],
 ];
 
-/** The likely cause of a root-cause chain: the deepest link that matches a known pattern (a "no Spark session found" link at the bottom must not hide the capacity error above it). */
-export function causeOfChain(links: { error?: string; detail?: string }[]): Cause {
+/**
+ * The likely cause of a root-cause chain: the deepest link that matches a known pattern (a "no Spark session found" link at the
+ * bottom must not hide the capacity error above it). Only the error text is read (and the cause a link found in its own log):
+ * `detail` names the item and the run id, and an id is no evidence.
+ */
+export function causeOfChain(links: { error?: string; cause?: Cause }[]): Cause {
   for (const l of [...links].reverse()) {
     if (!l.error) continue;
-    const c = classifyError(`${l.error} ${l.detail ?? ""}`);
+    const c = l.cause ?? classifyError(l.error);
     if (c.kind !== "unknown") return c;
   }
   return classifyError("");
 }
+
+/** Fabric's answer when it kept no reason for a failed run: nothing to classify, and nothing to guess from. */
+export const NO_DETAIL = /without detail error/i;
 
 /** Classify an error text into a short cause with a hint (best effort, first match wins). */
 export function classifyError(text: string): Cause {
