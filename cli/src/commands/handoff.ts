@@ -18,7 +18,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }).values;
   // "handoff --to 'nieuwe sessie'" is the new chat of the user himself, not a note for a colleague
   if (v["new-chat"] || (v.to && NEW_CHAT.test(v.to))) {
-    const { handOver } = await import("../lib/newChat.js");
+    const { handOver, shownPath } = await import("../lib/newChat.js");
     const id = v.id ? Number(/(\d+)/.exec(v.id)?.[1]) : undefined;
     if (v.id && !id) throw new AihubError(`--id ${v.id}: expected a story id`);
     let text = v.text;
@@ -32,7 +32,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const h = handOver(ctx, { id, text });
     if (v.json) return void ctx.out(JSON.stringify({ file: h.file, line: h.line, text: h.text, pausedGoal: h.pausedGoal ?? null }));
     ctx.out(h.line);
-    ctx.out(`(${h.file})`);
+    ctx.out(`(${shownPath(h.file)})`);
     ctx.out(`(agent: this chat is handed off${h.pausedGoal !== undefined ? " and its goal is paused" : ""}: finish the step you are on, give the line above to the user word for word and end your turn; start no new work in this chat)`);
     return;
   }

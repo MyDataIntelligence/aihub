@@ -81,6 +81,15 @@ describe("pipeline follow/status", () => {
     expect(again.errs.join("\n")).not.toContain("the same answer");
   });
 
+  it("a second red round of one pipeline on the pull request gets one note: the cheapest check first (no stop)", async () => {
+    const once = ctxWith(routes([[build(12, "completed", "failed")]]).routes);
+    expect(await main(["pipeline", "follow", "--pr", "5"], once.ctx, commands)).toBe(1);
+    expect(once.lines.join("\n")).not.toContain("red round");
+    const twice = ctxWith(routes([[build(12, "completed", "failed"), build(11, "completed", "failed", { queueTime: "2026-01-01T09:00:00Z" })]]).routes);
+    expect(await main(["pipeline", "follow", "--pr", "5"], twice.ctx, commands)).toBe(1);
+    expect(twice.lines.join("\n")).toContain("note: red round 2 of test-project-ci on this pull request: prove the cause with the cheapest check (one scenario, an existing test) before the next full run");
+  });
+
   it("status is a one-shot snapshot with the failed step", async () => {
     const { ctx, lines } = ctxWith(routes([[build(12, "completed", "failed")]]).routes);
     expect(await main(["pipeline", "status", "--pr", "5"], ctx, commands)).toBe(0);
@@ -135,6 +144,8 @@ describe("pipeline runs/logs/run", () => {
     const home = mkdtempSync(join(tmpdir(), "aihub-no-repo-"));
     const f = fakeFetch(routes([[]]).routes);
     const { ctx, lines, errs } = ctxFor(home, f.fn);
+    // no clones on this (synthetic) PC: the real clones of the machine that runs the tests stay out of it
+    (await import("../src/lib/machineScan.js")).writeLookIn(ctx.env, [home]);
     const link = "https://dev.azure.com/other-org/other-project/_build/results?buildId=12&view=logs";
     const first = await main(["pipeline", "logs", "--run", link, "--tail", "2"], ctx, commands);
     expect(errs).toEqual([]);

@@ -225,6 +225,10 @@ export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: strin
           ctx.out(`${line(b)}`);
           const report = await failureReport(client, b);
           for (const l of report) ctx.out(l);
+          // the second red round of one pipeline on one pull request: a note, never a stop (seven full rounds of an hour each,
+          // none green, were waited on for one pull request)
+          const rounds = o.pr ? builds.filter((x) => x.definition?.id === b.definition?.id && isBad(x)).length : 0;
+          if (rounds >= 2) ctx.out(`note: red round ${rounds} of ${defName(b)} on this pull request: prove the cause with the cheapest check (one scenario, an existing test) before the next full run`);
           const seen = errorLines(report.join("\n")).map((message) => ({ source: "pipeline" as const, message, repo: client.remote.repo || undefined, branch: b.sourceBranch ? shortBranch(b.sourceBranch) : undefined, ref: `run ${b.id}` }));
           if (seen.length) for (const l of await (await import("./workErrors.js")).noteWorkErrors(ctx, seen)) ctx.out(l);
         }

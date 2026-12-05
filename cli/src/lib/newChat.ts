@@ -267,6 +267,9 @@ const T = {
   },
 };
 
+/** A path as a chat shows it: forward slashes (Windows takes them), so markdown never eats a backslash ("\." becomes "."). */
+export const shownPath = (p: string): string => p.replace(/\\/g, "/");
+
 /** The one line for the new chat. */
 export function pasteLine(w: Where, cwd: string): string {
   const t = T[w.lang];
@@ -361,6 +364,16 @@ export function writeHandoff(ctx: Ctx, o: { id?: number; text?: string } = {}): 
       /* the copy is a convenience */
     }
   }
+  // which chat wrote it: a new chat that goes on with it (aihub resume) hands this one over, so they do not both work on
+  const writer = sessionSize(ctx)?.sessionID;
+  if (writer) {
+    try {
+      mkdirSync(sessionsDir(ctx.env), { recursive: true });
+      writeFileSync(wroteFile(ctx.env, writer), JSON.stringify({ sessionID: writer, at: d.toISOString(), handoff: file, ...(copy ? { copy } : {}) }) + "\n", "utf8");
+    } catch {
+      /* the note is a convenience */
+    }
+  }
   return { file, line, text, ...(goal ? { goal } : {}) };
 }
 
@@ -403,15 +416,19 @@ export function handOver(ctx: Ctx, o: { id?: number; text?: string } = {}): Hand
   return { ...h, pausedGoal, sessionID };
 }
 
-/** The chat that wrote this handoff file with `aihub handoff --new-chat` (its marker names the file), newest first. */
+/** Which chat wrote a handoff (also the one the size hint writes): `aihub resume` in another chat hands that chat over. */
+const wroteFile = (env: NodeJS.ProcessEnv, sessionID: string) => join(sessionsDir(env), `wrote-handoff-${safe(sessionID)}.json`);
+
+/** The chat that wrote this handoff file (`aihub handoff --new-chat`, or the hint of a big chat), newest first. */
 function handedOffBy(env: NodeJS.ProcessEnv, file: string): string | undefined {
   const dir = dirname(handedOffFile(env, "x"));
   let best: { sessionID: string; at: string } | undefined;
   try {
     for (const name of readdirSync(dir)) {
-      if (!name.startsWith("handed-off-")) continue;
-      const m = JSON.parse(readFileSync(join(dir, name), "utf8")) as { sessionID?: string; at?: string; handoff?: string };
-      if (m.sessionID && m.handoff && resolve(m.handoff) === resolve(file) && (!best || String(m.at) > best.at)) best = { sessionID: m.sessionID, at: String(m.at) };
+      if (!name.startsWith("handed-off-") && !name.startsWith("wrote-handoff-")) continue;
+      const m = JSON.parse(readFileSync(join(dir, name), "utf8")) as { sessionID?: string; at?: string; handoff?: string; copy?: string };
+      const same = [m.handoff, m.copy].some((f) => f && resolve(f) === resolve(file));
+      if (m.sessionID && same && (!best || String(m.at) > best.at)) best = { sessionID: m.sessionID, at: String(m.at) };
     }
   } catch {
     /* no marker: nothing to take over */
@@ -454,9 +471,20 @@ export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; 
   // `aihub resume` is the user asking to go on: the points the handed-off chat left open move to this chat's list. No handoff
   // of a chat, or no chat here: this chat keeps its own list (a new chat has none).
   let todo: string[] = [];
+  let handedOver: string | undefined;
   try {
     const from = handoff ? handedOffBy(ctx.env, file) : undefined;
-    if (from && callerSession(ctx) && from !== callerSession(ctx)) takeTodos(ctx, from);
+    if (from && callerSession(ctx) && from !== callerSession(ctx)) {
+      takeTodos(ctx, from);
+      // the chat that wrote the handoff goes on no more by itself (its goal, a restart, a background result): two chats on
+      // one branch overwrote each other's commits. The user can still type in it; that work is the user's own.
+      const marker = handedOffFile(ctx.env, from);
+      if (!existsSync(marker)) {
+        mkdirSync(dirname(marker), { recursive: true });
+        writeFileSync(marker, JSON.stringify({ sessionID: from, at: new Date(nowMs).toISOString(), handoff: file, by: "resume" }) + "\n", "utf8");
+        handedOver = from;
+      }
+    }
     const mine = chatListOf(ctx);
     if (mine) todo = openText(readList(mine));
   } catch {
@@ -481,7 +509,10 @@ export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; 
   const lastLine = /^(Vorige keer|Last time): /;
   const kept = handoff ? handoff.split("\n").filter((l) => !live.has(l) && !(now && lastLine.test(l))) : [];
   const todoLines = todo.length ? [...todo, '  (the to-do list of this chat: do the first open point; close it with aihub todo done <n> --note "<result>")'] : [];
-  const text = [...(goalBack ? [goalBack] : []), ...kept, ...(now ? [w.lang === "nl" ? "Nu:" : "Now:", ...now.split("\n").map((l) => `  ${l}`)] : []), ...todoLines].join("\n");
+  const over = handedOver
+    ? [w.lang === "nl" ? `De vorige chat (${handedOver}) gaat niet meer vanzelf door (doel, herstart, achtergrondresultaten); typen daar kan nog.` : `The previous chat (${handedOver}) goes on no more by itself (goal, restart, background results); typing there still works.`]
+    : [];
+  const text = [...(goalBack ? [goalBack] : []), ...over, ...kept, ...(now ? [w.lang === "nl" ? "Nu:" : "Now:", ...now.split("\n").map((l) => `  ${l}`)] : []), ...todoLines].join("\n");
   return { file: handoff ? file : undefined, handoff, now, todo: todo.length ? todo : undefined, text };
 }
 
@@ -553,7 +584,8 @@ export function newChatHint(ctx: Ctx, nowMs = (ctx.now ?? Date.now)()): string[]
   return [
     `${t.big(size)} ${h.line}`,
     ...(h.goal ? [`${t.setGoal} ${h.goal}`] : []),
-    `${t.written}: ${h.file}`,
+    // forward slashes: a chat renders markdown, and "\." in a Windows path there loses its backslash (the pasted path broke)
+    `${t.written}: ${shownPath(h.file)}`,
     auto || h.goal
       ? "(agent: the goal is active: give the lines above in your next report and go on with the next task; no stop, never pause the goal for it)"
       : "(agent: give the two lines above to the user once, word for word, at the end of your answer; it is no stop: if the user goes on, go on)",

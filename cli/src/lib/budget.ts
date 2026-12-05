@@ -550,12 +550,23 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
     });
     if (!first) return [];
     const h = writeHandoff(ctx);
+    // a goal the user set is a run the user asked to go on with: the budget is said, never a stop (the user stops it himself)
+    const { autopilotOn } = await import("./goal.js");
+    if (h.goal || autopilotOn(ctx)) {
+      markRun(ctx, { ...info, state: "reached", line: h.line, handoff: h.file }, false);
+      return [
+        nl
+          ? `Budget bereikt: deze chat heeft ${fmt(s.chatPercent, nl)}%${est} van je maandelijkse Copilot-tegoed gebruikt (grens ${fmt(b.limit, nl)}%). Het doel loopt door. Stoppen of een nieuw gesprek is jouw keuze: ${h.line}`
+          : `Budget reached: this chat used ${fmt(s.chatPercent, nl)}%${est} of your monthly Copilot allowance (limit ${fmt(b.limit, nl)}%). The goal goes on. Stopping or a new chat is your choice: ${h.line}`,
+        "(agent: the goal is active: give the line above in your next report and go on with the goal; no question, no stop, no new chat)",
+      ];
+    }
     markRun(ctx, { ...info, state: "reached", line: h.line, handoff: h.file }, true);
     return [
       nl
         ? `Budget bereikt: deze chat heeft ${fmt(s.chatPercent, nl)}%${est} van je maandelijkse Copilot-tegoed gebruikt (grens ${fmt(b.limit, nl)}%). Overdracht: ${h.file}. Nieuw gesprek: ${h.line} Mag ik hier doorgaan? "ga door" verhoogt de grens naar ${fmt(b.limit + b.step, nl)}%, "ga door zonder grens" zet hem uit voor deze chat.`
         : `Budget reached: this chat used ${fmt(s.chatPercent, nl)}%${est} of your monthly Copilot allowance (limit ${fmt(b.limit, nl)}%). Handoff: ${h.file}. New chat: ${h.line} May I go on here? "go on" raises the limit to ${fmt(b.limit + b.step, nl)}%, "go on without a limit" switches it off for this chat.`,
-      "(agent: finish the step you are in, then ask the user the question above, word for word, and wait; the answer \"ga door\"/\"go on\": aihub budget raise; \"zonder grens\"/\"without a limit\": aihub budget off; with an active goal this is the one stop)",
+      "(agent: finish the step you are in, then ask the user the question above, word for word, and wait; the answer \"ga door\"/\"go on\": aihub budget raise; \"zonder grens\"/\"without a limit\": aihub budget off)",
     ];
   }
   if (s.chatPercent >= 0.8 * b.limit && b.warned !== b.limit) {

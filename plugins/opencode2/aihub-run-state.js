@@ -502,14 +502,34 @@ export function todoFollowUp(mem, sessionID, todo, handed) {
     : `aihub: still ${todo.open} open point(s) and nothing was closed since the last follow-up:\n${lines}\nFinish one now, or say what blocks it: aihub todo wait <n> --why "<what it waits for>".`;
 }
 
+/**
+ * One sentence for the shell tool's description: a command that only waits runs in the background at once. Started in the
+ * foreground it blocked the chat for the whole shell limit first (18 waits of 2 minutes on one day, 26 of 49 busy minutes
+ * of one chat). Advice in the tool the model reads at every call; nothing is refused.
+ */
+export const WAIT_HINT =
+  "A command that only waits (aihub wait, aihub pipeline follow, aihub watch): start it with background set to true; its result wakes this chat when it ends. In the foreground it blocks the chat until the time limit.";
+
+/** Adds WAIT_HINT to the shell tool of a model call's tools (once); false when there is no such tool or it has it already. */
+export function waitInBackground(tools) {
+  if (!tools || typeof tools !== "object") return false;
+  const shell = tools.shell || tools.bash;
+  if (!shell || typeof shell.description !== "string" || shell.description.includes(WAIT_HINT)) return false;
+  shell.description = `${shell.description}\n\n${WAIT_HINT}`;
+  return true;
+}
+
 /** `aihub handoff --new-chat` marked this chat as handed off: the user goes on in a new chat. */
 export const handedOff = (sessionID, env = process.env) =>
   existsSync(join(configHome(env), "sessions", `handed-off-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`));
 
-/** opencode's own continuation of a chat: the follow-up of its goal, or the resume after a server restart. */
+/**
+ * opencode's own continuation of a chat: the follow-up of its goal, the resume after a server restart, or the result of a
+ * command it left running in the background (that wakes the chat too: a handed-off chat went on for hours on those).
+ */
 const continuation = (data) => {
   const m = data.metadata || {};
-  return m.source === "goal" || m.notice === "restart" || data.description === "Continuing after restart";
+  return m.source === "goal" || m.source === "shell" || m.notice === "restart" || data.description === "Continuing after restart";
 };
 
 /** Handed-off chats whose continuation was admitted: that execution is interrupted when it starts just after the event. */
@@ -578,6 +598,14 @@ export default {
     const directory = ctx && ctx.location && ctx.location.directory;
     if (!directory) return;
     const sessions = new Set();
+    // before every model call: the shell tool says that a wait goes to the background (opencode 2.4+; older ones have no hook)
+    if (ctx.session && typeof ctx.session.hook === "function") {
+      try {
+        await ctx.session.hook("context", async (input) => void waitInBackground(input && input.tools));
+      } catch {
+        // no context hook in this opencode: the skills say it too
+      }
+    }
     const events = ctx.event.subscribe();
     void (async () => {
       try {

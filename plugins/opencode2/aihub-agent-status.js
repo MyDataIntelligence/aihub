@@ -141,6 +141,10 @@ export function whyNoResume(messages, before) {
   const parts = prev && prev.type === "assistant" && Array.isArray(prev.content) ? prev.content : [];
   const asked = parts.filter((p) => p && p.type === "tool" && p.name === "question" && !(p.state && p.state.status === "completed")).pop();
   if (asked) return { reason: "question", question: questionOf((asked.state && asked.state.input) || {}) };
+  // a chat that its goal pushed on (a goal follow-up after the user's last message) is a run the user asked to go on with:
+  // it goes on after a restart, also when it is big or was left alone for hours; a new chat is the user's choice, never aihub's
+  const lastUser = list.map((m) => m && m.type).lastIndexOf("user");
+  if (list.slice(lastUser + 1).some((m) => m && m.type === "synthetic" && m.metadata && m.metadata.source === "goal")) return undefined;
   // the time a tool finished is the restart itself (it was cut off): when it was created and started counts
   const active = prev ? finite([prev.time && prev.time.created, prev.time && prev.time.firstToken, prev.time && prev.time.streamed, ...parts.flatMap((part) => (part && part.time ? [part.time.created, part.time.ran] : []))]) : [];
   const at = last.time && last.time.created;
