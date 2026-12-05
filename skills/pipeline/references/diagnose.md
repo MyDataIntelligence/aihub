@@ -17,6 +17,10 @@ Read the sources yourself, side by side in one message (one run: no subagent, th
 | Fabric or Spark | `aihub fabric failures --item <item>` |
 | since the last green run | `aihub pipeline since-green --run <id>` (a pipeline, every repository it checked out); Fabric: `aihub fabric failures --item <item> --since-green` |
 
+Push a fix only for a proven cause: an evidence line of the red run that names it. Unproven: say so and check it the
+cheapest way first (one scenario, an existing test), never with a full run. A red run that went green again on the same
+commit does not reproduce: say that, and change nothing for it.
+
 Compare with a green run that already exists, never by running the red run again (that only shows flakiness, after an hour).
 `since-green` takes a like-for-like green run first: the same parameters (workspace) and the same branch of every other
 repository. A `NOT like for like` line names what differs besides the code: say it before blaming a change; it can be the

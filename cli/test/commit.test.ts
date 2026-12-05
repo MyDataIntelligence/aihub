@@ -157,7 +157,7 @@ describe("aihub commit and the repository's git hooks", () => {
     const b = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(["commit", "--type", "feat", "--subject", "a", "--no-verify"], b.ctx)).toBe(0);
     expect(b.lines.join("\n")).not.toContain("git hooks running");
-    expect(b.lines.join("\n")).toContain("(hooks skipped at the user's request)");
+    expect(b.lines.join("\n")).toContain("(all hooks skipped with --no-verify: tell the user; only theirs to ask for)");
   });
 
   it("names the pre-push hook before the push and skips it with --no-verify", async () => {

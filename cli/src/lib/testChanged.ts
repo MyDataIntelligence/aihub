@@ -16,7 +16,7 @@ import { repoNameOf } from "./branch.js";
 import { anyGlob } from "./glob.js";
 import { dbtPlans, type DbtPlan, type DbtTestsConfig } from "./dbt-changed.js";
 import { loadTeam } from "./team.js";
-import { hookEnv } from "./commit.js";
+import { testEnv } from "./commit.js";
 import { firstErrorOf, parseLines } from "./pipelineLog.js";
 import { noteWorkErrorsNow } from "./workErrors.js";
 import { BACKGROUND_AFTER_MS, backgroundStatus, expectedMs, isRunning, parallelPlan, readBackground, startBackground } from "./testBackground.js";
@@ -717,7 +717,10 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     }
     // the plan first (how many tests, which command), then the run: a long run is no silent wait
     if (!o.json) for (const l of lines.splice(0)) ctx.out(l);
-    const env = parallel.venv ? { ...process.env, ...hookEnv(root, {}) } : undefined;
+    // the project's own Python for every run, not only a parallel one: the shell's first python seldom has the project's packages
+    const py = testEnv(root);
+    const env = py ? { ...process.env, ...py.env } : undefined;
+    if (py?.note && !o.json) ctx.out(py.note);
     for (const [i, c] of runnable.entries()) {
       const exec = parallel.run[i] ?? c;
       if (!o.json) lines.push(`running: ${exec}`);

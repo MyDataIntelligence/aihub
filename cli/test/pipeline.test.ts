@@ -68,13 +68,26 @@ describe("pipeline follow/status", () => {
     expect(errs.join("\n")).toContain("1 of 1 pipeline run(s) did not succeed");
   });
 
-  it("green run ends with code 0; timeout is reported", async () => {
+  it("green run ends with code 0; a run that outlasts the limit is 'still running' (exit 6), not a failure", async () => {
     const ok = ctxWith(routes([[build(13, "completed", "succeeded")]]).routes);
     expect(await main(["pipeline", "follow", "--pr", "5"], ok.ctx, commands)).toBe(0);
     expect(ok.lines.join("\n")).toContain("all 1 pipeline run(s) finished green");
     const slow = ctxWith(routes([[build(14, "inProgress")]]).routes);
-    expect(await main(["pipeline", "follow", "--pr", "5", "--timeout", "5s"], slow.ctx, commands)).toBe(1);
-    expect(slow.errs.join("\n")).toContain("timeout after 5s");
+    expect(await main(["pipeline", "follow", "--pr", "5", "--timeout", "5s"], slow.ctx, commands)).toBe(6);
+    expect(slow.errs.join("\n")).toMatch(/still running after 5s: test-project-ci #20260101\.14 \(run 14\): inProgress; no failure: run the same aihub pipeline follow again/);
+    // the second wait on the same run says the same, and is never called "the same answer: change the cause first"
+    const again = ctxWith(routes([[build(14, "inProgress")]]).routes);
+    expect(await main(["pipeline", "follow", "--pr", "5", "--timeout", "5s"], again.ctx, commands)).toBe(6);
+    expect(again.errs.join("\n")).not.toContain("the same answer");
+  });
+
+  it("a second red round of one pipeline on the pull request gets one note: the cheapest check first (no stop)", async () => {
+    const once = ctxWith(routes([[build(12, "completed", "failed")]]).routes);
+    expect(await main(["pipeline", "follow", "--pr", "5"], once.ctx, commands)).toBe(1);
+    expect(once.lines.join("\n")).not.toContain("red round");
+    const twice = ctxWith(routes([[build(12, "completed", "failed"), build(11, "completed", "failed", { queueTime: "2026-01-01T09:00:00Z" })]]).routes);
+    expect(await main(["pipeline", "follow", "--pr", "5"], twice.ctx, commands)).toBe(1);
+    expect(twice.lines.join("\n")).toContain("note: red round 2 of test-project-ci on this pull request: prove the cause with the cheapest check (one scenario, an existing test) before the next full run");
   });
 
   it("status is a one-shot snapshot with the failed step", async () => {
@@ -131,6 +144,8 @@ describe("pipeline runs/logs/run", () => {
     const home = mkdtempSync(join(tmpdir(), "aihub-no-repo-"));
     const f = fakeFetch(routes([[]]).routes);
     const { ctx, lines, errs } = ctxFor(home, f.fn);
+    // no clones on this (synthetic) PC: the real clones of the machine that runs the tests stay out of it
+    (await import("../src/lib/machineScan.js")).writeLookIn(ctx.env, [home]);
     const link = "https://dev.azure.com/other-org/other-project/_build/results?buildId=12&view=logs";
     const first = await main(["pipeline", "logs", "--run", link, "--tail", "2"], ctx, commands);
     expect(errs).toEqual([]);

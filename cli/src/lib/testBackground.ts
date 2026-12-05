@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync,
 import { cpus, freemem } from "node:os";
 import { basename, join } from "node:path";
 import { aihubDir, ensureDir } from "./aihubDir.js";
-import { hookEnv } from "./commit.js";
+import { projectVenv, testEnv } from "./commit.js";
 import type { Ctx } from "./context.js";
 import { workItemFromBranch } from "./git.js";
 import { addJob, boardFor, readJobs, setState, type Board } from "./jobs.js";
@@ -114,11 +114,12 @@ export function workersFor(cores: number, busy: number, freeBytes = Number.POSIT
 
 /** pytest-xdist in the project's own virtual environment (.venv or venv): pytest may then run with -n. */
 export function venvWithXdist(root: string): boolean {
-  for (const v of [".venv", "venv"]) {
-    const win = join(root, v, "Lib", "site-packages");
-    if (existsSync(join(win, "xdist"))) return true;
+  // the environment the tests run in (a linked worktree may borrow the main checkout's), else the folders by name
+  const used = projectVenv(root)?.venv;
+  for (const venv of used ? [used] : [".venv", "venv"].map((v) => join(root, v))) {
+    if (existsSync(join(venv, "Lib", "site-packages", "xdist"))) return true;
     try {
-      for (const py of readdirSync(join(root, v, "lib"))) if (existsSync(join(root, v, "lib", py, "site-packages", "xdist"))) return true;
+      for (const py of readdirSync(join(venv, "lib"))) if (existsSync(join(venv, "lib", py, "site-packages", "xdist"))) return true;
     } catch {
       /* no posix venv here */
     }
@@ -222,7 +223,8 @@ export function runBackground(ctx: Ctx, stateFile: string): void {
   const r = JSON.parse(readFileSync(stateFile, "utf8")) as BackgroundRun;
   r.pid = process.pid;
   writeBackground(r);
-  const env = r.venv ? { ...process.env, ...hookEnv(r.root, {}) } : process.env;
+  // the project's own Python for every run (the same environment as a run in the foreground)
+  const env = { ...process.env, ...(testEnv(r.root)?.env ?? {}) };
   const runs: LocalRun[] = [];
   let exit = 0;
   for (let i = 0; i < r.commands.length && exit === 0; i++) {

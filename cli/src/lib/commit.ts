@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync, withoutShell } from "./proc.js";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { AihubError } from "./errors.js";
 import { currentBranch, git, originDefaultBranch, originSha, repoRoot, workItemFromBranch } from "./git.js";
+import { gitFolders } from "./gitFiles.js";
 import { gitAsync, gitRawAsync } from "./parallel.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
 import { ARTIFACT_EXCLUDES, diffWithStatus, excludeAihubFiles } from "./gitx.js";
@@ -122,7 +123,9 @@ export async function commitChanges(ctx: Ctx, o: CommitOpts): Promise<string> {
   // pre-commit (the framework) skips the hook ids in SKIP; other hook runners ignore it
   const skip = (o.skipHooks ?? []).filter(Boolean);
   const env = hookEnv(root, skip.length ? { SKIP: skip.join(",") } : {});
-  const skipNote = o.noVerify ? " (hooks skipped at the user's request)" : skip.length ? ` (skipped at the user's request: ${skip.join(", ")})` : "";
+  // the CLI cannot know who asked: it says what was skipped and that the user must hear it (an agent once skipped ruff on
+  // its own three times, and the line then said "at the user's request")
+  const skipNote = o.noVerify ? " (all hooks skipped with --no-verify: tell the user; only theirs to ask for)" : skip.length ? ` (skipped: ${skip.join(", ")}: tell the user; only theirs to ask for)` : "";
 
   if (!o.noAdd) {
     // a set made before aihub wrote info/exclude still has its workspace file untracked in the worktree
@@ -400,11 +403,43 @@ function inheritedFailure(root: string, digest: ReturnType<typeof digestHookOutp
  */
 export function hookEnv(root: string, extra: Record<string, string>, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> | undefined {
   const bin = platform === "win32" ? "Scripts" : "bin";
-  const venv = [".venv", "venv"].map((v) => join(root, v)).find((v) => existsSync(join(v, bin)));
+  const venv = projectVenv(root, platform)?.venv;
   if (!venv) return Object.keys(extra).length ? extra : undefined;
   // Windows keeps "Path": set the key the process already has, never a second one
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   return { ...extra, VIRTUAL_ENV: venv, [key]: [join(venv, bin), env[key]].filter(Boolean).join(delimiter) };
+}
+
+/**
+ * The project's virtual environment: the one in `root`, else, for a linked worktree, the one of the main checkout (a
+ * worktree is made without one, and the shell's own Python seldom has the project's packages). Files only, no process.
+ */
+export function projectVenv(root: string, platform: NodeJS.Platform = process.platform): { venv: string; borrowedFrom?: string } | undefined {
+  const bin = platform === "win32" ? "Scripts" : "bin";
+  const venvIn = (dir: string) => [".venv", "venv"].map((v) => join(dir, v)).find((v) => existsSync(join(v, bin)));
+  const own = venvIn(root);
+  if (own) return { venv: own };
+  const g = gitFolders(root, {});
+  if (!g || g.commonDir === g.gitDir || basename(g.commonDir) !== ".git") return undefined;
+  const main = dirname(g.commonDir);
+  const theirs = resolve(main) === resolve(root) ? undefined : venvIn(main);
+  return theirs ? { venv: theirs, borrowedFrom: main } : undefined;
+}
+
+/**
+ * The environment of a test run: the project's virtual environment first on PATH, for every run. With a borrowed one
+ * (projectVenv) this worktree's own code comes first on PYTHONPATH: the main checkout may be installed there as an
+ * editable package, and the tests must import the code of this worktree, not that one. `note` says so in one line.
+ */
+export function testEnv(root: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { env: Record<string, string>; note?: string } | undefined {
+  const base = hookEnv(root, {}, env, platform);
+  const from = base && projectVenv(root, platform)?.borrowedFrom;
+  if (!base || !from) return base ? { env: base } : undefined;
+  const own = [root, join(root, "src")].filter((d) => existsSync(d));
+  return {
+    env: { ...base, PYTHONPATH: [...own, env.PYTHONPATH].filter(Boolean).join(delimiter) },
+    note: `python: the virtual environment of ${from} (this worktree has none); this worktree's code comes first`,
+  };
 }
 
 export interface CommitToPrOpts extends CommitOpts {
@@ -465,7 +500,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   }
   const { createPr } = await import("./pr.js");
   const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText ?? o.subject, target, anyway: true, json: true, ...(type ? { kind: type } : {}) })) as { id: number; url: string; action: string; requiredEmpty?: string[] };
-  const tested = committed.tested ?? "none: tests skipped at the user's request";
+  const tested = committed.tested ?? "none: the tests were skipped (tell the user)";
   // the team's integration test for this branch (Robot or a functional pipeline in team.yaml): the agent offers it after the PR
   const { pendingFunctionalTest } = await import("./prPendingTest.js");
   const files = git(root, ["diff", "--name-only", `origin/${target ?? (originDefaultBranch(root) || "main")}...HEAD`], { allowFail: true }).split("\n").filter(Boolean);

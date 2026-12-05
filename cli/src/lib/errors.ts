@@ -10,6 +10,18 @@ export class AihubError extends Error {
   }
 }
 
+/** Nothing happened before the time limit: the agent runs the same command again (its shell tool has a time limit). */
+export const WAIT_AGAIN_EXIT = 6;
+
+/**
+ * "Still running": an answer, not a failure. The same command gives the same line until the thing ends, so it is never
+ * counted as a repeated error (a pipeline of two hours once got "the same answer 2x: change the cause first, or go on
+ * without it" on its second wait).
+ */
+export class WaitAgain extends AihubError {
+  readonly exitCode = WAIT_AGAIN_EXIT;
+}
+
 /**
  * The same error for the same command in the same folder within 12 hours: said once in full; after that one short line
  * that it is the same answer again, so the agent stops retrying. A missing team.yaml block: fill it once or go on without

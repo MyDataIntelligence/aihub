@@ -150,6 +150,31 @@ export function correctionsIn(text) {
   return out;
 }
 
+/** How many of the agent's own answers are kept per chat (in memory), and how much of each. */
+export const AGENT_TEXTS_KEEP = 6;
+export const AGENT_TEXT_MAX = 8000;
+/** A shorter sentence of the user can be in the agent's words by chance ("geen tests"): only a longer one counts as pasted. */
+export const QUOTE_MIN = 30;
+
+const plain = (text) =>
+  String(text || "")
+    .toLowerCase()
+    .replace(/[*_`>#]+/g, "")
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * True when the sentence stands in what the agent said in this chat: the user pasted the agent's answer back, to ask about
+ * it. Such a sentence is context, never a rule of the user ("Er is geen eerdere groene run gevonden ..." came back after a
+ * summary as the user's own words, and the agent then argued against a run that was green).
+ */
+export function agentsOwnWords(sentence, agentTexts) {
+  const s = plain(sentence).replace(/[.!?;:,]+$/, "");
+  return s.length >= QUOTE_MIN && agentTexts.some((t) => t.includes(s));
+}
+
 /** "Kun je niet gewoon ...", "can't you just ...", "waarom niet ...": asks for the thing, never forbids it. */
 const ASKS_FOR_IT = /\b(kun(nen)? (je|jij|we|u) (\w+ )?niet|kan (je|jij|het|dat) (\w+ )?niet|can'?t (you|we)|could(n'?t| not) (you|we)|why not|waarom niet)\b/i;
 /** A later message that takes a rule back: "hoeft niet meer", "laat maar", "toch wel", "never mind". */
@@ -325,6 +350,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
   const ourChildren = new Set();
   const state = { current: undefined };
   const busy = new Set(); // chats in the middle of a turn
+  const spoke = new Map(); // per chat: the agent's last answers (agentsOwnWords)
   let lastCall; // what this tracker wrote last into last-aihub-call.json: { key, at, mtimeMs }
   const fresh = (sessionID) => {
     const old = read(fileOf(sessionID));
@@ -403,7 +429,8 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
           // it was on already
         }
       }
-      const found = notTheUser(text) ? [] : correctionsIn(text);
+      // a sentence of the agent that the user pasted back is context, not a rule of the user
+      const found = notTheUser(text) ? [] : correctionsIn(text).filter((l) => !agentsOwnWords(l, spoke.get(id) || []));
       const f = saidFile(id, env);
       const before = text && !notTheUser(text) ? (read(f) || {}).said : undefined;
       // a later message that takes a rule back removes it: it does not come back after a summary
@@ -415,6 +442,12 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
         write(f, { sessionID: id, said: said.slice(-SAID_MAX) });
         if (fresh.length) notePrefs(fresh, id, resolve(String(hereOf(id))), env, new Date(now()).toISOString());
       }
+      return;
+    }
+    if (type === "session.text.ended") {
+      // what the agent said, kept in memory only: a sentence of it in the user's next message is a paste, not a rule
+      const t = plain(data.text).slice(-AGENT_TEXT_MAX);
+      if (t) spoke.set(id, [...(spoke.get(id) || []), t].slice(-AGENT_TEXTS_KEEP));
       return;
     }
     if (type === "session.tool.called" && /\baihub\b/.test(String((data.input && (data.input.command || data.input.cmd)) || ""))) {

@@ -1,17 +1,13 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
-import { AihubError } from "../lib/errors.js";
+import { AihubError, WaitAgain, WAIT_AGAIN_EXIT } from "../lib/errors.js";
 import { parseDuration } from "../lib/pipeline.js";
 import type { AdoClient } from "../lib/ado.js";
 import type { Board } from "../lib/jobs.js";
 import type { RunTarget } from "../lib/watchRun.js";
 
 /** Nothing happened before --max: the agent runs the same `aihub wait` again (its shell tool has a time limit). */
-export const WAIT_AGAIN_EXIT = 6;
-
-class WaitAgain extends AihubError {
-  readonly exitCode = WAIT_AGAIN_EXIT;
-}
+export { WAIT_AGAIN_EXIT };
 
 /** One thing to wait for. */
 type Thing =

@@ -9,7 +9,7 @@ import { heartbeat } from "../lib/jobs.js";
 import { refreshAfterCopy, refreshIfCopiedSince } from "../lib/fabric-sql-refresh.js";
 import { DEFAULT_MAX_PARALLEL_QUERIES, inParallel } from "../lib/dataDiff.js";
 import { isEndpointUnreachable, plannedRoute, rememberEndpointUnreachable, splitStatements, sqlRouteSetting, toSparkSql } from "../lib/fabric-sql-route.js";
-import { causeOfChain, classifyError, codeRefusals, errorsOnly, failedCell, MAX_TAIL_LINES, parseSqlHost, rememberRun, searchLines, SPARK_VIEWS, sparkExecutor, sparkJob, sparkSql, sparkStage, sparkTask, sqlGuard, stagesSummary, tailLines, branchWorkspace, sqlNoDeleteGuard, pysparkDeleteRefusals, branchWorkspaceNames, isFeatureBranch, type SparkView } from "../lib/fabric-diag.js";
+import { causeOfChain, classifyError, NO_DETAIL, type Cause, codeRefusals, errorsOnly, failedCell, MAX_TAIL_LINES, parseSqlHost, rememberRun, searchLines, SPARK_VIEWS, sparkExecutor, sparkJob, sparkSql, sparkStage, sparkTask, sqlGuard, stagesSummary, tailLines, branchWorkspace, sqlNoDeleteGuard, pysparkDeleteRefusals, branchWorkspaceNames, isFeatureBranch, type SparkView } from "../lib/fabric-diag.js";
 import { COMMANDS, findProfiles, findProjects, jobDefinition, projectFiles, readRunResults, logTail, safeProjectDir, scaffoldFiles, setHash, writeScaffold, routeOf, MAX_FILES } from "../lib/fabric-dbt.js";
 import { durationText, extractStack, oneLine, parseUtc, toTable } from "../lib/fabric-ops.js";
 import { redact } from "../lib/fabric-redact.js";
@@ -461,6 +461,8 @@ export interface Link {
   status?: string;
   error?: string;
   detail?: string;
+  /** the cause this link found in its own log (the Spark driver log); the chain's cause reads it instead of `detail` */
+  cause?: Cause;
 }
 
 export async function activityRuns(client: FabricClient, wsId: string, runId: string, job?: { start?: string; end?: string }): Promise<any[]> {
@@ -544,6 +546,7 @@ async function sparkLinks(client: FabricClient, wsId: string, item: FabricItem, 
       name: `${item.displayName} (${sess.livyId}, ${sess.state ?? "?"})`,
       error: cell ? `cell ${cell.cell} line ${cell.line}: ${cell.code ?? ""} -> ${cell.exception ?? ""}` : stack ? oneLine(stack, 300) : none,
       detail: cause.kind === "unknown" ? undefined : `likely cause ${cause.kind}: ${cause.hint}`,
+      ...(cause.kind === "unknown" ? {} : { cause }),
     });
   } catch (e) {
     links.push({ level, kind: "spark session", name: item.displayName, error: `not available (${e instanceof FabricHttpError ? `HTTP ${e.status}` : (e as Error).message})` });
@@ -556,6 +559,8 @@ export function formatChain(chain: Link[], from = 0): string[] {
   // "unknown" says nothing the chain does not say already
   const c = causeOfChain(chain);
   if (chain.some((l) => l.error) && c.kind !== "unknown") lines.push(`likely cause: ${c.kind}: ${c.hint}`);
+  // Fabric kept no reason: say that the cause is not known, so nobody reads one into the lines above
+  else if (chain.some((l) => l.error && NO_DETAIL.test(l.error))) lines.push("cause: unknown: Fabric gave no error detail for this run (say so; do not guess a cause)");
   return lines;
 }
 
