@@ -22,7 +22,11 @@
 // at all: not for a goal, not for a to-do list, not after a model error.
 // A chat handed off with `aihub handoff --new-chat` starts no new work: opencode's own goal follow-up and its resume after a
 // server restart are interrupted for that chat (the marker <config home>/sessions/handed-off-<session>.json).
+// A run that stops because the model's window ran full ("Context overflow ... Please start a new session or use /compact") is
+// summarised through `opencode api POST /api/session/<id>/compact` (one process, only then); after the summary a chat with a goal
+// goes on by itself, one without gets one line that "ga door" continues it. A new chat is never the answer.
 import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { aihubOff, asksFile, configHome, onceForEvent, readTodo } from "./aihub-session-size.js";
 
@@ -442,6 +446,39 @@ function nudge(directory, sessionID, send, eventID) {
   return !!text || seen || child;
 }
 
+/**
+ * The model's window ran full. opencode then stops the run with "Context overflow: ... Please start a new session or use
+ * /compact to reduce context" (its own summary comes too late when the model's real window is smaller than the catalog
+ * says). The same request again would overflow again, so the chat is summarised first.
+ */
+export const OVERFLOW = /context overflow|prompt is too long|prompt too long|context[ _-]?length|maximum context|too many tokens|exceeds the (?:model'?s )?(?:context|token limit|maximum)/i;
+/** After this long the summary is not of this overflow any more: nothing is sent for it. */
+export const COMPACT_WAIT_MS = 15 * 60_000;
+/** With a goal the run goes on by itself after the summary; a new chat is never the answer. */
+export const OVERFLOW_GO_ON = "aihub: this chat ran over the model's window and has been summarised now. Go on with the goal where you were; a new chat is not needed.";
+/** Without a goal: one line, no model call; the user decides. */
+export const OVERFLOW_SAID = 'aihub: this chat ran over the model\'s window and has been summarised now. Say "ga door" (go on) to continue here; a new chat is not needed.';
+/** Chats sent to a summary after an overflow, with the time. */
+const compacting = new Map();
+
+/** `opencode api POST /api/session/<id>/compact`: the same request as /compact, from the plugin (opencode 2.4 and later). */
+export function compactCommand(sessionID, platform = process.platform) {
+  const id = String(sessionID).replace(/[^A-Za-z0-9_-]/g, "");
+  const args = ["api", "POST", `/api/session/${id}/compact`, "--data", "{}"];
+  return platform === "win32" ? { command: ["opencode", ...args].join(" "), args: [], shell: true } : { command: "opencode", args, shell: false };
+}
+
+/** A goal pushes this chat on: opencode's own /goal, or the aihub goal of a running run in this folder. */
+function goalOn(directory, sessionID, act) {
+  if (act.todo && act.todo.goals && act.todo.goals.has(sessionID)) return true;
+  let on = false;
+  update(directory, (run) => {
+    on = on || goalActive(run);
+    return false;
+  });
+  return on;
+}
+
 /** A model error during a run with a goal: try again later, at most three times. */
 function retry(directory, sessionID, reason, send, later, eventID) {
   let delay;
@@ -576,7 +613,20 @@ export function onEvent(directory, sessions, event, act) {
       run.error = reasonOf(data.error);
       return true;
     });
+    // the window ran full: summarise first (a retry of the same request would overflow again), then go on (below)
+    if (act && act.compact && !aihubOff(data.sessionID, act.env) && OVERFLOW.test(reasonOf(data.error)) && !compacting.has(data.sessionID)) {
+      if (!onceForEvent(event, "overflow", act.env)) return;
+      compacting.set(data.sessionID, Date.now());
+      return void act.compact(data.sessionID);
+    }
     if (act && !aihubOff(data.sessionID, act.env)) retry(directory, data.sessionID, reasonOf(data.error), act.send, act.later, event.id);
+  } else if ((type === "session.compaction.ended" || type === "session.compaction.failed") && compacting.has(data.sessionID)) {
+    const at = compacting.get(data.sessionID);
+    compacting.delete(data.sessionID);
+    if (!act || Date.now() - at > COMPACT_WAIT_MS || aihubOff(data.sessionID, act.env)) return;
+    if (type === "session.compaction.failed") return void (act.say && act.say(data.sessionID, "aihub: this chat ran over the model's window and the summary failed. /compact summarises it here; then say \"ga door\". A new chat is not needed."));
+    if (goalOn(directory, data.sessionID, act)) return void act.send(data.sessionID, OVERFLOW_GO_ON);
+    if (act.say) act.say(data.sessionID, OVERFLOW_SAID);
   } else if (type === "session.execution.succeeded") {
     // a goal that is not reached: the agent goes on; else the turn ended while the run says busy: it waits for the user
     // the user switched aihub off for this chat: nothing is sent into it
@@ -613,6 +663,17 @@ export default {
           send: (sessionID, text) => void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}),
           later: (ms, fn) => setTimeout(fn, ms).unref?.(),
           interrupt: (sessionID) => void Promise.resolve(ctx.session.interrupt({ sessionID })).catch(() => {}),
+          // a synthetic message without resume: the user sees it, no model call starts
+          say: (sessionID, text) => void Promise.resolve(ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description: "aihub: summarised", resume: false })).catch(() => {}),
+          // one process per overflow (rare): opencode's own api asks the service to summarise this chat
+          compact: (sessionID) => {
+            try {
+              const c = compactCommand(sessionID);
+              spawn(c.command, c.args, { shell: c.shell, detached: true, stdio: "ignore", windowsHide: true }).unref();
+            } catch {
+              // no opencode api here: the run stops as before, and opencode says /compact itself
+            }
+          },
           todo: newTodoMem(),
         };
         // a subagent's tool call that hangs: its session is interrupted after HUNG_TOOL_MS (once), so the orchestrator goes on
