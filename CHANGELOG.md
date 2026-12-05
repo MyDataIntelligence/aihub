@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `aihub update` shows the bullets between the old and the new version.
 
+## 2.0.36
+
+- A run whose model window ran full (opencode: "Context overflow ... Please start a new session or use /compact") is summarised through `opencode api POST /api/session/<id>/compact` and goes on in the same chat with its goal; without a goal one line says "ga door" continues it. A new chat is never suggested (#845).
+
 ## 2.0.35
 
 - `aihub commit`: with the user's own rule against comments (prefs.json), the comment lines a commit adds are named with file and line in one note; the commit goes on (#842).
